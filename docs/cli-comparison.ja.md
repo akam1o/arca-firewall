@@ -74,8 +74,7 @@ arca-firewall のポリシーの `match` では、`source-address`、
 
 ## アプリケーション識別
 
-アプリケーション識別は、リリース 1.2.0 より後に追加した Experimental の機能で、
-リリースには含まれていません。
+アプリケーション識別は、リリース 1.3.0 で追加した Experimental の機能です。
 [アプリケーション識別](application-identification.ja.md)を参照してください。
 
 | 操作 | arca-firewall（`arcafwctl`） | Junos SRX | 補足 |

@@ -4,15 +4,14 @@
 
 arca-firewall の主な変更をこのファイルに記録します。書式は [Keep a Changelog 1.1.0](https://keepachangelog.com/ja/1.1.0/) に従います。1.0.0 以降は[セマンティックバージョニング](https://semver.org/lang/ja/spec/v2.0.0.html)に従う予定です。0.x の各版では、予告なく互換性のない変更を加えました。0.x のタグの日付には意味がないため、公開日は記載していません。各項目はその版で追加・変更した内容であり、機能の現在の対応状況ではありません。対応状況は [docs/feature-matrix.ja.md](docs/feature-matrix.ja.md) を参照してください。
 
-## [Unreleased]
-
-以下の変更は main ブランチにあり、リリースには含まれていません。
+## [1.3.0]
 
 ### 変更
 
 - `junos-defaults` は `match application junos-defaults` のための予約済みの名前です。この名前のアプリケーションやアプリケーションセットを持つ設定は拒否します。
 - VPP プラグイン: Binary API のバージョンは 2.5.0 です。`arca_fw_sessions_details` のセッションと `arca_fw_sync_sessions` の差分に、フィールド `application` があります。これまでと同じく、デーモンとプラグインは同じビルドのものを使ってください。
-- リリース検証: 判定試験に、Debian のリリースごとのラボ項目 `application-identification` を追加しました。必須チェックは 40 件から 42 件になります。`scripts/release-lab.sh` は `scripts/application-identification-live.py` を 3 回実行します。ルーティングでは、パッケージのデーモン、`arcafwctl`、プラグインをワーカー 2 個で動かします。ブリッジドメインでは、パッケージのプラグインをワーカー 2 個で動かします。最後に、ワーカーなしの 2 つの VPP インスタンスを HA の 2 台構成として動かします。ラボには、ほかのスクリプトと一緒に `scripts/application-identification-live.py` を置いてください。この項目を含む判定試験は、まだ実行していません。
+- リリース検証: 判定試験に、Debian のリリースごとのラボ項目 `application-identification` を追加しました。必須チェックは 40 件から 42 件になります。`scripts/release-lab.sh` は `scripts/application-identification-live.py` を 3 回実行します。ルーティングでは、パッケージのデーモン、`arcafwctl`、プラグインをワーカー 2 個で動かします。ブリッジドメインでは、パッケージのプラグインをワーカー 2 個で動かします。最後に、ワーカーなしの 2 つの VPP インスタンスを HA の 2 台構成として動かします。ラボには、ほかのスクリプトと一緒に `scripts/application-identification-live.py` を置いてください。
+- リリース検証: `freeze` は、公開済みの 1.2.0 のパッケージから更新し、そのパッケージへ切り戻します（`scripts/release-gate.json` の `upgrade_from`、リビジョン 7）。しきい値は変わりません。
 
 ### 追加
 
@@ -735,7 +734,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
   - `show security policies`、`show security flow session`、`show system status` を追加しました。
   - `set flow timeout …` とセッション数の上限を追加しました。
 
-[Unreleased]: https://github.com/akam1o/arca-firewall/compare/v1.2.0...HEAD
+[1.3.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.3.0
 [1.2.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.2.0
 [1.1.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.1.0
 [1.0.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.0.0

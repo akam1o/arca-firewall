@@ -4,15 +4,14 @@ English | [日本語](CHANGELOG.ja.md)
 
 All notable changes to arca-firewall are recorded in this file. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). The project intends to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0; 0.x releases made incompatible changes without notice. Release dates are omitted because the 0.x tags carry no meaningful dates. An entry describes what a release added or changed, not the current support status of a feature; for that, see [docs/feature-matrix.md](docs/feature-matrix.md).
 
-## [Unreleased]
-
-These changes are on the main branch and are not in a release.
+## [1.3.0]
 
 ### Changed
 
 - `junos-defaults` is reserved for `match application junos-defaults`. A configuration with an application or an application set of this name is refused.
 - VPP plugin: the Binary API is version 2.5.0. The session of `arca_fw_sessions_details` and the delta of `arca_fw_sync_sessions` have the field `application`. The daemon and the plugin have to be of the same build, as before.
-- Release validation: the gate has an `application-identification` lab entry for each Debian release, which makes 42 mandatory checks instead of 40. `scripts/release-lab.sh` runs `scripts/application-identification-live.py` three times: routed against the packaged daemon, `arcafwctl` and plugin with two workers, across a bridge domain against the packaged plugin with two workers, and with two VPP instances without workers as an HA pair. Stage `scripts/application-identification-live.py` in the lab with the other scripts. No release gate has run with this entry.
+- Release validation: the gate has an `application-identification` lab entry for each Debian release, which makes 42 mandatory checks instead of 40. `scripts/release-lab.sh` runs `scripts/application-identification-live.py` three times: routed against the packaged daemon, `arcafwctl` and plugin with two workers, across a bridge domain against the packaged plugin with two workers, and with two VPP instances without workers as an HA pair. Stage `scripts/application-identification-live.py` in the lab with the other scripts.
+- Release validation: `freeze` upgrades from the published 1.2.0 packages and downgrades to them (`upgrade_from` in `scripts/release-gate.json`, revision 7). The thresholds are unchanged.
 
 ### Added
 
@@ -735,7 +734,7 @@ Versions 0.49.1 (documentation only) and 0.49.2 (a development stage) were not t
   - Added `show security policies`, `show security flow session` and `show system status`.
   - Added `set flow timeout …` and a session limit.
 
-[Unreleased]: https://github.com/akam1o/arca-firewall/compare/v1.2.0...HEAD
+[1.3.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.3.0
 [1.2.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.2.0
 [1.1.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.1.0
 [1.0.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.0.0

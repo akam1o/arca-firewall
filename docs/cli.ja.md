@@ -403,8 +403,8 @@ arca-fw> show configuration security policies | display set | match permit
 arca-fw> show version
 Hostname: fw1
 Product: arca-firewall
-arca-firewalld version: 1.2.0
-arcafwctl version: 1.2.0
+arca-firewalld version: 1.3.0
+arcafwctl version: 1.3.0
 Git commit: 0123456789ab
 Build: go1.26.0 linux/amd64
 VPP version: 26.10-release
@@ -918,8 +918,8 @@ commit complete
   `show security match-policies`、`show security policy-match` の
   `dynamic-application` 引数、
   `show services application-identification statistics applications` と
-  `counter` は、リリース 1.2.0 より後に追加した Experimental の機能で、
-  リリースには含まれていません。Junos との違いは
+  `counter` は、リリース 1.3.0 で追加した Experimental の機能です。
+  Junos との違いは
   [アプリケーション識別](application-identification.ja.md#junos-srx-との違い)に
   記載しています。
 - `junos-defaults` は予約済みの名前です。この名前のアプリケーションや

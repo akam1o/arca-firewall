@@ -182,6 +182,47 @@ or Experimental. For Experimental features:
 - The release gate exercises one upgrade and one downgrade path per release;
   the feature matrix names the versions.
 
+## Changes in 1.3.0
+
+Release 1.3.0 adds application identification as an Experimental feature.
+Experimental features are outside the rules above and may change in a patch
+release. The complete list is in the [changelog](../CHANGELOG.md), and what
+to check is in [operations](operations.md#upgrading-from-120).
+
+- Validation: `junos-defaults` is reserved for
+  `match application junos-defaults`. A configuration with an application or
+  an application set of this name is refused. 1.2.0 accepted the name.
+- Policy hit counts: the hit count of a policy that is several rules in the
+  plugin, for example a policy with an application set of several members,
+  is the sum of the hits of its rules. 1.2.0 reported the count of the last
+  rule.
+- VPP plugin: the Binary API is version 2.5.0. The session of
+  `arca_fw_sessions_details` and the delta of `arca_fw_sync_sessions` have
+  the field `application`. The daemon and the plugin have to be of the same
+  build, as before.
+- `match dynamic-application`, the argument `dynamic-application` of
+  `show security flow session`, `show security match-policies` and
+  `show security policy-match`, the commands
+  `show services application-identification` and the column `APPLICATION`
+  of `show security flow session` are additions. The column appears only
+  when a session has an application, so without `dynamic-application` in the
+  configuration the existing output is unchanged.
+
+`config.json`, `state.json` and backups keep `schema_version` 1. The new
+field is `dynamic_applications` of a policy. 1.2.0 does not know it. It
+loads a policy without `match application` without an error and ignores the
+field, so the policy matches every protocol and port, whatever the
+application: a permit that 1.3.0 limits to an application permits everything
+between its zones in 1.2.0. It refuses a configuration with
+`match application junos-defaults`. Before a downgrade, delete the policies
+that use `dynamic-application`, or restore the backup taken before the
+upgrade. These two points were checked by loading a configuration of 1.3.0
+with the configuration code of 1.2.0 (L1), not with the installed packages.
+The gate of release 1.3.0 upgrades from the published 1.2.0 package and
+downgrades to it with a small lab configuration, which has no
+`dynamic-application`; the items above were not exercised across the upgrade
+in the lab (`NOT_RUN`).
+
 ## Changes in 1.2.0
 
 Release 1.2.0 adds logical systems as an Experimental feature. Experimental

@@ -171,8 +171,9 @@ Plan a maintenance window. For an active/standby pair, see
    ```
 
    Keep the package of the installed version as well; you need it to roll
-   back. When the installed version is 1.1.0, read
-   [Upgrading from 1.1.0](#upgrading-from-110) now. When it is 1.0.0, also
+   back. When the installed version is 1.2.0, read
+   [Upgrading from 1.2.0](#upgrading-from-120) now. When it is 1.1.0, also
+   read [Upgrading from 1.1.0](#upgrading-from-110). When it is 1.0.0, also
    read [Upgrading from 1.0.0](#upgrading-from-100). When it is 0.50.0 or
    earlier, also work through
    [Upgrading from 0.50.0 or earlier](#upgrading-from-0500-or-earlier).
@@ -225,6 +226,41 @@ Plan a maintenance window. For an active/standby pair, see
 
 Until VPP is restarted, the old plugin keeps running with the new daemon.
 That combination is not supported.
+
+### Upgrading from 1.2.0
+
+A stored configuration and a backup of 1.2.0 load unchanged into 1.3.0, and
+no default changes. Release 1.3.0 adds application identification as an
+Experimental feature. Without `dynamic-application` in a policy, the first
+point is the one to check:
+
+- **`junos-defaults`** is reserved for `match application junos-defaults`.
+  A configuration with an application or an application set of this name is
+  refused. Rename such an application before the upgrade.
+- **Policy hit counts**: the hit count of a policy that is several rules in
+  the plugin, for example a policy with an application set of several
+  members, is the sum of the hits of its rules. 1.2.0 showed the count of
+  the last rule.
+- **`dynamic-application`** needs the plugin of 1.3.0: restart VPP, as
+  step 5 says, before you commit a policy with it. By its code, the plugin
+  of 1.2.0 refuses the rule of such a policy, so the commit fails until the
+  restart.
+- **Rollback**: 1.2.0 does not know the field `dynamic_applications`. It
+  loads a policy without `match application` without an error and ignores
+  the field, so a permit that was limited to an application permits every
+  protocol and port between its zones. It refuses a configuration with
+  `match application junos-defaults`. Before a rollback, delete the policies
+  that use `dynamic-application`, or restore the backup taken before the
+  upgrade, as
+  [Rollback to the previous release](#rollback-to-the-previous-release)
+  describes. Deleting only the `dynamic-application` statement is not
+  enough: it leaves a policy that matches every protocol and port.
+
+The release gate upgrades from the published 1.2.0 package with a small lab
+configuration, which has no `dynamic-application`, and downgrades to it; the
+items above were not exercised across the upgrade in the lab (`NOT_RUN`).
+What 1.2.0 does with a configuration of 1.3.0 was checked with the
+configuration code of 1.2.0 (L1), not with the installed packages.
 
 ### Upgrading from 1.1.0
 

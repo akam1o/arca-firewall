@@ -6,10 +6,10 @@ arca-firewall identifies the application of a flow from its first bytes, and
 a security policy can match on it with `match dynamic-application`. The
 syntax follows the unified policies of Junos SRX.
 
-Application identification is Experimental. It was added after release 1.2.0
-and is not in a release: it is on the main branch only, and the release gate
-has not run it. What was run and what is open is listed under
-[Verification](#verification), and the support status is in the
+Application identification is Experimental. It was added in release 1.3.0.
+The release gate runs it in the `application-identification` lab entry, and
+parts of the verification are still open. What was run and what is open is
+listed under [Verification](#verification), and the support status is in the
 [feature support matrix](feature-matrix.md).
 
 ## Applications
@@ -342,8 +342,11 @@ The daemon and the plugin have to be of the same build.
 - A session closed after identification gets no reset.
 - The statistics and the counters are those of the firewall, not of a
   logical system, and start at 0 when VPP starts.
-- Release 1.2.0 and earlier do not know `dynamic-application`. Delete the
-  statements before a downgrade.
+- Release 1.2.0 and earlier do not know `dynamic-application` and ignore it
+  in a stored configuration: a policy without `match application` then
+  matches every protocol and port. Delete the policies that use
+  `dynamic-application` before a downgrade; see
+  [Upgrading from 1.2.0](operations.md#upgrading-from-120).
 
 ### Differences from Junos SRX
 
@@ -377,14 +380,14 @@ The daemon and the plugin have to be of the same build.
 | `TestDynamicApplicationCompletion` (`internal/cli`), `TestConfigXMLDynamicApplicationRoundTrip` (`internal/netconf`), `TestWebUISessionShowsTheApplication` (`internal/webui`), the schema tests (`internal/schema`), the provider tests (`integrations/terraform-provider-arca-firewall`) | L1 | Completion and `?`, the NETCONF XML, the session in the Web UI, the shared schema, the Terraform field |
 | `TestDynamicApplicationRendersTheTenthRuleField`, `TestParseVPPSessionsWithApplication`, `TestParseVPPEventsWithApplication`, `TestSessionDeltaCarriesTheApplication`, `TestBinarySessionApplication`, `TestPolicyHitsAddUpOverItsRules`, `TestParseVPPShowAppID` (`internal/dataplane`) | L2 | The lines written for the plugin, and its sessions, events, deltas and counters as the daemon reads them |
 | `TestDynamicApplicationIsCommittedAndApplied`, `TestDynamicApplicationRelativeInputCommitAndRollback`, `TestMatchPoliciesWithDynamicApplication`, `TestSessionsShowTheApplication`, `TestSessionsWithoutAnApplicationKeepTheirTable`, `TestShowServicesApplicationIdentification`, `TestSessionLogCarriesTheApplication`, `TestLogicalSystemAndApplicationIdentification`, `TestWebSnapshotShowsTheApplication`, `TestPacketTraceBeforeIdentification`, `TestRESTPolicyWithDynamicApplication` (`internal/daemon`) | L2 | The commands through the daemon with a stand-in data plane: candidate, commit, rollback, the show commands, the log, a user of a logical system, REST |
-| `scripts/application-identification-live.py`, parts A and B, run by `scripts/vpp-api-traffic.sh` with `VPP_TEST_APPID=1`; `TestVPPApplicationLive` (`internal/dataplane`) in step A8 | L3, L4 | The plugin, the daemon, its CLI and packets, in the [lab run](#lab-run) below |
-| `scripts/application-identification-live.py`, part H, and `TestVPPApplicationDeltaLive` (`internal/dataplane`), run by `scripts/vpp-api-traffic.sh` with `VPP_TEST_PAIR=1 VPP_TEST_APPID=1` | L3, L4 | The plugins of two VPP instances, the HA managers and packets, in the [run on an HA pair](#run-on-an-ha-pair) below |
+| `scripts/application-identification-live.py`, parts A and B, run by `scripts/vpp-api-traffic.sh` with `VPP_TEST_APPID=1`; `TestVPPApplicationLive` (`internal/dataplane`) in step A8; in the release gate as `application-identification` from release 1.3.0 | L3, L4 | The plugin, the daemon, its CLI and packets, in the [lab run](#lab-run) below |
+| `scripts/application-identification-live.py`, part H, and `TestVPPApplicationDeltaLive` (`internal/dataplane`), run by `scripts/vpp-api-traffic.sh` with `VPP_TEST_PAIR=1 VPP_TEST_APPID=1`; in the release gate as part of `application-identification` from release 1.3.0 | L3, L4 | The plugins of two VPP instances, the HA managers and packets, in the [run on an HA pair](#run-on-an-ha-pair) below |
 
 - The unit tests of the daemon use a stand-in data plane; the identification
   itself is measured only in the lab run.
 - The gate entry `application-identification` of `scripts/release-lab.sh`
-  runs the three commands of the lab run. It is defined and has not run in a
-  release gate (`NOT_RUN`).
+  runs the three commands of the lab run. It is in the release gate from
+  release 1.3.0.
 
 ### Lab run
 

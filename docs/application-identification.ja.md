@@ -6,9 +6,10 @@ arca-firewall は、フローの最初の数バイトからアプリケーショ
 セキュリティポリシーは、`match dynamic-application` でその結果に一致させます。
 構文は Junos SRX のユニファイドポリシーに合わせています。
 
-アプリケーション識別は Experimental です。リリース 1.2.0 の後に追加した機能で、
-リリースには含まれていません。main ブランチにだけあり、リリース判定試験では
-実行していません。実行した試験と残る項目は[検証](#検証)に、対応状況は
+アプリケーション識別は Experimental です。リリース 1.3.0 で追加しました。
+リリース判定試験は、ラボ項目 `application-identification` でこの機能を
+実行します。検証には残る項目があります。実行した試験と残る項目は
+[検証](#検証)に、対応状況は
 [機能対応表](feature-matrix.ja.md)に記載しています。
 
 ## アプリケーション
@@ -333,8 +334,11 @@ set security regression-test web-tls from-zone trust to-zone untrust protocol tc
 - 識別の後に閉じたセッションには、リセットを送りません。
 - 統計とカウンタは、論理システムごとではなくファイアウォール全体のもので、
   VPP の起動時に 0 から始まります。
-- リリース 1.2.0 以前は `dynamic-application` を扱えません。ダウングレードの前に
-  このステートメントを削除してください。
+- リリース 1.2.0 以前は `dynamic-application` を扱えず、保存済みの設定にあっても
+  無視します。このため、`match application` のないポリシーは、すべての
+  プロトコルとポートに一致します。ダウングレードの前に、`dynamic-application` を
+  使うポリシーを削除してください。[1.2.0 からの更新](operations.ja.md#120-からの更新)を
+  参照してください。
 
 ### Junos SRX との違い
 
@@ -368,14 +372,14 @@ set security regression-test web-tls from-zone trust to-zone untrust protocol tc
 | `TestDynamicApplicationCompletion`（`internal/cli`）、`TestConfigXMLDynamicApplicationRoundTrip`（`internal/netconf`）、`TestWebUISessionShowsTheApplication`（`internal/webui`）、スキーマの試験（`internal/schema`）、プロバイダーの試験（`integrations/terraform-provider-arca-firewall`） | L1 | 補完と `?`、NETCONF XML、Web UI のセッション、共通スキーマ、Terraform のフィールド |
 | `TestDynamicApplicationRendersTheTenthRuleField`、`TestParseVPPSessionsWithApplication`、`TestParseVPPEventsWithApplication`、`TestSessionDeltaCarriesTheApplication`、`TestBinarySessionApplication`、`TestPolicyHitsAddUpOverItsRules`、`TestParseVPPShowAppID`（`internal/dataplane`） | L2 | プラグイン向けに書き込む行と、デーモンが読み取るプラグインのセッション、イベント、差分、カウンタ |
 | `TestDynamicApplicationIsCommittedAndApplied`、`TestDynamicApplicationRelativeInputCommitAndRollback`、`TestMatchPoliciesWithDynamicApplication`、`TestSessionsShowTheApplication`、`TestSessionsWithoutAnApplicationKeepTheirTable`、`TestShowServicesApplicationIdentification`、`TestSessionLogCarriesTheApplication`、`TestLogicalSystemAndApplicationIdentification`、`TestWebSnapshotShowsTheApplication`、`TestPacketTraceBeforeIdentification`、`TestRESTPolicyWithDynamicApplication`（`internal/daemon`） | L2 | デーモン経由のコマンド。候補設定、commit、rollback、表示コマンド、ログ、論理システムのユーザー、REST です。データプレーンは代役です |
-| `scripts/application-identification-live.py` のパート A と B。`scripts/vpp-api-traffic.sh` が `VPP_TEST_APPID=1` で実行します。ステップ A8 は `TestVPPApplicationLive`（`internal/dataplane`）を使います | L3、L4 | プラグイン、デーモン、CLI、実パケット。下記の[ラボでの実行結果](#ラボでの実行結果)を参照してください |
-| `scripts/application-identification-live.py` のパート H と `TestVPPApplicationDeltaLive`（`internal/dataplane`）。`scripts/vpp-api-traffic.sh` が `VPP_TEST_PAIR=1 VPP_TEST_APPID=1` で実行します | L3、L4 | 2 つの VPP のプラグイン、HA マネージャー、実パケット。下記の[HA の 2 台構成の実行結果](#ha-の-2-台構成の実行結果)を参照してください |
+| `scripts/application-identification-live.py` のパート A と B。`scripts/vpp-api-traffic.sh` が `VPP_TEST_APPID=1` で実行します。ステップ A8 は `TestVPPApplicationLive`（`internal/dataplane`）を使います。リリース 1.3.0 から、リリース判定試験の `application-identification` に含まれます | L3、L4 | プラグイン、デーモン、CLI、実パケット。下記の[ラボでの実行結果](#ラボでの実行結果)を参照してください |
+| `scripts/application-identification-live.py` のパート H と `TestVPPApplicationDeltaLive`（`internal/dataplane`）。`scripts/vpp-api-traffic.sh` が `VPP_TEST_PAIR=1 VPP_TEST_APPID=1` で実行します。リリース 1.3.0 から、リリース判定試験の `application-identification` に含まれます | L3、L4 | 2 つの VPP のプラグイン、HA マネージャー、実パケット。下記の[HA の 2 台構成の実行結果](#ha-の-2-台構成の実行結果)を参照してください |
 
 - デーモンの単体試験は、代役のデータプレーンを使います。識別そのものを
   測定しているのは、ラボでの実行だけです。
 - `scripts/release-lab.sh` の判定試験の項目 `application-identification` は、
-  ラボでの実行と同じ 3 つのコマンドを実行します。項目は定義済みですが、
-  リリース判定試験ではまだ実行していません（`NOT_RUN`）。
+  ラボでの実行と同じ 3 つのコマンドを実行します。リリース 1.3.0 から、
+  リリース判定試験に含まれます。
 
 ### ラボでの実行結果
 

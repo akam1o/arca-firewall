@@ -397,8 +397,8 @@ arca-fw> show configuration security policies | display set | match permit
 arca-fw> show version
 Hostname: fw1
 Product: arca-firewall
-arca-firewalld version: 1.2.0
-arcafwctl version: 1.2.0
+arca-firewalld version: 1.3.0
+arcafwctl version: 1.3.0
 Git commit: 0123456789ab
 Build: go1.26.0 linux/amd64
 VPP version: 26.10-release
@@ -915,8 +915,8 @@ Application identification:
   `show security flow session`, `show security match-policies` and
   `show security policy-match`, and
   `show services application-identification statistics applications` and
-  `counter` were added after release 1.2.0. They are Experimental and are not
-  in a release. Their differences from Junos are listed in
+  `counter` were added in release 1.3.0 and are Experimental. Their
+  differences from Junos are listed in
   [application identification](application-identification.md#differences-from-junos-srx).
 - `junos-defaults` is reserved. A configuration with an application or an
   application set of this name is refused.

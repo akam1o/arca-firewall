@@ -115,6 +115,17 @@ CLI 以外の管理 API は、現在すべて Experimental です。以下の規
 - 切り戻しは、更新の直前に導入していたリリースに対してサポートします。そのリリースのパッケージを導入し、更新前に取ったバックアップを復元します。
 - リリース判定試験では、リリースごとに更新と切り戻しの経路を 1 つずつ確認します。対象のバージョンは機能対応表に記載しています。
 
+## 1.3.0 での変更
+
+リリース 1.3.0 は、アプリケーション識別を Experimental として追加します。Experimental の機能は、上記の規則の対象外で、パッチリリースでも変わることがあります。変更の一覧は[変更履歴](../CHANGELOG.ja.md)に、確認する項目は[運用](operations.ja.md#120-からの更新)に記載しています。
+
+- 検証: `junos-defaults` は `match application junos-defaults` のための予約済みの名前です。この名前のアプリケーションやアプリケーションセットを持つ設定は拒否します。1.2.0 は、この名前を受け付けていました。
+- ポリシーのヒット数: プラグインで複数のルールになるポリシー（たとえば、複数のメンバーを持つアプリケーションセットを使うポリシー）のヒット数は、各ルールのヒット数の合計です。1.2.0 は、最後のルールの数を返していました。
+- VPP プラグイン: Binary API のバージョンは 2.5.0 です。`arca_fw_sessions_details` のセッションと `arca_fw_sync_sessions` の差分に、フィールド `application` があります。これまでと同じく、デーモンとプラグインは同じビルドのものを使ってください。
+- `match dynamic-application`、`show security flow session`・`show security match-policies`・`show security policy-match` の引数 `dynamic-application`、`show services application-identification` の各コマンド、`show security flow session` の `APPLICATION` 列は追加です。列は、アプリケーションを持つセッションがある場合だけ表示します。このため、`dynamic-application` を設定していない場合、既存の出力は変わりません。
+
+`config.json`、`state.json`、バックアップの `schema_version` は 1 のままです。追加したフィールドは、ポリシーの `dynamic_applications` です。1.2.0 はこのフィールドを解釈しません。`match application` のないポリシーは、エラーなく読み込み、フィールドを無視します。このポリシーは、アプリケーションにかかわらず、すべてのプロトコルとポートに一致します。1.3.0 が特定のアプリケーションだけに許可していたポリシーは、1.2.0 では、ゾーン間のすべての通信を許可します。`match application junos-defaults` を含む設定は、1.2.0 が拒否します。切り戻す前に、`dynamic-application` を使うポリシーを削除するか、更新前に取ったバックアップを復元してください。この 2 点は、1.3.0 の設定を 1.2.0 の設定処理のコードに読み込ませて確認しました（L1）。導入済みのパッケージでは確認していません。リリース 1.3.0 の判定試験は、小さなラボ用の設定で、公開済みの 1.2.0 のパッケージから更新し、そのパッケージへ切り戻します。この設定に `dynamic-application` は含まれません。上記の各項目は、ラボでは更新をまたいで実行していません（`NOT_RUN`）。
+
 ## 1.2.0 での変更
 
 リリース 1.2.0 は、論理システムを Experimental として追加します。Experimental の機能は、上記の規則の対象外で、パッチリリースでも変わることがあります。変更の一覧は[変更履歴](../CHANGELOG.ja.md)に、確認する項目は[運用](operations.ja.md#110-からの更新)に記載しています。

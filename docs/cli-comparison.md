@@ -75,8 +75,7 @@ Logical systems were added in release 1.2.0 and are Experimental; see
 
 ## Application identification
 
-Application identification was added after release 1.2.0, is Experimental and
-is not in a release; see
+Application identification was added in release 1.3.0 and is Experimental; see
 [application identification](application-identification.md).
 
 | Task | arca-firewall (`arcafwctl`) | Junos SRX | Notes |
