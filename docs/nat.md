@@ -38,6 +38,15 @@ the session that the first packet created.
   which you created them. A new rule-set or named rule goes to the end of the
   list. There is no `insert` command for NAT rules: to move a rule, delete it
   and enter it again.
+- The order of two rules matters only when one packet can match both. That
+  takes two source rules of the same zone pair, two destination rules of the
+  same `from` zone, two static rules of the same external zone, a static rule
+  and a destination rule from its external zone, or a static rule and a
+  source rule from its internal zone to its external zone. Twice and hairpin
+  rules count as a source rule and as a destination rule. Other rules never
+  meet: the configuration text may list them in another order than
+  `show security nat` does, and `show | compare` does not show that as a
+  change.
 - NAT handles TCP, UDP and ICMP. For ICMP only the addresses are translated;
   the identifier is not changed.
 - A rule cannot use `protocol icmpv6` or `protocol esp`.
@@ -236,9 +245,21 @@ set security nat static dns internal-zone trust external-zone untrust internal-a
 - Entering a statement with an existing name changes the given fields of
   that rule.
 - `set nat ...` without `security` is accepted as an alias.
-- `show configuration | display set` lists rule-sets before named rules. A
-  configuration that is loaded from this output evaluates the rule-set rules
-  first, whatever the order was before.
+- `show configuration | display set` lists the named rules and the rule-sets
+  in evaluation order, and a configuration that is loaded from the output
+  evaluates them in that order.
+- `show configuration` writes the named rules of a kind and the rule-sets of
+  a kind as one block each. Where that would change the rule a packet
+  matches, it writes the NAT rules in evaluation order, in more than one
+  block for a level, after a comment that says so. The output loads back
+  with the same evaluation order.
+- The management APIs take the rule list in any order. They can put a rule
+  of one rule-set between the rules of another rule-set that matches the
+  same traffic. The CLI cannot express that order, because a rule that is
+  loaded goes after the last rule of its rule-set. `show configuration` and
+  `show configuration | display set` then print a `## Warning` comment,
+  loading their output puts the rules of each rule-set together, and a
+  commit from `configure private` is refused.
 - `delete security nat <snat|dnat|static|twice|hairpin> <name>` removes a
   named rule.
 

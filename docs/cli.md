@@ -533,8 +533,12 @@ formats. `relative` after the file name is accepted and changes nothing. A set
 command that starts with the path of the level itself is taken as complete.
 
 The output of `show configuration` and of `show configuration | display set`
-can be loaded back with `load override`; values, policy order and inactive
-state are preserved, and `show | compare` then shows no change. Both outputs
+can be loaded back with `load override`; values, policy order, the order in
+which NAT rules are evaluated and inactive state are preserved, and
+`show | compare` then shows no change. The text lists the zones by name, the
+policies by zone pair and the NAT rule-sets by kind, so a load can store
+these in another order than they were entered in; that is not a change. Both
+outputs
 show secrets as `********`. When a loaded statement holds that mask, the value
 is taken from the same statement of the candidate or, when the candidate does
 not have it, of the committed configuration. The statement must be the same
@@ -705,11 +709,16 @@ arca-fw# commit
 commit complete
 ```
 
-A configuration whose NAT rule sets are interleaved, with a rule of one set
-between the rules of another, cannot be merged statement by statement,
-because the statements do not keep that order. A commit from a private
-session is refused with `cannot be merged statement by statement`. Commit
-such a change from `configure` or `configure exclusive`.
+NAT rules that no packet can match together have no order of their own, so
+the merge keeps the rule-sets of both sides whatever order they are stored
+in; see [NAT](nat.md#how-a-packet-is-translated). Two rule-sets that both
+sides add for the same traffic are a conflict, because one of them has to be
+evaluated first. A configuration in which the rules of two rule-sets that
+match the same traffic alternate can be written only through a management
+API. It cannot be merged statement by statement, because the statements do
+not keep that order, and a commit from a private session is refused with
+`cannot be merged statement by statement`. Commit such a change from
+`configure` or `configure exclusive`.
 
 ### Editing while a confirmation is pending
 

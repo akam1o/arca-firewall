@@ -772,13 +772,15 @@ func (c Config) renderNATRuleSetRule(kind, rsName string, n NATRule) string {
 	return b.String()
 }
 
-// RenderNATRuleSetSet renders rule-set metadata and rules in configuration
-// order.
-func (c Config) RenderNATRuleSetSet() string {
+// renderNATRulesSet renders the NAT rules in the order they are evaluated in,
+// with the zones of a rule-set before its first rule, and then the rule-sets
+// that have no rule. Reading the text back gives the rules the same order.
+func (c Config) renderNATRulesSet() string {
 	var b strings.Builder
 	rendered := map[string]bool{}
 	for _, n := range c.NATRules {
 		if n.RuleSet == "" {
+			b.WriteString(renderNATSet(n))
 			continue
 		}
 		kind := natRuleSetKindForRule(n.Kind)

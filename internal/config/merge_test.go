@@ -309,24 +309,61 @@ func TestRebaseKeepsMineAndReportsWhere(t *testing.T) {
 
 func TestMerge3RefusesAnOrderTheStatementsDoNotKeep(t *testing.T) {
 	base := mergeBase(t)
-	// The rules of two rule sets alternate, which the statements of a level
-	// cannot express: they would be regrouped by rule set.
-	theirs := mergeEdit(t, base,
-		"set security nat source rule-set a from zone trust",
-		"set security nat source rule-set a to zone untrust",
-		"set security nat source rule-set b from zone trust",
-		"set security nat source rule-set b to zone untrust",
-		"set security nat source rule-set a rule r1 match source-address 192.0.2.1/32",
-		"set security nat source rule-set a rule r1 then source-nat address 198.51.100.1",
-		"set security nat source rule-set b rule r1 match source-address 192.0.2.2/32",
-		"set security nat source rule-set b rule r1 then source-nat address 198.51.100.2",
-		"set security nat source rule-set a rule r2 match source-address 192.0.2.3/32",
-		"set security nat source rule-set a rule r2 then source-nat address 198.51.100.3",
-	)
-	_, conflicts, err := Merge3(base, mergeEdit(t, base, "set system host-name fw2"), theirs)
+	theirs := mergeEdit(t, base, join(
+		sourceRuleSet("a", "trust", "untrust", "r1", "r2"),
+		sourceRuleSet("b", "trust", "untrust", "r1"),
+	)...)
+	mine := mergeEdit(t, base, "set system host-name fw2")
+	if out := mustMerge(t, base, mine, theirs); !strings.HasSuffix(natKeys(out), "source/a/r1 source/a/r2 source/b/r1") {
+		t.Fatalf("order = %s", natKeys(out))
+	}
+	// The rules of two rule-sets that match the same traffic alternate,
+	// which only an API can write and statements cannot express: they would
+	// be regrouped by rule-set.
+	n := len(theirs.NATRules)
+	theirs.NATRules[n-2], theirs.NATRules[n-1] = theirs.NATRules[n-1], theirs.NATRules[n-2]
+	_, conflicts, err := Merge3(base, mine, theirs)
 	if err == nil || len(conflicts) != 0 || !strings.Contains(err.Error(), "nat_rules") {
 		t.Fatalf("err=%v conflicts=%v", err, conflicts)
 	}
+	// Rule-sets of other zone pairs never meet, so their order is free.
+	theirs.NATRuleSets[natRuleSetKey("source", "b")].FromZone = "dmz"
+	theirs.Normalize()
+	out := mustMerge(t, base, mine, theirs)
+	if !strings.HasSuffix(natKeys(out), "source/a/r1 source/a/r2 source/b/r1") || out.Hostname != "fw2" {
+		t.Fatalf("order = %s, host-name %q", natKeys(out), out.Hostname)
+	}
+}
+
+// The flat NAT rules of the base come before the rule-sets, and the kinds of
+// NAT are levels of their own: rules that no packet can match together merge
+// whatever their order.
+func TestMerge3MergesNATRulesOfBothSides(t *testing.T) {
+	base := mergeEdit(t, mergeBase(t), sourceRuleSet("a", "trust", "untrust", "r1")...)
+	mine := mergeEdit(t, base, sourceRuleSet("m", "dmz", "untrust", "r1")...)
+	theirs := mergeEdit(t, base, join(
+		destinationRuleSet("d", "dmz", "r1"),
+		sourceRuleSet("t", "trust", "dmz", "r1"),
+		sourceRule("a", "r2"),
+	)...)
+	out := mustMerge(t, base, mine, theirs)
+	for _, key := range []string{"//snat1", "//dnat1", "//st1", "source/a/r1", "source/a/r2", "source/m/r1", "source/t/r1", "destination/d/r1"} {
+		if !strings.Contains(" "+natKeys(out)+" ", " "+key+" ") {
+			t.Errorf("%s is missing: %s", key, natKeys(out))
+		}
+	}
+	if err := out.Validate(); err != nil {
+		t.Errorf("Validate: %v", err)
+	}
+	for _, side := range []Config{mine, theirs} {
+		if !natOrderKept(side.NATRules, strings.Fields(natKeys(out))) {
+			t.Errorf("the merge changes the rule a packet matches: %s, merged %s", natKeys(side), natKeys(out))
+		}
+	}
+	// Both sides add a rule-set for the same zone pair: which one is
+	// evaluated first is not for the merge to decide.
+	theirs = mergeEdit(t, base, sourceRuleSet("t", "dmz", "untrust", "r1")...)
+	wantConflict(t, base, mine, theirs, "security nat source", mergeSamePosition)
 }
 
 func TestJSONLossFindsWhatIsMissing(t *testing.T) {

@@ -477,19 +477,12 @@ func mergeInput(c Config, what string) (*mergeNode, error) {
 
 // mergeLoss names the first setting of c that back does not hold, or returns
 // an empty string. The zone list and the policies of different zone pairs
-// have no order of their own.
+// have no order of their own, and neither have NAT rules that no packet can
+// match together.
 func mergeLoss(c, back Config) string {
+	c.NATRules = natRulesOrderedLike(c.NATRules, back.NATRules)
 	decode := func(c Config) (any, error) {
-		c = c.Clone()
-		sort.Strings(c.Zones)
-		sort.SliceStable(c.Policies, func(i, j int) bool {
-			a, b := c.Policies[i], c.Policies[j]
-			if a.FromZone != b.FromZone {
-				return a.FromZone < b.FromZone
-			}
-			return a.ToZone < b.ToZone
-		})
-		data, err := c.Marshal()
+		data, err := c.withoutStoredOrder().Marshal()
 		if err != nil {
 			return nil, err
 		}
@@ -684,6 +677,9 @@ func merge3(base, mine, theirs Config, preferMine bool) (Config, []MergeConflict
 	if len(mg.gaps) > 0 {
 		_, swapped := run(true)
 		other, err := loadMergeLines(swapped)
+		if err == nil {
+			other.NATRules = natRulesOrderedLike(other.NATRules, merged.NATRules)
+		}
 		if err != nil || other.RenderSet() != merged.RenderSet() {
 			var tree *mergeNode
 			if err == nil {

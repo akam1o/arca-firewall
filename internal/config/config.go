@@ -2692,12 +2692,33 @@ func Diff(committed, candidate Config) string {
 	if out := DiffText(committed.Render(), candidate.Render()); out != "" {
 		return out
 	}
+	// Reading the configuration text back can store what has no order of
+	// its own in another order, which is not a change.
+	committed, candidate = committed.withoutStoredOrder(), candidate.withoutStoredOrder()
+	candidate.NATRules = natRulesOrderedLike(candidate.NATRules, committed.NATRules)
 	a, _ := committed.Marshal()
 	b, _ := candidate.Marshal()
 	if string(a) == string(b) {
 		return ""
 	}
 	return "--- committed\n+++ candidate\n~ a secret value or metadata changed\n"
+}
+
+// withoutStoredOrder returns c with the lists that have no order of their own
+// in a fixed order: the zone list and the policies of different zone pairs.
+// The configuration text does not keep the order they are stored in.
+func (c Config) withoutStoredOrder() Config {
+	c.Zones = append([]string(nil), c.Zones...)
+	sort.Strings(c.Zones)
+	c.Policies = append([]Policy(nil), c.Policies...)
+	sort.SliceStable(c.Policies, func(i, j int) bool {
+		a, b := c.Policies[i], c.Policies[j]
+		if a.FromZone != b.FromZone {
+			return a.FromZone < b.FromZone
+		}
+		return a.ToZone < b.ToZone
+	})
+	return c
 }
 
 // DiffText returns a line-oriented diff between two rendered configurations,

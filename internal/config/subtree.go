@@ -36,9 +36,12 @@ func (c Config) RenderSetSubtree(ctx []string) string {
 	return c.setSubtree(c.RenderSet(), ctx)
 }
 
-// RenderSetMasked is RenderSetSubtree for display: secret values are masked.
+// RenderSetMasked is RenderSetSubtree for display: secret values are masked,
+// and a comment warns when loading the text would evaluate the NAT rules in
+// another order.
 func (c Config) RenderSetMasked(ctx []string) string {
-	return c.setSubtree(maskSetText(c.RenderSet()), ctx)
+	text := c.setSubtree(maskSetText(c.RenderSet()), ctx)
+	return c.natSetWarning(text, ctx) + text
 }
 
 // setSubtree rewrites the set-format text of the whole configuration relative
@@ -161,12 +164,12 @@ func (c Config) RenderPath(ctx, path []string) (hier, set string, err error) {
 		setText.WriteString(line + "\n")
 		inner.WriteString(strings.Join(append([]string{fields[0]}, fields[1+skip:]...), " ") + "\n")
 	}
-	return RenderHierarchy(inner.String(), container), setText.String(), nil
+	return c.renderHierarchy(inner.String(), container), c.natSetWarning(setText.String(), ctx) + setText.String(), nil
 }
 
 // RenderSubtree returns the configuration below ctx in the hierarchical
 // curly-brace format for display, with secret values masked. The enclosing
 // levels are not repeated: the text is what a load at ctx reads back.
 func (c Config) RenderSubtree(ctx []string) string {
-	return RenderHierarchy(c.RenderSetMasked(ctx), ctx)
+	return c.renderHierarchy(c.RenderSetMasked(ctx), ctx)
 }

@@ -1231,13 +1231,7 @@ func (c Config) RenderSet() string {
 		}
 	}
 	b.WriteString(c.RenderNATPoolSet())
-	b.WriteString(c.RenderNATRuleSetSet())
-	for _, n := range c.NATRules {
-		if n.RuleSet != "" {
-			continue
-		}
-		b.WriteString(renderNATSet(n))
-	}
+	b.WriteString(c.renderNATRulesSet())
 	if c.IPsecLocalKey != "" {
 		fmt.Fprintf(&b, "set ipsec local-key %s\n", c.IPsecLocalKey)
 	}

@@ -108,8 +108,38 @@ func TestShowConfigurationLoadsBackWithLoadOverride(t *testing.T) {
 	}
 }
 
+// The text puts the zones in name order, the policies of a zone pair in one
+// block and the NAT rule-sets of a kind in one block, which is not the order
+// these statements store them in.
+var regroupedLines = []string{
+	"set security zones security-zone dmz interfaces eth3",
+	"set security policies from-zone trust to-zone untrust policy late then deny",
+	"set security policies from-zone dmz to-zone untrust policy out then permit",
+	"set security nat source rule-set a from zone trust",
+	"set security nat source rule-set a to zone untrust",
+	"set security nat source rule-set a rule r1 match source-address 192.0.2.0/24",
+	"set security nat source rule-set a rule r1 then source-nat address 198.51.100.1",
+	"set security nat destination rule-set d from zone untrust",
+	"set security nat destination rule-set d to zone trust",
+	"set security nat destination rule-set d rule r1 match destination-address 198.51.100.20/32",
+	"set security nat destination rule-set d rule r1 then destination-nat address 192.0.2.20",
+	"set security nat source rule-set b from zone dmz",
+	"set security nat source rule-set b to zone untrust",
+	"set security nat source rule-set b rule r1 match source-address 192.0.2.0/24",
+	"set security nat source rule-set b rule r1 then source-nat address 198.51.100.2",
+}
+
 func TestLoadOverrideOnTheSameConfigurationChangesNothing(t *testing.T) {
-	e := roundTripEngine(t)
+	loadsBackUnchanged(t, roundTripEngine(t))
+	e := roundTripEngine(t, regroupedLines...)
+	if got := strings.Join(e.Committed.Zones, " "); got != "trust untrust dmz" {
+		t.Fatalf("zones = %s", got)
+	}
+	loadsBackUnchanged(t, e)
+}
+
+func loadsBackUnchanged(t *testing.T, e *Engine) {
+	t.Helper()
 	for _, show := range []string{"show configuration", "show configuration | display set"} {
 		text := mustShow(t, e, show, "operational")
 		for _, action := range []string{"load override", "load merge"} {
@@ -118,6 +148,9 @@ func TestLoadOverrideOnTheSameConfigurationChangesNothing(t *testing.T) {
 			}
 			if out := mustShow(t, e, "show | compare", "configure"); strings.TrimSpace(out) != "No changes." {
 				t.Fatalf("%s, %s: the candidate differs from the committed configuration:\n%s", show, action, out)
+			}
+			if out := mustShow(t, e, "show system status", "operational"); !strings.Contains(out, "Candidate: no uncommitted changes") {
+				t.Fatalf("%s, %s: the candidate is reported as changed:\n%s", show, action, out)
 			}
 		}
 	}

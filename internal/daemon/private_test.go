@@ -550,3 +550,40 @@ func TestPrivateSessionWithRESTAndRBAC(t *testing.T) {
 		t.Fatal("update is not in the audit log")
 	}
 }
+
+// The flat NAT rules come before the rule-sets and the kinds of NAT are
+// levels of their own: a private commit keeps the NAT rules of both sides.
+func TestPrivateCommitMergesNATRuleSets(t *testing.T) {
+	e, _ := privateEngine(t, &fakeDP{})
+	executeAll(t, e,
+		"set security nat snat flat from-zone trust to-zone untrust protocol any translate source 198.51.100.1",
+		"set security nat source rule-set out from zone trust",
+		"set security nat source rule-set out to zone untrust",
+		"set security nat source rule-set out rule r1 match source-address 192.0.2.0/24",
+		"set security nat source rule-set out rule r1 then source-nat address 198.51.100.2",
+		"commit",
+	)
+	a := beginSession(t, e, "cli-a")
+	a.must("configure private",
+		"set security nat source rule-set out rule r2 match source-address 192.0.2.128/25",
+		"set security nat source rule-set out rule r2 then source-nat address 198.51.100.3",
+	)
+	executeAll(t, e,
+		"set security nat destination rule-set in from zone untrust",
+		"set security nat destination rule-set in to zone trust",
+		"set security nat destination rule-set in rule r1 match destination-address 198.51.100.20/32",
+		"set security nat destination rule-set in rule r1 then destination-nat address 192.0.2.20",
+		"commit",
+	)
+	a.must("commit")
+	var got []string
+	for _, n := range e.Committed.NATRules {
+		got = append(got, n.RuleSet+"/"+n.Name)
+	}
+	if want := "/flat out/r1 out/r2 in/r1"; strings.Join(got, " ") != want {
+		t.Fatalf("NAT rules = %s, want %s", strings.Join(got, " "), want)
+	}
+	if out := a.must("show"); strings.Contains(out, "#") {
+		t.Fatalf("show has a comment:\n%s", out)
+	}
+}
