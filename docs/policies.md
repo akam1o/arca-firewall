@@ -102,6 +102,13 @@ application set named `any`, that definition is used. It cannot be deleted
 while a policy or a NAT rule refers to it, because the reference would then
 match every protocol and port.
 
+`match dynamic-application` matches on the application that the firewall
+identifies from the first bytes of a flow. It is Experimental and is not in
+release 1.2.0. With it, `match application junos-defaults` stands for the
+default ports of the applications named, and `junos-defaults` cannot be the
+name of an application or an application set; see
+[application identification](application-identification.md).
+
 ## Schedules and policy fields
 
 ```
@@ -176,6 +183,12 @@ evaluates the configuration only; no packet is sent.
 `show security match-policies` makes the same evaluation with the argument
 names of Junos (`source-ip`, `destination-ip`, `source-port`,
 `destination-port` and `protocol`).
+
+Where policies match on `dynamic-application`, an earlier policy shadows a
+later one only when it also covers its applications, and both commands take
+`dynamic-application <application>` for the decision once the flow is
+identified; see
+[application identification](application-identification.md#show-commands).
 
 ## Limitations
 

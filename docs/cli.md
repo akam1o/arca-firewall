@@ -383,7 +383,10 @@ arca-fw> show configuration security policies | display set | match permit
   destination-ip <ip> source-port <port> destination-port <port>
   protocol <p>` makes the same decision with the argument names of Junos. The
   protocol is `tcp`, `udp`, `icmp` or `icmp6`, or its number (`6`, `17`, `1`
-  or `58`). The output is that of `show security policy-match`.
+  or `58`). The output is that of `show security policy-match`. Both
+  commands take `dynamic-application <application>` for the decision once the
+  flow is identified; see
+  [application identification](application-identification.md#show-commands).
 - `show version` shows the host name, the product name, the version of
   `arca-firewalld`, the version of `arcafwctl`, the commit and the Go version
   the daemon was built with, the version of the running VPP and the version of
@@ -884,7 +887,8 @@ Operational commands:
   path. `| display inheritance`, `| display detail` and `| display omit` do
   not exist.
 - `show security match-policies` accepts `from-zone`, `to-zone`, `source-ip`,
-  `destination-ip`, `source-port`, `destination-port` and `protocol` only;
+  `destination-ip`, `source-port`, `destination-port`, `protocol` and
+  `dynamic-application` only;
   `global`, `result-count`, `source-identity` and the like are errors.
   `source-port` can be left out and does not change the result, because
   policies do not match on the source port. Only TCP, UDP, ICMP and ICMPv6 are
@@ -904,6 +908,18 @@ Logical systems:
   [logical systems](logical-systems.md#differences-from-junos-srx).
 - `set system se` is ambiguous between `services` and `security-profile`.
   Release 1.1.0 and earlier completed it to `services`.
+
+Application identification:
+
+- `match dynamic-application`, the `dynamic-application` argument of
+  `show security flow session`, `show security match-policies` and
+  `show security policy-match`, and
+  `show services application-identification statistics applications` and
+  `counter` were added after release 1.2.0. They are Experimental and are not
+  in a release. Their differences from Junos are listed in
+  [application identification](application-identification.md#differences-from-junos-srx).
+- `junos-defaults` is reserved. A configuration with an application or an
+  application set of this name is refused.
 
 ## Verification
 

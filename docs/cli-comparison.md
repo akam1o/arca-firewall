@@ -73,6 +73,21 @@ Logical systems were added in release 1.2.0 and are Experimental; see
 | Show what the systems use | `show system security-profile all-resource logical-system all` | `show system security-profile all-resource logical-system all` | The columns differ |
 | Show the policies or sessions of a logical system | `show security policies logical-system LS1`, `show security flow session logical-system all` | `show security policies logical-system LS1`, `show security flow session logical-system all` | |
 
+## Application identification
+
+Application identification was added after release 1.2.0, is Experimental and
+is not in a release; see
+[application identification](application-identification.md).
+
+| Task | arca-firewall (`arcafwctl`) | Junos SRX | Notes |
+| --- | --- | --- | --- |
+| Permit applications on their default ports | `set security policies from-zone trust to-zone untrust policy web match dynamic-application [ junos:HTTP junos:SSL ]`, `set security policies from-zone trust to-zone untrust policy web then permit` | The same statements, with `match source-address any destination-address any application junos-defaults` | arca-firewall supplies `application junos-defaults` as Junos does at commit, and identifies seven applications |
+| Deny an application on every port | `set security policies from-zone trust to-zone untrust policy nossh match application any dynamic-application junos:SSH`, `set security policies from-zone trust to-zone untrust policy nossh then deny` | The same statements | arca-firewall closes the session without a reset |
+| Show the application of the sessions | `show security flow session`, `show security flow session dynamic-application junos:HTTP` | `show security flow session extensive`, `show security flow session dynamic-application junos:HTTP` | arca-firewall adds the column `APPLICATION` to the session table |
+| Ask which policy decides for a flow | `show security match-policies from-zone trust to-zone untrust source-ip 192.0.1.2 destination-ip 192.0.2.2 source-port 40000 destination-port 443 protocol tcp dynamic-application junos:SSL` | The same command | The output format differs. Without `dynamic-application`, arca-firewall shows the decision before identification |
+| Show the sessions of each application | `show services application-identification statistics applications` | `show services application-identification statistics applications` | arca-firewall counts sessions only, since VPP started |
+| Show the counters of the identification | `show services application-identification counter` | `show services application-identification counter` | The counters differ |
+
 ## Routing and operational commands
 
 | Task | arca-firewall (`arcafwctl`) | Junos SRX |

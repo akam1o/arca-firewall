@@ -55,6 +55,7 @@ release in the [changelog](../CHANGELOG.md), vulnerability reporting in the
 | [Management access](management.md) | Access to the firewall itself, allowed sources, ESP filtering, the shared configuration lock |
 | [History, audit log, RBAC and authentication](history-rbac.md) | Revisions, audit log, roles, external authentication, API tokens, gRPC |
 | [Logical systems](logical-systems.md) | Virtual firewalls with their own zones, policies, NAT, routes, users and resource limits |
+| [Application identification](application-identification.md) | Applications identified from the first bytes of a flow, `dynamic-application` in security policies |
 
 ## Operations
 

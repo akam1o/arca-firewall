@@ -100,6 +100,13 @@ delete security address-book global address office-a
 ポリシーか NAT ルールが参照している間、その定義は削除できません。削除すると、
 参照がすべてのプロトコルとポートに一致するようになるためです。
 
+`match dynamic-application` は、ファイアウォールがフローの最初のバイトから
+識別したアプリケーションで一致させます。Experimental の機能で、リリース 1.2.0 には
+含まれていません。これを指定したポリシーでは、`match application junos-defaults` が
+指定したアプリケーションの既定のポートを表します。`junos-defaults` は、
+アプリケーションとアプリケーションセットの名前に使えません。詳しくは
+[アプリケーション識別](application-identification.ja.md)を参照してください。
+
 ## スケジュールとポリシーの項目
 
 ```
@@ -169,6 +176,13 @@ arca-fw> show security policy-match from-zone trust to-zone untrust protocol tcp
 パケットは送信しません。`show security match-policies` は、同じ評価を Junos の
 引数名（`source-ip`、`destination-ip`、`source-port`、`destination-port`、
 `protocol`）で行います。
+
+`dynamic-application` で一致させるポリシーがある場合、前方のポリシーが後方の
+ポリシーを覆うのは、そのアプリケーションも含む場合だけです。どちらのコマンドも
+`dynamic-application <application>` を受け付け、フローが識別された後の判定を
+表示します。詳しくは
+[アプリケーション識別](application-identification.ja.md#表示コマンド)を参照して
+ください。
 
 ## 制約
 

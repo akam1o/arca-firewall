@@ -8,7 +8,7 @@ counters and to write HA leases, block tables and session deltas. Policy, NAT
 and other rule configuration does not go through this API; see
 [How the daemon uses it](#how-the-daemon-uses-it).
 
-- Definition: `vpp-plugin/arca_fw.api`, `option version = "2.4.0"`.
+- Definition: `vpp-plugin/arca_fw.api`, `option version = "2.5.0"`.
 - Socket: the VPP API socket `/run/vpp/api.sock`. The plugin opens no socket of
   its own.
 - Go bindings: `internal/binapi/arca_fw/arca_fw.ba.go`, generated with GoVPP
@@ -60,7 +60,11 @@ arrives (GoVPP's multi-request call does this).
 `trans_src_port`, `trans_dst_port`), `rule_key` (key of the rule that created
 the session, at most 127 characters), `expires` (remaining timeout in seconds)
 and the counters `packets` and `bytes`. An IPv4 address occupies the **last**
-four bytes (12–15) and bytes 0–11 are zero.
+four bytes (12–15) and bytes 0–11 are zero. `application` is the number of
+the application the session was identified as (1 `junos:UNKNOWN`,
+2 `junos:HTTP`, 3 `junos:SSL`, 4 `junos:SSH`, 5 `junos:DNS`, 6 `junos:QUIC`,
+7 `junos:NTP`), 0 for a session without one and 255 while the session is
+being identified; see [application identification](application-identification.md).
 
 `arca_fw_qos_details` carries `name` (at most 31 characters), `packets`, `bytes`
 and `drops`.
@@ -118,6 +122,7 @@ Fields of `arca_fw_delta`:
 | `from_vrf`, `to_vrf`, `pbr_table` | Source VRF, destination VRF and policy-routing table. |
 | `expires` | Remaining timeout in seconds; must not be 0 for an upsert. |
 | `rule_key` | Rule key; required for an upsert, no spaces or control characters, at most 127 characters. |
+| `application` | Number of the application the session was identified as, 0 to 7; 0 for a session without one. |
 
 An IPv4 address occupies the first four bytes; the plugin ignores the other
 twelve. A delete uses only the original tuple and `from_vrf`, and deleting a

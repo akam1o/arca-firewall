@@ -4,6 +4,31 @@
 
 arca-firewall の主な変更をこのファイルに記録します。書式は [Keep a Changelog 1.1.0](https://keepachangelog.com/ja/1.1.0/) に従います。1.0.0 以降は[セマンティックバージョニング](https://semver.org/lang/ja/spec/v2.0.0.html)に従う予定です。0.x の各版では、予告なく互換性のない変更を加えました。0.x のタグの日付には意味がないため、公開日は記載していません。各項目はその版で追加・変更した内容であり、機能の現在の対応状況ではありません。対応状況は [docs/feature-matrix.ja.md](docs/feature-matrix.ja.md) を参照してください。
 
+## [Unreleased]
+
+以下の変更は main ブランチにあり、リリースには含まれていません。
+
+### 変更
+
+- `junos-defaults` は `match application junos-defaults` のための予約済みの名前です。この名前のアプリケーションやアプリケーションセットを持つ設定は拒否します。
+- VPP プラグイン: Binary API のバージョンは 2.5.0 です。`arca_fw_sessions_details` のセッションと `arca_fw_sync_sessions` の差分に、フィールド `application` があります。これまでと同じく、デーモンとプラグインは同じビルドのものを使ってください。
+- リリース検証: 判定試験に、Debian のリリースごとのラボ項目 `application-identification` を追加しました。必須チェックは 40 件から 42 件になります。`scripts/release-lab.sh` は `scripts/application-identification-live.py` を 3 回実行します。ルーティングでは、パッケージのデーモン、`arcafwctl`、プラグインをワーカー 2 個で動かします。ブリッジドメインでは、パッケージのプラグインをワーカー 2 個で動かします。最後に、ワーカーなしの 2 つの VPP インスタンスを HA の 2 台構成として動かします。ラボには、ほかのスクリプトと一緒に `scripts/application-identification-live.py` を置いてください。この項目を含む判定試験は、まだ実行していません。
+
+### 追加
+
+- アプリケーション識別（Experimental）。VPP プラグインが、フローの最初のバイトから 7 つのアプリケーションを識別します。`junos:HTTP`、`junos:SSL`、`junos:SSH`、`junos:DNS`、`junos:QUIC`、`junos:NTP` と、それ以外のすべてを表す `junos:UNKNOWN` です。TCP フローでは各方向の最大 16 バイトを、UDP フローでは最初のデータグラムを読みます。アプリケーショングループ、カスタムシグネチャー、シグネチャーパッケージはありません。識別するのは、`dynamic-application` を持つポリシーが一致しうるフローだけです。そのようなポリシーがない設定では、転送はこれまでと変わりません。詳しくは[アプリケーション識別](docs/application-identification.ja.md)を参照してください。
+- `set security policies from-zone <src> to-zone <dst> policy <name> match dynamic-application <any|none|application|[application ...]>`。Junos SRX の統合ポリシーと同じ構文です。`match application` がない場合、ポリシーは指定したアプリケーションの既定のポート（`application junos-defaults`）に一致し、`dynamic-application any` ではすべてのプロトコルとポートに一致します。どちらになったかは `show security policies detail` に表示されます。このようなポリシーが許可しうる TCP フローは、最初のデータで識別されるまで `pre-id-default-policy` で転送します。識別の後は、そのアプリケーションを受け入れる最初のポリシーで決まり、拒否されたフローはリセットを送らずに閉じます。許可する候補が 1 つもない TCP フローは、SYN で破棄します。UDP フローは、最初のデータグラムで決まります。`commit` は、存在しないアプリケーション、ほかの値と組み合わせた `any` と `none`、`match protocol`、`destination-port`、`then permit inspect` と組み合わせた `dynamic-application`、`match application any` のない `junos:UNKNOWN` を拒否します。
+- `show security flow session` は、各セッションのアプリケーションを `APPLICATION` 列に表示し、`dynamic-application <application>` を絞り込みの条件として受け付けます。識別中のセッションは、`pre-id-default-policy` の下で `junos:UNKNOWN` と表示します。列は、アプリケーションを持つセッションがある場合だけ表示します。セッションイベントとセッションログの行も、同じようにアプリケーションを含みます。
+- `show security match-policies` と `show security policy-match` は `dynamic-application <application>` を受け付け、そのアプリケーションと識別されたフローの判定を表示します。省略すると、最初のパケットの判定と、アプリケーションごとの結果を表示します。これまで `show security match-policies` は、この引数を拒否していました。
+- `show services application-identification statistics applications` は、VPP の起動から各アプリケーションと識別されたセッションの数を表示します。`show services application-identification counter` は、識別中のセッション、識別後にポリシーで閉じたセッション、識別前に破棄したパケット（SYN のない TCP パケット、順序外のデータ、フラグメント）の数を表示します。
+- `set security regression-test` の `dynamic-application <application>`。そのアプリケーションと識別されたフローを表します。commit の影響分析と `show security policies diagnostics` は、ポリシーのアプリケーションを考慮します。
+- 保存した設定、REST API、Terraform のリソース `arca_firewall_policy` のポリシーの `dynamic_applications`、NETCONF の `<dynamic-application>`、Web UI のセッションのアプリケーション。
+- HA: セッションは、識別された後に、アプリケーションと一緒に待機側へ同期します。識別中のセッションは同期しません。
+
+### 修正
+
+- プラグインで複数のルールになるポリシー（たとえば、複数のメンバーを持つアプリケーションセットを使うポリシー）のヒット数は、各ルールのヒット数の合計になります。これまでは、最後のルールの数でした。
+
 ## [1.2.0]
 
 ### 変更
@@ -710,6 +735,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
   - `show security policies`、`show security flow session`、`show system status` を追加しました。
   - `set flow timeout …` とセッション数の上限を追加しました。
 
+[Unreleased]: https://github.com/akam1o/arca-firewall/compare/v1.2.0...HEAD
 [1.2.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.2.0
 [1.1.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.1.0
 [1.0.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.0.0

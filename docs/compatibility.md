@@ -128,7 +128,7 @@ versioned with the product and are Experimental.
   [Supported platforms](#supported-platforms), and the package depends on
   exactly that VPP release. Rebuild the plugin when you build for another VPP
   release; such a build is not covered by the release gate.
-- The plugin's Binary API (`arca_fw.api`, version 2.4.0) and its `vppctl
+- The plugin's Binary API (`arca_fw.api`, version 2.5.0) and its `vppctl
   arca-fw` commands are internal interfaces between the two components. They
   may change in any release.
 - After a package upgrade or downgrade, VPP must be restarted so that it loads

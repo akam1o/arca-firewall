@@ -4,6 +4,31 @@ English | [日本語](CHANGELOG.ja.md)
 
 All notable changes to arca-firewall are recorded in this file. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). The project intends to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0; 0.x releases made incompatible changes without notice. Release dates are omitted because the 0.x tags carry no meaningful dates. An entry describes what a release added or changed, not the current support status of a feature; for that, see [docs/feature-matrix.md](docs/feature-matrix.md).
 
+## [Unreleased]
+
+These changes are on the main branch and are not in a release.
+
+### Changed
+
+- `junos-defaults` is reserved for `match application junos-defaults`. A configuration with an application or an application set of this name is refused.
+- VPP plugin: the Binary API is version 2.5.0. The session of `arca_fw_sessions_details` and the delta of `arca_fw_sync_sessions` have the field `application`. The daemon and the plugin have to be of the same build, as before.
+- Release validation: the gate has an `application-identification` lab entry for each Debian release, which makes 42 mandatory checks instead of 40. `scripts/release-lab.sh` runs `scripts/application-identification-live.py` three times: routed against the packaged daemon, `arcafwctl` and plugin with two workers, across a bridge domain against the packaged plugin with two workers, and with two VPP instances without workers as an HA pair. Stage `scripts/application-identification-live.py` in the lab with the other scripts. No release gate has run with this entry.
+
+### Added
+
+- Application identification, as Experimental. The VPP plugin identifies seven applications from the first bytes of a flow: `junos:HTTP`, `junos:SSL`, `junos:SSH`, `junos:DNS`, `junos:QUIC`, `junos:NTP` and `junos:UNKNOWN` for everything else. It reads at most 16 bytes of each direction of a TCP flow, and the first datagram of a UDP flow. There are no application groups, no custom signatures and no signature package. Only flows that a policy with `dynamic-application` may match are identified; a configuration without such a policy forwards as before. See [application identification](docs/application-identification.md).
+- `set security policies from-zone <src> to-zone <dst> policy <name> match dynamic-application <any|none|application|[application ...]>`, as in the unified policies of Junos SRX. Without `match application` the policy matches the default ports of its applications (`application junos-defaults`), or every protocol and port with `dynamic-application any`; `show security policies detail` shows which. A TCP flow that such a policy may permit is forwarded under `pre-id-default-policy` until its first data identifies it; then the first policy that accepts the application decides, and a flow that is denied is closed without a reset. A TCP flow that no candidate policy permits is dropped at its SYN. A UDP flow is decided by its first datagram. `commit` refuses an application that does not exist, `any` or `none` combined with another value, `dynamic-application` combined with `match protocol` or `destination-port` or with `then permit inspect`, and `junos:UNKNOWN` without `match application any`.
+- `show security flow session` shows the application of each session in the column `APPLICATION` and takes `dynamic-application <application>` as a filter. A session that is being identified is listed under `pre-id-default-policy` as `junos:UNKNOWN`. The column appears only when a session has an application; the session events and the session log lines carry the application in the same way.
+- `show security match-policies` and `show security policy-match` take `dynamic-application <application>` and answer for a flow identified as that application. Without the argument they answer for the first packet, and list what each application would lead to. `show security match-policies` refused the argument before.
+- `show services application-identification statistics applications`, which lists the sessions identified as each application since VPP started, and `show services application-identification counter`, which lists the sessions being identified, the sessions closed by a policy after identification, and the packets dropped before identification: TCP packets without a SYN, data out of order and fragments.
+- `dynamic-application <application>` in `set security regression-test`, for a flow identified as that application. The commit impact analysis and `show security policies diagnostics` take the applications of a policy into account.
+- `dynamic_applications` of a policy in the saved configuration, the REST API and the Terraform resource `arca_firewall_policy`, `<dynamic-application>` in NETCONF, and the application of a session in the Web UI.
+- HA: a session is synchronized to the standby node with its application once it is identified. A session that is being identified is not synchronized.
+
+### Fixed
+
+- The hit count of a policy that is several rules in the plugin, for example a policy with an application set of several members, is the sum of the hits of its rules. It was the count of the last of them.
+
 ## [1.2.0]
 
 ### Changed
@@ -710,6 +735,7 @@ Versions 0.49.1 (documentation only) and 0.49.2 (a development stage) were not t
   - Added `show security policies`, `show security flow session` and `show system status`.
   - Added `set flow timeout …` and a session limit.
 
+[Unreleased]: https://github.com/akam1o/arca-firewall/compare/v1.2.0...HEAD
 [1.2.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.2.0
 [1.1.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.1.0
 [1.0.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.0.0

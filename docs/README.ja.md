@@ -53,6 +53,7 @@
 | [管理アクセス](management.ja.md) | ファイアウォール自身へのアクセス、許可する送信元、ESP のフィルタ、共有の設定ロック |
 | [履歴、監査ログ、RBAC、認証](history-rbac.ja.md) | リビジョン、監査ログ、ロール、外部認証、API トークン、gRPC |
 | [論理システム](logical-systems.ja.md) | ゾーン、ポリシー、NAT、経路、ユーザー、資源の上限を個別に持つ仮想ファイアウォール |
+| [アプリケーション識別](application-identification.ja.md) | フローの最初のバイトによるアプリケーションの識別、セキュリティポリシーの `dynamic-application` |
 
 ## 運用
 

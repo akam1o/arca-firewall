@@ -72,6 +72,21 @@ arca-firewall のポリシーの `match` では、`source-address`、
 | 各システムの使用量を表示する | `show system security-profile all-resource logical-system all` | `show system security-profile all-resource logical-system all` | 列が異なります |
 | 論理システムのポリシーやセッションを表示する | `show security policies logical-system LS1`、`show security flow session logical-system all` | `show security policies logical-system LS1`、`show security flow session logical-system all` | |
 
+## アプリケーション識別
+
+アプリケーション識別は、リリース 1.2.0 より後に追加した Experimental の機能で、
+リリースには含まれていません。
+[アプリケーション識別](application-identification.ja.md)を参照してください。
+
+| 操作 | arca-firewall（`arcafwctl`） | Junos SRX | 補足 |
+| --- | --- | --- | --- |
+| アプリケーションを既定のポートで許可する | `set security policies from-zone trust to-zone untrust policy web match dynamic-application [ junos:HTTP junos:SSL ]`、`set security policies from-zone trust to-zone untrust policy web then permit` | 同じステートメント。`match source-address any destination-address any application junos-defaults` を併せて指定します | arca-firewall は、Junos が commit で補うのと同じく `application junos-defaults` を補います。識別するアプリケーションは 7 つです |
+| アプリケーションをすべてのポートで拒否する | `set security policies from-zone trust to-zone untrust policy nossh match application any dynamic-application junos:SSH`、`set security policies from-zone trust to-zone untrust policy nossh then deny` | 同じステートメント | arca-firewall は、リセットを送らずにセッションを閉じます |
+| セッションのアプリケーションを表示する | `show security flow session`、`show security flow session dynamic-application junos:HTTP` | `show security flow session extensive`、`show security flow session dynamic-application junos:HTTP` | arca-firewall は、セッションの表に `APPLICATION` 列を加えます |
+| フローを決めるポリシーを調べる | `show security match-policies from-zone trust to-zone untrust source-ip 192.0.1.2 destination-ip 192.0.2.2 source-port 40000 destination-port 443 protocol tcp dynamic-application junos:SSL` | 同じコマンド | 表示形式が異なります。`dynamic-application` を省くと、arca-firewall は識別前の判定を表示します |
+| アプリケーションごとのセッション数を表示する | `show services application-identification statistics applications` | `show services application-identification statistics applications` | arca-firewall が数えるのは、VPP の起動からのセッション数だけです |
+| 識別のカウンタを表示する | `show services application-identification counter` | `show services application-identification counter` | カウンタの内容が異なります |
+
 ## ルーティングと運用コマンド
 
 | 操作 | arca-firewall（`arcafwctl`） | Junos SRX |

@@ -388,7 +388,11 @@ arca-fw> show configuration security policies | display set | match permit
   destination-ip <ip> source-port <port> destination-port <port>
   protocol <p>` は、同じ判定を Junos の引数名で行います。プロトコルは `tcp`、
   `udp`、`icmp`、`icmp6` か、その番号（`6`、`17`、`1`、`58`）で指定します。
-  表示は `show security policy-match` と同じです。
+  表示は `show security policy-match` と同じです。どちらのコマンドも
+  `dynamic-application <application>` を受け付け、フローが識別された後の判定を
+  表示します。詳しくは
+  [アプリケーション識別](application-identification.ja.md#表示コマンド)を参照して
+  ください。
 - `show version` は、ホスト名、製品名、`arca-firewalld` のバージョン、
   `arcafwctl` のバージョン、デーモンをビルドしたコミットと Go のバージョン、
   動作中の VPP のバージョン、ファイアウォールプラグインのバージョンを表示
@@ -887,8 +891,8 @@ commit complete
   パスと一緒に指定するとエラーになります。`| display inheritance`、
   `| display detail`、`| display omit` はありません。
 - `show security match-policies` は、`from-zone`、`to-zone`、`source-ip`、
-  `destination-ip`、`source-port`、`destination-port`、`protocol` だけを
-  受け付けます。`global`、`result-count`、`source-identity` などを指定すると
+  `destination-ip`、`source-port`、`destination-port`、`protocol`、
+  `dynamic-application` だけを受け付けます。`global`、`result-count`、`source-identity` などを指定すると
   エラーになります。`source-port` は省略でき、指定しても結果は変わりません。
   ポリシーは送信元ポートで照合しないためです。プロトコルは TCP、UDP、ICMP、
   ICMPv6 だけを評価し、ほかの名前と番号はエラーになります。表示は
@@ -907,6 +911,19 @@ commit complete
   [論理システム](logical-systems.ja.md#junos-srx-との違い)に記載しています。
 - `set system se` は、`services` と `security-profile` のどちらにも解釈できるので
   エラーになります。リリース 1.1.0 以前は `services` に補完していました。
+
+アプリケーション識別
+
+- `match dynamic-application`、`show security flow session`、
+  `show security match-policies`、`show security policy-match` の
+  `dynamic-application` 引数、
+  `show services application-identification statistics applications` と
+  `counter` は、リリース 1.2.0 より後に追加した Experimental の機能で、
+  リリースには含まれていません。Junos との違いは
+  [アプリケーション識別](application-identification.ja.md#junos-srx-との違い)に
+  記載しています。
+- `junos-defaults` は予約済みの名前です。この名前のアプリケーションや
+  アプリケーションセットを持つ設定は拒否します。
 
 ## 検証結果
 

@@ -8,7 +8,7 @@
 などのルール設定はこの API を通りません。詳しくは
 [デーモンでの使い方](#デーモンでの使い方)を参照してください。
 
-- 定義: `vpp-plugin/arca_fw.api`（`option version = "2.4.0"`）
+- 定義: `vpp-plugin/arca_fw.api`（`option version = "2.5.0"`）
 - ソケット: VPP の API ソケット `/run/vpp/api.sock`。プラグイン専用のソケットは
   ありません。
 - Go バインディング: `internal/binapi/arca_fw/arca_fw.ba.go`。GoVPP v0.13.0
@@ -59,6 +59,11 @@
 `trans_dst_port`）、`rule_key`（セッションを作成したルールのキー、最大 127 文字）、
 `expires`（残りのタイムアウト、秒）、カウンタの `packets` と `bytes` を返します。
 IPv4 アドレスは**末尾**の 4 バイト（12～15）に入り、0～11 バイト目は 0 です。
+`application` は、セッションが識別されたアプリケーションの番号です
+（1 `junos:UNKNOWN`、2 `junos:HTTP`、3 `junos:SSL`、4 `junos:SSH`、5 `junos:DNS`、
+6 `junos:QUIC`、7 `junos:NTP`）。アプリケーションのないセッションは 0、識別中の
+セッションは 255 です。詳しくは
+[アプリケーション識別](application-identification.ja.md)を参照してください。
 
 `arca_fw_qos_details` は `name`（最大 31 文字）、`packets`、`bytes`、`drops` を
 返します。
@@ -116,6 +121,7 @@ IPv4 アドレスは**末尾**の 4 バイト（12～15）に入り、0～11 バ
 | `from_vrf`、`to_vrf`、`pbr_table` | 送信元 VRF、宛先 VRF、ポリシールーティングのテーブル。 |
 | `expires` | 残りのタイムアウト（秒）。追加・更新では 0 にできません。 |
 | `rule_key` | ルールのキー。追加・更新では必須で、空白と制御文字は使えません（最大 127 文字）。 |
+| `application` | セッションが識別されたアプリケーションの番号（0～7）。アプリケーションのないセッションは 0。 |
 
 IPv4 アドレスは先頭の 4 バイトに入り、プラグインは残りの 12 バイトを無視します。
 削除で使うのは変換前の組と `from_vrf` だけで、存在しないセッションの削除は成功
