@@ -8,9 +8,10 @@ and static routes of its own, in a routing table of its own. Its users see
 and change that system only, and a security profile limits what it can use.
 The syntax follows `logical-systems` of Junos SRX.
 
-Logical systems are Experimental. They were added in release 1.2.0. The
-release gate runs them in the `logical-systems` lab entry, and parts of the
-verification are still open. What was run and what is open is listed under
+Logical systems are Experimental. They were added in release 1.2.0. In the
+gate of that release the `logical-systems` lab entry passed on Debian 12 and
+13, and parts of the verification are still open. What was run and what is
+open is listed under
 [Verification](#verification), and the support status is in the
 [feature support matrix](feature-matrix.md).
 
@@ -450,8 +451,9 @@ and `trex-128000` need the package or the generator VM and were not run
 
 `NOT_RUN`:
 
-- The release gate. The entry `logical-systems` has not run with a package
-  built by CI, and not on Debian 12.
+- The release gate. At the time of this run the entry `logical-systems` had
+  not run with a package built by CI, and not on Debian 12. The later run is
+  under [Run in the gate of release 1.2.0](#run-in-the-gate-of-release-120).
 - HA of logical systems with the daemon: `arca-firewalld` synchronizing a
   configuration with logical systems to its peer, two VMs, several workers,
   a synchronization with sessions of several systems, and IPv6 and TCP
@@ -580,7 +582,8 @@ build. The plugin built without a change passed all 8 steps, and each of the
 
 `NOT_RUN`:
 
-- The release gate, and Debian 12.
+- The release gate, and Debian 12, at the time of this run. The later run
+  is under [Run in the gate of release 1.2.0](#run-in-the-gate-of-release-120).
 - Two VMs. The two VPP instances share the links inside one VM.
 - Several workers. The pair test runs without workers.
 - `arca-firewalld` synchronizing the configuration and the sessions. The
@@ -588,3 +591,34 @@ build. The plugin built without a change passed all 8 steps, and each of the
   those of the test binary.
 - A synchronization with sessions of several systems, IPv6, TCP, sessions
   with NAT, and a switchover with a reservation (`reserved`).
+
+### Run in the gate of release 1.2.0
+
+Commit `a51e14c`, run on 2027-01-02, levels L3 and L4. `scripts/release-lab.sh`
+ran the two tests above one after the other as the gate entry
+`logical-systems`. The daemon and the plugin are those of the packages that CI
+built for this commit and that release 1.2.0 publishes.
+
+| Item | Debian 12 | Debian 13 |
+| --- | --- | --- |
+| Firewall | One VM, kernel 6.1.0-59-amd64, 4 vCPUs | One VM, kernel 6.12.122+deb13-amd64, 4 vCPUs |
+| VPP | v26.10.0-58~g939f95e2d | v26.10.0-58~g939f95e2d |
+| `scripts/logical-systems-live.py`, 2 workers | The 15 steps A1 to A5 and B1 to B7 passed | The 15 steps A1 to A5 and B1 to B7 passed |
+| `scripts/logical-systems-pair.py`, no workers | The 8 steps H1 to H8 passed | The 8 steps H1 to H8 passed |
+| H8, from the stop to the delivery | 4,730 ms | 4,478 ms |
+
+Both logs passed the checks of the gate entry
+(`scripts/validation_profiles.py`), which are the ones listed for the two runs
+above. The logs are in the `lab-logs.tar.gz` attached to release 1.2.0.
+
+`NOT_RUN`. This run adds Debian 12 and the installed package to the two runs
+above. The other items that they list are still open, among them:
+
+- TCP, ICMP, screens, applications other than UDP ports, destination NAT and
+  static NAT in a logical system, and a logical system under load.
+- `arca-firewalld` synchronizing a configuration with logical systems and its
+  sessions to the peer, two VMs, and several workers on the HA pair.
+- The login with `arcafwctl` from the OS account of a user.
+- An upgrade and a downgrade with logical systems in the configuration. The
+  configuration of the gate entry `freeze` has no logical system.
+- A bridged path, physical NICs (L5) and long runs (L6).
