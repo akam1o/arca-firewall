@@ -56,6 +56,8 @@ show system audit [limit N]
   開けるその他のローカルアカウントは、常に自身の OS アカウント名で記録・認可されます。
   トークンの識別子は API トークン認証を経た場合にのみ成立するため、CLI ソケットでは
   `token:<name>` という実行者を拒否します。
+- 論理システムに結び付けたユーザーのコマンドは、詳細の前に
+  `[logical-system <name>]` を付けて記録します。
 
 ## ロールベースアクセス制御（RBAC）
 
@@ -82,6 +84,17 @@ RBAC が無効（既定）の場合は全ユーザーを許可します。有効
 RPC、gRPC／gNMI API、REST、Web UI で検査します。Web UI、REST、gRPC、gNMI は RBAC
 無効時に設定変更をすべて拒否します。その状態で gRPC から実行できるのは `show`、
 `run show`、`help`、`exit` のみです。
+
+ログインクラスで、ユーザーを[論理システム](logical-systems.ja.md)に結び付けます。
+
+```
+set system login class ls1-admin logical-system LS1
+set system login user alice class ls1-admin
+```
+
+このユーザーのロールは論理システムの中で適用され、ユーザーは CLI だけで
+論理システムを管理します。`system login` が持つのはこの結び付けだけで、
+パスワード、鍵、権限のステートメントはありません。
 
 ## 復旧用設定と秘密情報の伏せ字
 

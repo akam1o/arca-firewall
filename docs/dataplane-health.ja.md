@@ -143,6 +143,8 @@ No active resource alarms
 | `arca_firewall_vpp_inline_queue_drops_total` | counter | IPS の判定待ちキューに入れられなかったパケット。 |
 | `arca_firewall_vpp_inline_checks_total`、`arca_firewall_vpp_inline_allows_total`、`arca_firewall_vpp_inline_drops_total` | counter | インライン IPS の判定件数。 |
 | `arca_firewall_ha_active` | gauge | HA のアクティブノードで 1。 |
+| `arca_firewall_logical_system_sessions_active`、`arca_firewall_logical_system_sessions_maximum`、`arca_firewall_logical_system_sessions_reserved` | gauge | システムごとのセッション数と `flow-session` の上限・予約。ラベルは `logical_system`（ルートシステムは `root`）。データプレーンが値を報告する場合に出力します。[論理システム](logical-systems.ja.md)を参照してください。 |
+| `arca_firewall_logical_system_drops_total` | counter | システムごとに破棄したパケット。ラベルは `logical_system` と `reason`（`maximum`、`full_or_reserved`、`isolation`）。 |
 
 セッションのアラームは、監視システムで `arca_firewall_sessions_active / arca_firewall_sessions_limit >= 0.8` として再現できます。
 

@@ -143,6 +143,8 @@ The alarm state itself is not exported. The daemon's Prometheus endpoint (`http:
 | `arca_firewall_vpp_inline_queue_drops_total` | counter | Packets that could not be queued for an IPS verdict. |
 | `arca_firewall_vpp_inline_checks_total`, `arca_firewall_vpp_inline_allows_total`, `arca_firewall_vpp_inline_drops_total` | counter | Inline IPS verdict activity. |
 | `arca_firewall_ha_active` | gauge | 1 on the active HA node. |
+| `arca_firewall_logical_system_sessions_active`, `arca_firewall_logical_system_sessions_maximum`, `arca_firewall_logical_system_sessions_reserved` | gauge | Sessions of each system and its `flow-session` limits, with the label `logical_system` (`root` for the root system). Exported when the data plane reports them. See [logical systems](logical-systems.md). |
+| `arca_firewall_logical_system_drops_total` | counter | Packets dropped for each system, with the labels `logical_system` and `reason`: `maximum`, `full_or_reserved` or `isolation`. |
 
 A session alarm can be reproduced in a monitoring system with `arca_firewall_sessions_active / arca_firewall_sessions_limit >= 0.8`.
 

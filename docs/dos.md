@@ -176,8 +176,15 @@ The plugin checks a packet received on an interface of a zone in this order:
   flows can reach up to 64 times the configured rate for the zone as a whole.
   `max-sessions` is the exception: it is one count for the zone.
 - IPv4 and IPv6 share the buckets and the counters of a zone.
-- When the plugin loads a configuration, for example after a commit, it fills
-  every bucket to its burst and sets the drop counters of every zone to 0.
+- A commit updates the configuration of the plugin. A zone that stays in the
+  configuration keeps its drop counters, and a bucket keeps its tokens when
+  the commit does not change its rate, burst or threshold. A new zone starts
+  with full buckets and counters at 0, and a changed limit with a full
+  bucket. Release 1.1.0 and earlier filled every bucket and set every
+  counter to 0 at each commit.
+- When the plugin loads the whole configuration, which happens when the
+  daemon starts and after a restart of VPP, it fills every bucket to its
+  burst and sets the drop counters of every zone to 0.
 
 ## Status
 
@@ -233,7 +240,8 @@ arca_firewall_zone_drops_total{zone="trust",reason="spoof"}
 arca_firewall_zone_drops_total{zone="trust",reason="screen"}
 ```
 
-The metrics restart from 0 whenever the plugin loads a configuration.
+The metrics of a zone restart from 0 when the daemon or VPP restarts, and
+when the zone is removed and added again. A commit keeps them.
 
 ## Limitations
 
@@ -243,8 +251,10 @@ The metrics restart from 0 whenever the plugin loads a configuration.
   times the configured rate.
 - The buckets are refilled once per second. A whole burst can pass within one
   second.
-- When the plugin loads a configuration, for example after a commit, the
-  buckets are full again and the drop counters return to 0.
+- After a restart of the daemon or of VPP, the buckets are full again and the
+  drop counters return to 0. A commit keeps both for a zone that stays, except
+  the bucket of a limit that the commit changes. No test sends packets
+  through this (`NOT_RUN`).
 - Existing sessions are not throttled or closed by any limit. Only
   `anti-spoof` drops packets of an existing session.
 - Only the VPP plugin applies zone protection and screens. The nftables rules

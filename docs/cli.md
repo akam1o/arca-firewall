@@ -896,6 +896,15 @@ Operational commands:
 - `clear`, `ping`, `show log`, `show chassis` and `request system reboot` do
   not exist. Use the Linux tools on the host.
 
+Logical systems:
+
+- `logical-systems`, `system login class ... logical-system` and
+  `system security-profile` were added after release 1.1.0 and are
+  Experimental. Their differences from Junos are listed in
+  [logical systems](logical-systems.md#differences-from-junos-srx).
+- `set system se` is ambiguous between `services` and `security-profile`.
+  Release 1.1.0 and earlier completed it to `services`.
+
 ## Verification
 
 The levels are defined in the [feature matrix](feature-matrix.md). The

@@ -59,6 +59,20 @@ written as on Junos.
 Not every screen option that the CLI accepts is enforced; see
 [screens and zone protection](dos.md).
 
+## Logical systems
+
+Logical systems were added after release 1.1.0 and are Experimental; see
+[logical systems](logical-systems.md).
+
+| Task | arca-firewall (`arcafwctl`) | Junos SRX | Notes |
+| --- | --- | --- | --- |
+| Give a logical interface to a logical system | `set interfaces eth1 unit 11 vlan-id 11`, `set interfaces eth1 unit 11 family inet address 10.11.1.1/24`, `set logical-systems LS1 interfaces eth1 unit 11` | `set logical-systems LS1 interfaces ge-0/0/1 unit 11 vlan-id 11 family inet address 10.11.1.1/24` | arca-firewall configures the unit and its address in the root system |
+| Zone, policy, NAT, application, static route of a logical system | `set logical-systems LS1 security ...`, `set logical-systems LS1 applications ...`, `set logical-systems LS1 routing-options static route ...` | The same hierarchy under `logical-systems LS1` | arca-firewall has no `routing-instances` and no routing protocols in a logical system |
+| Bind a user to a logical system | `set system login class ls1-admin logical-system LS1`, `set system login user alice class ls1-admin` | The same statements, with `authentication` under the user | The user is the operating system account; permissions come from `system rbac` |
+| Limit the resources of a logical system | `set system security-profile small flow-session maximum 1000 reserved 200`, `set system security-profile small logical-system LS1` | The same statements | arca-firewall limits `zone`, `policy`, `flow-session` and the three kinds of NAT rule |
+| Show what the systems use | `show system security-profile all-resource logical-system all` | `show system security-profile all-resource logical-system all` | The columns differ |
+| Show the policies or sessions of a logical system | `show security policies logical-system LS1`, `show security flow session logical-system all` | `show security policies logical-system LS1`, `show security flow session logical-system all` | |
+
 ## Routing and operational commands
 
 | Task | arca-firewall (`arcafwctl`) | Junos SRX |

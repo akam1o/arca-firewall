@@ -48,6 +48,7 @@ arca-firewall は、転送処理を [FD.io VPP](https://fd.io/) で行う Linux 
 | IDS／IPS 連携 | 脅威情報フィード、Suricata の EVE ログに基づく遮断、インライン判定 | Experimental | [Suricata](docs/suricata.ja.md) |
 | QoS | 分類、DSCP の書き換え、ポリシング | Experimental | [QoS](docs/qos.ja.md) |
 | DHCP と IPv6 アドレス設定 | 設定モデルのみ。デーモンはクライアントに応答しません | Experimental | [DHCP](docs/dhcp.ja.md) |
+| 論理システム | 設定、ルーティングテーブル、セッション、ユーザー、資源の上限を分けた仮想ファイアウォール。リリース 1.1.0 には含まれません | Experimental | [論理システム](docs/logical-systems.ja.md) |
 | CLI | 候補設定、commit、確認付き commit、rollback、load、バックアップと復元 | Stable（中核部分） | [CLI](docs/cli.ja.md) |
 | 管理 API | Web UI、REST、gRPC、gNMI、NETCONF、RBAC、監査ログ | Experimental | [管理通信](docs/management.ja.md)、[REST API](docs/rest-api.ja.md)、[NETCONF](docs/netconf.ja.md)、[gNMI](docs/gnmi.ja.md)、[Web UI](docs/web-ui.ja.md)、[履歴と RBAC](docs/history-rbac.ja.md) |
 | 可観測性 | Prometheus メトリクス、リソースアラーム、整合性確認 | Stable（中核部分） | [データプレーンの状態確認](docs/dataplane-health.ja.md)、[テレメトリ](docs/telemetry.ja.md) |

@@ -899,6 +899,15 @@ commit complete
 - `clear`、`ping`、`show log`、`show chassis`、`request system reboot` は
   ありません。ホストの Linux のツールを使ってください。
 
+論理システム
+
+- `logical-systems`、`system login class ... logical-system`、
+  `system security-profile` は、リリース 1.1.0 より後に追加した Experimental の
+  機能です。Junos との違いは
+  [論理システム](logical-systems.ja.md#junos-srx-との違い)に記載しています。
+- `set system se` は、`services` と `security-profile` のどちらにも解釈できるので
+  エラーになります。リリース 1.1.0 以前は `services` に補完していました。
+
 ## 検証結果
 
 検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。この表のコマンドは

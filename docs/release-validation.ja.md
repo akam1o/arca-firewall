@@ -13,7 +13,7 @@
 |---|---|---|
 | `development`（既定） | ローカルの 11 件 | 常に false |
 | `ci` | 同一コミットの開発用 11 件の結果、race 実行、Debian 各版のパッケージ受領記録（計 15 件） | 常に false |
-| `release` | `ci` の全件、ラボ一覧、Debian 各版のラボ試験 11 件（計 38 件） | 38 件すべて PASS の場合のみ true |
+| `release` | `ci` の全件、ラボ一覧、Debian 各版のラボ試験 12 件（計 40 件） | 40 件すべて PASS の場合のみ true |
 
 必須チェックはすべて `PASS` が必要です。`FAIL`、`SKIP`、`NOT RUN`、結果の欠落、
 重複、任意扱いに変えられた結果はいずれも公開を阻止します。選択したプロファイルの
@@ -137,7 +137,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
 ### 機能試験
 
 各 VM の専用ディレクトリに、上記 3 つのテストバイナリ、
-`scripts/release-lab.sh`、`scripts/vpp-*`、`scripts/junos-cli-live.py`、実行可能な `./ethtool`、対応する
+`scripts/release-lab.sh`、`scripts/vpp-*`、`scripts/junos-cli-live.py`、`scripts/logical-systems-live.py`、実行可能な `./ethtool`、対応する
 `candidate-*` 成果物のパッケージと `SHA256SUMS` を配置します。配置した
 チェックサムファイルから `dist/` を取り除きます。
 `bash release-lab.sh "$SHA" "$(cat VERSION)"` を実行し、`logs/*.log` を
@@ -158,6 +158,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
 | `ha` | 2 つの VPP と Witness: 旧系の遮断、切り替え後の SNAT 33 往復、切り替え時間、同期 |
 | `alarms` | [リソースと整合性の警報](dataplane-health.ja.md)が閾値で発生・解除されること |
 | `junos-cli` | パッケージのデーモンとプラグインをワーカー 2 個で動かし、`scripts/junos-cli-live.py` が CLI ソケット経由で操作。`show version`、`show configuration <path>`、`show security match-policies`、`show configuration` の出力の `load override` での読み込み直し、`load merge`、競合がある場合とない場合の `configure private`、`configure exclusive`、`commit confirmed 1` の確認待ち中の編集と 1 分後の自動ロールバック。`source-nat interface` は IPv4 の UDP と TCP で、出力インターフェースのアドレスへの変換、アドレスの変更と削除、2 つ目の出力インターフェース、リンクダウン、アドレスがない間に送った 16 パケットの破棄と計上 |
+| `logical-systems` | パッケージのデーモンとプラグインをワーカー 2 個で動かし、`scripts/logical-systems-live.py` が CLI ソケット経由で操作。ルートシステムと、同じアドレス、ゾーン名、ポリシー名を持つ 2 つの論理システムに、IPv4 と IPv6 の UDP を通す。システム内の転送とシステム間の遮断、別々のシステムに結び付けた 2 人のユーザーのセッション、ポリシー、commit、そのユーザーに対する拒否、セキュリティプロファイルの `flow-session` の上限と予約、1 つのシステムの送信元 NAT と静的経路、システムの削除。パケットはすべて 1 回だけ送り、送信数、受信数、破棄数をシステムごとのカウンタと照合 |
 
 ### TRex
 

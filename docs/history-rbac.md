@@ -63,6 +63,8 @@ show system audit [limit N]
   recorded and authorized under its own OS account name. A `token:<name>`
   author is rejected on the CLI socket, because token identities exist only
   after API token authentication.
+- A command of a user who is bound to a logical system is recorded with
+  `[logical-system <name>]` in front of the detail.
 
 ## Role-based access control
 
@@ -90,6 +92,17 @@ enforced by the CLI Unix socket server, NETCONF RPCs, the gRPC and gNMI APIs,
 REST and the Web UI. The Web UI, REST, gRPC and gNMI additionally deny every
 configuration change while RBAC is disabled; over gRPC only `show`, `run show`,
 `help` and `exit` remain available in that state.
+
+A login class binds a user to a [logical system](logical-systems.md):
+
+```
+set system login class ls1-admin logical-system LS1
+set system login user alice class ls1-admin
+```
+
+The role of such a user applies inside the logical system, which the user
+manages from the CLI only. `system login` holds the binding and nothing else:
+it has no password, key or permission statement.
 
 ## Rescue configuration and secret redaction
 

@@ -64,6 +64,7 @@ parts. The [feature support matrix](docs/feature-matrix.md) is authoritative.
 | IDS/IPS integration | Threat feeds, Suricata EVE-driven blocking, inline verdicts | Experimental | [Suricata](docs/suricata.md) |
 | QoS | Classification, DSCP rewriting, policing | Experimental | [QoS](docs/qos.md) |
 | DHCP and IPv6 addressing | Configuration model only; the daemon does not serve clients | Experimental | [DHCP](docs/dhcp.md) |
+| Logical systems | Virtual firewalls with separate configuration, routing table, sessions, users and resource limits. Not in release 1.1.0 | Experimental | [Logical systems](docs/logical-systems.md) |
 | CLI | Candidate, commit, confirmed commit, rollback, load, backup and restore | Stable (core) | [CLI](docs/cli.md) |
 | Management APIs | Web UI, REST, gRPC, gNMI, NETCONF, RBAC, audit log | Experimental | [Management](docs/management.md), [REST API](docs/rest-api.md), [NETCONF](docs/netconf.md), [gNMI](docs/gnmi.md), [Web UI](docs/web-ui.md), [History and RBAC](docs/history-rbac.md) |
 | Observability | Prometheus metrics, resource alarms, consistency check | Stable (core) | [Data-plane health](docs/dataplane-health.md), [Telemetry](docs/telemetry.md) |

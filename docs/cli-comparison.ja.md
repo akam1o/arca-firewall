@@ -58,6 +58,20 @@ arca-firewall のポリシーの `match` では、`source-address`、
 実際に適用されるわけではありません。詳しくは
 [スクリーンとゾーン保護](dos.ja.md)を参照してください。
 
+## 論理システム
+
+論理システムは、リリース 1.1.0 より後に追加した Experimental の機能です。
+[論理システム](logical-systems.ja.md)を参照してください。
+
+| 操作 | arca-firewall（`arcafwctl`） | Junos SRX | 補足 |
+| --- | --- | --- | --- |
+| 論理インターフェースを論理システムに割り当てる | `set interfaces eth1 unit 11 vlan-id 11`、`set interfaces eth1 unit 11 family inet address 10.11.1.1/24`、`set logical-systems LS1 interfaces eth1 unit 11` | `set logical-systems LS1 interfaces ge-0/0/1 unit 11 vlan-id 11 family inet address 10.11.1.1/24` | arca-firewall では、ユニットとアドレスをルートシステムで設定します |
+| 論理システムのゾーン、ポリシー、NAT、アプリケーション、静的経路 | `set logical-systems LS1 security ...`、`set logical-systems LS1 applications ...`、`set logical-systems LS1 routing-options static route ...` | `logical-systems LS1` の下の同じ階層 | arca-firewall の論理システムには、`routing-instances` とルーティングプロトコルがありません |
+| ユーザーを論理システムに結び付ける | `set system login class ls1-admin logical-system LS1`、`set system login user alice class ls1-admin` | 同じステートメント。ユーザーの下に `authentication` があります | ユーザーは OS のアカウントです。権限は `system rbac` で与えます |
+| 論理システムの資源を制限する | `set system security-profile small flow-session maximum 1000 reserved 200`、`set system security-profile small logical-system LS1` | 同じステートメント | arca-firewall が制限するのは、`zone`、`policy`、`flow-session`、3 種類の NAT ルールです |
+| 各システムの使用量を表示する | `show system security-profile all-resource logical-system all` | `show system security-profile all-resource logical-system all` | 列が異なります |
+| 論理システムのポリシーやセッションを表示する | `show security policies logical-system LS1`、`show security flow session logical-system all` | `show security policies logical-system LS1`、`show security flow session logical-system all` | |
+
 ## ルーティングと運用コマンド
 
 | 操作 | arca-firewall（`arcafwctl`） | Junos SRX |

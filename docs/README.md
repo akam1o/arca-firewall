@@ -54,6 +54,7 @@ release in the [changelog](../CHANGELOG.md), vulnerability reporting in the
 | [PKI and certificate management](pki.md) | CA and local certificates, CRLs, expiry alerts, renewal |
 | [Management access](management.md) | Access to the firewall itself, allowed sources, ESP filtering, the shared configuration lock |
 | [History, audit log, RBAC and authentication](history-rbac.md) | Revisions, audit log, roles, external authentication, API tokens, gRPC |
+| [Logical systems](logical-systems.md) | Virtual firewalls with their own zones, policies, NAT, routes, users and resource limits |
 
 ## Operations
 
