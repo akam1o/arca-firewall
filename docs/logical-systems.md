@@ -240,6 +240,25 @@ are not one atomic step. When several workers create sessions of one system
 at the same moment, the system can exceed its maximum by about the number of
 workers. The lab run sends one flow at a time and the counts are exact there.
 
+## HA
+
+The root system configures HA ([HA](ha.md)). The sessions of a logical
+system are synchronized to the standby firewall like every other session.
+
+- The standby counts a synchronized session in the system that the policy
+  which permitted it has in the configuration of the standby, and in the root
+  system when the standby does not have that policy.
+- The standby takes a synchronized session even when its system is at the
+  `maximum`, so that a switchover closes no session that was established on
+  the active firewall. After the switchover the system refuses new sessions
+  until its usage is below the maximum.
+- A session that is synchronized again counts once. A session that the
+  synchronization removes is taken off the count of its system.
+- The counts of packets dropped at the maximum, dropped because the table is
+  full or reserved, and dropped between systems belong to each node and are
+  not synchronized. After a switchover `show system security-profile` shows
+  what the new active firewall dropped.
+
 ## Show commands
 
 A user of the root system sees the root system by default. The following
@@ -321,7 +340,9 @@ The root system has the label `root`.
   root system, with no separation, no limits and no binding of users. Delete
   the logical systems, the login classes and the security profiles before a
   downgrade.
-- An HA pair with logical systems has not been run.
+- On an HA pair the plugin and the HA manager were tested
+  ([run on an HA pair](#run-on-an-ha-pair)). The daemon synchronizing a
+  configuration with logical systems to its peer has not been run.
 
 ### Differences from Junos SRX
 
@@ -356,6 +377,7 @@ The root system has the label `root`.
 | `TestRenderVPPConfigLogicalSystems`, `TestParseVPPShowRulesLogicalSystems`, `TestScopeKeepsOneSystem` (`internal/dataplane`) | L2 | The lines written for the plugin, its counters, and the sessions and rules of one system |
 | `TestLogicalSystemUserSeesOneSystem`, `TestRootUserNamesTheSystemToShow`, `TestLogicalSystemUserEditsOneSystem`, `TestLogicalSystemCommitLeavesTheOtherSystems`, `TestLogicalSystemUserIsRefusedOutsideTheCLI`, `TestLogicalSystemBindingChange` (`internal/daemon`) | L2 | The commands of a bound user, the commit of one system, conflicts, locks, the refusal outside the CLI, and a changed binding, with a stand-in data plane |
 | `scripts/logical-systems-live.py`, run by `scripts/vpp-api-traffic.sh` with `VPP_TEST_LSYS=1`; in the release gate as `logical-systems` from the next release | L3, L4 | The plugin, the daemon and packets, in the [lab run](#lab-run) below |
+| `scripts/logical-systems-pair.py` and `TestVPPLogicalSystemDeltaLive` (`internal/dataplane`), run by `scripts/vpp-api-traffic.sh` with `VPP_TEST_PAIR=1 VPP_TEST_LSYS_PAIR=1`; in the release gate as part of `logical-systems` from the next release | L3, L4 | The plugins of two VPP instances, the HA managers and packets, in the [run on an HA pair](#run-on-an-ha-pair) below |
 
 - The unit tests of the plugin-facing code use a stand-in data plane; the
   isolation, the limits and the counters are measured only in the lab run.
@@ -429,8 +451,11 @@ and `trex-128000` need the package or the generator VM and were not run
 
 - The release gate. The entry `logical-systems` has not run with a package
   built by CI, and not on Debian 12.
-- Two firewalls in HA with logical systems: the session synchronization, the
-  system of a synchronized session, and the counters after a switchover.
+- HA of logical systems with the daemon: `arca-firewalld` synchronizing a
+  configuration with logical systems to its peer, two VMs, several workers,
+  a synchronization with sessions of several systems, and IPv6 and TCP
+  sessions. The run on an HA pair loads directives into two VPP instances on
+  one VM and sends IPv4 UDP of `LS1` only.
 - The installed package and its services, a bridged path, physical NICs (L5)
   and long runs (L6).
 - TCP, ICMP, screens, applications other than a UDP port, destination and
@@ -492,3 +517,73 @@ from those of the gate, so they are not comparable with the thresholds of the
 gate. Packets per worker, lock wait time, loss under load, and the effect on
 commits, session listing, HA synchronization and IPS verdicts were not
 measured (`NOT_RUN`).
+
+### Run on an HA pair
+
+Run on 2027-01-02, levels L3 and L4. The plugin is the one in the Debian 13
+package that CI built from commit `1f1e76c`; the driver and the checks of the
+gate are those of the commit that added this test. The run is not a run of
+the release gate.
+
+| Item | Value |
+| --- | --- |
+| Firewall | The VM of the lab run above: Debian 13.8 (trixie), kernel 6.12.122+deb13-amd64, 4 vCPUs, VPP v26.10.0-58~g939f95e2d |
+| Layout | `scripts/vpp-api-traffic.sh` starts two VPP instances in private namespaces, node a and node b, without workers. Both attach to the same AF_PACKET interfaces `host-edge1` and `host-edge2` and have the same addresses. A node without the lease forwards no packet |
+| Configuration | The same directives, loaded into both plugins directly: the root system, `LS1` with `flow-session maximum 4`, and `LS2`. UDP port 41000 is permitted from zone `trust` to zone `untrust` of `LS1`. The daemon is not used |
+| Driver | `scripts/logical-systems-pair.py`. H1 to H7 export and import the sessions and give the lease through the CLI of the plugin. H3 also sends the same delta with `TestVPPLogicalSystemDeltaLive`, which requests the Binary API over the API socket with the generated bindings and fails on a fallback to the CLI. H8 starts the witness and two HA managers (`TestPairManagerLive`) |
+| Packets | One UDP datagram per flow, sent once. The run compares the datagrams delivered and the replies, and which node counted the packets on its sessions |
+
+```bash
+sudo env VPP_TEST_PAIR=1 VPP_TEST_LSYS_PAIR=1 VPP_TEST_WORKERS=0 \
+  VPP_TEST_HA=./ha.test VPP_TEST_WITNESS=./witness \
+  bash scripts/vpp-api-traffic.sh ./arca_fw_plugin.so ./af.test
+```
+
+"Sessions" in the table are the sessions of `LS1` that the plugin reports.
+The root system and `LS2` had 0 sessions and 0 drops on both nodes at every
+step, and every listed session was one of the rule of `LS1`.
+
+| Step | Action | Expected | Measured |
+| --- | --- | --- | --- |
+| H1 | Node a holds the lease. Three new flows | Node a forwards them. 3 sessions on a, none on b | 3 of 3 through a. a 3, b 0 |
+| H2 | Node a exports its sessions and node b imports all of them, twice | 3 sessions on b, and 3 after the second import | 3 on b, and 3 after the second import |
+| H3 | One more flow on a. A delta for b: add, the same add again, remove; as text and through the Binary API | 4, 4 and 3 sessions on b | Text: 4, 4, 3. Binary API: 3 to 4, 4 to 4, 4 to 3, 3 to 4 |
+| H4 | Both leases end, then node b gets the lease | Nothing is delivered while no node holds the lease. Node b forwards the 4 established flows and drops 2 new flows at the maximum of 4 | No lease: 0 of 1. Established: 4 of 4 through b. New: 0 of 2. Dropped at the maximum: 2 on b, 0 on a |
+| H5 | One session is removed on b, then 2 new flows | One is admitted and the next is dropped | 1 of 2. b: 4 sessions, 3 dropped at the maximum |
+| H6 | Node a imports the sessions of b and gets the lease back | Node a forwards the 4 established flows and drops 1 new flow. Each node has its own drop count | No lease: 0 of 1. Established: 4 of 4 through a. New: 0 of 1. Dropped at the maximum: 1 on a, 3 on b |
+| H7 | The maximum on b becomes 2. Node b imports the 4 sessions of a and gets the lease | Node b takes all 4, forwards them and drops a new flow | b: 4 sessions, maximum 2. Established: 4 of 4 through b. New: 0 of 1. Dropped at the maximum on b: 4 |
+| H8 | The witness and two HA managers start. 4 flows through a, then the manager of a is killed | The managers synchronize 4 sessions to b. Node a loses the lease and b is promoted. Node b forwards the 4 established flows and drops 2 new flows. The switchover stays within the gate threshold of 7,000 ms | b after the synchronization: 4. 3.3 s after the kill: 0 of 1. Established: 4 of 4 through b, 4,730 ms after the kill. New: 0 of 2. Dropped at the maximum on b: 2 |
+
+The test gave the same results when run alone and when `scripts/release-lab.sh`
+ran it as `logical-systems`. The log of the latter passed the checks of the
+gate entry (`scripts/validation_profiles.py`): the 8 steps, the counters of
+both nodes at 19 points, 17 sends, the 4 answers of the Binary API and the
+time of the switchover. In the same run the other lab entries of the gate,
+`routed`, `bridged`, `writes`, `ips`, `dhcp`, `ipsec`, `alarms`, `junos-cli`
+and `ha`, passed their checks. These are not gate results.
+
+To see that the test detects a fault, the plugin was built on the same VM
+with one change to its source at a time and the test was run against each
+build. The plugin built without a change passed all 8 steps, and each of the
+7 changed plugins failed.
+
+| Change | Failed step | What the test reported |
+| --- | --- | --- |
+| A synchronized session always counts in the root system | H2 | b: 3 in the root system, 0 in `LS1` |
+| An import of all sessions does not set the counts of the systems to 0 first | H2, second import | b: 6 in `LS1` |
+| A delta as text counts a session that exists as a new one | H3, the same add again | b: 5 in `LS1` |
+| A delta as text does not keep the system of a session that exists | H3, remove | b: 4 in `LS1` |
+| A delta through the Binary API does not keep the system of a session that exists | H3, remove through the Binary API | b: 4 in `LS1` |
+| The `maximum` of a system is not checked | H4 | The 2 flows over the maximum were delivered |
+| A drop at the maximum counts as full or reserved | H4 | b: 0 dropped at the maximum, 2 as full or reserved |
+
+`NOT_RUN`:
+
+- The release gate, and Debian 12.
+- Two VMs. The two VPP instances share the links inside one VM.
+- Several workers. The pair test runs without workers.
+- `arca-firewalld` synchronizing the configuration and the sessions. The
+  directives are loaded into the plugins directly, and the HA managers are
+  those of the test binary.
+- A synchronization with sessions of several systems, IPv6, TCP, sessions
+  with NAT, and a switchover with a reservation (`reserved`).

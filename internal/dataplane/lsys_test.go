@@ -1,6 +1,7 @@
 package dataplane
 
 import (
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -204,4 +205,31 @@ func TestScopeKeepsOneSystem(t *testing.T) {
 	if got := ScopeSessions(plain, "", sessions); len(got) != len(sessions) {
 		t.Errorf("without logical systems %d of %d sessions are left", len(got), len(sessions))
 	}
+}
+
+// Run by scripts/logical-systems-pair.py against the standby of a pair. The
+// script names the session delta and checks the logical systems afterwards.
+func TestVPPLogicalSystemDeltaLive(t *testing.T) {
+	path, _ := isolatedSockets(t, "ARCA_TEST_ISOLATED_LSYS_DIR")
+	text, err := os.ReadFile(os.Getenv("ARCA_TEST_LSYS_DELTA"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dp := NewVPPDataPlane()
+	defer dp.Close()
+	dp.delta.path = path
+	dp.binary = NewVPPSocketMonitor(path)
+	dp.Runner = func(string, ...string) ([]byte, error) { t.Fatal("unexpected CLI fallback"); return nil, nil }
+	before, err := dp.binary.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dp.SyncSessions(string(text)); err != nil {
+		t.Fatal(err)
+	}
+	after, err := dp.binary.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("binary API delta rows=%d sessions=%d->%d", strings.Count(string(text), "\n"), before.Sessions, after.Sessions)
 }

@@ -19,7 +19,8 @@ LAB = ("routed", "bridged", "writes", "ips", "dhcp", "ipsec", "ha", "alarms", "j
 IPS = runpy.run_path(str(Path(__file__).with_name("check-ips-delivery.py")))["check"]
 SERVICES = "services=vpp=active arca-firewall-vpp-ifaces=active arca-firewalld=active *"
 STAMP = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
-LSYS_STEPS = ("A1", "A2", "A3", "A4", "A5", "B1", "B2", "B2b", "B3a", "B3b", "B3c", "B4", "B5", "B6", "B7")
+LSYS_STEPS = ("A1", "A2", "A3", "A4", "A5", "B1", "B2", "B2b", "B3a", "B3b", "B3c", "B4", "B5", "B6", "B7",
+              "H1", "H2", "H3", "H4", "H5", "H6", "H7", "H8")
 KEEP = ("--- PASS:", "CLI matches:", "sent=1 received=", "qos=[{", "IPS_RESULT ",
         "IPS_BUFFER ", "direct=", "Witness a->b ", "target=", "sessions=", "PASS mode=",
         "HA_SYNC ", "Configuration generation:", "WARNING ", "CRITICAL ", "IPS_ALARM ",
@@ -30,7 +31,7 @@ KEEP = ("--- PASS:", "CLI matches:", "sent=1 received=", "qos=[{", "IPS_RESULT "
         "DATAPATH workers=", "arca-firewalld version: ", "expected received=", "expected source=",
         "rolled back ", "closed with nat-address-removed=", "dropped without an address=",
         "PASS: Junos-style CLI", *(f"PASS {step}: " for step in ("1", "2", "3", "3b", "4", "5", "6", "7")),
-        "PASS: logical systems", *(f"PASS {step}: " for step in LSYS_STEPS), ": data plane {", "plugin refused: ")
+        "PASS: logical systems", *(f"PASS {step}: " for step in LSYS_STEPS), ": data plane {", "plugin refused: ", "HA_LSYS ")
 # UDP flows of junos-cli-live.py: step, datagrams sent, datagrams that arrive, their source address at the peer.
 JUNOS = (("4 before", 4, 4, "192.0.2.1"), ("4 pending, policy deny", 4, 0, ""), ("4 after the deadline", 4, 4, "192.0.2.1"),
          ("5 udp", 16, 16, "192.0.2.1"), ("5 ipv6 is not translated", 4, 4, "2001:db8:1::2"),
@@ -54,6 +55,39 @@ LSYS = (("A1", "{'root': [0, 0, 0, 0, 0, 0], 'LS1': [0, 0, 0, 0, 0, 12], 'LS2': 
         ("B5", "{'root': [2, 0, 0, 0, 1, 5], 'LS1': [6, 8, 0, 2, 2, 2], 'LS2': [6, 0, 6, 0, 1, 2]}"),
         ("B6", "{'root': [2, 0, 0, 0, 1, 5], 'LS1': [12, 14, 0, 2, 2, 2], 'LS2': [10, 0, 0, 0, 1, 2]}"),
         ("B7", "{'root': [2, 0, 0, 0, 1, 5], 'LS1': [12, 14, 0, 2, 2, 2]}"))
+# logical-systems-pair.py: LS1 on the nodes a and b of an HA pair after a step, in the same form.
+LSYS_PAIR = (("H1", [3, 4, 0, 0, 0, 0], [0, 4, 0, 0, 0, 0]),
+             ("H2 snapshot", [3, 4, 0, 0, 0, 0], [3, 4, 0, 0, 0, 0]),
+             ("H2 snapshot again", [3, 4, 0, 0, 0, 0], [3, 4, 0, 0, 0, 0]),
+             ("H3 delta", [4, 4, 0, 0, 0, 0], [4, 4, 0, 0, 0, 0]),
+             ("H3 delta again", [4, 4, 0, 0, 0, 0], [4, 4, 0, 0, 0, 0]),
+             ("H3 delta removed", [4, 4, 0, 0, 0, 0], [3, 4, 0, 0, 0, 0]),
+             ("H3 binary API", [4, 4, 0, 0, 0, 0], [4, 4, 0, 0, 0, 0]),
+             ("H3 binary API removed", [4, 4, 0, 0, 0, 0], [3, 4, 0, 0, 0, 0]),
+             ("H3", [4, 4, 0, 0, 0, 0], [4, 4, 0, 0, 0, 0]),
+             ("H4", [4, 4, 0, 0, 0, 0], [4, 4, 0, 2, 0, 0]),
+             ("H5 one session removed", [4, 4, 0, 0, 0, 0], [3, 4, 0, 2, 0, 0]),
+             ("H5", [4, 4, 0, 0, 0, 0], [4, 4, 0, 3, 0, 0]),
+             ("H6 snapshot", [4, 4, 0, 0, 0, 0], [4, 4, 0, 3, 0, 0]),
+             ("H6", [4, 4, 0, 1, 0, 0], [4, 4, 0, 3, 0, 0]),
+             ("H7 maximum 2 on the standby", [4, 4, 0, 1, 0, 0], [4, 2, 0, 3, 0, 0]),
+             ("H7 snapshot", [4, 4, 0, 1, 0, 0], [4, 2, 0, 3, 0, 0]),
+             ("H7", [4, 4, 0, 1, 0, 0], [4, 2, 0, 4, 0, 0]),
+             ("H8 synchronized by the managers", [4, 4, 0, 0, 0, 0], [4, 4, 0, 0, 0, 0]),
+             ("H8", [4, 4, 0, 0, 0, 0], [4, 4, 0, 2, 0, 0]))
+# Its UDP flows: step, datagrams sent, datagrams that arrive and are answered, the node that holds the lease.
+LSYS_PAIR_FLOWS = (("H1 new flows", 3, 3, "a"), ("H3 one more flow", 1, 1, "a"),
+                   ("H4 both fenced", 1, 0, "none"), ("H4 established", 4, 4, "b"),
+                   ("H4 new flows over the maximum", 2, 0, "b"), ("H5 new flows", 2, 1, "b"),
+                   ("H6 both fenced", 1, 0, "none"), ("H6 established", 4, 4, "a"),
+                   ("H6 new flow over the maximum", 1, 0, "a"),
+                   ("H7 both fenced", 1, 0, "none"), ("H7 established", 4, 4, "b"),
+                   ("H7 new flow over the maximum", 1, 0, "b"),
+                   ("H8 new flows", 3, 3, "a"), ("H8 one more flow", 1, 1, "a"),
+                   ("H8 active manager killed, both fenced", 1, 0, "none"), ("H8 established", 4, 4, "b"),
+                   ("H8 new flows over the maximum", 2, 0, "b"))
+# Its session deltas through the Binary API of the standby: sessions before and after.
+LSYS_PAIR_API = (("add", 3, 4), ("repeat", 4, 4), ("remove", 4, 3), ("add again", 3, 4))
 LSYS_FLOW = (r"^(.+): sent=(\d+) received=(\d+) wire=(\d+) replies=(\d+)(?: sources=\['([^']*)'\])? "
              r"expected received=(\d+) replies=(\d+)(?: source=(\S+))?$")
 
@@ -222,6 +256,19 @@ def measure(name, text, gate, osid, version):
         one(text, r"plugin refused: ERR line \d+: logical system reserves more than its maximum")
         one(text, r"plugin refused: ERR line \d+: too many logical systems")
         one(text, "PASS: logical systems against the real daemon, plugin and packets, workers=2")
+        for step, *nodes in LSYS_PAIR:
+            a, b = ({"root": [0] * 6, "LS1": ls1, "LS2": [0] * 6} for ls1 in nodes)
+            one(text, re.escape(f"HA_LSYS {step}: a={a} b={b}"))
+        for step, sent, received, node in LSYS_PAIR_FLOWS:
+            one(text, re.escape(f"HA_LSYS {step}: sent={sent} received={received} replies={received} "
+                                f"expected={received} through={node}"))
+        for step, before, after in LSYS_PAIR_API:
+            one(text, re.escape(f"HA_LSYS H3 binary API {step}: rows=1 sessions={before}->{after}"))
+        at_most("logical systems HA failover elapsed_ms", one(text, r"HA_LSYS H8 election a->b fenced=1 elapsed_ms=([0-9.]+)"),
+                gate["ha"]["max_failover_ms"])
+        require(len(re.findall(r"^HA_LSYS ", text, re.M)) == len(LSYS_PAIR) + len(LSYS_PAIR_FLOWS) + len(LSYS_PAIR_API) + 1,
+                "logical-systems has a line of the HA pair that the release gate does not check")
+        one(text, "PASS: logical systems on an HA pair against two plugin processes, the HA managers and packets")
     else:
         rate = int(name.split("-")[1])
         count = rate * 5

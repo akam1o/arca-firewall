@@ -239,7 +239,11 @@ if [[ ${VPP_TEST_PAIR:-0} == 1 ]]; then
     bctl set interface ip address host-edge$i 192.0.$i.1/24
     bctl set ip neighbor host-edge$i 192.0.$i.2 02:00:00:00:0$i:02 static
   done
-  python3 "$(dirname "$(realpath "$0")")/vpp-pair.py" "$dir"
+  if [[ ${VPP_TEST_LSYS_PAIR:-0} == 1 ]]; then
+    python3 "$(dirname "$(realpath "$0")")/logical-systems-pair.py" "$dir" "$2"
+  else
+    python3 "$(dirname "$(realpath "$0")")/vpp-pair.py" "$dir"
+  fi
   kill "$backup"
   wait "$backup" || true
   exit

@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
-from validation_profiles import DEVELOPMENT, JUNOS, LAB, LSYS, LSYS_STEPS, SUITES, collect, evaluate, expected_skips, load_gate, result  # noqa: E402
+from validation_profiles import DEVELOPMENT, JUNOS, LAB, LSYS, LSYS_PAIR, LSYS_PAIR_API, LSYS_PAIR_FLOWS, LSYS_STEPS, SUITES, collect, evaluate, expected_skips, load_gate, result  # noqa: E402
 
 GATE = dict(revision=0, upgrade_from="1.1.0",
             tcp=dict(min_mbps={"0": 100, "1": 150, "2": 200}, max_drain_ms=50, min_cps=2000, max_p99_ms=10),
@@ -99,7 +99,14 @@ IPS_BUFFER held=0 bytes=0 resumed=0 denied=0 expired=0 cleared=64 drops=0"""
                           for step, sent, rx, source in flows] +
                          ["plugin refused: ERR line 10: logical system reserves more than its maximum",
                           "plugin refused: ERR line 40: too many logical systems",
-                          "PASS: logical systems against the real daemon, plugin and packets, workers=2"])
+                          "PASS: logical systems against the real daemon, plugin and packets, workers=2"] +
+                         ["HA_LSYS %s: a=%s b=%s" % (step, *({"root": [0] * 6, "LS1": ls1, "LS2": [0] * 6} for ls1 in nodes))
+                          for step, *nodes in LSYS_PAIR] +
+                         [f"HA_LSYS {step}: sent={sent} received={rx} replies={rx} expected={rx} through={node}"
+                          for step, sent, rx, node in LSYS_PAIR_FLOWS] +
+                         [f"HA_LSYS H3 binary API {step}: rows=1 sessions={before}->{after}" for step, before, after in LSYS_PAIR_API] +
+                         ["HA_LSYS H8 election a->b fenced=1 elapsed_ms=3512.250",
+                          "PASS: logical systems on an HA pair against two plugin processes, the HA managers and packets"])
     rate = int(name.split("-")[1])
     n = rate * 5
     return ("target=8192 tx=8192 rx=8192 missing=0 elapsed=1 pps=8192 oerrors=0 ierrors=0\n"
@@ -260,7 +267,27 @@ class Profiles(unittest.TestCase):
                           "nat: sent=8 received=8 wire=8 replies=8 sources=['10.11.1.2'] expected received=8 replies=8 source=10.11.1.2"),
                          ("'LS2': [0, 0, 0, 0, 0, 4]}", "'LS2': [0, 0, 0, 0, 0, 3]}"),
                          ("'LS1': [12, 14, 0, 2, 2, 2]} sessions", "'LS1': [13, 14, 0, 2, 2, 2]} sessions"),
-                         ("too many logical systems", "accepted")):
+                         ("too many logical systems", "accepted"), ("PASS H7: done", ""),
+                         # The standby counts a synchronized session twice, or in another system.
+                         ("HA_LSYS H2 snapshot again: a={'root': [0, 0, 0, 0, 0, 0], 'LS1': [3, 4, 0, 0, 0, 0], 'LS2': [0, 0, 0, 0, 0, 0]} "
+                          "b={'root': [0, 0, 0, 0, 0, 0], 'LS1': [3, 4,",
+                          "HA_LSYS H2 snapshot again: a={'root': [0, 0, 0, 0, 0, 0], 'LS1': [3, 4, 0, 0, 0, 0], 'LS2': [0, 0, 0, 0, 0, 0]} "
+                          "b={'root': [0, 0, 0, 0, 0, 0], 'LS1': [6, 4,"),
+                         ("HA_LSYS H3: a={'root': [0, 0, 0, 0, 0, 0], 'LS1': [4, 4, 0, 0, 0, 0], 'LS2': [0, 0, 0, 0, 0, 0]} "
+                          "b={'root': [0, 0, 0, 0, 0, 0], 'LS1': [4, 4, 0, 0, 0, 0]",
+                          "HA_LSYS H3: a={'root': [0, 0, 0, 0, 0, 0], 'LS1': [4, 4, 0, 0, 0, 0], 'LS2': [0, 0, 0, 0, 0, 0]} "
+                          "b={'root': [4, 0, 0, 0, 0, 0], 'LS1': [0, 4, 0, 0, 0, 0]"),
+                         # The new active node admits a flow over the maximum, or the fenced node forwards.
+                         ("H4 new flows over the maximum: sent=2 received=0 replies=0 expected=0",
+                          "H4 new flows over the maximum: sent=2 received=2 replies=2 expected=2"),
+                         ("H6 both fenced: sent=1 received=0 replies=0 expected=0", "H6 both fenced: sent=1 received=1 replies=1 expected=1"),
+                         ("H8 established: sent=4 received=4 replies=4 expected=4 through=b",
+                          "H8 established: sent=4 received=4 replies=4 expected=4 through=a"),
+                         ("binary API repeat: rows=1 sessions=4->4", "binary API repeat: rows=1 sessions=4->5"),
+                         ("HA_LSYS H3 binary API remove: rows=1 sessions=4->3\n", ""),
+                         ("elapsed_ms=3512.250", "elapsed_ms=4321.001"),
+                         ("HA_LSYS H8 election", "HA_LSYS H9 unchecked: a=1\nHA_LSYS H8 election"),
+                         ("against two plugin processes, the HA managers and packets", "against two plugin processes and packets")):
             self.rejected(old, new, only="logical-systems")
         self.assertTrue(self.passed("ci"))
 
