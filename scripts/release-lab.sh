@@ -59,4 +59,12 @@ lsys() {
     traffic VPP_TEST_PAIR=1 VPP_TEST_LSYS_PAIR=1 VPP_TEST_WORKERS=0 VPP_TEST_HA=./ha.test VPP_TEST_WITNESS=./witness
 }
 run logical-systems lsys
+appid() {
+  sudo -n env ETHTOOL="$PWD/ethtool" VPP_TEST_WORKERS=2 VPP_TEST_APPID=1 \
+    VPP_TEST_FIREWALLD="$PWD/package/usr/bin/arca-firewalld" VPP_TEST_ARCAFWCTL="$PWD/package/usr/bin/arcafwctl" \
+    bash vpp-api-traffic.sh ./arca_fw_plugin.so ./af.test &&
+    traffic VPP_TEST_APPID=1 VPP_TEST_BRIDGE=1 &&
+    traffic VPP_TEST_PAIR=1 VPP_TEST_APPID=1 VPP_TEST_WORKERS=0 VPP_TEST_HA=./ha.test VPP_TEST_WITNESS=./witness
+}
+run application-identification appid
 run ha traffic VPP_TEST_PAIR=1 VPP_TEST_WORKERS=0 VPP_TEST_HA=./ha.test VPP_TEST_WITNESS=./witness

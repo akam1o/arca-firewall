@@ -20,8 +20,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "arca_fw"
-	APIVersion = "2.4.0"
-	VersionCrc = 0x246c8d0e
+	APIVersion = "2.5.0"
+	VersionCrc = 0xc9a338db
 )
 
 // ArcaFwBlock defines type 'arca_fw_block'.
@@ -50,6 +50,7 @@ type ArcaFwDelta struct {
 	PbrTable     uint16 `binapi:"u16,name=pbr_table" json:"pbr_table,omitempty"`
 	Expires      uint32 `binapi:"u32,name=expires" json:"expires,omitempty"`
 	RuleKey      string `binapi:"string[128],name=rule_key" json:"rule_key,omitempty"`
+	Application  uint8  `binapi:"u8,name=application" json:"application,omitempty"`
 }
 
 // ArcaFwFlowBlock defines type 'arca_fw_flow_block'.
@@ -78,6 +79,7 @@ type ArcaFwSession struct {
 	Family       uint8  `binapi:"u8,name=family" json:"family,omitempty"`
 	Packets      uint64 `binapi:"u64,name=packets" json:"packets,omitempty"`
 	Bytes        uint64 `binapi:"u64,name=bytes" json:"bytes,omitempty"`
+	Application  uint8  `binapi:"u8,name=application" json:"application,omitempty"`
 }
 
 // ArcaFwQosDetails defines message 'arca_fw_qos_details'.
@@ -372,7 +374,7 @@ type ArcaFwSessionsDetails struct {
 
 func (m *ArcaFwSessionsDetails) Reset()               { *m = ArcaFwSessionsDetails{} }
 func (*ArcaFwSessionsDetails) GetMessageName() string { return "arca_fw_sessions_details" }
-func (*ArcaFwSessionsDetails) GetCrcString() string   { return "0607cfbd" }
+func (*ArcaFwSessionsDetails) GetCrcString() string   { return "e6b6eef8" }
 func (*ArcaFwSessionsDetails) GetMessageType() api.MessageType {
 	return api.ReplyMessage
 }
@@ -395,6 +397,7 @@ func (m *ArcaFwSessionsDetails) Size() (size int) {
 	size += 1      // m.Session.Family
 	size += 8      // m.Session.Packets
 	size += 8      // m.Session.Bytes
+	size += 1      // m.Session.Application
 	return size
 }
 func (m *ArcaFwSessionsDetails) Marshal(b []byte) ([]byte, error) {
@@ -416,6 +419,7 @@ func (m *ArcaFwSessionsDetails) Marshal(b []byte) ([]byte, error) {
 	buf.EncodeUint8(m.Session.Family)
 	buf.EncodeUint64(m.Session.Packets)
 	buf.EncodeUint64(m.Session.Bytes)
+	buf.EncodeUint8(m.Session.Application)
 	return buf.Bytes(), nil
 }
 func (m *ArcaFwSessionsDetails) Unmarshal(b []byte) error {
@@ -438,6 +442,7 @@ func (m *ArcaFwSessionsDetails) Unmarshal(b []byte) error {
 	m.Session.Family = buf.DecodeUint8()
 	m.Session.Packets = buf.DecodeUint64()
 	m.Session.Bytes = buf.DecodeUint64()
+	m.Session.Application = buf.DecodeUint8()
 	return nil
 }
 
@@ -654,7 +659,7 @@ type ArcaFwSyncSessions struct {
 
 func (m *ArcaFwSyncSessions) Reset()               { *m = ArcaFwSyncSessions{} }
 func (*ArcaFwSyncSessions) GetMessageName() string { return "arca_fw_sync_sessions" }
-func (*ArcaFwSyncSessions) GetCrcString() string   { return "9d753a2a" }
+func (*ArcaFwSyncSessions) GetCrcString() string   { return "00e784f9" }
 func (*ArcaFwSyncSessions) GetMessageType() api.MessageType {
 	return api.RequestMessage
 }
@@ -687,6 +692,7 @@ func (m *ArcaFwSyncSessions) Size() (size int) {
 		size += 2      // s1.PbrTable
 		size += 4      // s1.Expires
 		size += 128    // s1.RuleKey
+		size += 1      // s1.Application
 	}
 	return size
 }
@@ -718,6 +724,7 @@ func (m *ArcaFwSyncSessions) Marshal(b []byte) ([]byte, error) {
 		buf.EncodeUint16(v0.PbrTable)
 		buf.EncodeUint32(v0.Expires)
 		buf.EncodeString(v0.RuleKey, 128)
+		buf.EncodeUint8(v0.Application)
 	}
 	return buf.Bytes(), nil
 }
@@ -747,6 +754,7 @@ func (m *ArcaFwSyncSessions) Unmarshal(b []byte) error {
 		m.Deltas[j0].PbrTable = buf.DecodeUint16()
 		m.Deltas[j0].Expires = buf.DecodeUint32()
 		m.Deltas[j0].RuleKey = buf.DecodeString(128)
+		m.Deltas[j0].Application = buf.DecodeUint8()
 	}
 	return nil
 }
@@ -796,13 +804,13 @@ func file_arca_fw_binapi_init() {
 	api.RegisterMessage((*ArcaFwReplaceBlocksReply)(nil), "arca_fw_replace_blocks_reply_9bde97f0")
 	api.RegisterMessage((*ArcaFwReplaceFlows)(nil), "arca_fw_replace_flows_6dabe0c3")
 	api.RegisterMessage((*ArcaFwReplaceFlowsReply)(nil), "arca_fw_replace_flows_reply_9bde97f0")
-	api.RegisterMessage((*ArcaFwSessionsDetails)(nil), "arca_fw_sessions_details_0607cfbd")
+	api.RegisterMessage((*ArcaFwSessionsDetails)(nil), "arca_fw_sessions_details_e6b6eef8")
 	api.RegisterMessage((*ArcaFwSessionsDump)(nil), "arca_fw_sessions_dump_51077d14")
 	api.RegisterMessage((*ArcaFwSetLease)(nil), "arca_fw_set_lease_97f85ca0")
 	api.RegisterMessage((*ArcaFwSetLeaseReply)(nil), "arca_fw_set_lease_reply_6a22b646")
 	api.RegisterMessage((*ArcaFwStats)(nil), "arca_fw_stats_51077d14")
 	api.RegisterMessage((*ArcaFwStatsReply)(nil), "arca_fw_stats_reply_28eb9e4e")
-	api.RegisterMessage((*ArcaFwSyncSessions)(nil), "arca_fw_sync_sessions_9d753a2a")
+	api.RegisterMessage((*ArcaFwSyncSessions)(nil), "arca_fw_sync_sessions_00e784f9")
 	api.RegisterMessage((*ArcaFwSyncSessionsReply)(nil), "arca_fw_sync_sessions_reply_9bde97f0")
 }
 

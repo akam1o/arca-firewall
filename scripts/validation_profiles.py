@@ -1,4 +1,5 @@
 """Fail-closed profile aggregation. CI receipts come from this workflow's jobs."""
+from collections import Counter
 from datetime import datetime
 import hashlib
 import io
@@ -15,10 +16,15 @@ DEVELOPMENT = """go-test go-vet gofmt-check git-diff-check shell-syntax
 cross-build-linux-amd64 terraform-provider-tests ansible-py-compile
 license-review sbom-generate cli-consistency""".split()
 SUITES = {"12": "bookworm", "13": "trixie"}
-LAB = ("routed", "bridged", "writes", "ips", "dhcp", "ipsec", "ha", "alarms", "junos-cli", "logical-systems", "freeze", "trex-128000")
+LAB = ("routed", "bridged", "writes", "ips", "dhcp", "ipsec", "ha", "alarms", "junos-cli", "logical-systems",
+       "application-identification", "freeze", "trex-128000")
 IPS = runpy.run_path(str(Path(__file__).with_name("check-ips-delivery.py")))["check"]
 SERVICES = "services=vpp=active arca-firewall-vpp-ifaces=active arca-firewalld=active *"
 STAMP = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
+# application-identification-live.py: the steps of the daemon and of the HA pair, and those of the plugin, which
+# run once routed and once across a bridge domain.
+APPID_STEPS = ("B1", "B2", "B3", "B4", "B4 rollback", "B5", "B6", "H1", "H2", "H3", "H4", "H5")
+APPID_PLUGIN_STEPS = tuple(f"A{n} {ip}" for ip in ("ipv4", "ipv6") for n in range(1, 8)) + ("A8",)
 LSYS_STEPS = ("A1", "A2", "A3", "A4", "A5", "B1", "B2", "B2b", "B3a", "B3b", "B3c", "B4", "B5", "B6", "B7",
               "H1", "H2", "H3", "H4", "H5", "H6", "H7", "H8")
 KEEP = ("--- PASS:", "CLI matches:", "sent=1 received=", "qos=[{", "IPS_RESULT ",
@@ -31,7 +37,10 @@ KEEP = ("--- PASS:", "CLI matches:", "sent=1 received=", "qos=[{", "IPS_RESULT "
         "DATAPATH workers=", "arca-firewalld version: ", "expected received=", "expected source=",
         "rolled back ", "closed with nat-address-removed=", "dropped without an address=",
         "PASS: Junos-style CLI", *(f"PASS {step}: " for step in ("1", "2", "3", "3b", "4", "5", "6", "7")),
-        "PASS: logical systems", *(f"PASS {step}: " for step in LSYS_STEPS), ": data plane {", "plugin refused: ", "HA_LSYS ")
+        "PASS: logical systems", *(f"PASS {step}: " for step in LSYS_STEPS), ": data plane {", "plugin refused: ", "HA_LSYS ",
+        "PASS: application identification", *(f"PASS {step}: " for step in APPID_STEPS + APPID_PLUGIN_STEPS + ("A", "B")),
+        " expected delivered=", ": answered under policy ", ": no answer", ": standby applications ",
+        " binary API applications: ", " binary API delta rows=", "HA_APPID ")
 # UDP flows of junos-cli-live.py: step, datagrams sent, datagrams that arrive, their source address at the peer.
 JUNOS = (("4 before", 4, 4, "192.0.2.1"), ("4 pending, policy deny", 4, 0, ""), ("4 after the deadline", 4, 4, "192.0.2.1"),
          ("5 udp", 16, 16, "192.0.2.1"), ("5 ipv6 is not translated", 4, 4, "2001:db8:1::2"),
@@ -88,6 +97,30 @@ LSYS_PAIR_FLOWS = (("H1 new flows", 3, 3, "a"), ("H3 one more flow", 1, 1, "a"),
                    ("H8 new flows over the maximum", 2, 0, "b"))
 # Its session deltas through the Binary API of the standby: sessions before and after.
 LSYS_PAIR_API = (("add", 3, 4), ("repeat", 4, 4), ("remove", 4, 3), ("add again", 3, 4))
+# application-identification-live.py: exchanges between the stacks of the peers that were answered, by the
+# policy and the application of their session, and those that were not, by how they ended.
+APPID_ANSWERED = {("web", "junos:HTTP"): 11, ("web", "junos:SSL"): 3, ("names", "junos:DNS"): 2, ("names", "junos:NTP"): 2,
+                  ("shell", "junos:SSH"): 2, ("all", "junos:HTTP"): 2, ("all", "junos:SSL"): 2, ("all", "junos:DNS"): 2,
+                  ("all", "junos:UNKNOWN"): 6}
+APPID_REFUSED = {"": 10, " on an open connection": 3, ", the connection did not open": 6}
+# The sessions that the Binary API reports: step, number of runs with it, sessions by application.
+APPID_API = (("A8", 2, "sessions=5 identifying=1 junos:DNS=1 junos:HTTP=1 junos:UNKNOWN=1 none=1"),
+             ("H2", 1, "sessions=4 junos:DNS=1 junos:HTTP=1 junos:UNKNOWN=1 none=1"),
+             ("H3", 1, "sessions=6 junos:DNS=1 junos:HTTP=1 junos:SSL=2 junos:UNKNOWN=1 none=1"))
+# Session deltas through the Binary API of the standby: rows sent and the sessions it holds afterwards.
+APPID_DELTA = (("add", 2, 6), ("repeat", 1, 6), ("remove", 1, 5), ("add again", 1, 6))
+# The sessions of the standby after a step, as source port and application.
+APPID_SNAPSHOT = "20001=junos:HTTP 20003=- 20004=junos:DNS 20005=junos:UNKNOWN"
+APPID_SYNCED = "20001=junos:HTTP 20002=junos:SSL 20003=- 20004=junos:DNS 20005=junos:UNKNOWN"
+APPID_STANDBY = (("H2 snapshot", APPID_SNAPSHOT), ("H2 snapshot again", APPID_SNAPSHOT),
+                 ("H3 delta", APPID_SNAPSHOT + " 20006=junos:SSL"), ("H3 delta again", APPID_SNAPSHOT + " 20006=junos:SSL"),
+                 ("H3 delta removed", APPID_SNAPSHOT), ("H3 binary API", APPID_SYNCED + " 20006=junos:SSL"),
+                 ("H3 binary API removed", APPID_SYNCED), ("H3", APPID_SYNCED + " 20006=junos:SSL"),
+                 ("H4 established", APPID_SYNCED + " 20006=junos:SSL"),
+                 ("H5 synchronized by the managers", "20010=junos:HTTP 20012=junos:DNS"),
+                 ("H5 identified and synchronized", "20010=junos:HTTP 20011=junos:SSL 20012=junos:DNS"),
+                 ("H5 established", "20010=junos:HTTP 20011=junos:SSL 20012=junos:DNS"))
+APPID_PACKETS = r"^([AH]\d .+): sent=(\d+) delivered=(\d+) dropped=(\d+) expected delivered=(\d+) dropped=(\d+)$"
 LSYS_FLOW = (r"^(.+): sent=(\d+) received=(\d+) wire=(\d+) replies=(\d+)(?: sources=\['([^']*)'\])? "
              r"expected received=(\d+) replies=(\d+)(?: source=(\S+))?$")
 
@@ -113,6 +146,10 @@ def one(text, pattern):
     rows = re.findall("^" + pattern + "$", text, re.M)
     require(len(rows) == 1, "missing or duplicate measurement: " + pattern)
     return rows[0]
+
+
+def times(text, pattern, count):
+    require(len(re.findall("^" + pattern + "$", text, re.M)) == count, f"expected {count} measurements: " + pattern)
 
 
 def release(version):
@@ -269,6 +306,48 @@ def measure(name, text, gate, osid, version):
         require(len(re.findall(r"^HA_LSYS ", text, re.M)) == len(LSYS_PAIR) + len(LSYS_PAIR_FLOWS) + len(LSYS_PAIR_API) + 1,
                 "logical-systems has a line of the HA pair that the release gate does not check")
         one(text, "PASS: logical systems on an HA pair against two plugin processes, the HA managers and packets")
+    elif name == "application-identification":
+        times(text, r"DATAPATH workers=2 shards=[1-9]\d*", 2)
+        one(text, "arca-firewalld version: " + re.escape(version))
+        for step in APPID_PLUGIN_STEPS:
+            times(text, rf"PASS {step}: .*", 2)
+        for step in APPID_STEPS:
+            one(text, rf"PASS {step}: .*")
+        packets = re.findall(APPID_PACKETS, text, re.M)
+        labels = Counter(p[0] for p in packets)
+        require(all(p[2:4] == p[4:6] and int(p[1]) == int(p[2]) + int(p[3]) for p in packets) and
+                sorted(Counter(label[0] + str(n) for label, n in labels.items()).items()) == [("A2", 79), ("H1", 12)],
+                "a step of application-identification is missing, repeated or differs from what it expects")
+
+        def total(part):
+            return tuple(sum(int(p[i]) for p in packets if p[0][0] == part) for i in (1, 2, 3))
+        require((total("A"), total("H")) == ((580, 492, 88), (56, 52, 4)),
+                "application-identification did not send, deliver and drop the packets of its steps")
+        for mode in ("routed", "bridged"):
+            one(text, f"PASS A: {mode} sent=290 delivered=246 dropped=44 workers=2")
+        for step, count, sessions in APPID_API:
+            times(text, f"{step} binary API applications: {sessions}", count)
+        require(Counter(re.findall(r": answered under policy (\S+) as (\S+)$", text, re.M)) == APPID_ANSWERED and
+                Counter(re.findall(r": no answer(.*)$", text, re.M)) == APPID_REFUSED,
+                "application-identification did not answer and refuse the exchanges of its steps")
+        one(text, "PASS B: exchanges=53 answered=32 refused=20 left-unidentified=1 "
+                  "through the daemon, the plugin and the stacks of the peers")
+        one(text, r"PASS B6: .* the log has a start line with policy and application for 32 sessions and none for 6 flows "
+                  r"that were refused")
+        require(55 <= int(one(text, r"B5: rolled back (\d+) s after commit confirmed 1")) <= 90,
+                "commit confirmed 1 did not roll back after one minute")
+        one(text, "PASS: application identification against the plugin, the daemon, its CLI and packets, workers=2")
+        one(text, "PASS: application identification against the plugin and packets across a bridge domain, workers=2")
+        for step, applications in APPID_STANDBY:
+            one(text, re.escape(f"{step}: standby applications {applications}"))
+        times(text, r".*: standby applications .*", len(APPID_STANDBY))
+        for step, rows, sessions in APPID_DELTA:
+            one(text, f"H3 {step} binary API delta rows={rows} sessions={sessions}")
+        at_most("application identification HA failover elapsed_ms",
+                one(text, r"HA_APPID H5 election a->b fenced=1 elapsed_ms=([0-9.]+)"), gate["ha"]["max_failover_ms"])
+        times(text, "HA_APPID .*", 1)
+        one(text, "PASS: application identification on an HA pair against two plugin processes, the HA managers and "
+                  "packets: sent=56 delivered=52 dropped=4")
     else:
         rate = int(name.split("-")[1])
         count = rate * 5

@@ -17,13 +17,16 @@ type PolicyTest struct {
 	Source          string `json:"source"`
 	Destination     string `json:"destination"`
 	DestinationPort int    `json:"destination_port,omitempty"`
-	Expect          string `json:"expect"` // permit or deny
-	Description     string `json:"description,omitempty"`
+	// DynamicApplication is what the flow is identified as. Without it the
+	// test stands for the flow before identification.
+	DynamicApplication string `json:"dynamic_application,omitempty"`
+	Expect             string `json:"expect"` // permit or deny
+	Description        string `json:"description,omitempty"`
 }
 
 func (c *Config) setSecurityPolicyTest(args []string) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: set security regression-test <name> from-zone <zone> to-zone <zone> protocol <proto> source <ip> destination <ip> [destination-port <port>] expect <permit|deny> [description <text>]")
+		return fmt.Errorf("usage: set security regression-test <name> from-zone <zone> to-zone <zone> protocol <proto> source <ip> destination <ip> [destination-port <port>] [dynamic-application <application>] expect <permit|deny> [description <text>]")
 	}
 	name := args[1]
 	if !identRe.MatchString(name) {
@@ -37,7 +40,7 @@ func (c *Config) setSecurityPolicyTest(args []string) error {
 		t.Protocol = "any"
 	}
 	for i := 2; i < len(args); {
-		kw, err := resolveKeyword(args[i], "from-zone", "to-zone", "protocol", "source", "destination", "source-port", "destination-port", "expect", "description")
+		kw, err := resolveKeyword(args[i], "from-zone", "to-zone", "protocol", "source", "destination", "source-port", "destination-port", "dynamic-application", "expect", "description")
 		if err != nil {
 			return fmt.Errorf("policy-test: %v", err)
 		}
@@ -72,6 +75,8 @@ func (c *Config) setSecurityPolicyTest(args []string) error {
 				return fmt.Errorf("destination-port must be an integer")
 			}
 			t.DestinationPort = n
+		case "dynamic-application":
+			t.DynamicApplication = val
 		case "expect":
 			e, err := resolveKeyword(val, "permit", "deny")
 			if err != nil {
@@ -110,6 +115,7 @@ func (c *Config) normalizePolicyTests() {
 		t.ToZone = strings.TrimSpace(t.ToZone)
 		t.Source = strings.TrimSpace(t.Source)
 		t.Destination = strings.TrimSpace(t.Destination)
+		t.DynamicApplication = strings.TrimSpace(t.DynamicApplication)
 		t.Description = strings.TrimSpace(t.Description)
 		c.PolicyTests[name] = t
 	}
@@ -152,6 +158,14 @@ func (c Config) validatePolicyTests() error {
 		if proto != "tcp" && proto != "udp" && t.DestinationPort != 0 {
 			return fmt.Errorf("%s: ports are only valid for tcp/udp", where)
 		}
+		if app := strings.TrimSpace(t.DynamicApplication); app != "" {
+			if _, ok := LookupDynamicApplication(app); !ok {
+				return fmt.Errorf("%s: unsupported dynamic-application %q (want one of %s)", where, app, strings.Join(DynamicApplicationNames(), ", "))
+			}
+			if !dynamicApplicationPossible(app, proto) {
+				return fmt.Errorf("%s: a %s flow is not identified as %s", where, proto, app)
+			}
+		}
 		expect := strings.ToLower(strings.TrimSpace(t.Expect))
 		if expect != "permit" && expect != "deny" {
 			return fmt.Errorf("%s: expect must be permit or deny", where)
@@ -179,6 +193,9 @@ func (c Config) RenderPolicyTestsSet() string {
 		fmt.Fprintf(&b, "set security regression-test %s from-zone %s to-zone %s protocol %s source %s destination %s", name, t.FromZone, t.ToZone, proto, t.Source, t.Destination)
 		if t.DestinationPort != 0 {
 			fmt.Fprintf(&b, " destination-port %d", t.DestinationPort)
+		}
+		if t.DynamicApplication != "" {
+			fmt.Fprintf(&b, " dynamic-application %s", t.DynamicApplication)
 		}
 		fmt.Fprintf(&b, " expect %s", t.Expect)
 		if t.Description != "" {
@@ -233,6 +250,8 @@ func (c Config) RunPolicyTests(now time.Time) PolicyTestReport {
 			Destination:     t.Destination,
 			DestinationPort: t.DestinationPort,
 			Time:            now,
+
+			DynamicApplication: t.DynamicApplication,
 		}
 		res := c.MatchFlow(q)
 		actual := res.Action

@@ -40,7 +40,8 @@ func impactSessions(committed config.Config, sessions []dataplane.Session) []con
 		out = append(out, config.ImpactSession{
 			Protocol: proto, Source: s.Src, SourcePort: s.SrcPort,
 			Destination: dst, DestinationPort: port,
-			FromZone: fromZone, ToZone: toZone, Rule: s.Rule,
+			FromZone: fromZone, ToZone: toZone, Rule: s.PolicyName(),
+			DynamicApplication: s.Application,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

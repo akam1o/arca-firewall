@@ -458,7 +458,7 @@ func TestLogicalSystemNameFieldsAreSorted(t *testing.T) {
 	}{
 		{Policy{},
 			[]string{"FromZone", "ToZone", "Application", "SourceAddressBook", "SourceAddressRefs", "DestinationAddressBook", "DestinationAddressRefs"},
-			[]string{"Name", "Protocol", "DestinationPort", "SourceAddress", "DestinationAddress", "Description", "SchedulerName", "LogSessionInit", "LogSessionClose", "Action", "Inspect", "Inactive"}},
+			[]string{"Name", "Protocol", "DestinationPort", "SourceAddress", "DestinationAddress", "Description", "SchedulerName", "LogSessionInit", "LogSessionClose", "Action", "Inspect", "Inactive", "DynamicApplications"}},
 		{NATRule{},
 			[]string{"Name", "RuleSet", "FromZone", "ToZone", "Application", "SourceAddressBook", "DestinationAddressBook", "TranslateSourcePool", "TranslateDestinationPool", "InternalZone", "ExternalZone"},
 			[]string{"Kind", "Protocol", "DestinationPort", "SourceAddress", "DestinationAddress", "TranslateSource", "TranslateSourceInterface", "TranslateDestination", "TranslatePort", "PortRangeStart", "PortRangeEnd", "InternalAddress", "ExternalAddress"}},

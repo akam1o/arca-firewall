@@ -165,7 +165,7 @@ func lsysGlobalName(kind lsysKind, s string) bool {
 	case lsysAddressRef:
 		return s == "any" || isAddressLiteral(s)
 	case lsysApplicationRef:
-		return s == AnyApplication || IsBuiltinApplication(s)
+		return s == AnyApplication || s == JunosDefaultsApplication || IsBuiltinApplication(s)
 	}
 	return false
 }
@@ -976,7 +976,7 @@ func lsysSubCheck(name string, sub Config) error {
 		}
 	}
 	applicationName := func(n string) error {
-		if n == AnyApplication || IsBuiltinApplication(n) {
+		if n == AnyApplication || n == JunosDefaultsApplication || IsBuiltinApplication(n) {
 			return fmt.Errorf(where+"application name %q is a predefined application", n)
 		}
 		return nil

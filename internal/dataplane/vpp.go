@@ -683,8 +683,15 @@ func renderVPPConfigAt(cfg config.Config, now time.Time, pbrRoutes []routing.Pol
 			if proto == "" {
 				proto = "any"
 			}
-			fmt.Fprintf(&b, "RULE %s %s %s %s %s %d %s %s\n",
-				p.FromZone, p.ToZone, p.CommentKey(), p.Action, proto, app.DestinationPort, src, dst)
+			// A tenth field makes the rule depend on the identified
+			// application. Rules without one keep the nine fields every
+			// plugin version reads.
+			dynamic := ""
+			if app.DynamicApplication != "" {
+				dynamic = " " + app.DynamicApplication
+			}
+			fmt.Fprintf(&b, "RULE %s %s %s %s %s %d %s %s%s\n",
+				p.FromZone, p.ToZone, p.CommentKey(), p.Action, proto, app.DestinationPort, src, dst, dynamic)
 		}
 		if inlineIPS && p.Inspect && p.Action == "permit" {
 			fmt.Fprintf(&b, "INSPECT_RULE %s\n", p.CommentKey())
@@ -834,9 +841,10 @@ func parseVPPShowRules(output string) (map[string]uint64, vppStats, bool) {
 			if err != nil {
 				continue
 			}
+			// A policy with several applications is one row for each.
 			key := fields[1]
-			result[RuleCommentPrefix+key] = hits
-			result[DenyCommentPrefix+key] = hits
+			result[RuleCommentPrefix+key] += hits
+			result[DenyCommentPrefix+key] += hits
 		case "NAT":
 			if len(fields) != 3 {
 				continue
@@ -993,7 +1001,7 @@ func parseVPPSessions(output string) []Session {
 	}
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
-		if len(fields) == 0 || fields[0] != "SESSION" || (len(fields) != 12 && len(fields) != 14) {
+		if len(fields) == 0 || fields[0] != "SESSION" || (len(fields) != 12 && len(fields) != 14 && len(fields) != 15) {
 			continue
 		}
 		expires, err := strconv.Atoi(fields[11])
@@ -1013,9 +1021,19 @@ func parseVPPSessions(output string) []Session {
 			Rule:         strings.ReplaceAll(fields[10], "|", "/"),
 			Expires:      expires,
 		}
-		if len(fields) == 14 {
+		if len(fields) >= 14 {
 			sess.Packets, _ = strconv.ParseUint(fields[12], 10, 64)
 			sess.Bytes, _ = strconv.ParseUint(fields[13], 10, 64)
+		}
+		if len(fields) == 15 {
+			// "pending" until the application is identified, its name after.
+			if fields[14] == "pending" {
+				sess.Identifying = true
+			} else if _, ok := config.LookupDynamicApplication(fields[14]); ok {
+				sess.Application = fields[14]
+			} else {
+				continue
+			}
 		}
 		sessions = append(sessions, sess)
 	}
@@ -1042,8 +1060,12 @@ func parseVPPEvents(output string) []SessionEvent {
 	}
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
-		if len(fields) == 0 || fields[0] != "EVENT" || len(fields) != 15 {
+		if len(fields) == 0 || fields[0] != "EVENT" || (len(fields) != 15 && len(fields) != 16) {
 			continue
+		}
+		application := ""
+		if len(fields) == 16 {
+			application = fields[15]
 		}
 		seq, err := strconv.ParseUint(fields[1], 10, 64)
 		if err != nil {
@@ -1069,6 +1091,7 @@ func parseVPPEvents(output string) []SessionEvent {
 			Rule:         strings.ReplaceAll(fields[12], "|", "/"),
 			Reason:       reason,
 			Timestamp:    ts,
+			Application:  application,
 		})
 	}
 	return events

@@ -14,12 +14,25 @@ type AppMatch struct {
 	DestinationPort int
 	Application     string
 	Set             string
+	// DynamicApplication is what the flow must be identified as: "" for
+	// nothing, "any", or the names separated by commas.
+	DynamicApplication string
 }
 
 // PolicyAppMatches resolves a policy's inline match or application reference
 // into concrete protocol/port matches.
 func (c Config) PolicyAppMatches(p Policy) []AppMatch {
-	return c.resolveAppMatches(p.Application, p.Protocol, p.DestinationPort)
+	application := p.EffectiveApplication()
+	if application == JunosDefaultsApplication {
+		return p.junosDefaultMatches()
+	}
+	out := c.resolveAppMatches(application, p.Protocol, p.DestinationPort)
+	if dynamic := p.dynamicApplicationCSV(); dynamic != "" {
+		for i := range out {
+			out[i].DynamicApplication = dynamic
+		}
+	}
+	return out
 }
 
 // NATAppMatches resolves a NAT rule's inline or application reference into
@@ -159,11 +172,11 @@ func NATTranslationText(n NATRule) string {
 // PolicyMatchText renders the match column for show security policies.
 func (c Config) PolicyMatchText(p Policy) string {
 	var parts []string
-	if p.Application != "" {
-		if _, isSet := c.ApplicationSets[p.Application]; isSet {
-			parts = append(parts, "application-set "+p.Application)
+	if application := p.EffectiveApplication(); application != "" {
+		if _, isSet := c.ApplicationSets[application]; isSet {
+			parts = append(parts, "application-set "+application)
 		} else {
-			parts = append(parts, "application "+p.Application)
+			parts = append(parts, "application "+application)
 		}
 	} else {
 		match := p.Protocol
@@ -171,6 +184,9 @@ func (c Config) PolicyMatchText(p Policy) string {
 			match += fmt.Sprintf("/%d", p.DestinationPort)
 		}
 		parts = append(parts, match)
+	}
+	if len(p.DynamicApplications) > 0 {
+		parts = append(parts, "dynamic-application "+bracketList(p.DynamicApplications))
 	}
 	if p.SourceAddress != "" {
 		parts = append(parts, "src "+p.SourceAddress)
@@ -201,7 +217,11 @@ type FlowQuery struct {
 	Source          string
 	Destination     string
 	DestinationPort int
-	Time            time.Time
+	// DynamicApplication is what the flow is identified as. Without it the
+	// query stands for the first packet of the flow: a policy that names
+	// dynamic applications matches when the flow could still be one of them.
+	DynamicApplication string
+	Time               time.Time
 }
 
 // RuleMatch is one policy that matched a flow query.
@@ -218,10 +238,50 @@ type MatchResult struct {
 	WinnerPosition int
 	Matches        []RuleMatch
 	Reason         string
+	// Candidates are the policies a flow without an application may end up
+	// under. They are set only when the answer depends on the application:
+	// for TCP the policies that match on dynamic-application, up to the first
+	// that does not; for anything else the policies the applications of the
+	// first packet lead to.
+	Candidates []string
+	// Pending says that one of the candidates permits a TCP flow, so the flow
+	// is forwarded until its application is identified. Winner is the first
+	// candidate then, which is the rule the data plane shows the session
+	// with, not the policy that decided.
+	Pending bool
+	// Undecided says that the first packet of the flow is permitted as one
+	// application and denied as another. Action is "undecided" then and
+	// there is no Winner.
+	Undecided bool
+}
+
+// UndecidedAction is the action of a result that depends on the application
+// of the first packet.
+const UndecidedAction = "undecided"
+
+// RuleName returns what the flow is shown under: the policy that decided,
+// pre-id-default-policy while a TCP flow is being identified, or the
+// policies the applications lead to.
+func (r MatchResult) RuleName() string {
+	switch {
+	case r.Pending:
+		return PreIDDefaultPolicy
+	case r.Winner != nil:
+		return r.Winner.Key()
+	case len(r.Candidates) > 0:
+		return strings.Join(r.Candidates, " or ")
+	}
+	return "(none)"
 }
 
 // Summary returns a compact decision reason suitable for session output.
 func (r MatchResult) Summary() string {
+	if r.Pending {
+		return "application not identified yet"
+	}
+	if r.Winner == nil && len(r.Candidates) > 0 {
+		return "decided by the application of the first packet"
+	}
 	if r.Winner == nil {
 		return "default deny (no matching rule)"
 	}
@@ -263,6 +323,9 @@ func (c Config) MatchFlow(q FlowQuery) MatchResult {
 	res.Action = p.Action
 	res.Winner = &p
 	res.WinnerPosition = winner.Position
+	if q.DynamicApplication == "" && p.UsesDynamicApplication() {
+		return c.matchUnidentifiedFlow(q, res)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "first-match: rule #%d in %s->%s matched first", winner.Position, q.FromZone, q.ToZone)
 	if len(res.Matches) > 1 {
@@ -274,6 +337,109 @@ func (c Config) MatchFlow(q FlowQuery) MatchResult {
 	}
 	fmt.Fprintf(&b, "; %s", winner.Explanation)
 	res.Reason = b.String()
+	return res
+}
+
+// possibleDynamicApplications returns what a flow of that protocol can be
+// identified as, in the order of the application numbers.
+func possibleDynamicApplications(protocol string) []string {
+	var out []string
+	for _, a := range dynamicApplications {
+		if dynamicApplicationPossible(a.Name, protocol) {
+			out = append(out, a.Name)
+		}
+	}
+	return out
+}
+
+// matchUnidentifiedFlow answers for a flow whose application the query does
+// not give, when the first policy that may apply depends on it. The data
+// plane decides the same way. A TCP flow is identified from the bytes after
+// the handshake: it is forwarded while a policy that may still apply permits
+// and dropped at once when none does. Anything else is identified from its
+// first packet, so it is never forwarded ahead of its policy.
+func (c Config) matchUnidentifiedFlow(q FlowQuery, res MatchResult) MatchResult {
+	type outcome struct {
+		action, rule string
+		apps         []string
+	}
+	var outcomes []outcome
+	var first MatchResult
+	apps := possibleDynamicApplications(q.Protocol)
+	for i, app := range apps {
+		byApp := q
+		byApp.DynamicApplication = app
+		r := c.MatchFlow(byApp)
+		if i == 0 {
+			first = r
+		}
+		rule := ""
+		if r.Winner != nil {
+			rule = r.Winner.Key()
+		}
+		found := false
+		for j := range outcomes {
+			if outcomes[j].rule == rule {
+				outcomes[j].apps = append(outcomes[j].apps, app)
+				found = true
+			}
+		}
+		if !found {
+			outcomes = append(outcomes, outcome{action: r.Action, rule: rule, apps: []string{app}})
+		}
+	}
+	parts := make([]string, 0, len(outcomes))
+	for _, o := range outcomes {
+		by := "by default"
+		if o.rule != "" {
+			by = "by " + o.rule
+		}
+		parts = append(parts, fmt.Sprintf("%s: %s %s", strings.Join(o.apps, ", "), o.action, by))
+	}
+	byApplication := strings.Join(parts, "; ")
+
+	if q.Protocol == "tcp" {
+		for _, m := range res.Matches {
+			res.Candidates = append(res.Candidates, m.Policy.Key())
+			res.Pending = res.Pending || m.Policy.Action == "permit"
+			if !m.Policy.UsesDynamicApplication() {
+				break
+			}
+		}
+		res.Action = "deny"
+		if res.Pending {
+			res.Action = "permit"
+			res.Reason = fmt.Sprintf("%s: forwarded until the application is identified, then %s", PreIDDefaultPolicy, byApplication)
+		} else {
+			res.Reason = fmt.Sprintf("no policy that may apply permits (%s), so the flow is dropped without identifying it",
+				strings.Join(res.Candidates, ", "))
+		}
+		return res
+	}
+	if len(outcomes) == 1 {
+		if len(apps) == 1 {
+			first.Reason += fmt.Sprintf("; identified as %s, as only TCP and UDP carry a signature", apps[0])
+		} else {
+			first.Reason += "; the same for every application the first packet can be identified as"
+		}
+		return first
+	}
+	res.Winner = nil
+	res.WinnerPosition = 0
+	res.Action = ""
+	for _, o := range outcomes {
+		if o.rule != "" {
+			res.Candidates = append(res.Candidates, o.rule)
+		}
+		switch {
+		case res.Action == "":
+			res.Action = o.action
+		case res.Action != o.action:
+			res.Action = UndecidedAction
+			res.Undecided = true
+		}
+	}
+	res.Reason = "decided by the application of the first packet: " + byApplication
 	return res
 }
 
@@ -290,7 +456,7 @@ func (c Config) policyMatchesFlow(p Policy, q FlowQuery) (bool, string) {
 	}
 	var matchedApp *AppMatch
 	for _, app := range c.PolicyAppMatches(p) {
-		if appMatchesFlow(app, q) {
+		if appMatchesFlow(app, q) && dynamicApplicationMatchesFlow(app, q) {
 			a := app
 			matchedApp = &a
 			break
@@ -345,7 +511,27 @@ func appMatchesFlow(app AppMatch, q FlowQuery) bool {
 	}
 }
 
+// dynamicApplicationMatchesFlow decides the dynamic-application part of a
+// match. A query without an application is the flow before identification.
+func dynamicApplicationMatchesFlow(app AppMatch, q FlowQuery) bool {
+	if app.DynamicApplication == "" {
+		return true
+	}
+	if q.DynamicApplication == "" {
+		return dynamicApplicationPossible(app.DynamicApplication, q.Protocol)
+	}
+	return dynamicApplicationInCSV(app.DynamicApplication, q.DynamicApplication)
+}
+
 func appMatchExplanation(app AppMatch) string {
+	text := appMatchText(app)
+	if app.DynamicApplication != "" {
+		text += "; dynamic-application " + strings.ReplaceAll(app.DynamicApplication, ",", " ")
+	}
+	return text
+}
+
+func appMatchText(app AppMatch) string {
 	desc := app.Protocol
 	if app.DestinationPort != 0 {
 		desc += fmt.Sprintf("/%d", app.DestinationPort)
@@ -398,14 +584,19 @@ func RenderMatchResult(q FlowQuery, r MatchResult) string {
 	if q.DestinationPort != 0 {
 		port = " destination-port " + strconv.Itoa(q.DestinationPort)
 	}
+	if q.DynamicApplication != "" {
+		port += " dynamic-application " + q.DynamicApplication
+	}
 	fmt.Fprintf(&b, "Flow: from-zone %s to-zone %s protocol %s source %s destination %s%s\n", q.FromZone, q.ToZone, q.Protocol, q.Source, q.Destination, port)
 	fmt.Fprintf(&b, "Action: %s\n", r.Action)
-	if r.Winner != nil {
-		fmt.Fprintf(&b, "Applied rule: %s\n", r.Winner.Key())
-	} else {
-		b.WriteString("Applied rule: (none)\n")
-	}
+	fmt.Fprintf(&b, "Applied rule: %s\n", r.RuleName())
 	fmt.Fprintf(&b, "Reason: %s\n", r.Reason)
+	switch {
+	case r.Pending:
+		b.WriteString("Note: this is the decision before the application is known. Add dynamic-application <application> for the decision once the flow is identified.\n")
+	case len(r.Candidates) > 0:
+		b.WriteString("Note: the application is not given. Add dynamic-application <application> for the decision on one application.\n")
+	}
 	if len(r.Matches) > 0 {
 		b.WriteString("Matching rules:\n")
 		for i, m := range r.Matches {

@@ -218,6 +218,7 @@ type Policy struct {
 	Protocol               string   `json:"protocol,omitempty"` // tcp, udp, icmp, any
 	DestinationPort        int      `json:"destination_port,omitempty"`
 	Application            string   `json:"application,omitempty"`
+	DynamicApplications    []string `json:"dynamic_applications,omitempty"`
 	SourceAddress          string   `json:"source_address,omitempty"`
 	SourceAddressBook      string   `json:"source_address_book,omitempty"`
 	SourceAddressRefs      []string `json:"source_address_refs,omitempty"`
@@ -433,6 +434,7 @@ func (c Config) Clone() Config {
 		for i, p := range c.Policies {
 			p.SourceAddressRefs = append([]string(nil), p.SourceAddressRefs...)
 			p.DestinationAddressRefs = append([]string(nil), p.DestinationAddressRefs...)
+			p.DynamicApplications = append([]string(nil), p.DynamicApplications...)
 			out.Policies[i] = p
 		}
 	} else {
@@ -980,6 +982,9 @@ func (c Config) validate() error {
 		if !identRe.MatchString(name) {
 			return fmt.Errorf("invalid application name %q", name)
 		}
+		if name == JunosDefaultsApplication {
+			return fmt.Errorf("application name %q is a predefined application", name)
+		}
 		if err := validateProtocolPort("application "+fmt.Sprintf("%q", name), app.Protocol, app.DestinationPort); err != nil {
 			return err
 		}
@@ -987,6 +992,9 @@ func (c Config) validate() error {
 	for name, set := range c.ApplicationSets {
 		if !identRe.MatchString(name) {
 			return fmt.Errorf("invalid application-set name %q", name)
+		}
+		if name == JunosDefaultsApplication {
+			return fmt.Errorf("application-set name %q is a predefined application", name)
 		}
 		if _, both := c.Applications[name]; both {
 			return fmt.Errorf("name %q is defined as both application and application-set", name)
@@ -1196,13 +1204,16 @@ func (c Config) validate() error {
 			}
 			_, isApp := c.Applications[p.Application]
 			_, isSet := c.ApplicationSets[p.Application]
-			if !isApp && !isSet && !IsBuiltinApplication(p.Application) && p.Application != AnyApplication {
+			if !isApp && !isSet && !IsBuiltinApplication(p.Application) && p.Application != AnyApplication && p.Application != JunosDefaultsApplication {
 				return fmt.Errorf("%s: references undefined application or application-set %q", where, p.Application)
 			}
 		} else {
 			if err := validateProtocolPort(where, p.Protocol, p.DestinationPort); err != nil {
 				return err
 			}
+		}
+		if err := c.validateDynamicApplications(where, p); err != nil {
+			return err
 		}
 		if p.SourceAddress != "" && p.SourceAddressBook != "" {
 			return fmt.Errorf("%s: specify either source-address or source-address-book, not both", where)
@@ -1249,6 +1260,9 @@ func (c Config) validate() error {
 			}
 			seenMarks[m] = p.Key()
 		}
+	}
+	if err := c.validateDynamicApplicationOrder(); err != nil {
+		return err
 	}
 	if c.Management != nil {
 		for _, src := range c.Management.AllowedSources {

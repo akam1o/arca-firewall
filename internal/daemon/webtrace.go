@@ -119,8 +119,9 @@ func (e *Engine) WebTrace(author string, q webui.TraceQuery) (webui.TraceResult,
 			Src: s.Src, SrcPort: s.SrcPort, Dst: s.Dst, DstPort: s.DstPort,
 			TransSrc: s.TransSrc, TransSrcPort: s.TransSrcPort,
 			TransDst: s.TransDst, TransDstPort: s.TransDstPort,
-			FromZone: from, ToZone: to, Rule: s.Rule,
-			Reason: sessionReason(cfg, s), Expires: s.Expires,
+			FromZone: from, ToZone: to, Rule: s.PolicyName(),
+			Application: s.DynamicApplication(),
+			Reason:      sessionReason(cfg, s), Expires: s.Expires,
 			Packets: s.Packets, Bytes: s.Bytes,
 		}
 		out.Sessions = append(out.Sessions, row)

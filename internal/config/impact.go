@@ -21,6 +21,9 @@ type ImpactSession struct {
 	FromZone        string
 	ToZone          string
 	Rule            string
+	// DynamicApplication is what the session was identified as, "" when it
+	// is not identified or its policy does not depend on it.
+	DynamicApplication string
 }
 
 // FlowImpact compares the committed and candidate decisions for one test flow.
@@ -79,10 +82,7 @@ type ImpactReport struct {
 }
 
 func policyWinnerKey(r MatchResult) string {
-	if r.Winner == nil {
-		return "(none)"
-	}
-	return r.Winner.Key()
+	return r.RuleName()
 }
 
 func decisionText(action, rule string) string {
@@ -158,9 +158,16 @@ func flowQueryForPolicy(c Config, p Policy, app AppMatch, toLocal bool) (FlowQue
 	if proto == "" {
 		proto = "any"
 	}
+	dynamic := app.DynamicApplication
+	if dynamic == DynamicApplicationAny {
+		dynamic = ""
+	} else if i := strings.Index(dynamic, ","); i >= 0 {
+		dynamic = dynamic[:i]
+	}
 	return FlowQuery{
 		FromZone: p.FromZone, ToZone: p.ToZone, Protocol: proto,
 		Source: src, Destination: dst, DestinationPort: app.DestinationPort,
+		DynamicApplication: dynamic,
 	}, true
 }
 
@@ -179,13 +186,16 @@ func policyFlowQueries(c Config, p Policy) []FlowQuery {
 }
 
 func flowQueryKey(q FlowQuery) string {
-	return fmt.Sprintf("%s|%s|%s|%s|%s|%d", q.FromZone, q.ToZone, q.Protocol, q.Source, q.Destination, q.DestinationPort)
+	return fmt.Sprintf("%s|%s|%s|%s|%s|%d|%s", q.FromZone, q.ToZone, q.Protocol, q.Source, q.Destination, q.DestinationPort, q.DynamicApplication)
 }
 
 func flowQueryText(q FlowQuery) string {
 	port := ""
 	if q.DestinationPort != 0 {
 		port = fmt.Sprintf(" destination-port %d", q.DestinationPort)
+	}
+	if q.DynamicApplication != "" {
+		port += " dynamic-application " + q.DynamicApplication
 	}
 	return fmt.Sprintf("from-zone %s to-zone %s protocol %s source %s destination %s%s",
 		q.FromZone, q.ToZone, q.Protocol, q.Source, q.Destination, port)
@@ -381,6 +391,7 @@ func AnalyzePolicyImpact(committed, candidate Config, sessions []ImpactSession, 
 			FromZone: s.FromZone, ToZone: s.ToZone, Protocol: s.Protocol,
 			Source: s.Source, Destination: s.Destination,
 			DestinationPort: s.DestinationPort, Time: now,
+			DynamicApplication: s.DynamicApplication,
 		}
 		oldRes := committed.MatchFlow(q)
 		newRes := candidate.MatchFlow(q)

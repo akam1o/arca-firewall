@@ -12,7 +12,7 @@ var (
 	securityZoneTargets = []string{"security-zone"}
 	interfaceKeywords   = []string{"interfaces", "interface"}
 	matchKeywords       = []string{
-		"protocol", "destination-port", "port", "application", "application-set",
+		"protocol", "destination-port", "port", "application", "application-set", "dynamic-application",
 		"source-address", "source", "source-address-book", "source-book",
 		"destination-address", "destination", "destination-address-book", "destination-book",
 	}
@@ -561,6 +561,8 @@ func (c *Config) applyPolicyMatch(p *Policy, terms []string) error {
 			p.Application = values[0]
 			p.Protocol = ""
 			p.DestinationPort = 0
+		case "dynamic-application":
+			p.DynamicApplications = append([]string(nil), values...)
 		case "source-address", "source":
 			if len(values) == 1 && values[0] == "any" {
 				p.SourceAddress = ""
@@ -639,6 +641,8 @@ func clearPolicyMatchField(p *Policy, key string) {
 		}
 	case "destination-port", "port":
 		p.DestinationPort = 0
+	case "dynamic-application":
+		p.DynamicApplications = nil
 	case "source-address", "source", "source-address-book", "source-book":
 		p.SourceAddress = ""
 		p.SourceAddressBook = ""
@@ -651,6 +655,7 @@ func clearPolicyMatchField(p *Policy, key string) {
 		p.Application = ""
 		p.Protocol = "any"
 		p.DestinationPort = 0
+		p.DynamicApplications = nil
 		p.SourceAddress = ""
 		p.SourceAddressBook = ""
 		p.SourceAddressRefs = nil
@@ -1337,7 +1342,9 @@ func (c Config) renderSet() string {
 			} else {
 				match = append(match, "application", p.Application)
 			}
-		} else {
+		} else if p.EffectiveApplication() == "" {
+			// A policy that takes its application from dynamic-application
+			// shows none, as Junos does.
 			proto := p.Protocol
 			if proto == "" {
 				proto = "any"
@@ -1346,6 +1353,9 @@ func (c Config) renderSet() string {
 			if p.DestinationPort != 0 {
 				match = append(match, "destination-port", strconv.Itoa(p.DestinationPort))
 			}
+		}
+		if len(p.DynamicApplications) > 0 {
+			match = append(match, "dynamic-application", bracketList(p.DynamicApplications))
 		}
 		if p.SourceAddress != "" {
 			match = append(match, "source-address", p.SourceAddress)

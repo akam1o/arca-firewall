@@ -87,6 +87,24 @@
       "release": "logical-systems"
     },
     {
+      "test": "github.com/akam1o/arca-firewall/internal/dataplane.TestVPPApplicationLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "private VPP namespaces as root",
+      "release": "application-identification"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/dataplane.TestVPPApplicationDeltaLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "private VPP namespaces as root",
+      "release": "application-identification"
+    },
+    {
       "test": "github.com/akam1o/arca-firewall/internal/dataplane.TestVPPNATRulesLive",
       "profiles": [
         "development",

@@ -354,6 +354,7 @@ func policySchema() map[string]*schema.Schema {
 		"protocol":                 {Type: schema.TypeString, Optional: true, Default: "any", Description: "Protocol match."},
 		"destination_port":         {Type: schema.TypeInt, Optional: true, Description: "Destination port match."},
 		"application":              {Type: schema.TypeString, Optional: true, Description: "Application or application-set match."},
+		"dynamic_applications":     {Type: schema.TypeList, Optional: true, Elem: &schema.Schema{Type: schema.TypeString}, Description: "Applications the flow is identified as: any, none or names such as junos:HTTP."},
 		"source_address":           {Type: schema.TypeString, Optional: true, Description: "Source address/CIDR match."},
 		"source_address_book":      {Type: schema.TypeString, Optional: true, Description: "Source address book."},
 		"source_address_refs":      {Type: schema.TypeList, Optional: true, Elem: &schema.Schema{Type: schema.TypeString}, Description: "Source address references."},
@@ -407,6 +408,7 @@ func policyFieldsFromData(d *schema.ResourceData) map[string]any {
 		"protocol":                 d.Get("protocol").(string),
 		"destination_port":         d.Get("destination_port").(int),
 		"application":              d.Get("application").(string),
+		"dynamic_applications":     stringList(d.Get("dynamic_applications")),
 		"source_address":           d.Get("source_address").(string),
 		"source_address_book":      d.Get("source_address_book").(string),
 		"source_address_refs":      stringList(d.Get("source_address_refs")),
@@ -501,6 +503,7 @@ func resourcePolicyRead(ctx context.Context, d *schema.ResourceData, meta interf
 	_ = d.Set("protocol", policyFieldString(p, "protocol"))
 	_ = d.Set("destination_port", policyFieldInt(p, "destination_port"))
 	_ = d.Set("application", policyFieldString(p, "application"))
+	_ = d.Set("dynamic_applications", policyFieldStrings(p, "dynamic_applications"))
 	_ = d.Set("source_address", policyFieldString(p, "source_address"))
 	_ = d.Set("source_address_book", policyFieldString(p, "source_address_book"))
 	_ = d.Set("source_address_refs", policyFieldStrings(p, "source_address_refs"))

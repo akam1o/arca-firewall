@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	fw "github.com/akam1o/arca-firewall/internal/binapi/arca_fw"
+	"github.com/akam1o/arca-firewall/internal/config"
 	"go.fd.io/govpp/api"
 )
 
@@ -18,7 +19,8 @@ var deltaProtocols = map[string]uint8{
 }
 
 // Validate the entire HA payload before sending the first batch. Older peers
-// omit the VRF pair and/or PBR table. IPv4 starts at byte zero on this wire.
+// omit the VRF pair and/or PBR table, and only a session that was identified
+// ends with its application. IPv4 starts at byte zero on this wire.
 func parseSessionDeltas(text string) ([]fw.ArcaFwDelta, error) {
 	var rows []fw.ArcaFwDelta
 	for i, line := range strings.Split(text, "\n") {
@@ -40,6 +42,13 @@ func parseDelta(f []string, d *fw.ArcaFwDelta) error {
 	case f[0] == "DEL" && len(f) == 7:
 		d.Remove = 1
 	case f[0] == "SYNC" && (len(f) == 13 || len(f) == 15 || len(f) == 16):
+	case f[0] == "SYNC" && len(f) == 17:
+		app, ok := config.LookupDynamicApplication(f[16])
+		if !ok {
+			return fmt.Errorf("invalid application %q", f[16])
+		}
+		d.Application = uint8(app.ID)
+		f = f[:16]
 	default:
 		return fmt.Errorf("invalid operation or field count")
 	}

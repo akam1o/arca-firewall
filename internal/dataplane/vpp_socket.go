@@ -126,6 +126,7 @@ func (r *socketReader) Sessions(ctx context.Context) ([]Session, error) {
 			row.SrcPort, row.DstPort = fmt.Sprint(s.SrcPort), fmt.Sprint(s.DstPort)
 			row.TransSrcPort, row.TransDstPort = fmt.Sprint(s.TransSrcPort), fmt.Sprint(s.TransDstPort)
 		}
+		sessionApplication(&row, s.Application)
 		rows = append(rows, row)
 	})
 	if err != nil {

@@ -17,6 +17,7 @@ type Session struct {
 	FromZone       string `json:"from_zone,omitempty"`
 	ToZone         string `json:"to_zone,omitempty"`
 	Rule           string `json:"rule,omitempty"`
+	Application    string `json:"application,omitempty"`
 	Reason         string `json:"reason,omitempty"`
 	PolicyAction   string `json:"policy_action,omitempty"`
 	PolicyMatch    string `json:"policy_match,omitempty"`

@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
-from validation_profiles import DEVELOPMENT, JUNOS, LAB, LSYS, LSYS_PAIR, LSYS_PAIR_API, LSYS_PAIR_FLOWS, LSYS_STEPS, SUITES, collect, evaluate, expected_skips, load_gate, result  # noqa: E402
+from validation_profiles import APPID_ANSWERED, APPID_API, APPID_DELTA, APPID_PLUGIN_STEPS, APPID_REFUSED, APPID_STANDBY, APPID_STEPS, DEVELOPMENT, JUNOS, LAB, LSYS, LSYS_PAIR, LSYS_PAIR_API, LSYS_PAIR_FLOWS, LSYS_STEPS, SUITES, collect, evaluate, expected_skips, load_gate, result  # noqa: E402
 
 GATE = dict(revision=0, upgrade_from="1.1.0",
             tcp=dict(min_mbps={"0": 100, "1": 150, "2": 200}, max_drain_ms=50, min_cps=2000, max_p99_ms=10),
@@ -107,6 +107,33 @@ IPS_BUFFER held=0 bytes=0 resumed=0 denied=0 expired=0 cleared=64 drops=0"""
                          [f"HA_LSYS H3 binary API {step}: rows=1 sessions={before}->{after}" for step, before, after in LSYS_PAIR_API] +
                          ["HA_LSYS H8 election a->b fenced=1 elapsed_ms=3512.250",
                           "PASS: logical systems on an HA pair against two plugin processes, the HA managers and packets"])
+    if name == "application-identification":
+        def packets(part, delivered, last, refused):
+            rows = [(f"{part}1 flow {i}", n, n) for i, n in enumerate(delivered)] + [(f"{part}2 refused {i}", 1, 0) for i in range(refused)]
+            return [f"{step}: sent={sent} delivered={rx} dropped={sent - rx} expected delivered={rx} dropped={sent - rx}"
+                    for step, sent, rx in rows + [(f"{part}3 last", last, last)]]
+        plugin = (["DATAPATH workers=2 shards=64"] + packets("A", [7] * 34, 8, 44) + [f"PASS {step}: done" for step in APPID_PLUGIN_STEPS] +
+                  ["A8 binary API applications: " + APPID_API[0][2]])
+        return "\n".join(plugin + ["PASS A: routed sent=290 delivered=246 dropped=44 workers=2", "arca-firewalld version: 1.2.3"] +
+                         [f"PASS {step}: done" for step in APPID_STEPS if step[0] == "B" and step != "B6"] +
+                         [f"B exchange {i}: answered under policy {policy} as {application}"
+                          for (policy, application), n in APPID_ANSWERED.items() for i in range(n)] +
+                         [f"B exchange {i}: no answer{how}" for how, n in APPID_REFUSED.items() for i in range(n)] +
+                         ["B5: rolled back 60 s after commit confirmed 1",
+                          "PASS B6: shown; the log has a start line with policy and application for 32 sessions and none for 6 flows "
+                          "that were refused",
+                          "PASS B: exchanges=53 answered=32 refused=20 left-unidentified=1 through the daemon, the plugin and the "
+                          "stacks of the peers",
+                          "PASS: application identification against the plugin, the daemon, its CLI and packets, workers=2"] +
+                         plugin + ["PASS A: bridged sent=290 delivered=246 dropped=44 workers=2",
+                                   "PASS: application identification against the plugin and packets across a bridge domain, workers=2"] +
+                         packets("H", [6] * 7, 10, 4) + [f"PASS {step}: done" for step in APPID_STEPS if step[0] == "H"] +
+                         [f"{step} binary API applications: {sessions}" for step, _, sessions in APPID_API[1:]] +
+                         [f"{step}: standby applications {applications}" for step, applications in APPID_STANDBY] +
+                         [f"H3 {step} binary API delta rows={rows} sessions={sessions}" for step, rows, sessions in APPID_DELTA] +
+                         ["HA_APPID H5 election a->b fenced=1 elapsed_ms=3512.250",
+                          "PASS: application identification on an HA pair against two plugin processes, the HA managers and "
+                          "packets: sent=56 delivered=52 dropped=4"])
     rate = int(name.split("-")[1])
     n = rate * 5
     return ("target=8192 tx=8192 rx=8192 missing=0 elapsed=1 pps=8192 oerrors=0 ierrors=0\n"
@@ -289,6 +316,47 @@ class Profiles(unittest.TestCase):
                          ("HA_LSYS H8 election", "HA_LSYS H9 unchecked: a=1\nHA_LSYS H8 election"),
                          ("against two plugin processes, the HA managers and packets", "against two plugin processes and packets")):
             self.rejected(old, new, only="logical-systems")
+        for old, new in (("version: 1.2.3", "version: 1.2.2"), ("DATAPATH workers=2", "DATAPATH workers=1"),
+                         ("PASS B4 rollback: done", ""), ("PASS H5: done", ""), ("packets, workers=2", "packets, workers=0"),
+                         # The bridged run is missing, or a step of it.
+                         ("PASS A: bridged sent=290 delivered=246", "PASS A: routed sent=290 delivered=246"),
+                         ("PASS A3 ipv6: done\nPASS A4 ipv6: done\nPASS A5 ipv6: done\nPASS A6 ipv6: done\nPASS A7 ipv6: done\n"
+                          "PASS A8: done\nA8 binary API applications: sessions=5 identifying=1 junos:DNS=1 junos:HTTP=1 junos:UNKNOWN=1 "
+                          "none=1\nPASS A: bridged",
+                          "PASS A4 ipv6: done\nPASS A5 ipv6: done\nPASS A6 ipv6: done\nPASS A7 ipv6: done\n"
+                          "PASS A8: done\nA8 binary API applications: sessions=5 identifying=1 junos:DNS=1 junos:HTTP=1 junos:UNKNOWN=1 "
+                          "none=1\nPASS A: bridged"),
+                         # A packet passed that was to be dropped, or the other way round.
+                         ("A2 refused 7: sent=1 delivered=0 dropped=1 expected delivered=0 dropped=1",
+                          "A2 refused 7: sent=1 delivered=1 dropped=0 expected delivered=0 dropped=1"),
+                         ("A2 refused 7: sent=1 delivered=0 dropped=1 expected delivered=0 dropped=1",
+                          "A2 refused 7: sent=1 delivered=1 dropped=0 expected delivered=1 dropped=0"),
+                         ("H1 flow 3: sent=6 delivered=6 dropped=0 expected delivered=6 dropped=0",
+                          "H1 flow 3: sent=6 delivered=5 dropped=1 expected delivered=5 dropped=1"),
+                         ("H2 refused 0: sent=1 delivered=0 dropped=1 expected delivered=0 dropped=1\n", ""),
+                         # An exchange ran under another policy or application, or was answered where it must not be.
+                         ("B exchange 0: answered under policy all as junos:UNKNOWN", "B exchange 0: answered under policy web as junos:UNKNOWN"),
+                         ("B exchange 0: answered under policy shell as junos:SSH", "B exchange 0: answered under policy shell as junos:UNKNOWN"),
+                         ("B exchange 2: no answer on an open connection", "B exchange 2: answered under policy web as junos:SSL"),
+                         ("B exchange 5: no answer, the connection did not open\n", ""),
+                         ("answered=32 refused=20 left-unidentified=1", "answered=33 refused=20 left-unidentified=0"),
+                         ("for 32 sessions and none for 6 flows", "for 31 sessions and none for 6 flows"),
+                         ("rolled back 60 s", "rolled back 12 s"),
+                         # The standby holds another application, or a session it was not given.
+                         ("H3 delta: standby applications 20001=junos:HTTP", "H3 delta: standby applications 20001=junos:SSL"),
+                         ("H4 established: standby applications 20001=junos:HTTP 20002=junos:SSL",
+                          "H4 established: standby applications 20001=junos:HTTP 20002=junos:UNKNOWN"),
+                         ("H5 synchronized by the managers: standby applications 20010=junos:HTTP 20012=junos:DNS",
+                          "H5 synchronized by the managers: standby applications 20010=junos:HTTP 20011=junos:UNKNOWN 20012=junos:DNS"),
+                         ("H3 binary API applications: sessions=6 junos:DNS=1 junos:HTTP=1 junos:SSL=2",
+                          "H3 binary API applications: sessions=6 junos:DNS=1 junos:HTTP=2 junos:SSL=1"),
+                         ("H3 repeat binary API delta rows=1 sessions=6", "H3 repeat binary API delta rows=1 sessions=7"),
+                         ("H3 remove binary API delta rows=1 sessions=5\n", ""),
+                         ("elapsed_ms=3512.250", "elapsed_ms=4321.001"),
+                         ("HA_APPID H5 election", "HA_APPID H6 unchecked: a=1\nHA_APPID H5 election"),
+                         ("H5 established: standby", "H6 unchecked: standby applications 1=junos:HTTP\nH5 established: standby"),
+                         ("against two plugin processes, the HA managers and packets", "against two plugin processes and packets")):
+            self.rejected(old, new, only="application-identification")
         self.assertTrue(self.passed("ci"))
 
     def test_identity(self):

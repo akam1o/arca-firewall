@@ -27,6 +27,7 @@ type VPPBinarySession struct {
 	TransDstPort uint16
 	RuleKey      string
 	Expires      uint32
+	Application  uint8
 }
 
 // VPPBinaryStatsReply matches arca_fw_stats_reply.
@@ -89,14 +90,16 @@ func (r *VPPRPCReader) Sessions(ctx context.Context) ([]Session, error) {
 	out := make([]Session, 0, len(dump))
 	for _, s := range dump {
 		proto := protoNameFromNumber(s.Protocol)
-		out = append(out, Session{
+		row := Session{
 			Protocol: proto,
 			Src:      ipFrom16(s.Src), SrcPort: portString(s.SrcPort),
 			Dst: ipFrom16(s.Dst), DstPort: portString(s.DstPort),
 			TransSrc: ipFrom16(s.TransSrc), TransSrcPort: portString(s.TransSrcPort),
 			TransDst: ipFrom16(s.TransDst), TransDstPort: portString(s.TransDstPort),
 			Rule: s.RuleKey, Expires: int(s.Expires),
-		})
+		}
+		sessionApplication(&row, s.Application)
+		out = append(out, row)
 	}
 	return out, nil
 }

@@ -72,6 +72,32 @@ VLIB_PLUGIN_REGISTER () = {
 #define ARCA_KEY_RULE 128
 #define ARCA_KEY_NAT 64
 
+/* Application identification. A rule that names applications makes the
+ * answer for a flow depend on its first bytes. */
+#define ARCA_APP_UNKNOWN 1
+#define ARCA_APP_HTTP 2
+#define ARCA_APP_SSL 3
+#define ARCA_APP_SSH 4
+#define ARCA_APP_DNS 5
+#define ARCA_APP_QUIC 6
+#define ARCA_APP_NTP 7
+#define ARCA_APP_MAX 8
+#define ARCA_APP_ALL 0xfeu
+#define ARCA_APP_BIT(a) (1u << (a))
+#define ARCA_APP_TCP (ARCA_APP_BIT (ARCA_APP_UNKNOWN) | ARCA_APP_BIT (ARCA_APP_HTTP) | \
+                      ARCA_APP_BIT (ARCA_APP_SSL) | ARCA_APP_BIT (ARCA_APP_SSH) | \
+                      ARCA_APP_BIT (ARCA_APP_DNS))
+#define ARCA_APP_UDP (ARCA_APP_BIT (ARCA_APP_UNKNOWN) | ARCA_APP_BIT (ARCA_APP_DNS) | \
+                      ARCA_APP_BIT (ARCA_APP_QUIC) | ARCA_APP_BIT (ARCA_APP_NTP))
+#define ARCA_APP_HEAD 16
+#define ARCA_APP_STATE_PENDING 1
+#define ARCA_APP_STATE_FINAL 2
+_Static_assert (ARCA_APP_MAX == ARCA_FW_APPLICATIONS, "application table size");
+
+static const char *const arca_app_names[ARCA_APP_MAX] = {
+  "-", "junos:UNKNOWN", "junos:HTTP", "junos:SSL", "junos:SSH", "junos:DNS", "junos:QUIC", "junos:NTP",
+};
+
 typedef struct {
   u8 family; /* 4 or 6 */
   u8 prefix;
@@ -128,6 +154,7 @@ typedef struct {
   arca_cidr_set_t src;
   arca_cidr_set_t dst;
   u8 inspect;
+  u32 apps; /* ARCA_APP_BIT of each application, 0 when the rule names none */
   u64 hits;
 } arca_rule_t;
 
@@ -199,6 +226,15 @@ typedef struct {
   u64 bytes;
   u64 last_seen;
   u32 timeout;
+  /* While pending, rule_key names the first candidate and the session has
+   * produced neither a hit nor an event. The first bytes of each direction
+   * are kept by sequence number until they name the application. */
+  u8 app;
+  u8 app_state;
+  u8 app_isn_set;
+  u8 app_have[2];
+  u32 app_isn[2];
+  u8 app_head[2][ARCA_APP_HEAD];
   char rule_key[ARCA_KEY_RULE];
   char nat_name[ARCA_KEY_NAT];
 } arca_session_t;
@@ -359,7 +395,7 @@ typedef struct {
   u8 kind; /* 1 start, 2 close */
   u8 family;
   u8 proto;
-  u8 reserved;
+  u8 app;
   u32 o_src, o_dst, t_src, t_dst;
   u8 o_src6[16], o_dst6[16], t_src6[16], t_dst6[16];
   u16 o_sport, o_dport, t_sport, t_dport;
@@ -393,6 +429,12 @@ typedef struct {
   u64 lsys_limit_drops[ARCA_MAX_LSYS + 1];     /* own maximum reached */
   u64 lsys_pool_drops[ARCA_MAX_LSYS + 1];      /* firewall full or the rest reserved */
   u64 lsys_isolation_drops[ARCA_MAX_LSYS + 1]; /* towards another system */
+  u64 app_sessions[ARCA_APP_MAX]; /* sessions identified, by application */
+  u64 appid_denied;               /* closed by the policy of the application */
+  u64 appid_nosyn_drops;          /* TCP without a session that did not open one */
+  u64 appid_ooo_drops;            /* data that could not be placed before identification */
+  u64 appid_frag_drops;           /* fragments before identification */
+  u32 app_pending;
   arca_zone_protect_t zone_protect[ARCA_MAX_ZONES + 1];
   arca_screen_t screen[ARCA_MAX_ZONES + 1];
   u32 cleanup_cursor;
@@ -1790,6 +1832,7 @@ fw_event_add (int kind, arca_session_t *s, const char *reason)
   tmp.o_dport = s->o_dport;
   tmp.t_sport = s->t_sport;
   tmp.t_dport = s->t_dport;
+  tmp.app = s->app_state == ARCA_APP_STATE_FINAL ? s->app : 0;
   snprintf (tmp.rule_key, sizeof (tmp.rule_key), "%s", s->rule_key);
   if (reason)
     snprintf (tmp.reason, sizeof (tmp.reason), "%s", reason);
@@ -1832,8 +1875,12 @@ fw_session_free_reason (int shard, int idx, const char *reason)
   arca_session_t *s = &sh->sessions[idx];
   if (!s->used)
     return;
-  if (s->rule_key[0] != 0)
+  if (s->app_state == ARCA_APP_STATE_PENDING) {
+    if (sh->app_pending)
+      sh->app_pending--;
+  } else if (s->rule_key[0] != 0) {
     fw_event_add (2, s, reason ? reason : "close");
+  }
   session_policy_index (sh, idx, s, 0);
   fw_session_del_keys (s);
   if (s->nat_port_claimed)
@@ -1999,6 +2046,410 @@ rule_matches (arca_rule_t *r, u8 from_zone, u8 to_zone, u8 proto, u16 dport,
   if (!cidr_set_contains (&r->dst, family, dst))
     return 0;
   return 1;
+}
+
+static int
+app_id_by_name (const char *name)
+{
+  for (int i = 1; i < ARCA_APP_MAX; i++)
+    if (strcmp (name, arca_app_names[i]) == 0)
+      return i;
+  return -1;
+}
+
+/* "any" or a comma-separated list of application names. */
+static int
+parse_apps (const char *csv, u32 *apps)
+{
+  if (strcmp (csv, "any") == 0) {
+    *apps = ARCA_APP_ALL;
+    return 0;
+  }
+  char buf[256];
+  if (strlen (csv) >= sizeof (buf))
+    return -1;
+  snprintf (buf, sizeof (buf), "%s", csv);
+  u32 out = 0;
+  char *save = NULL;
+  for (char *tok = strtok_r (buf, ",", &save); tok; tok = strtok_r (NULL, ",", &save)) {
+    int id = app_id_by_name (tok);
+    if (id < 0)
+      return -1;
+    out |= ARCA_APP_BIT (id);
+  }
+  if (!out)
+    return -1;
+  *apps = out;
+  return 0;
+}
+
+/* With app 0 the application is not known yet. The rules that name one and
+ * could still apply are candidates, up to the first rule that names none.
+ * When a candidate permits, *pending is set and the first candidate is
+ * returned; when none does, the first candidate denies the flow now. With
+ * an application the first rule that accepts it is the answer. */
+static int
+policy_lookup (u8 from_zone, u8 to_zone, u8 proto, u16 dport, u8 family,
+               const u8 *src, const u8 *dst, u8 app, int *pending)
+{
+  u32 possible = proto == 6 ? ARCA_APP_TCP : proto == 17 ? ARCA_APP_UDP : ARCA_APP_BIT (ARCA_APP_UNKNOWN);
+  int first = -1, permit = 0;
+  for (int r = fw_main.pair_rule_head[from_zone][to_zone]; r >= 0; r = fw_main.rule_next[r]) {
+    arca_rule_t *rule = &fw_main.rules[r];
+    if (!rule_matches (rule, from_zone, to_zone, proto, dport, family, src, dst))
+      continue;
+    if (app) {
+      if (!rule->apps || (rule->apps & ARCA_APP_BIT (app)))
+        return r;
+      continue;
+    }
+    if (!rule->apps) {
+      if (first < 0)
+        return r;
+      permit |= rule->action;
+      break;
+    }
+    if (!(rule->apps & possible))
+      continue;
+    if (first < 0)
+      first = r;
+    permit |= rule->action;
+  }
+  if (app)
+    return -1;
+  if (first >= 0 && permit)
+    *pending = 1;
+  return first;
+}
+
+enum { APP_SIG_NO, APP_SIG_MATCH, APP_SIG_PARTIAL };
+
+/* Each signature answers for a prefix of n bytes and never reads past it. */
+static int
+app_sig_tls (const u8 *p, int n)
+{
+  if ((n > 0 && p[0] != 0x16) || (n > 1 && p[1] != 0x03) || (n > 2 && p[2] > 0x04) ||
+      (n > 5 && p[5] != 0x01) || (n > 9 && p[9] != 0x03))
+    return APP_SIG_NO;
+  return n > 9 ? APP_SIG_MATCH : APP_SIG_PARTIAL;
+}
+
+static int
+app_sig_http (const u8 *p, int n)
+{
+  static const char *const methods[] = {
+    "GET ", "POST ", "HEAD ", "PUT ", "DELETE ", "OPTIONS ", "PATCH ", "CONNECT ", "TRACE ",
+  };
+  int partial = 0;
+  for (int i = 0; i < (int) ARRAY_LEN (methods); i++) {
+    int len = (int) strlen (methods[i]);
+    if (memcmp (p, methods[i], n < len ? n : len) != 0)
+      continue;
+    if (n <= len)
+      partial = 1;
+    else if (p[len] > 0x20 && p[len] < 0x7f)
+      return APP_SIG_MATCH;
+  }
+  return partial ? APP_SIG_PARTIAL : APP_SIG_NO;
+}
+
+static int
+app_sig_ssh (const u8 *p, int n)
+{
+  if (memcmp (p, "SSH-", n < 4 ? n : 4) != 0 || (n > 4 && p[4] != '1' && p[4] != '2') ||
+      (n > 5 && p[5] != '.'))
+    return APP_SIG_NO;
+  return n > 5 ? APP_SIG_MATCH : APP_SIG_PARTIAL;
+}
+
+/* The 12-byte header of a standard query with one question. */
+static int
+app_sig_dns_header (const u8 *h, int n)
+{
+  if ((n > 2 && (h[2] & 0xfe)) || (n > 3 && (h[3] & 0xcf)) || (n > 4 && h[4]) ||
+      (n > 5 && h[5] != 1) || (n > 6 && h[6]) || (n > 7 && h[7]) || (n > 8 && h[8]) ||
+      (n > 9 && h[9]) || (n > 10 && h[10]) || (n > 11 && h[11] > 2))
+    return APP_SIG_NO;
+  return n > 11 ? APP_SIG_MATCH : APP_SIG_PARTIAL;
+}
+
+static int
+app_sig_dns_tcp (const u8 *p, int n)
+{
+  if (n > 1 && (((u32) p[0] << 8) | p[1]) < 17)
+    return APP_SIG_NO;
+  return n > 2 ? app_sig_dns_header (p + 2, n - 2) : APP_SIG_PARTIAL;
+}
+
+static u8
+app_classify_udp (const u8 *p, int n)
+{
+  if (n >= 17 && app_sig_dns_header (p, 12) == APP_SIG_MATCH)
+    return ARCA_APP_DNS;
+  if (n >= 1200 && (p[0] & 0xc0) == 0xc0) {
+    u32 version = ((u32) p[1] << 24) | ((u32) p[2] << 16) | ((u32) p[3] << 8) | p[4];
+    if ((version == 1 && (p[0] & 0x30) == 0x00) || (version == 0x6b3343cf && (p[0] & 0x30) == 0x10))
+      return ARCA_APP_QUIC;
+  }
+  if (n >= 48 && (n - 48) % 4 == 0 && p[1] <= 16) {
+    int version = (p[0] >> 3) & 7, mode = p[0] & 7;
+    if (version >= 1 && version <= 4 && (mode == 1 || mode == 3))
+      return ARCA_APP_NTP;
+  }
+  return ARCA_APP_UNKNOWN;
+}
+
+/* 0 while the bytes held so far leave more than one answer open. Every
+ * signature is decided within ARCA_APP_HEAD bytes. */
+static u8
+app_classify_tcp (const arca_session_t *s)
+{
+  if (s->app_have[1]) {
+    /* Only SSH lets the server speak first. */
+    int r = app_sig_ssh (s->app_head[1], s->app_have[1]);
+    if (r == APP_SIG_MATCH)
+      return ARCA_APP_SSH;
+    if (r == APP_SIG_NO)
+      return ARCA_APP_UNKNOWN;
+  }
+  if (!s->app_have[0])
+    return 0;
+  const u8 *p = s->app_head[0];
+  int n = s->app_have[0];
+  int tls = app_sig_tls (p, n), http = app_sig_http (p, n);
+  int ssh = app_sig_ssh (p, n), dns = app_sig_dns_tcp (p, n);
+  if (tls == APP_SIG_MATCH)
+    return ARCA_APP_SSL;
+  if (http == APP_SIG_MATCH)
+    return ARCA_APP_HTTP;
+  if (ssh == APP_SIG_MATCH)
+    return ARCA_APP_SSH;
+  if (dns == APP_SIG_MATCH)
+    return ARCA_APP_DNS;
+  if (n < ARCA_APP_HEAD && (tls == APP_SIG_PARTIAL || http == APP_SIG_PARTIAL ||
+                            ssh == APP_SIG_PARTIAL || dns == APP_SIG_PARTIAL))
+    return 0;
+  return ARCA_APP_UNKNOWN;
+}
+
+/* What follows the TCP or UDP header in the first buffer. */
+typedef struct {
+  u8 *data;
+  int len;
+  u32 seq; /* TCP sequence number of data[0] */
+  u8 ok;
+  u8 frag;
+} arca_app_payload_t;
+
+static void
+app_payload_l4 (vlib_buffer_t *b, u8 proto, u8 *l4, int l4_len, arca_app_payload_t *p)
+{
+  u8 *end = (u8 *) vlib_buffer_get_current (b) + b->current_length;
+  if (l4 >= end)
+    return;
+  if (l4_len > end - l4)
+    l4_len = (int) (end - l4);
+  int hdr;
+  if (proto == 6) {
+    tcp_header_t *tcp = (tcp_header_t *) l4;
+    if (l4_len < (int) sizeof (*tcp))
+      return;
+    hdr = tcp_header_bytes (tcp);
+    if (hdr < (int) sizeof (*tcp) || hdr > l4_len)
+      return;
+    p->seq = ntohl (tcp->seq_number) + !!(tcp->flags & 2);
+  } else if (proto == 17) {
+    hdr = sizeof (udp_header_t);
+    if (l4_len < hdr)
+      return;
+  } else {
+    return;
+  }
+  p->data = l4 + hdr;
+  p->len = l4_len - hdr;
+  p->ok = 1;
+}
+
+static void
+app_payload4 (vlib_buffer_t *b, ip4_header_t *ip4, arca_app_payload_t *p)
+{
+  memset (p, 0, sizeof (*p));
+  p->frag = (ip4->flags_and_fragment_offset & clib_host_to_net_u16 (0x3fff)) != 0;
+  int l4_off = ip4_header_bytes (ip4);
+  app_payload_l4 (b, ip4->protocol, (u8 *) ip4 + l4_off, (int) ntohs (ip4->length) - l4_off, p);
+}
+
+static void
+app_payload6 (vlib_buffer_t *b, ip6_header_t *ip6, arca_app_payload_t *p)
+{
+  memset (p, 0, sizeof (*p));
+  u8 *end = (u8 *) vlib_buffer_get_current (b) + b->current_length;
+  u8 nh = ip6->protocol;
+  int rem = ntohs (ip6->payload_length);
+  u8 *l4 = (u8 *) ip6 + 40;
+  while (nh == 0 || nh == 43 || nh == 60 || nh == 44) {
+    if (rem < 8 || l4 + 8 > end)
+      return;
+    int hlen = nh == 44 ? 8 : ((int) l4[1] + 1) * 8;
+    if (hlen > rem)
+      return;
+    if (nh == 44)
+      p->frag = 1;
+    nh = l4[0];
+    l4 += hlen;
+    rem -= hlen;
+  }
+  app_payload_l4 (b, nh, l4, rem, p);
+}
+
+/* The application is known: the session takes its policy now. Returns 1
+ * when that policy refuses it; the session is gone then. */
+static int
+app_finalize (int shard, int sidx, u8 app)
+{
+  arca_shard_t *sh = &fw_main.shards[shard];
+  arca_session_t *s = &sh->sessions[sidx];
+  u8 family = s->family == 6 ? 6 : 4, src[16], dst[16];
+  if (family == 6) {
+    memcpy (src, s->o_src6, 16);
+    memcpy (dst, s->t_dst6, 16);
+  } else {
+    u32_to_bytes (s->o_src, src);
+    u32_to_bytes (s->t_dst, dst);
+  }
+  int matched = policy_lookup (s->from_zone, s->to_zone, s->proto, s->t_dport, family, src, dst, app, NULL);
+  arca_rule_t *rule = matched < 0 ? NULL : &fw_main.rules[matched];
+  if (rule)
+    sh->rule_hits[matched]++;
+  else
+    sh->default_drops++;
+  /* The first packet is long gone, so it cannot be handed to inspection. */
+  if (!rule || !rule->action || rule->inspect) {
+    sh->appid_denied++;
+    fw_session_free (shard, sidx);
+    return 1;
+  }
+  session_policy_index (sh, sidx, s, 0);
+  snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
+  session_policy_index (sh, sidx, s, 1);
+  s->app = app;
+  s->app_state = ARCA_APP_STATE_FINAL;
+  if (sh->app_pending)
+    sh->app_pending--;
+  sh->app_sessions[app]++;
+  fw_event_add (1, s, NULL);
+  return 0;
+}
+
+/* One packet of a TCP session that is still being identified; shard lock
+ * held. Bytes count only where their sequence number places them, so data
+ * beyond a hole waits for the hole to be filled and a second copy may not
+ * differ from the first. Returns 1 when the packet must be dropped; the
+ * session may be gone then. */
+static int
+app_session_packet (int shard, int sidx, int forward, u8 tcp_flags, const arca_app_payload_t *p)
+{
+  arca_shard_t *sh = &fw_main.shards[shard];
+  arca_session_t *s = &sh->sessions[sidx];
+  int dir = !forward;
+  u8 bit = (u8) (1 << dir);
+  if (p->frag) {
+    sh->appid_frag_drops++;
+    return 1;
+  }
+  if (!p->ok) {
+    sh->appid_ooo_drops++;
+    return 1;
+  }
+  if (tcp_flags & 0x04)
+    return 0;
+  if (tcp_flags & 0x02) {
+    if ((s->app_isn_set & bit) && s->app_isn[dir] != p->seq) {
+      /* A new attempt may replace one that has carried no data. */
+      if (s->app_have[0] || s->app_have[1]) {
+        sh->appid_ooo_drops++;
+        return 1;
+      }
+      if (forward)
+        s->app_isn_set = 0;
+    }
+    s->app_isn[dir] = p->seq;
+    s->app_isn_set |= bit;
+  }
+  if (p->len == 0)
+    return 0;
+  int have = s->app_have[dir];
+  i32 off = (i32) (p->seq - s->app_isn[dir]);
+  if (!(s->app_isn_set & bit) || off < 0 || off > have) {
+    sh->appid_ooo_drops++;
+    return 1;
+  }
+  int held = have - off;
+  if (memcmp (p->data, s->app_head[dir] + off, held < p->len ? held : p->len) != 0) {
+    sh->appid_ooo_drops++;
+    return 1;
+  }
+  if (p->len > held && have < ARCA_APP_HEAD) {
+    int n = p->len - held;
+    if (n > ARCA_APP_HEAD - have)
+      n = ARCA_APP_HEAD - have;
+    memcpy (s->app_head[dir] + have, p->data + held, n);
+    s->app_have[dir] = (u8) (have + n);
+  }
+  u8 app = app_classify_tcp (s);
+  return app ? app_finalize (shard, sidx, app) : 0;
+}
+
+/* The first packet found candidates that depend on the application. TCP
+ * has to open the session with a SYN so that every byte is seen in order;
+ * anything else is identified from this packet. Returns the rule, -1 for
+ * the default drop or -2 for a drop that is counted here. */
+static int
+app_first_packet (arca_shard_t *sh, int candidate, u8 from_zone, u8 to_zone, u8 proto, u16 dport,
+                  u8 family, const u8 *src, const u8 *dst, u8 tcp_flags,
+                  const arca_app_payload_t *p, u8 *app, int *wait)
+{
+  if (p->frag) {
+    sh->appid_frag_drops++;
+    *wait = 0;
+    return -2;
+  }
+  if (proto == 6) {
+    if ((tcp_flags & 0x17) == 0x02 && p->ok)
+      return candidate;
+    sh->appid_nosyn_drops++;
+    *wait = 0;
+    return -2;
+  }
+  *wait = 0;
+  *app = proto == 17 && p->ok ? app_classify_udp (p->data, p->len) : ARCA_APP_UNKNOWN;
+  int ignored = 0;
+  return policy_lookup (from_zone, to_zone, proto, dport, family, src, dst, *app, &ignored);
+}
+
+/* Record what the first packet decided for a session that has its keys.
+ * Returns 1 when that packet must be dropped; the session may be gone. */
+static int
+app_session_start (int shard, int sidx, u8 app, int wait, u8 tcp_flags, const arca_app_payload_t *p)
+{
+  arca_shard_t *sh = &fw_main.shards[shard];
+  arca_session_t *s = &sh->sessions[sidx];
+  s->app = 0;
+  s->app_state = 0;
+  s->app_isn_set = 0;
+  s->app_have[0] = s->app_have[1] = 0;
+  if (wait) {
+    s->app_state = ARCA_APP_STATE_PENDING;
+    sh->app_pending++;
+    return app_session_packet (shard, sidx, 1, tcp_flags, p);
+  }
+  if (app) {
+    s->app = app;
+    s->app_state = ARCA_APP_STATE_FINAL;
+    sh->app_sessions[app]++;
+  }
+  fw_event_add (1, s, NULL);
+  return 0;
 }
 
 /* The lookup nodes read sw_if_index[VLIB_TX] as a FIB index. Returns -1
@@ -2775,7 +3226,7 @@ rule_cfg_equal (const arca_rule_t *a, const arca_rule_t *b)
 {
   return a->from_zone == b->from_zone && a->to_zone == b->to_zone &&
          a->action == b->action && a->proto == b->proto && a->dport == b->dport &&
-         a->inspect == b->inspect && strcmp (a->key, b->key) == 0 &&
+         a->inspect == b->inspect && a->apps == b->apps && strcmp (a->key, b->key) == 0 &&
          cidr_set_equal (&a->src, &b->src) && cidr_set_equal (&a->dst, &b->dst);
 }
 
@@ -3390,7 +3841,7 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
         cl->dscp = (u8) dscp;
       }
       snprintf (cl->class_name, sizeof (cl->class_name), "%s", toks[7]);
-    } else if (strcmp (toks[0], "RULE") == 0 && nt == 9) {
+    } else if (strcmp (toks[0], "RULE") == 0 && (nt == 9 || nt == 10)) {
       if (next->n_rules >= ARCA_MAX_RULES) {
         snprintf (err, err_len, "line %d: too many rules", lineno);
         rc = -1;
@@ -3419,6 +3870,11 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
       r->dport = (u16) strtoul (toks[6], NULL, 10);
       if (parse_cidr_csv (toks[7], &r->src) != 0 || parse_cidr_csv (toks[8], &r->dst) != 0) {
         snprintf (err, err_len, "line %d: invalid cidr", lineno);
+        rc = -1;
+        break;
+      }
+      if (nt == 10 && parse_apps (toks[9], &r->apps) != 0) {
+        snprintf (err, err_len, "line %d: invalid application", lineno);
         rc = -1;
         break;
       }
@@ -4239,6 +4695,15 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
                      sport == s->o_sport && dport == s->o_dport);
       s->last_seen = now;
       s->timeout = fw_session_timeout (s->proto, s->seen_reply);
+      if (s->app_state == ARCA_APP_STATE_PENDING) {
+        arca_app_payload_t pl;
+        app_payload6 (b, ip6, &pl);
+        if (app_session_packet (shard, sidx, forward, tcp_flags, &pl)) {
+          nexts[i] = 0;
+          clib_spinlock_unlock (&sh->lock);
+          continue;
+        }
+      }
       fw_session_tcp_event (shard, sidx, forward, tcp_flags, &seq);
       clib_spinlock_unlock (&sh->lock);
       continue;
@@ -4258,32 +4723,35 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    int matched = -1;
-    for (int r = fw_main.pair_rule_head[from_zone][to_zone]; r >= 0; r = fw_main.rule_next[r]) {
-      if (rule_matches (&fw_main.rules[r], from_zone, to_zone, proto, dport, 6, src, dst)) {
-        matched = r;
-        break;
-      }
+    int app_wait = 0;
+    u8 app = 0;
+    arca_app_payload_t pl = {0};
+    int matched = policy_lookup (from_zone, to_zone, proto, dport, 6, src, dst, 0, &app_wait);
+    if (app_wait) {
+      app_payload6 (b, ip6, &pl);
+      matched = app_first_packet (sh, matched, from_zone, to_zone, proto, dport, 6, src, dst,
+                                  tcp_flags, &pl, &app, &app_wait);
     }
     if (matched < 0) {
       if (s)
         fw_session_free (shard, sidx);
-      sh->default_drops++;
+      if (matched == -1)
+        sh->default_drops++;
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
     arca_rule_t *rule = &fw_main.rules[matched];
-    if (!resumed)
+    if (!resumed && !app_wait)
       sh->rule_hits[matched]++;
-    if (!rule->action) {
+    if (!app_wait && !rule->action) {
       if (s)
         fw_session_free (shard, sidx);
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    if (!resumed && !s && rule->inspect &&
+    if (!app_wait && !resumed && !s && rule->inspect &&
         !ips_first_packet_gate (vm, b, 6, proto, src, dst, sport, dport, from_zone, to_zone, rule->key,
                                 node->node_index, feature_cursor, NULL, 0)) {
       nexts[i] = 0;
@@ -4332,7 +4800,11 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
       s->bytes += vlib_buffer_length_in_chain (vm, b);
       snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
       fw_session_add_keys (shard, sidx, s);
-      fw_event_add (1, s, NULL);
+      if (app_session_start (shard, sidx, app, app_wait, tcp_flags, &pl)) {
+        nexts[i] = 0;
+        clib_spinlock_unlock (&sh->lock);
+        continue;
+      }
     } else {
       int idx = fw_session_alloc (shard);
       if (idx < 0) {
@@ -4366,7 +4838,11 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
       s->bytes = vlib_buffer_length_in_chain (vm, b);
       snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
       fw_session_add_keys (shard, sidx, s);
-      fw_event_add (1, s, NULL);
+      if (app_session_start (shard, sidx, app, app_wait, tcp_flags, &pl)) {
+        nexts[i] = 0;
+        clib_spinlock_unlock (&sh->lock);
+        continue;
+      }
     }
     clib_spinlock_unlock (&sh->lock);
   }
@@ -5095,6 +5571,15 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
     if (s && !s->pending) {
       int forward = (cur_src == s->t_src && cur_dst == s->t_dst &&
                      cur_sport == s->t_sport && cur_dport == s->t_dport);
+      if (s->app_state == ARCA_APP_STATE_PENDING) {
+        arca_app_payload_t pl;
+        app_payload4 (b, ip4, &pl);
+        if (app_session_packet (shard, sidx, forward, tcp_flags, &pl)) {
+          nexts[i] = 0;
+          clib_spinlock_unlock (&sh->lock);
+          continue;
+        }
+      }
       fw_session_tcp_event (shard, sidx, forward, tcp_flags, &seq);
       clib_spinlock_unlock (&sh->lock);
       continue;
@@ -5139,32 +5624,35 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       u32_to_bytes (cur_dst, cd);
       pbr_table = pbr_lookup (4, from_zone, proto, cur_dport, cs, cd);
     }
-    int matched = -1;
-    for (int r = fw_main.pair_rule_head[from_zone][to_zone]; r >= 0; r = fw_main.rule_next[r]) {
-      if (rule_matches (&fw_main.rules[r], from_zone, to_zone, proto, p_dport, 4, p_src_b, p_dst_b)) {
-        matched = r;
-        break;
-      }
+    int app_wait = 0;
+    u8 app = 0;
+    arca_app_payload_t pl = {0};
+    int matched = policy_lookup (from_zone, to_zone, proto, p_dport, 4, p_src_b, p_dst_b, 0, &app_wait);
+    if (app_wait) {
+      app_payload4 (b, ip4, &pl);
+      matched = app_first_packet (sh, matched, from_zone, to_zone, proto, p_dport, 4, p_src_b, p_dst_b,
+                                  tcp_flags, &pl, &app, &app_wait);
     }
     if (matched < 0) {
       if (s)
         fw_session_free (shard, sidx);
-      sh->default_drops++;
+      if (matched == -1)
+        sh->default_drops++;
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
     arca_rule_t *rule = &fw_main.rules[matched];
-    if (!resumed)
+    if (!resumed && !app_wait)
       sh->rule_hits[matched]++;
-    if (!rule->action) {
+    if (!app_wait && !rule->action) {
       if (s)
         fw_session_free (shard, sidx);
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    if (!resumed && (!s || s->pending) && rule->inspect &&
+    if (!app_wait && !resumed && (!s || s->pending) && rule->inspect &&
         !ips_first_packet_gate (vm, b, 4, proto, p_src_b, p_dst_b, p_sport, p_dport, from_zone, to_zone, rule->key,
                                 node->node_index, feature_cursor, s, shard)) {
       if (s)
@@ -5258,7 +5746,11 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       if (nat_name[0])
         snprintf (s->nat_name, sizeof (s->nat_name), "%s", nat_name);
       fw_session_add_keys (shard, sidx, s);
-      fw_event_add (1, s, NULL);
+      if (app_session_start (shard, sidx, app, app_wait, tcp_flags, &pl)) {
+        nexts[i] = 0;
+        clib_spinlock_unlock (&sh->lock);
+        continue;
+      }
     } else {
       int idx = fw_session_alloc (shard);
       if (idx < 0) {
@@ -5299,7 +5791,11 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
         snprintf (s->nat_name, sizeof (s->nat_name), "%s", nat_name);
       fw_session_mark_active (shard, s, from_zone, fw_main.zone_lsys[from_zone]);
       fw_session_add_keys (shard, sidx, s);
-      fw_event_add (1, s, NULL);
+      if (app_session_start (shard, sidx, app, app_wait, tcp_flags, &pl)) {
+        nexts[i] = 0;
+        clib_spinlock_unlock (&sh->lock);
+        continue;
+      }
     }
     rewrite_packet (b, l3_off, ip4, proto, t_src, t_dst, t_sport, t_dport);
     clib_spinlock_unlock (&sh->lock);
@@ -5482,6 +5978,15 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       s->bytes += vlib_buffer_length_in_chain (vm, b);
       s->last_seen = now;
       s->timeout = fw_session_timeout (s->proto, s->seen_reply);
+      if (s->app_state == ARCA_APP_STATE_PENDING) {
+        arca_app_payload_t pl;
+        app_payload4 (b, ip4, &pl);
+        if (app_session_packet (shard, sidx, forward, tcp_flags, &pl)) {
+          nexts[i] = 0;
+          clib_spinlock_unlock (&sh->lock);
+          continue;
+        }
+      }
       fw_session_tcp_event (shard, sidx, forward, tcp_flags, &seq);
       clib_spinlock_unlock (&sh->lock);
       continue;
@@ -5498,28 +6003,31 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    int matched = -1;
-    for (int r = fw_main.pair_rule_head[from_zone][to_zone]; r >= 0; r = fw_main.rule_next[r]) {
-      if (rule_matches (&fw_main.rules[r], from_zone, to_zone, proto, dport, 4, src_b, dst_b)) {
-        matched = r;
-        break;
-      }
+    int app_wait = 0;
+    u8 app = 0;
+    arca_app_payload_t pl = {0};
+    int matched = policy_lookup (from_zone, to_zone, proto, dport, 4, src_b, dst_b, 0, &app_wait);
+    if (app_wait) {
+      app_payload4 (b, ip4, &pl);
+      matched = app_first_packet (sh, matched, from_zone, to_zone, proto, dport, 4, src_b, dst_b,
+                                  tcp_flags, &pl, &app, &app_wait);
     }
     if (matched < 0) {
-      sh->default_drops++;
+      if (matched == -1)
+        sh->default_drops++;
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
     arca_rule_t *rule = &fw_main.rules[matched];
-    if (!resumed)
+    if (!resumed && !app_wait)
       sh->rule_hits[matched]++;
-    if (!rule->action) {
+    if (!app_wait && !rule->action) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    if (!resumed && !s && rule->inspect &&
+    if (!app_wait && !resumed && !s && rule->inspect &&
         !ips_first_packet_gate (vm, b, 4, proto, src_b, dst_b, sport, dport, from_zone, to_zone, rule->key,
                                 node->node_index, feature_cursor, NULL, 0)) {
       nexts[i] = 0;
@@ -5569,7 +6077,8 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
     snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
     fw_session_mark_active (shard, s, from_zone, fw_main.zone_lsys[from_zone]);
     fw_session_add_keys (shard, idx, s);
-    fw_event_add (1, s, NULL);
+    if (app_session_start (shard, idx, app, app_wait, tcp_flags, &pl))
+      nexts[i] = 0;
     clib_spinlock_unlock (&sh->lock);
   }
   vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
@@ -5684,6 +6193,15 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       s->bytes += vlib_buffer_length_in_chain (vm, b);
       s->last_seen = now;
       s->timeout = fw_session_timeout (s->proto, s->seen_reply);
+      if (s->app_state == ARCA_APP_STATE_PENDING) {
+        arca_app_payload_t pl;
+        app_payload6 (b, ip6, &pl);
+        if (app_session_packet (shard, sidx, forward, tcp_flags, &pl)) {
+          nexts[i] = 0;
+          clib_spinlock_unlock (&sh->lock);
+          continue;
+        }
+      }
       fw_session_tcp_event (shard, sidx, forward, tcp_flags, &seq);
       clib_spinlock_unlock (&sh->lock);
       continue;
@@ -5700,28 +6218,31 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    int matched = -1;
-    for (int r = fw_main.pair_rule_head[from_zone][to_zone]; r >= 0; r = fw_main.rule_next[r]) {
-      if (rule_matches (&fw_main.rules[r], from_zone, to_zone, proto, dport, 6, src, dst)) {
-        matched = r;
-        break;
-      }
+    int app_wait = 0;
+    u8 app = 0;
+    arca_app_payload_t pl = {0};
+    int matched = policy_lookup (from_zone, to_zone, proto, dport, 6, src, dst, 0, &app_wait);
+    if (app_wait) {
+      app_payload6 (b, ip6, &pl);
+      matched = app_first_packet (sh, matched, from_zone, to_zone, proto, dport, 6, src, dst,
+                                  tcp_flags, &pl, &app, &app_wait);
     }
     if (matched < 0) {
-      sh->default_drops++;
+      if (matched == -1)
+        sh->default_drops++;
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
     arca_rule_t *rule = &fw_main.rules[matched];
-    if (!resumed)
+    if (!resumed && !app_wait)
       sh->rule_hits[matched]++;
-    if (!rule->action) {
+    if (!app_wait && !rule->action) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    if (!resumed && !s && rule->inspect &&
+    if (!app_wait && !resumed && !s && rule->inspect &&
         !ips_first_packet_gate (vm, b, 6, proto, src, dst, sport, dport, from_zone, to_zone, rule->key,
                                 node->node_index, feature_cursor, NULL, 0)) {
       nexts[i] = 0;
@@ -5773,7 +6294,8 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
     snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
     fw_session_mark_active (shard, s, from_zone, fw_main.zone_lsys[from_zone]);
     fw_session_add_keys (shard, idx, s);
-    fw_event_add (1, s, NULL);
+    if (app_session_start (shard, idx, app, app_wait, tcp_flags, &pl))
+      nexts[i] = 0;
     clib_spinlock_unlock (&sh->lock);
   }
   vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
@@ -5908,6 +6430,7 @@ arca_fw_api_snapshot_sessions (arca_fw_api_session_snapshot_t *out, int max,
       d->trans_src_port = s->t_sport;
       d->trans_dst_port = s->t_dport;
       snprintf (d->rule_key, sizeof (d->rule_key), "%s", s->rule_key);
+      d->application = s->app_state == ARCA_APP_STATE_PENDING ? ARCA_FW_APPLICATION_PENDING : s->app;
       u32 remaining = s->last_seen + s->timeout > now ? s->last_seen + s->timeout - now : 0;
       d->expires = remaining;
     }
@@ -6097,9 +6620,12 @@ show_sessions (vlib_main_t *vm)
         snprintf (tsp, sizeof (tsp), "%u", s->t_sport);
         snprintf (tdp, sizeof (tdp), "%u", s->t_dport);
       }
-      vlib_cli_output (vm, "SESSION %s %s %s %s %s %s %s %s %s %s %u %llu %llu", proto_name (s->proto),
+      const char *app = s->app_state == ARCA_APP_STATE_PENDING ? " pending" : "";
+      vlib_cli_output (vm, "SESSION %s %s %s %s %s %s %s %s %s %s %u %llu %llu%s%s", proto_name (s->proto),
                        os, osp, od, odp, ts, tsp, td, tdp, s->rule_key, rem,
-                       (unsigned long long) s->packets, (unsigned long long) s->bytes);
+                       (unsigned long long) s->packets, (unsigned long long) s->bytes,
+                       s->app_state == ARCA_APP_STATE_FINAL ? " " : app,
+                       s->app_state == ARCA_APP_STATE_FINAL ? arca_app_names[s->app] : "");
     }
   }
   clib_mem_free (tmp);
@@ -6125,7 +6651,7 @@ export_sessions (vlib_main_t *vm)
     clib_spinlock_unlock (&shd->lock);
     for (int i = 0; i < count; i++) {
       arca_session_t *s = &tmp[i];
-      if (fw_session_expired (s, now))
+      if (fw_session_expired (s, now) || s->app_state == ARCA_APP_STATE_PENDING)
         continue;
       u32 rem = s->timeout - (u32) (now - s->last_seen);
       char os[INET6_ADDRSTRLEN], od[INET6_ADDRSTRLEN], ts[INET6_ADDRSTRLEN], td[INET6_ADDRSTRLEN];
@@ -6148,9 +6674,10 @@ export_sessions (vlib_main_t *vm)
         snprintf (tsp, sizeof (tsp), "%u", s->t_sport);
         snprintf (tdp, sizeof (tdp), "%u", s->t_dport);
       }
-      vlib_cli_output (vm, "SYNC %s %s %s %s %s %s %s %s %s %s %u %u %u %u %u",
+      vlib_cli_output (vm, "SYNC %s %s %s %s %s %s %s %s %s %s %u %u %u %u %u%s%s",
                        proto_name (s->proto), os, osp, od, odp, ts, tsp, td, tdp,
-                       s->rule_key, rem, s->seen_reply, s->from_vrf, s->to_vrf, s->pbr_table);
+                       s->rule_key, rem, s->seen_reply, s->from_vrf, s->to_vrf, s->pbr_table,
+                       s->app ? " " : "", s->app ? arca_app_names[s->app] : "");
     }
   }
   clib_mem_free (tmp);
@@ -6172,6 +6699,7 @@ reset_sessions_silent (void)
       s->used = 0;
     }
     shd->active_sessions = 0;
+    shd->app_pending = 0;
     memset (shd->occupied, 0, sizeof (u64) * ((shd->max_sessions + 63) / 64));
     memset (shd->policy_slots, 0, sizeof (u64) * shd->slot_words * (ARCA_POLICY_BUCKETS + 1));
     shd->free_top = 0;
@@ -6223,10 +6751,11 @@ import_sessions_file (vlib_main_t *vm, const char *path)
     char *save = NULL;
     for (char *t = strtok_r (line, " \t\r\n", &save); t && nt < 32; t = strtok_r (NULL, " \t\r\n", &save))
       toks[nt++] = t;
-    if ((nt != 13 && nt != 15 && nt != 16) || strcmp (toks[0], "SYNC") != 0)
+    if ((nt != 13 && nt != 15 && nt != 16 && nt != 17) || strcmp (toks[0], "SYNC") != 0)
       continue;
     int proto = parse_proto_name (toks[1]);
-    if (proto < 0)
+    int app = nt == 17 ? app_id_by_name (toks[16]) : 0;
+    if (proto < 0 || app < 0)
       continue;
     u8 src6[16], dst6[16], tsrc6[16], tdst6[16];
     memset (src6, 0, sizeof (src6));
@@ -6290,8 +6819,10 @@ import_sessions_file (vlib_main_t *vm, const char *path)
       s->from_vrf = (u16) strtoul (toks[13], NULL, 10);
       s->to_vrf = (u16) strtoul (toks[14], NULL, 10);
     }
-    if (nt == 16)
+    if (nt >= 16)
       s->pbr_table = (u16) strtoul (toks[15], NULL, 10);
+    s->app = (u8) app;
+    s->app_state = app ? ARCA_APP_STATE_FINAL : 0;
     snprintf (s->rule_key, sizeof (s->rule_key), "%s", toks[10]);
     if (family == 4 && (s->o_src != s->t_src || s->o_sport != s->t_sport))
       s->nat_flags = 1;
@@ -6362,6 +6893,7 @@ apply_session_delta (const arca_fw_delta_t *d, u32 now)
     .t_sport = d->trans_src_port, .t_dport = d->trans_dst_port,
     .from_vrf = d->from_vrf, .to_vrf = d->to_vrf, .pbr_table = d->pbr_table,
     .last_seen = now, .timeout = d->expires, .seen_reply = d->seen_reply,
+    .app = d->application, .app_state = d->application ? ARCA_APP_STATE_FINAL : 0,
   };
   _Static_assert (sizeof (next.rule_key) == sizeof (d->rule_key), "delta rule key size");
   memcpy (next.rule_key, d->rule_key, sizeof (next.rule_key));
@@ -6396,6 +6928,8 @@ apply_session_delta (const arca_fw_delta_t *d, u32 now)
     next.lsys = old->lsys;
     session_policy_index (&fw_main.shards[shard], idx, old, 0);
     fw_session_del_keys (old);
+    if (old->app_state == ARCA_APP_STATE_PENDING && fw_main.shards[shard].app_pending)
+      fw_main.shards[shard].app_pending--;
     if (old->nat_port_claimed && !keep_port)
       nat_port_release (old->t_src, old->proto, old->t_sport, old->from_vrf);
   } else {
@@ -6490,10 +7024,11 @@ sync_sessions_file (vlib_main_t *vm, const char *path)
       }
       continue;
     }
-    if (strcmp (toks[0], "SYNC") != 0 || (nt != 13 && nt != 15 && nt != 16))
+    if (strcmp (toks[0], "SYNC") != 0 || (nt != 13 && nt != 15 && nt != 16 && nt != 17))
       continue;
     int proto = parse_proto_name (toks[1]);
-    if (proto < 0)
+    int app = nt == 17 ? app_id_by_name (toks[16]) : 0;
+    if (proto < 0 || app < 0)
       continue;
     u8 src6[16], dst6[16], tsrc6[16], tdst6[16];
     memset (src6, 0, sizeof (src6));
@@ -6522,7 +7057,7 @@ sync_sessions_file (vlib_main_t *vm, const char *path)
       rem = 1;
     u16 from_vrf = nt >= 15 ? (u16) strtoul (toks[13], NULL, 10) : 0;
     u16 to_vrf = nt >= 15 ? (u16) strtoul (toks[14], NULL, 10) : 0;
-    u16 pbr_table = nt == 16 ? (u16) strtoul (toks[15], NULL, 10) : 0;
+    u16 pbr_table = nt >= 16 ? (u16) strtoul (toks[15], NULL, 10) : 0;
     int shard = -1, idx = -1;
     for (int sh = 0; sh < ARCA_NUM_SHARDS && idx < 0; sh++) {
       arca_shard_t *shd = &fw_main.shards[sh];
@@ -6552,6 +7087,8 @@ sync_sessions_file (vlib_main_t *vm, const char *path)
       }
       session_policy_index (sh, idx, s, 0);
       fw_session_del_keys (s);
+      if (s->app_state == ARCA_APP_STATE_PENDING && sh->app_pending)
+        sh->app_pending--;
       keep_packets = s->packets;
       keep_bytes = s->bytes;
       keep_zone = s->from_zone;
@@ -6591,6 +7128,8 @@ sync_sessions_file (vlib_main_t *vm, const char *path)
     s->from_vrf = from_vrf;
     s->to_vrf = to_vrf;
     s->pbr_table = pbr_table;
+    s->app = (u8) app;
+    s->app_state = app ? ARCA_APP_STATE_FINAL : 0;
     snprintf (s->rule_key, sizeof (s->rule_key), "%s", toks[10]);
     if (family == 4 && (s->o_src != s->t_src || s->o_sport != s->t_sport))
       s->nat_flags = 1;
@@ -6666,10 +7205,11 @@ show_events (vlib_main_t *vm, int drain)
       snprintf (tsp, sizeof (tsp), "%u", ev->t_sport);
       snprintf (tdp, sizeof (tdp), "%u", ev->t_dport);
     }
-    vlib_cli_output (vm, "EVENT %llu %s %s %s %s %s %s %s %s %s %s %s %s %u",
+    vlib_cli_output (vm, "EVENT %llu %s %s %s %s %s %s %s %s %s %s %s %s %u%s%s",
                      ev->seq, ev->kind == 1 ? "START" : "CLOSE",
                      proto_name (ev->proto), os, osp, od, odp, ts, tsp, td, tdp,
-                     ev->rule_key, ev->reason[0] ? ev->reason : "-", ev->timestamp);
+                     ev->rule_key, ev->reason[0] ? ev->reason : "-", ev->timestamp,
+                     ev->app ? " " : "", ev->app ? arca_app_names[ev->app] : "");
   }
   clib_mem_free (snap);
   vlib_cli_output (vm, "END");
@@ -6793,7 +7333,7 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     vlib_cli_output (vm, "PONG");
     return 0;
   }
-  return clib_error_return (0, "usage: arca-fw load <file> | update <file> | show rules | show sessions | show qos | show datapath | clear sessions | lease off|<secs> | export sessions | import sessions <file> | block <ip-or-cidr> | unblock <ip-or-cidr> | clear blocks | show blocks | block-flow <proto> <src> <sport> <dst> <dport> | clear flow-blocks | show flow-blocks | inspection drop|pass | show inspection | show inline | ping");
+  return clib_error_return (0, "usage: arca-fw load <file> | update <file> | show rules | show sessions | show qos | show datapath | show appid | clear sessions | lease off|<secs> | export sessions | import sessions <file> | block <ip-or-cidr> | unblock <ip-or-cidr> | clear blocks | show blocks | block-flow <proto> <src> <sport> <dst> <dport> | clear flow-blocks | show flow-blocks | inspection drop|pass | show inspection | show inline | ping");
 }
 
 /* On-demand diagnostic only. The show command has VPP's implicit worker
@@ -7196,6 +7736,42 @@ VLIB_CLI_COMMAND (arca_fw_rules_command, static) = {
   .path = "arca-fw show rules",
   .short_help = "arca-fw show rules",
   .function = arca_fw_rules_cli,
+  .is_mp_safe = 1,
+};
+
+/* One APP line for each application with the sessions identified as it,
+ * then the sessions still being identified, those closed by the policy of
+ * their application, and the packets dropped before identification: TCP
+ * that did not open a session, data out of place, fragments. */
+static clib_error_t *
+arca_fw_appid_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  u64 sessions[ARCA_APP_MAX] = {0}, denied = 0, nosyn = 0, ooo = 0, frag = 0;
+  u32 pending = 0;
+  for (int sh = 0; sh < ARCA_NUM_SHARDS; sh++) {
+    arca_shard_t *shd = &fw_main.shards[sh];
+    clib_spinlock_lock (&shd->lock);
+    for (int i = 1; i < ARCA_APP_MAX; i++)
+      sessions[i] += shd->app_sessions[i];
+    pending += shd->app_pending;
+    denied += shd->appid_denied;
+    nosyn += shd->appid_nosyn_drops;
+    ooo += shd->appid_ooo_drops;
+    frag += shd->appid_frag_drops;
+    clib_spinlock_unlock (&shd->lock);
+  }
+  for (int i = 1; i < ARCA_APP_MAX; i++)
+    vlib_cli_output (vm, "APP %s %llu", arca_app_names[i], (unsigned long long) sessions[i]);
+  vlib_cli_output (vm, "APPID %u %llu %llu %llu %llu", pending, (unsigned long long) denied,
+                   (unsigned long long) nosyn, (unsigned long long) ooo, (unsigned long long) frag);
+  vlib_cli_output (vm, "END");
+  return 0;
+}
+
+VLIB_CLI_COMMAND (arca_fw_appid_command, static) = {
+  .path = "arca-fw show appid",
+  .short_help = "arca-fw show appid",
+  .function = arca_fw_appid_cli,
   .is_mp_safe = 1,
 };
 

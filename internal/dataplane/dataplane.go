@@ -69,6 +69,9 @@ type SessionEvent struct {
 	Rule         string
 	Reason       string
 	Timestamp    int64
+	// Application is what the session was identified as, "" when its policy
+	// does not depend on the application.
+	Application string
 }
 
 // ConntrackStats reports session table usage and translation failures.
@@ -109,4 +112,9 @@ type Session struct {
 	Expires      int
 	Packets      uint64
 	Bytes        uint64
+	// Application is what the session was identified as. While Identifying
+	// is set the application is not known yet and Rule names the first policy
+	// the session may end up under, not one it has been permitted by.
+	Application string
+	Identifying bool
 }

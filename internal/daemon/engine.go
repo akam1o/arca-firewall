@@ -772,28 +772,34 @@ func (e *Engine) PollEvents() {
 			}
 			return ip + ":" + port
 		}
+		// Only a session under a policy that matches on dynamic-application
+		// carries one, and its lines end with it.
+		application := ""
+		if ev.Application != "" {
+			application = " application=" + ev.Application
+		}
 		if ev.Kind == "START" {
-			e.Logger.Printf("session start rule=%s proto=%s source=%s destination=%s translated-source=%s translated-destination=%s",
+			e.Logger.Printf("session start rule=%s proto=%s source=%s destination=%s translated-source=%s translated-destination=%s%s",
 				ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort),
-				ep(ev.TransSrc, ev.TransSrcPort), ep(ev.TransDst, ev.TransDstPort))
+				ep(ev.TransSrc, ev.TransSrcPort), ep(ev.TransDst, ev.TransDstPort), application)
 		} else {
-			e.Logger.Printf("session close rule=%s proto=%s source=%s destination=%s reason=%s",
-				ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort), ev.Reason)
+			e.Logger.Printf("session close rule=%s proto=%s source=%s destination=%s reason=%s%s",
+				ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort), ev.Reason, application)
 		}
 		if p, ok := e.activeConfigLocked().FindPolicy(ev.Rule); ok {
 			if ev.Kind == "START" && p.LogSessionInit {
-				e.Logger.Printf("session-init rule=%s proto=%s source=%s destination=%s",
-					ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort))
+				e.Logger.Printf("session-init rule=%s proto=%s source=%s destination=%s%s",
+					ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort), application)
 			}
 			if ev.Kind != "START" && p.LogSessionClose {
-				e.Logger.Printf("session-close rule=%s proto=%s source=%s destination=%s reason=%s",
-					ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort), ev.Reason)
+				e.Logger.Printf("session-close rule=%s proto=%s source=%s destination=%s reason=%s%s",
+					ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort), ev.Reason, application)
 			}
 		}
 		if e.Syslog != nil {
-			msg := fmt.Sprintf("session event=%s rule=%s proto=%s source=%s destination=%s translated-source=%s translated-destination=%s reason=%s",
+			msg := fmt.Sprintf("session event=%s rule=%s proto=%s source=%s destination=%s translated-source=%s translated-destination=%s reason=%s%s",
 				ev.Kind, ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort),
-				ep(ev.TransSrc, ev.TransSrcPort), ep(ev.TransDst, ev.TransDstPort), ev.Reason)
+				ep(ev.TransSrc, ev.TransSrcPort), ep(ev.TransDst, ev.TransDstPort), ev.Reason, application)
 			ts := e.now()
 			if ev.Timestamp > 0 {
 				ts = time.Unix(ev.Timestamp, 0)
@@ -803,8 +809,8 @@ func (e *Engine) PollEvents() {
 			}
 		}
 		if e.flowTrace != nil {
-			e.recordFlowTraceLocked(fmt.Sprintf("%s proto=%s source=%s:%s destination=%s:%s rule=%s reason=%s",
-				ev.Kind, ev.Protocol, ev.Src, ev.SrcPort, ev.Dst, ev.DstPort, ev.Rule, ev.Reason))
+			e.recordFlowTraceLocked(fmt.Sprintf("%s proto=%s source=%s:%s destination=%s:%s rule=%s reason=%s%s",
+				ev.Kind, ev.Protocol, ev.Src, ev.SrcPort, ev.Dst, ev.DstPort, ev.Rule, ev.Reason, application))
 		}
 		e.RecentEvents = append(e.RecentEvents, ev)
 	}
@@ -2382,7 +2388,7 @@ func (e *Engine) showCGNATLocked() (string, error) {
 func resolveShowTokens(tokens []string) ([]string, error) {
 	tokens = append([]string(nil), tokens...)
 	if len(tokens) >= 2 && tokens[1] != "|" {
-		kw, err := resolveToken(tokens[1], "configuration", "security", "system", "interfaces", "route", "bgp", "compare", "class-of-service", "version")
+		kw, err := resolveToken(tokens[1], "configuration", "security", "system", "interfaces", "route", "bgp", "compare", "class-of-service", "version", "services")
 		if err != nil {
 			return nil, fmt.Errorf("unknown show command %q: %v", strings.Join(tokens, " "), err)
 		}
@@ -2454,6 +2460,9 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 			return "", fmt.Errorf("usage: show version")
 		}
 		return e.showVersionLocked(), nil
+	}
+	if len(tokens) >= 2 && tokens[1] == "services" {
+		return e.showServicesLocked(tokens[2:])
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "dataplane" {
 		if len(tokens) != 4 || tokens[3] == "" || !strings.HasPrefix("consistency", tokens[3]) {
@@ -3054,6 +3063,9 @@ func formatEndpoint(ip, port string) string {
 }
 
 func sessionReason(cfg config.Config, s dataplane.Session) string {
+	if s.Identifying {
+		return "application not identified yet"
+	}
 	p, ok := cfg.FindPolicy(s.Rule)
 	if !ok {
 		return "rule no longer present"
@@ -3075,6 +3087,8 @@ func sessionReason(cfg config.Config, s dataplane.Session) string {
 		Source:          s.Src,
 		Destination:     dst,
 		DestinationPort: port,
+		// Empty for a session whose policy does not depend on it.
+		DynamicApplication: s.Application,
 	}
 	return cfg.MatchFlow(q).Summary()
 }
@@ -3470,6 +3484,15 @@ func (e *Engine) showPolicyMatchLocked(args []string, mode string, parse func([]
 	return config.RenderMatchResult(q, res), nil
 }
 
+// checkQueryApplication checks the application a policy lookup is asked for.
+// A lookup without one is the lookup for the first packet of a flow.
+func checkQueryApplication(name string) error {
+	if _, ok := config.LookupDynamicApplication(name); !ok {
+		return fmt.Errorf("unsupported dynamic-application %q (want one of %s)", name, strings.Join(config.DynamicApplicationNames(), ", "))
+	}
+	return nil
+}
+
 func parseFlowQuery(args []string) (config.FlowQuery, error) {
 	q := config.FlowQuery{}
 	for i := 0; i < len(args); i += 2 {
@@ -3494,12 +3517,17 @@ func parseFlowQuery(args []string) (config.FlowQuery, error) {
 				return q, fmt.Errorf("destination-port must be an integer")
 			}
 			q.DestinationPort = n
+		case "dynamic-application":
+			if err := checkQueryApplication(val); err != nil {
+				return q, err
+			}
+			q.DynamicApplication = val
 		default:
 			return q, fmt.Errorf("unknown policy-match keyword %q", key)
 		}
 	}
 	if q.FromZone == "" || q.ToZone == "" || q.Protocol == "" || q.Source == "" || q.Destination == "" {
-		return q, fmt.Errorf("usage: show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp|icmpv6> source <ip> destination <ip> [destination-port <port>]")
+		return q, fmt.Errorf("usage: show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp|icmpv6> source <ip> destination <ip> [destination-port <port>] [dynamic-application <application>]")
 	}
 	if net.ParseIP(q.Source) == nil {
 		return q, fmt.Errorf("invalid source address %q", q.Source)
@@ -3522,7 +3550,7 @@ func parseFlowQuery(args []string) (config.FlowQuery, error) {
 	return q, nil
 }
 
-const matchPoliciesUsage = "usage: show security match-policies from-zone <zone> to-zone <zone> source-ip <ip> destination-ip <ip> [source-port <port>] [destination-port <port>] protocol <tcp|udp|icmp|icmp6|6|17|1|58>"
+const matchPoliciesUsage = "usage: show security match-policies from-zone <zone> to-zone <zone> source-ip <ip> destination-ip <ip> [source-port <port>] [destination-port <port>] protocol <tcp|udp|icmp|icmp6|6|17|1|58> [dynamic-application <application>]"
 
 // parseMatchPoliciesQuery reads the arguments of show security match-policies,
 // which are named as on Junos, into the flow query that show security
@@ -3533,10 +3561,10 @@ func parseMatchPoliciesQuery(args []string) (config.FlowQuery, error) {
 	seen := map[string]bool{}
 	var protocol string
 	for i := 0; i < len(args); i += 2 {
-		key, err := resolveToken(args[i], "from-zone", "to-zone", "source-ip", "destination-ip", "source-port", "destination-port", "protocol")
+		key, err := resolveToken(args[i], "from-zone", "to-zone", "source-ip", "destination-ip", "source-port", "destination-port", "protocol", "dynamic-application")
 		if err != nil {
 			switch args[i] {
-			case "global", "result-count", "source-identity", "source-end-user-profile", "url-category", "dynamic-application", "tenant", "logical-system", "root-logical-system":
+			case "global", "result-count", "source-identity", "source-end-user-profile", "url-category", "tenant", "logical-system", "root-logical-system":
 				return q, fmt.Errorf("show security match-policies does not support %s", args[i])
 			}
 			return q, fmt.Errorf("show security match-policies: %v\n%s", err, matchPoliciesUsage)
@@ -3572,6 +3600,11 @@ func parseMatchPoliciesQuery(args []string) (config.FlowQuery, error) {
 			if key == "destination-port" {
 				q.DestinationPort = n
 			}
+		case "dynamic-application":
+			if err := checkQueryApplication(val); err != nil {
+				return q, err
+			}
+			q.DynamicApplication = val
 		case "protocol":
 			protocol = val
 			switch strings.ToLower(val) {
@@ -3729,9 +3762,18 @@ func (e *Engine) showEventsLocked() (string, error) {
 	if len(e.RecentEvents) == 0 {
 		return "No session events.", nil
 	}
+	// The application column appears once an event carries one.
+	applications := false
+	for _, ev := range e.RecentEvents {
+		applications = applications || ev.Application != ""
+	}
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "SEQ\tEVENT\tPROTOCOL\tSOURCE\tDESTINATION\tRULE\tREASON\tTIMESTAMP")
+	if applications {
+		fmt.Fprintln(w, "SEQ\tEVENT\tPROTOCOL\tSOURCE\tDESTINATION\tRULE\tAPPLICATION\tREASON\tTIMESTAMP")
+	} else {
+		fmt.Fprintln(w, "SEQ\tEVENT\tPROTOCOL\tSOURCE\tDESTINATION\tRULE\tREASON\tTIMESTAMP")
+	}
 	for _, ev := range e.RecentEvents {
 		src := ev.Src
 		if ev.SrcPort != "" {
@@ -3740,6 +3782,14 @@ func (e *Engine) showEventsLocked() (string, error) {
 		dst := ev.Dst
 		if ev.DstPort != "" {
 			dst += ":" + ev.DstPort
+		}
+		if applications {
+			application := ev.Application
+			if application == "" {
+				application = "-"
+			}
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n", ev.Seq, ev.Kind, ev.Protocol, src, dst, ev.Rule, application, ev.Reason, ev.Timestamp)
+			continue
 		}
 		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n", ev.Seq, ev.Kind, ev.Protocol, src, dst, ev.Rule, ev.Reason, ev.Timestamp)
 	}
@@ -4354,11 +4404,19 @@ const helpText = `Commands:
   show security screen              screen profiles and zone bindings
   show security zones protection    per-zone DoS thresholds and drop counters
   show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp|icmpv6>
-      source <ip> destination <ip> [destination-port <port>]
+      source <ip> destination <ip> [destination-port <port>] [dynamic-application <application>]
   show security match-policies from-zone <zone> to-zone <zone> source-ip <ip> destination-ip <ip>
       [source-port <port>] destination-port <port> protocol <tcp|udp|icmp|icmp6|number>
+      [dynamic-application <application>]
                                     the same lookup with the arguments of Junos
-  show security flow session [summary|top-talkers [N]] [source-prefix <cidr>] [destination-prefix <cidr>] [source-port <p>] [destination-port <p>] [protocol <proto>]
+  set security policies from-zone <zone> to-zone <zone> policy <name> match dynamic-application <any|none|application|[application ...]>
+                                    match on the application the flow is identified as
+                                    (junos:HTTP, junos:SSL, junos:SSH, junos:DNS, junos:QUIC, junos:NTP, junos:UNKNOWN)
+  show services application-identification statistics applications
+                                    sessions identified as each application
+  show services application-identification counter
+                                    sessions being identified and packets dropped for identification
+  show security flow session [summary|top-talkers [N]] [source-prefix <cidr>] [destination-prefix <cidr>] [source-port <p>] [destination-port <p>] [protocol <proto>] [dynamic-application <application>]
   show security flow trace ...      predict policy/NAT and compare with observed session
   show security flow drop-statistics  drop reasons, NAT failures, worker counts
   show security flow traceoptions   flow trace options and captured records

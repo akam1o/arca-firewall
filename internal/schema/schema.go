@@ -135,6 +135,16 @@ func boolLeaf(name, desc string) *Node {
 
 var root = build()
 
+// JunosDefaultsApplication is the application a policy names for the default
+// ports of its dynamic applications.
+const JunosDefaultsApplication = "junos-defaults"
+
+// DynamicApplications returns the applications the dataplane identifies, in
+// sorted order. The configuration keeps their numbers and default ports.
+func DynamicApplications() []string {
+	return []string{"junos:DNS", "junos:HTTP", "junos:NTP", "junos:QUIC", "junos:SSH", "junos:SSL", "junos:UNKNOWN"}
+}
+
 func build() *Node {
 	securityZone := inst("security-zone", "zone", "zones", "security zone",
 		alias(inst("interfaces", "interface", "interfaces", "zone interfaces"), "interface"),
@@ -158,8 +168,9 @@ func build() *Node {
 		return kw("match", desc,
 			leaf("protocol", "protocol", "", "protocol", "tcp", "udp", "icmp", "icmpv6", "esp", "any"),
 			alias(leaf("destination-port", "port", "", "destination port"), "port"),
-			leaf("application", "application", "match-applications", "application name, or any for every protocol and port"),
+			leaf("application", "application", "policy-applications", "application name, any for every protocol and port, or junos-defaults for the default ports of the dynamic applications"),
 			leaf("application-set", "application-set", "application-sets", "application set"),
+			leaf("dynamic-application", "application", "dynamic-applications", "application the flow is identified as, any or none"),
 			alias(leaf("source-address", "address", "addresses", "source address or address book"), "source"),
 			alias(leaf("source-address-book", "book", "address-books", "source address book"), "source-book"),
 			alias(leaf("destination-address", "address", "addresses", "destination address or address book"), "destination"),
@@ -527,6 +538,7 @@ func build() *Node {
 		leaf("source", "ip", "", "source address"),
 		leaf("destination", "ip", "", "destination address"),
 		leaf("destination-port", "port", "", "destination port"),
+		leaf("dynamic-application", "application", "", "application the flow is identified as", DynamicApplications()...),
 		leaf("expect", "action", "", "expected action", "permit", "deny"),
 		trailingLeaf("description", "text", "", "description"),
 	)

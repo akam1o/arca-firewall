@@ -249,11 +249,12 @@ func (e *Engine) WebSnapshot(author string) (webui.Snapshot, error) {
 			Src: s.Src, SrcPort: s.SrcPort, Dst: s.Dst, DstPort: s.DstPort,
 			TransSrc: s.TransSrc, TransSrcPort: s.TransSrcPort,
 			TransDst: s.TransDst, TransDstPort: s.TransDstPort,
-			FromZone: from, ToZone: to, Rule: s.Rule,
-			Reason: sessionReason(cfg, s), Expires: s.Expires,
+			FromZone: from, ToZone: to, Rule: s.PolicyName(),
+			Application: s.DynamicApplication(),
+			Reason:      sessionReason(cfg, s), Expires: s.Expires,
 			Packets: s.Packets, Bytes: s.Bytes,
 		}
-		if p, ok := policyByKey[s.Rule]; ok {
+		if p, ok := policyByKey[s.Rule]; ok && !s.Identifying {
 			row.PolicyAction = p.Action
 			row.PolicyMatch = cfg.PolicyMatchText(p)
 		}
@@ -292,7 +293,8 @@ func (e *Engine) WebSnapshot(author string) (webui.Snapshot, error) {
 			TransSrc: ev.TransSrc, TransSrcPort: ev.TransSrcPort,
 			TransDst: ev.TransDst, TransDstPort: ev.TransDstPort,
 			FromZone: from, ToZone: to, Rule: ev.Rule,
-			Reason: ev.Reason, Ended: true, EndedReason: ev.Reason,
+			Application: ev.Application,
+			Reason:      ev.Reason, Ended: true, EndedReason: ev.Reason,
 		}
 	}
 	endedKeys := make([]string, 0, len(ended))

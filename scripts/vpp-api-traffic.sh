@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Run as root on a dedicated Linux test VM. Arguments: plugin .so, Go test binary
 # (or the arca-firewalld executable with VPP_TEST_MANAGEMENT=1,
-# VPP_TEST_JUNOS_CLI=1 or VPP_TEST_LSYS=1).
+# VPP_TEST_JUNOS_CLI=1 or VPP_TEST_LSYS=1). VPP_TEST_APPID=1 takes the test
+# binary of internal/dataplane and, routed, the executables in
+# VPP_TEST_FIREWALLD and VPP_TEST_ARCAFWCTL.
 set -euo pipefail
 [[ $# == 2 && $EUID == 0 ]] || { echo "usage: sudo $0 PLUGIN TEST_BINARY" >&2; exit 2; }
 if [[ ${ARCA_PRIVATE_PID:-} != 1 || $$ != 1 ]]; then
@@ -241,6 +243,8 @@ if [[ ${VPP_TEST_PAIR:-0} == 1 ]]; then
   done
   if [[ ${VPP_TEST_LSYS_PAIR:-0} == 1 ]]; then
     python3 "$(dirname "$(realpath "$0")")/logical-systems-pair.py" "$dir" "$2"
+  elif [[ ${VPP_TEST_APPID:-0} == 1 ]]; then
+    python3 "$(dirname "$(realpath "$0")")/application-identification-live.py" "$2"
   else
     python3 "$(dirname "$(realpath "$0")")/vpp-pair.py" "$dir"
   fi
@@ -281,6 +285,16 @@ if [[ $VPP_TEST_BRIDGE == 1 ]]; then
   grep -q '^--- PASS: TestVPPBridgeSetupLive ' "$dir/result"
   ctl show bridge-domain 100 detail
   if [[ $VPP_TEST_VLAN == 1 ]]; then ctl show bridge-domain 200 detail; fi
+fi
+if [[ ${VPP_TEST_APPID:-0} == 1 ]]; then
+  [[ $VPP_TEST_VLAN == 0 ]] || exit 2
+  if [[ $VPP_TEST_BRIDGE == 0 ]]; then
+    ip link set lo up
+    if [[ -d /etc/arca-firewall ]]; then mount -t tmpfs tmpfs /etc/arca-firewall; fi
+    if [[ -d /var/lib/arca-firewall ]]; then mount -t tmpfs tmpfs /var/lib/arca-firewall; fi
+  fi
+  python3 "$(dirname "$(realpath "$0")")/application-identification-live.py" "$2"
+  exit
 fi
 if [[ ${VPP_TEST_IPS_SENSOR:-0} == 1 ]]; then
   ctl arca-fw load "$dir/fw.conf" | grep -q '^OK'

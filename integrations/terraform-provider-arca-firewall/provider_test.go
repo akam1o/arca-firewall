@@ -253,6 +253,28 @@ func TestProviderIndividualZoneAndPolicyResources(t *testing.T) {
 	if policies[key] != nil {
 		t.Fatalf("policy not deleted: %+v", policies)
 	}
+	// A policy on the identified application carries the list both ways.
+	ad := schema.TestResourceDataRaw(t, pr.Schema, map[string]interface{}{
+		"name": "web", "from_zone": "trust", "to_zone": "dmz",
+		"dynamic_applications": []interface{}{"junos:HTTP", "junos:SSL"}, "action": "permit",
+	})
+	if diags := pr.CreateContext(context.Background(), ad, client); diags.HasError() {
+		t.Fatalf("policy with dynamic applications: %v", diags)
+	}
+	stored, _ := policies["trust/dmz/web"]["dynamic_applications"].([]any)
+	if len(stored) != 2 || stored[0] != "junos:HTTP" || stored[1] != "junos:SSL" {
+		t.Fatalf("dynamic applications sent: %+v", policies["trust/dmz/web"])
+	}
+	_ = ad.Set("dynamic_applications", []interface{}{})
+	if diags := pr.ReadContext(context.Background(), ad, client); diags.HasError() {
+		t.Fatalf("policy read: %v", diags)
+	}
+	if got := stringList(ad.Get("dynamic_applications")); len(got) != 2 || got[0] != "junos:HTTP" || got[1] != "junos:SSL" {
+		t.Fatalf("dynamic applications read: %v", got)
+	}
+	if diags := pr.DeleteContext(context.Background(), ad, client); diags.HasError() {
+		t.Fatalf("policy delete: %v", diags)
+	}
 	if diags := zr.DeleteContext(context.Background(), zd, client); diags.HasError() {
 		t.Fatalf("zone delete: %v", diags)
 	}

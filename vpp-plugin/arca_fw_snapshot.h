@@ -1,8 +1,11 @@
 #ifndef ARCA_FW_SNAPSHOT_H
 #define ARCA_FW_SNAPSHOT_H
 #define ARCA_FW_DELTA_BATCH 128
+/* Applications are numbered from 1; 0 means the session has none. */
+#define ARCA_FW_APPLICATIONS 8
+#define ARCA_FW_APPLICATION_PENDING 255
 typedef struct {
-  unsigned char remove, family, protocol, seen_reply;
+  unsigned char remove, family, protocol, seen_reply, application;
   unsigned char src[16], dst[16], trans_src[16], trans_dst[16];
   unsigned short src_port, dst_port, trans_src_port, trans_dst_port;
   unsigned short from_vrf, to_vrf, pbr_table;
@@ -39,6 +42,7 @@ typedef struct {
   char rule_key[128];
   unsigned int expires;
   unsigned char family;
+  unsigned char application;
   unsigned long long packets;
   unsigned long long bytes;
 } arca_fw_api_session_snapshot_t;

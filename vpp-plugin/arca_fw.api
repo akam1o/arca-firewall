@@ -1,7 +1,8 @@
-option version = "2.4.0";
+option version = "2.5.0";
 
 /** HA incremental updates. IPv4 occupies the first four octets.
-    Deletes use only the original tuple and source VRF. */
+    Deletes use only the original tuple and source VRF. The application is
+    the number the session was identified as, or 0. */
 typedef arca_fw_delta {
   u8 remove;
   u8 family;
@@ -20,6 +21,7 @@ typedef arca_fw_delta {
   u16 pbr_table;
   u32 expires;
   string rule_key[128];
+  u8 application;
 };
 
 /** At most 128 ordered operations. Applied counts the successful prefix. */
@@ -148,6 +150,8 @@ define arca_fw_sessions_dump {
     @param trans_dst_port - translated destination port
     @param rule_key - matching rule key string
     @param expires - remaining timeout seconds
+    @param application - identified application, 0 for none, 255 while
+                         the session is still being identified
 */
 typedef arca_fw_session {
   u8 protocol;
@@ -164,6 +168,7 @@ typedef arca_fw_session {
   u8 family;
   u64 packets;
   u64 bytes;
+  u8 application;
 };
 
 /** \brief Session dump details

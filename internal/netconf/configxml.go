@@ -230,6 +230,8 @@ type XMLPolicyTest struct {
 	DestinationPort int    `xml:"destination-port,attr,omitempty"`
 	Expect          string `xml:"expect,attr"`
 	Description     string `xml:"description,attr,omitempty"`
+
+	DynamicApplication string `xml:"dynamic-application,attr,omitempty"`
 }
 type XMLPolicyTests struct {
 	Test []XMLPolicyTest `xml:"test"`
@@ -916,6 +918,7 @@ type XMLPolicy struct {
 	DestinationAddressBook string   `xml:"destination-address-book,attr,omitempty"`
 	SourceAddressRefs      []string `xml:"source-address-ref"`
 	DestinationAddressRefs []string `xml:"destination-address-ref"`
+	DynamicApplications    []string `xml:"dynamic-application"`
 	Description            string   `xml:"description,attr,omitempty"`
 	SchedulerName          string   `xml:"scheduler-name,attr,omitempty"`
 	LogSessionInit         bool     `xml:"log-session-init,attr,omitempty"`
@@ -1407,7 +1410,7 @@ func ConfigToXML(c config.Config) XMLConfig {
 	sort.Strings(policyTestNames)
 	for _, name := range policyTestNames {
 		t := c.PolicyTests[name]
-		x.PolicyTests.Test = append(x.PolicyTests.Test, XMLPolicyTest{Name: name, FromZone: t.FromZone, ToZone: t.ToZone, Protocol: t.Protocol, Source: t.Source, Destination: t.Destination, DestinationPort: t.DestinationPort, Expect: t.Expect, Description: t.Description})
+		x.PolicyTests.Test = append(x.PolicyTests.Test, XMLPolicyTest{Name: name, FromZone: t.FromZone, ToZone: t.ToZone, Protocol: t.Protocol, Source: t.Source, Destination: t.Destination, DestinationPort: t.DestinationPort, Expect: t.Expect, Description: t.Description, DynamicApplication: t.DynamicApplication})
 	}
 	if c.Services != nil {
 		xs := &XMLServices{}
@@ -1552,6 +1555,7 @@ func ConfigToXML(c config.Config) XMLConfig {
 			DestinationAddress: p.DestinationAddress, DestinationAddressBook: p.DestinationAddressBook,
 			SourceAddressRefs:      append([]string(nil), p.SourceAddressRefs...),
 			DestinationAddressRefs: append([]string(nil), p.DestinationAddressRefs...),
+			DynamicApplications:    append([]string(nil), p.DynamicApplications...),
 			Description:            p.Description, SchedulerName: p.SchedulerName,
 			LogSessionInit: p.LogSessionInit, LogSessionClose: p.LogSessionClose,
 			Action: p.Action, Inspect: p.Inspect, Inactive: p.Inactive,
@@ -1568,6 +1572,7 @@ func configPolicyFromXML(p XMLPolicy) config.Policy {
 		DestinationAddress: p.DestinationAddress, DestinationAddressBook: p.DestinationAddressBook,
 		SourceAddressRefs:      append([]string(nil), p.SourceAddressRefs...),
 		DestinationAddressRefs: append([]string(nil), p.DestinationAddressRefs...),
+		DynamicApplications:    append([]string(nil), p.DynamicApplications...),
 		Description:            p.Description, SchedulerName: p.SchedulerName,
 		LogSessionInit: p.LogSessionInit, LogSessionClose: p.LogSessionClose,
 		Action: p.Action, Inspect: p.Inspect, Inactive: p.Inactive,
@@ -1885,7 +1890,7 @@ func ConfigFromXML(x XMLConfig) config.Config {
 	if len(x.PolicyTests.Test) > 0 {
 		c.PolicyTests = map[string]config.PolicyTest{}
 		for _, t := range x.PolicyTests.Test {
-			c.PolicyTests[t.Name] = config.PolicyTest{FromZone: t.FromZone, ToZone: t.ToZone, Protocol: t.Protocol, Source: t.Source, Destination: t.Destination, DestinationPort: t.DestinationPort, Expect: t.Expect, Description: t.Description}
+			c.PolicyTests[t.Name] = config.PolicyTest{FromZone: t.FromZone, ToZone: t.ToZone, Protocol: t.Protocol, Source: t.Source, Destination: t.Destination, DestinationPort: t.DestinationPort, Expect: t.Expect, Description: t.Description, DynamicApplication: t.DynamicApplication}
 		}
 	}
 	if x.Services != nil {

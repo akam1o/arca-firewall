@@ -191,6 +191,8 @@ type sessionFilter struct {
 	DstPrefix *net.IPNet
 	SrcPort   int
 	DstPort   int
+	// Application is the dynamic application the sessions are shown as.
+	Application string
 }
 
 func parsePrefixFilter(s string) (*net.IPNet, error) {
@@ -210,7 +212,7 @@ func parsePrefixFilter(s string) (*net.IPNet, error) {
 func parseSessionFilter(args []string) (sessionFilter, error) {
 	f := sessionFilter{Limit: 10}
 	for i := 0; i < len(args); {
-		kw, err := resolveToken(args[i], "summary", "top-talkers", "top", "source-prefix", "src-prefix", "destination-prefix", "dst-prefix", "source-port", "src-port", "destination-port", "dst-port", "protocol", "proto", "limit")
+		kw, err := resolveToken(args[i], "summary", "top-talkers", "top", "source-prefix", "src-prefix", "destination-prefix", "dst-prefix", "source-port", "src-port", "destination-port", "dst-port", "protocol", "proto", "limit", "dynamic-application")
 		if err != nil {
 			return f, err
 		}
@@ -287,6 +289,15 @@ func parseSessionFilter(args []string) (sessionFilter, error) {
 			}
 			f.Protocol = p
 			i += 2
+		case "dynamic-application":
+			if i+1 >= len(args) {
+				return f, fmt.Errorf("missing application")
+			}
+			if err := checkQueryApplication(args[i+1]); err != nil {
+				return f, err
+			}
+			f.Application = args[i+1]
+			i += 2
 		}
 	}
 	return f, nil
@@ -312,6 +323,9 @@ func (f sessionFilter) match(s dataplane.Session) bool {
 		return false
 	}
 	if f.DstPort > 0 && s.DstPort != strconv.Itoa(f.DstPort) {
+		return false
+	}
+	if f.Application != "" && s.DynamicApplication() != f.Application {
 		return false
 	}
 	return true
@@ -347,7 +361,7 @@ func (e *Engine) showSessionsLocked(args []string) (string, error) {
 		}
 		byKey := map[string]*agg{}
 		for _, s := range sessions {
-			key := s.Rule + "|" + s.Protocol
+			key := s.PolicyName() + "|" + s.Protocol
 			a := byKey[key]
 			if a == nil {
 				a = &agg{}
@@ -425,16 +439,34 @@ func (e *Engine) showSessionsLocked(args []string) (string, error) {
 	if len(sessions) == 0 {
 		return "No active sessions.", nil
 	}
+	// The application column appears once a session has one, so a firewall
+	// without a policy on dynamic-application keeps the table it had.
+	applications := false
+	for _, s := range sessions {
+		applications = applications || s.DynamicApplication() != ""
+	}
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "SOURCE\tDESTINATION\tTRANSLATED SOURCE\tTRANSLATED DESTINATION\tPROTOCOL\tRULE\tEXPIRES\tPACKETS\tBYTES\tREASON")
+	if applications {
+		fmt.Fprintln(w, "SOURCE\tDESTINATION\tTRANSLATED SOURCE\tTRANSLATED DESTINATION\tPROTOCOL\tRULE\tAPPLICATION\tEXPIRES\tPACKETS\tBYTES\tREASON")
+	} else {
+		fmt.Fprintln(w, "SOURCE\tDESTINATION\tTRANSLATED SOURCE\tTRANSLATED DESTINATION\tPROTOCOL\tRULE\tEXPIRES\tPACKETS\tBYTES\tREASON")
+	}
 	for _, s := range sessions {
+		rule := s.PolicyName()
+		if applications {
+			application := s.DynamicApplication()
+			if application == "" {
+				application = "-"
+			}
+			rule += "\t" + application
+		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%ds\t%d\t%d\t%s\n",
 			formatEndpoint(s.Src, s.SrcPort),
 			formatEndpoint(s.Dst, s.DstPort),
 			formatEndpoint(s.TransSrc, s.TransSrcPort),
 			formatEndpoint(s.TransDst, s.TransDstPort),
-			s.Protocol, s.Rule, s.Expires, s.Packets, s.Bytes, sessionReason(cfg, s))
+			s.Protocol, rule, s.Expires, s.Packets, s.Bytes, sessionReason(cfg, s))
 	}
 	w.Flush()
 	return b.String(), nil
@@ -507,6 +539,10 @@ func (e *Engine) showPacketTraceLocked(args []string, mode string) (string, erro
 	}
 	fmt.Fprintf(&b, "Predicted action: %s\n", res.Action)
 	rule := res.Rule
+	if rule == "" && len(res.Candidates) > 0 {
+		// The first packet decides between these by its application.
+		rule = strings.Join(res.Candidates, " or ")
+	}
 	if rule == "" {
 		rule = "(none)"
 	}
@@ -541,9 +577,18 @@ func (e *Engine) showPacketTraceLocked(args []string, mode string) (string, erro
 				continue
 			}
 			observed = fmt.Sprintf("rule=%s translated-source=%s translated-destination=%s expires=%ds packets=%d bytes=%d",
-				s.Rule, formatEndpoint(s.TransSrc, s.TransSrcPort),
+				s.PolicyName(), formatEndpoint(s.TransSrc, s.TransSrcPort),
 				formatEndpoint(s.TransDst, s.TransDstPort), s.Expires, s.Packets, s.Bytes)
-			match := s.Rule == res.Rule &&
+			if application := s.DynamicApplication(); application != "" {
+				observed += " application=" + application
+			}
+			// A trace does not know the application, so an identified
+			// session agrees with it under any of the candidates.
+			rule := s.PolicyName() == res.Rule
+			for _, candidate := range res.Candidates {
+				rule = rule || s.Rule == candidate
+			}
+			match := rule &&
 				(s.TransSrc == "" || s.TransSrc == res.TranslatedSource || interfaceNAT) &&
 				(s.TransDst == "" || s.TransDst == res.TranslatedDestination)
 			if match {
@@ -661,6 +706,7 @@ type sessionRow struct {
 	TranslatedDestinationPort string `json:"translated_destination_port,omitempty" xml:"translated_destination_port,omitempty"`
 	Protocol                  string `json:"protocol" xml:"protocol"`
 	Rule                      string `json:"rule" xml:"rule"`
+	DynamicApplication        string `json:"dynamic_application,omitempty" xml:"dynamic_application,omitempty"`
 	Expires                   int    `json:"expires" xml:"expires"`
 	Packets                   uint64 `json:"packets" xml:"packets"`
 	Bytes                     uint64 `json:"bytes" xml:"bytes"`
@@ -854,7 +900,7 @@ func (e *Engine) showStructuredLocked(tokens []string, mode string, ctx []string
 				Source: s.Src, SourcePort: s.SrcPort, Destination: s.Dst, DestinationPort: s.DstPort,
 				TranslatedSource: s.TransSrc, TranslatedSourcePort: s.TransSrcPort,
 				TranslatedDestination: s.TransDst, TranslatedDestinationPort: s.TransDstPort,
-				Protocol: s.Protocol, Rule: s.Rule, Expires: s.Expires,
+				Protocol: s.Protocol, Rule: s.PolicyName(), DynamicApplication: s.DynamicApplication(), Expires: s.Expires,
 				Packets: s.Packets, Bytes: s.Bytes, Reason: sessionReason(cfg, s),
 			})
 		}
@@ -954,4 +1000,61 @@ func sortedMapKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+const showServicesUsage = "usage: show services application-identification statistics applications | counter"
+
+// showServicesLocked answers show services application-identification. The
+// data plane counts for the firewall as a whole, not per logical system.
+func (e *Engine) showServicesLocked(args []string) (string, error) {
+	if len(args) == 0 {
+		return "", fmt.Errorf("%s", showServicesUsage)
+	}
+	if _, err := resolveToken(args[0], "application-identification"); err != nil {
+		return "", fmt.Errorf("unknown show services command: %v\n%s", err, showServicesUsage)
+	}
+	if len(args) < 2 {
+		return "", fmt.Errorf("%s", showServicesUsage)
+	}
+	what, err := resolveToken(args[1], "statistics", "counter")
+	if err != nil {
+		return "", fmt.Errorf("unknown show services application-identification command: %v\n%s", err, showServicesUsage)
+	}
+	if what == "statistics" {
+		if len(args) != 3 {
+			return "", fmt.Errorf("%s", showServicesUsage)
+		}
+		if _, err := resolveToken(args[2], "applications"); err != nil {
+			return "", fmt.Errorf("unknown show services application-identification statistics command: %v\n%s", err, showServicesUsage)
+		}
+	} else if len(args) != 2 {
+		return "", fmt.Errorf("%s", showServicesUsage)
+	}
+	dp, ok := e.DP.(interface {
+		ApplicationIdentification() (dataplane.ApplicationIdentificationStatus, error)
+	})
+	if !ok {
+		return "", fmt.Errorf("the data plane does not identify applications")
+	}
+	st, err := dp.ApplicationIdentification()
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	if what == "statistics" {
+		w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "APPLICATION\tSESSIONS")
+		for _, a := range st.Applications {
+			fmt.Fprintf(w, "%s\t%d\n", a.Name, a.Sessions)
+		}
+		w.Flush()
+		return b.String(), nil
+	}
+	b.WriteString("Application identification counters:\n")
+	fmt.Fprintf(&b, "  sessions-being-identified: %d\n", st.Pending)
+	fmt.Fprintf(&b, "  sessions-closed-by-policy-after-identification: %d\n", st.Denied)
+	fmt.Fprintf(&b, "  tcp-packets-without-syn-dropped: %d\n", st.NoSynDrops)
+	fmt.Fprintf(&b, "  out-of-order-data-dropped: %d\n", st.OutOfOrderDrops)
+	fmt.Fprintf(&b, "  fragments-dropped: %d\n", st.FragmentDrops)
+	return b.String(), nil
 }

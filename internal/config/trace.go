@@ -21,18 +21,21 @@ type TraceQuery struct {
 
 // TraceResult is the predicted forwarding decision for a traced flow.
 type TraceResult struct {
-	InInterface               string
-	FromZone                  string
-	ToZone                    string
-	Protocol                  string
-	Source                    string
-	SourcePort                int
-	Destination               string
-	DestinationPort           int
-	SpoofDropped              bool
-	Action                    string
-	Rule                      string
-	Reason                    string
+	InInterface     string
+	FromZone        string
+	ToZone          string
+	Protocol        string
+	Source          string
+	SourcePort      int
+	Destination     string
+	DestinationPort int
+	SpoofDropped    bool
+	Action          string
+	Rule            string
+	Reason          string
+	// Candidates are the policies the flow may end up under once its
+	// application is identified; see MatchResult.
+	Candidates                []string
 	NATRule                   string
 	NATKind                   string
 	TranslatedSource          string
@@ -177,9 +180,10 @@ func (c Config) TraceFlow(q TraceQuery) (TraceResult, error) {
 		Source: q.Source, Destination: policyDst, DestinationPort: policyDport, Time: now,
 	})
 	res.Action = match.Action
-	if match.Winner != nil {
-		res.Rule = match.Winner.Key()
+	if match.Winner != nil || match.Pending {
+		res.Rule = match.RuleName()
 	}
+	res.Candidates = match.Candidates
 	res.Reason = match.Reason
 	if match.Action != "permit" {
 		return res, nil

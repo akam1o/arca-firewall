@@ -823,11 +823,12 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request, user str
 <p><strong>State:</strong> {{if .Selected.Ended}}ended ({{.Selected.EndedReason}}){{else}}active{{end}}</p>
 <p><strong>Original:</strong> {{.Selected.Src}}{{if .Selected.SrcPort}}:{{.Selected.SrcPort}}{{end}} → {{.Selected.Dst}}{{if .Selected.DstPort}}:{{.Selected.DstPort}}{{end}} ({{.Selected.Protocol}})</p>
 <p><strong>Translated:</strong> {{if .Selected.TransSrc}}{{.Selected.TransSrc}}{{if .Selected.TransSrcPort}}:{{.Selected.TransSrcPort}}{{end}}{{else}}-{{end}} → {{if .Selected.TransDst}}{{.Selected.TransDst}}{{if .Selected.TransDstPort}}:{{.Selected.TransDstPort}}{{end}}{{else}}-{{end}}</p>
-<p><strong>Policy:</strong> {{.Selected.Rule}} ({{.Selected.PolicyAction}}) {{.Selected.PolicyMatch}}</p>
+<p><strong>Policy:</strong> {{.Selected.Rule}}{{if .Selected.PolicyAction}} ({{.Selected.PolicyAction}}) {{.Selected.PolicyMatch}}{{end}}</p>
+{{if .Selected.Application}}<p><strong>Application:</strong> {{.Selected.Application}}</p>{{end}}
 <p><strong>Reason:</strong> {{.Selected.Reason}}</p>
 <p><strong>NAT:</strong> {{if .Selected.NATRule}}{{.Selected.NATRule}} ({{.Selected.NATKind}}) {{.Selected.NATMatch}} → {{.Selected.NATTranslation}}{{else}}none{{end}}</p>
 <p><strong>Volume:</strong> {{.Selected.Packets}} packets / {{.Selected.Bytes}} bytes</p>
-<p><a class="button" href="/policies?key={{.Selected.Rule}}&return={{.ReturnURL}}">View Policy</a>
+<p>{{if ne .Selected.Rule "pre-id-default-policy"}}<a class="button" href="/policies?key={{.Selected.Rule}}&return={{.ReturnURL}}">View Policy</a>{{end}}
 {{if .Selected.NATRule}}<a class="button" href="/nat?name={{.Selected.NATRule}}&return={{.ReturnURL}}">View NAT Rule</a>{{end}}
 <a class="button" href="/trace?from_zone={{.Selected.FromZone}}&to_zone={{.Selected.ToZone}}&protocol={{.Selected.Protocol}}&source={{.Selected.Src}}&source_port={{.Selected.SrcPort}}&destination={{.Selected.Dst}}&destination_port={{.Selected.DstPort}}">Trace this flow</a></p>
 </article>

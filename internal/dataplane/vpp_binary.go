@@ -215,7 +215,7 @@ func CompareVPPBinaryWithCLI(binaryStats VPPBinaryStats, binarySessions []Sessio
 func sessionListKey(sessions []Session) string {
 	keys := make([]string, 0, len(sessions))
 	for _, s := range sessions {
-		keys = append(keys, strings.Join([]string{s.Protocol, s.Src, s.SrcPort, s.Dst, s.DstPort, s.TransSrc, s.TransSrcPort, s.TransDst, s.TransDstPort, s.Rule, fmt.Sprint(s.Packets), fmt.Sprint(s.Bytes)}, "|"))
+		keys = append(keys, strings.Join([]string{s.Protocol, s.Src, s.SrcPort, s.Dst, s.DstPort, s.TransSrc, s.TransSrcPort, s.TransDst, s.TransDstPort, s.Rule, fmt.Sprint(s.Packets), fmt.Sprint(s.Bytes), s.Application, fmt.Sprint(s.Identifying)}, "|"))
 	}
 	sort.Strings(keys)
 	return strings.Join(keys, "\n")

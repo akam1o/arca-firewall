@@ -44,6 +44,7 @@ vl_api_arca_fw_sync_sessions_t_handler (vl_api_arca_fw_sync_sessions_t *mp)
     const vl_api_arca_fw_delta_t *in = &mp->deltas[i];
     arca_fw_delta_t *d = &rows[i];
     if ((in->family != 4 && in->family != 6) || in->remove > 1 || in->seen_reply > 1 ||
+        in->application >= ARCA_FW_APPLICATIONS ||
         (!in->remove && (!in->rule_key[0] || in->rule_key[127] || !in->expires)))
       goto invalid;
     switch (in->protocol) {
@@ -54,6 +55,7 @@ vl_api_arca_fw_sync_sessions_t_handler (vl_api_arca_fw_sync_sessions_t *mp)
     d->family = in->family;
     d->protocol = in->protocol;
     d->seen_reply = in->seen_reply;
+    d->application = in->application;
     clib_memcpy (d->src, in->src, 16);
     clib_memcpy (d->dst, in->dst, 16);
     clib_memcpy (d->trans_src, in->trans_src, 16);
@@ -202,6 +204,7 @@ vl_api_arca_fw_sessions_details_send (vl_api_registration_t *rp, u32 context,
   clib_memcpy (rmp->session.rule_key, snap->rule_key, sizeof (rmp->session.rule_key));
   rmp->session.expires = htonl (snap->expires);
   rmp->session.family = snap->family;
+  rmp->session.application = snap->application;
   rmp->session.packets = clib_host_to_net_u64 (snap->packets);
   rmp->session.bytes = clib_host_to_net_u64 (snap->bytes);
   vl_api_send_msg (rp, (u8 *) rmp);

@@ -102,16 +102,24 @@ func (c Config) checkAnyApplicationStays(name string) error {
 }
 
 // matchValueCheck enforces what one match command may say about the
-// application: the keywords that take one value get one, and application any
-// is not given together with protocol or destination-port.
+// application: the keywords that take one value get one, and neither
+// application any nor dynamic-application is given together with protocol or
+// destination-port.
 type matchValueCheck struct {
-	any    bool
-	direct bool
+	any     bool
+	direct  bool
+	dynamic bool
 }
 
 func (m *matchValueCheck) see(c *Config, key string, values []string) error {
 	switch key {
 	case "source-address", "source", "destination-address", "destination":
+		return nil
+	case "dynamic-application":
+		m.dynamic = len(values) != 1 || values[0] != DynamicApplicationNone
+		if m.dynamic && m.direct {
+			return fmt.Errorf("match dynamic-application cannot be combined with protocol or destination-port; use match application")
+		}
 		return nil
 	}
 	if len(values) != 1 {
@@ -133,6 +141,9 @@ func (m *matchValueCheck) see(c *Config, key string, values []string) error {
 	}
 	if m.any && m.direct {
 		return fmt.Errorf("match application any cannot be combined with protocol or destination-port")
+	}
+	if m.dynamic && m.direct {
+		return fmt.Errorf("match dynamic-application cannot be combined with protocol or destination-port; use match application")
 	}
 	return nil
 }
@@ -362,6 +373,9 @@ type PolicyDiagnostic struct {
 }
 
 func appCovers(earlier, later AppMatch) bool {
+	if !dynamicApplicationCovers(earlier.DynamicApplication, later.DynamicApplication) {
+		return false
+	}
 	if earlier.Protocol == "any" {
 		return true
 	}
@@ -375,6 +389,23 @@ func appCovers(earlier, later AppMatch) bool {
 		return true
 	}
 	return earlier.DestinationPort == later.DestinationPort
+}
+
+// dynamicApplicationCovers reports whether every flow the later match takes
+// for its application is taken by the earlier one.
+func dynamicApplicationCovers(earlier, later string) bool {
+	if earlier == "" || earlier == DynamicApplicationAny {
+		return true
+	}
+	if later == "" || later == DynamicApplicationAny {
+		return false
+	}
+	for _, name := range strings.Split(later, ",") {
+		if !dynamicApplicationInCSV(earlier, name) {
+			return false
+		}
+	}
+	return true
 }
 
 func appsCover(earlier, later []AppMatch) bool {

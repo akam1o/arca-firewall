@@ -409,6 +409,10 @@ func completeSchema(args []string, verb string, all Dynamic) []Candidate {
 			return dyn.Applications
 		case "match-applications":
 			return uniqueStrings(append([]string{"any"}, dyn.Applications...))
+		case "policy-applications":
+			return uniqueStrings(append([]string{"any", schema.JunosDefaultsApplication}, dyn.Applications...))
+		case "dynamic-applications":
+			return append([]string{"any", "none"}, schema.DynamicApplications()...)
 		case "application-sets":
 			return dyn.ApplicationSets
 		case "schedules":
@@ -605,6 +609,7 @@ func completeMatch(verb string, args []string, dyn Dynamic) []Candidate {
 			c("destination-port", "destination port"),
 			c("application", "application name, or any for every protocol and port"),
 			c("application-set", "application set"),
+			c("dynamic-application", "application the flow is identified as, any or none"),
 			c("source-address", "source address or address book"),
 			c("source-address-book", "source address book"),
 			c("destination-address", "destination address or address book"),
@@ -620,9 +625,11 @@ func completeMatch(verb string, args []string, dyn Dynamic) []Candidate {
 		case "protocol":
 			return list(c("tcp", ""), c("udp", ""), c("icmp", ""), c("icmpv6", ""), c("esp", ""), c("any", ""))
 		case "application":
-			return append(list(c("any", "every protocol and port")), values(dyn.Applications, "application")...)
+			return append(list(c("any", "every protocol and port"), c(schema.JunosDefaultsApplication, "default ports of the dynamic applications")), values(dyn.Applications, "application")...)
 		case "application-set":
 			return values(dyn.ApplicationSets, "application set")
+		case "dynamic-application":
+			return dynamicApplicationCandidates(true)
 		case "source-address", "source-address-book", "destination-address", "destination-address-book":
 			return values(dyn.AddressBooks, "address book")
 		case "destination-port", "port":
@@ -645,6 +652,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 			c("bgp", "BGP status"),
 			c("|", "pipe output"),
 			c("security", "security status"),
+			c("services", "application identification"),
 			c("system", "system status"),
 			c("version", "versions of the daemon, this client, VPP and the plugin"),
 			c("compare", "compare candidate with committed"),
@@ -672,6 +680,8 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		if len(args) == 1 {
 			return list(c("summary", "BGP neighbor summary"))
 		}
+	case "services":
+		return completeShowServices(args[1:])
 	case "security":
 		if len(args) == 1 {
 			return list(
@@ -718,13 +728,19 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 			return list(c("session", "active sessions"), c("trace", "trace a flow"))
 		}
 		if args[1] == "flow" && len(args) == 3 && args[2] == "session" {
-			return list(c("summary", "session summary"), c("top-talkers", "top talkers"), c("source-prefix", "source prefix filter"), c("destination-prefix", "destination prefix filter"), c("source-port", "source port filter"), c("destination-port", "destination port filter"), c("protocol", "protocol filter"))
+			return list(c("summary", "session summary"), c("top-talkers", "top talkers"), c("source-prefix", "source prefix filter"), c("destination-prefix", "destination prefix filter"), c("source-port", "source port filter"), c("destination-port", "destination port filter"), c("protocol", "protocol filter"), c("dynamic-application", "identified application filter"))
+		}
+		if args[1] == "flow" && len(args) >= 4 && args[2] == "session" && args[len(args)-1] == "dynamic-application" {
+			return dynamicApplicationCandidates(false)
 		}
 		if args[1] == "ipsec" && len(args) == 2 {
 			return list(c("sa", "IKEv2 SAs"))
 		}
 		if args[1] == "policy-match" && len(args) == 2 {
 			return list(c("from-zone", ""))
+		}
+		if args[1] == "policy-match" && args[len(args)-1] == "dynamic-application" {
+			return dynamicApplicationCandidates(false)
 		}
 		if args[1] == "match-policies" {
 			return completeMatchPolicies(args[2:], dyn)
@@ -772,6 +788,8 @@ func completeMatchPolicies(args []string, dyn Dynamic) []Candidate {
 			return append(values(dyn.Zones, "zone"), c("local", "the firewall itself"))
 		case "protocol":
 			return list(c("tcp", ""), c("udp", ""), c("icmp", ""), c("icmp6", ""))
+		case "dynamic-application":
+			return dynamicApplicationCandidates(false)
 		}
 		return nil
 	}
@@ -788,12 +806,38 @@ func completeMatchPolicies(args []string, dyn Dynamic) []Candidate {
 		c("source-port", "source port (checked, not matched by policies)"),
 		c("destination-port", "destination port"),
 		c("protocol", "tcp, udp, icmp, icmp6 or a protocol number"),
+		c("dynamic-application", "application the flow is identified as"),
 	) {
 		if !given[k.Text] {
 			out = append(out, k)
 		}
 	}
 	return append(out, c("|", "pipe output"))
+}
+
+// completeShowServices completes show services application-identification.
+func completeShowServices(args []string) []Candidate {
+	switch {
+	case len(args) == 0:
+		return list(c("application-identification", "application identification"))
+	case args[len(args)-1] == "|":
+		return list(c("match", "include matching lines"), c("except", "exclude matching lines"), c("count", "count lines"))
+	case len(args) == 1:
+		return list(c("statistics", "sessions identified as each application"), c("counter", "sessions being identified and packets dropped for identification"))
+	case len(args) == 2 && args[1] == "statistics":
+		return list(c("applications", "sessions identified as each application"))
+	}
+	return nil
+}
+
+// dynamicApplicationCandidates lists the applications the dataplane
+// identifies. A policy also takes any and none.
+func dynamicApplicationCandidates(policy bool) []Candidate {
+	var out []Candidate
+	if policy {
+		out = list(c("any", "every application"), c("none", "do not match on the application"))
+	}
+	return append(out, values(schema.DynamicApplications(), "application")...)
 }
 
 func values(items []string, desc string) []Candidate {
