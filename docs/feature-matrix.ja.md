@@ -142,6 +142,14 @@ v0.50.0 より後の変更の検証状況は次のとおりです。
 | デーモンによるデータプレーンの制御: ボンドのモード、スクリーンと IPsec に対する commit 時の検査、ESP のライフタイム、送信元 NAT のポート範囲、IPS の障害時動作の既定値、VPP が拒否した経路の報告、鍵のマスク、コマンドと出力先のパスの検査、キャプチャ用ディレクトリ | Go の単体試験（L1）です。送信元 NAT の既定のポート範囲は、`writes` と上記の確認で実通信でも実行しました。ほかは実 VPP では実行していません（L3 と L4 は `NOT_RUN`）。 |
 | パッケージのスクリプト、インターフェース設定用の補助スクリプト、ホストインターフェースの送信経路 | 代役のコマンドを使うシェルの試験（L2）と、`03b90c1`、`ffcb7d1`、`d8abdc3` の `freeze` です。`freeze` は Debian 12 と 13 で、更新、再起動からの復旧、TCP、切り戻しを確認します。更新元は、最初の 2 回が 0.48.0、`d8abdc3` が公開済みの 0.50.0 のパッケージで、設定ファイルは変わりませんでした。送信経路の変更後の `trex-128000` は、`ffcb7d1` と `d8abdc3` で合格しました。実行後の `vppctl show errors` の `tx sendto temporary failure` は、`ffcb7d1` と `d8abdc3` の Debian 12 ではなく、`d8abdc3` の Debian 13 では 21 でした。この実行でもパケットはすべて配送されています。 |
 
+リリース 1.0.0 より後の変更は、判定試験を通していません。
+
+| 対象 | 1.0.0 より後の変更に対する検証 |
+| --- | --- |
+| CLI: `show configuration` と `load` の波括弧形式、`show configuration <path>`、`show version`、`show security match-policies`、`system host-name`、`match application any`、`configure private` と `configure exclusive`、`commit confirmed` の確認待ちの間の編集 | Go の単体・モデル試験（L1、L2）と、判定試験とは別の `d19b239` での[ラボ実行](cli.ja.md#junos-形式のコマンドのラボでの実行結果) 1 回です（L3）。Debian 13 で、デーモンと実際の VPP を使い、ワーカー 0 個と 2 個で実行しました。`NOT_RUN` の項目は実行結果に挙げています。 |
+| VPP プラグインとデーモン: `source-nat interface` | Go の単体・モデル試験（L1、L2）です。プラグインは VPP 26.10 のヘッダーでビルドして VPP に読み込みました。判定試験とは別の `d19b239` での[ラボ実行](nat.ja.md#source-nat-interface-のラボでの実行結果) 1 回で、Debian 13 のワーカー 0 個と 2 個の構成に IPv4 の UDP と TCP を通しました（L3、L4）。プラグインは、変更の前後を同じ条件で測定しています。`NOT_RUN` の項目は実行結果に挙げています。 |
+| gRPC と gNMI のサーバー、Terraform プロバイダーの gRPC-Go 1.83.2 | Go の単体試験（L1）です。実プロセスでは実行していません（L3 は `NOT_RUN`）。 |
+
 したがって、Stable の区分は、v0.50.0、`ffcb7d1`、リリース 1.0.0 を公開したコミット `d8abdc3` での判定試験の実行に基づいています。
 
 ## 機能対応表
@@ -164,7 +172,7 @@ v0.50.0 より後の変更の検証状況は次のとおりです。
 | --- | --- | --- | --- | --- |
 | IPv4 の送信元 NAT と宛先 NAT | Stable | L4 | `ha`（UDP セッションの送信元 NAT とスタンバイへの同期）、`ips`（宛先 NAT）、`writes`（送信元 NAT と宛先 NAT のルール、ポート 2 個の送信元 NAT 範囲の枯渇） | IPv4 専用で、NAT ルールの上限は 256 です。ポート範囲を指定しない送信元 NAT は、送信元ポートを 1024～65535 から割り当てて変換し、元のポートを維持しません。これは v0.50.0 より後の変更で、`03b90c1` の `writes` と、1,000 フローを使うラボの確認 1 回で確かめました（[証拠の現状](#証拠の現状)）。 |
 | 静的 NAT、NAT プール、Twice NAT、ヘアピン NAT | Experimental | L2 | 単体・モデル試験 | 実通信の試験がありません。 |
-| 出力インターフェースのアドレスへの送信元 NAT（`source-nat interface`） | Experimental | L2 | 単体・モデル試験 | 判定試験に含まれません。送信元ルールセットのルールだけで使えます。IPv4 専用です。出力インターフェースにアドレスがないパケットは破棄されます。HA の 2 台構成では実行していません。[NAT](nat.ja.md#インターフェースのアドレスへの送信元-nat)を参照してください。 |
+| 出力インターフェースのアドレスへの送信元 NAT（`source-nat interface`） | Experimental | L4 | 単体・モデル試験。判定試験とは別に、`d19b239` での[ラボ実行](nat.ja.md#source-nat-interface-のラボでの実行結果)が 1 回あります | 判定試験に含まれません。送信元ルールセットのルールだけで使えます。IPv4 専用です。出力インターフェースにアドレスがないパケットは破棄されます。HA の 2 台構成、Debian 12、導入済みのパッケージ、ICMP、物理 NIC では実行していません。[NAT](nat.ja.md#インターフェースのアドレスへの送信元-nat)を参照してください。 |
 | NAT64、NPTv6、CGNAT | Experimental | L2 | 単体・モデル試験 | VPP の `nat64`・`npt66` プラグインに依存します。`dns64` は表示されるだけで動作しません。実通信の試験がありません。 |
 | IPv6 NAT（NAT66、NAPT66） | 未対応 | | | |
 
@@ -216,7 +224,7 @@ v0.50.0 より後の変更の検証状況は次のとおりです。
 
 | 機能 | 区分 | 最高検証区分 | 証拠 | 既知の不足 |
 | --- | --- | --- | --- | --- |
-| `arcafwctl` CLI（候補設定の編集、`commit`、`rollback`、`load`、`show`） | Stable | L3 | `cli-consistency`、`freeze`（CLI 照会の負荷で失敗なし）、`trex-128000` | `commit confirmed` の期限切れと `rollback rescue` は単体試験だけです（L1／L2）。期限切れの試験は、試験用のデータプレーンに対して実際のタイマーを動かします。 |
+| `arcafwctl` CLI（候補設定の編集、`commit`、`rollback`、`load`、`show`） | Stable | L3 | `cli-consistency`、`freeze`（CLI 照会の負荷で失敗なし）、`trex-128000` | `rollback rescue` は単体試験だけです（L1／L2）。`commit confirmed` の期限切れは判定試験に含まれません。単体試験では試験用のデータプレーンに対して実際のタイマーを動かし、`d19b239` での[ラボ実行](cli.ja.md#junos-形式のコマンドのラボでの実行結果) 1 回ではデーモンと VPP に対して実行しました。`configure private` や波括弧形式の `load` など、1.0.0 より後に追加したコマンドも判定試験に含まれず、同じラボ実行で確認しています。 |
 | バックアップと復元、パッケージの更新と切り戻し、再起動からの復旧 | Stable | L4 | `freeze` | 更新を確かめるのは、判定試験の実行ごとに 1 つのリリースからの経路だけです。`ffcb7d1` では 0.48.0、リリース 1.0.0 の判定試験では公開済みの 0.50.0 のパッケージです。 |
 | データプレーンのリソースアラームと整合性確認 | Stable | L4 | `alarms`、`routed`、`freeze` | |
 | プラグインの VPP Binary API | Stable | L4 | `plugin-deb-install-api`、`routed`、`bridged`、`ha` | ソケットに認証はありません。アクセスは VPP の API ソケットの権限で制限します。 |

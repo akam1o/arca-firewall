@@ -535,6 +535,9 @@ with the published packages ([state of the evidence](feature-matrix.md#state-of-
 | `TestRenderVPPConfigAddressBookAppSetAndNAT`, `TestRenderVPPConfigNATRuleSetsAndScreens`, `TestRenderNATPoolsTwiceHairpin`, `TestTraceFlowPoolTwiceHairpin` (`internal/dataplane`) | L2 | The NAT lines written for the plugin, for every rule kind |
 | `TestShowSecurityScreenAndNATRuleSets` (`internal/daemon`) | L2 | `show security nat` with a stand-in data plane |
 | `TestVPPNATRulesLive` (`internal/dataplane`), run by `scripts/vpp-api-traffic.sh` in the release gate | L4 | TCP and UDP through VPP: destination NAT from `198.51.100.40:41004` to `192.0.2.2:41005`, with the policy matching the translated destination, and source NAT from `192.0.1.2` to `192.0.1.9`. Passed on v0.50.0, on `ffcb7d1` and on `d8abdc3`, Debian 12 and 13 |
+| `TestSourceNATInterfaceSetRenderAndRoundTrip`, `TestSourceNATInterfaceKeepsItsPortRange`, `TestSourceNATInterfacePoolAndAddressReplaceEachOther`, `TestDeleteSourceNATInterface`, `TestSourceNATInterfaceIsRejectedWhereItHasNoMeaning`, `TestSourceNATRequiresATranslation`, `TestTraceOfSourceNATInterfaceNamesNoAddress` (`internal/config`); `TestSourceNATOffersInterfacePoolAndAddress` (`internal/cli`); `TestSourceNATInterfaceXMLRoundTrip` (`internal/netconf`) | L1 | `source-nat interface`: the statement, its display and round trip, replacement of `interface`, `pool` and `address` by each other, refusal outside a source rule-set, completion, the flow prediction and the NETCONF XML round trip |
+| `TestParseVPPShowNATInterfaceAndSourceNATInterfaces`, `TestParseVPPShowNATInterfaceRejectsWhatIsNotAnAnswer` and the `SNAT_IFACE` cases of `snat_port_range_test.go` (`internal/dataplane`); `TestSourceNATInterfaceThroughTheCLI`, `TestSourceNATInterfaceCommitRejectsARuleOutsideARuleSet`, `TestTraceOfSourceNATInterface`, `TestShowSecurityNATListsTheInterfaceAddresses` (`internal/daemon`) | L2 | `source-nat interface`: the line written for the plugin, the answer of the plugin, and commit, trace and `show security nat` with a stand-in data plane |
+| `scripts/junos-cli-live.py`, steps 5 to 7, outside the release gate | L3, L4 | `source-nat interface` with UDP and TCP through VPP, in the [lab run](#lab-run-of-source-nat-interface) below. Passed on `d19b239` on Debian 13, with 0 and with 2 workers |
 | Release gate entries `ha` and `ips` | L4 | `ha`: source NAT of a UDP session that is synchronised to the standby. `ips`: destination NAT. Passed on v0.50.0, on `ffcb7d1` and on `d8abdc3` |
 
 - The default source port range (1024-65535 when no `port-range` is
@@ -548,3 +551,89 @@ with the published packages ([state of the evidence](feature-matrix.md#state-of-
   with traffic.
 - Static NAT, pools, twice NAT and hairpin NAT have no test with traffic
   (L3 and L4 `NOT_RUN`).
+
+### Lab run of `source-nat interface`
+
+Commit `d19b239`, run on 2027-01-01, levels L3 and L4. The run is not part
+of the release gate. The environment, the command and steps 1 to 4 are in
+[CLI](cli.md#lab-run-of-the-junos-style-commands): one Debian 13 VM, a VPP
+instance of its own with the plugin built from the commit, and the daemon
+driven over its CLI socket. Traffic is IPv4, routed, from `192.0.1.2` in zone
+`trust` to `192.0.2.2` in zone `untrust`. Each UDP check sends one datagram
+per flow, without retransmission. "Received" counts the datagrams at the
+receiving socket and, separately, the frames on the interface of the
+receiving namespace whatever their addresses; the two were equal in every
+check. The rule is
+`set security nat source rule-set out rule r1 then source-nat interface`,
+with `match source-address 192.0.1.0/24`.
+
+The results were the same with 0 and with 2 workers.
+
+| Step | Change | Expected | Measured |
+| --- | --- | --- | --- |
+| 5 | `host-edge2` has 192.0.2.1/24 | The source becomes 192.0.2.1 | UDP: 16 sent, 16 received from 192.0.2.1, 16 answered. TCP: 4 of 4 connections, which the server saw from 192.0.2.1. IPv6 UDP: 4 sent, 4 received from the original source, 4 answered. `show security nat` listed `host-edge2 untrust 192.0.2.1` and 0 dropped packets; the trace showed `source=192.0.2.1`; 0 translation failures |
+| 6a | 192.0.2.9/24 added in VPP | The lowest address stays in use | 4 sent, 4 received from 192.0.2.1 |
+| 6b | 192.0.2.1/24 removed in VPP | Its sessions close; new sessions use 192.0.2.9 | 24 sessions from 192.0.2.1 before, 0 after, 24 closed with `nat-address-removed`. The 16 flows of step 5 again: 16 sent, 16 received from 192.0.2.9, 16 answered. 4 new flows: 4 received from 192.0.2.9 |
+| 6c | `set interfaces host-edge2 unit 0 family inet address 192.0.2.5/24`, commit | New sessions use 192.0.2.5; established sessions keep 192.0.2.9 | 4 new flows: 4 received from 192.0.2.5. The 16 established flows: 16 received from 192.0.2.9, 16 answered. No session was closed. The trace showed `source=192.0.2.5` |
+| 6d | A VLAN unit `host-edge2.7` with 198.51.100.1/24 in zone `untrust` and a static route to 203.0.113.0/24 through it; then the route moved to `host-edge2` | The address is that of the interface the packet leaves through | To 203.0.113.5: 4 sent, 4 received from 198.51.100.1. To 192.0.2.2: 4 received from 192.0.2.5. The trace showed `source=interface`, because the zone has two interfaces. After the route moved: 4 received from 192.0.2.5 |
+| 6e | `host-edge2` set down and up in VPP | The address and the sessions stay | Down: 4 sent, 0 received. Up: the same 4 flows, 4 received from 192.0.2.5; the 16 established flows, 16 received from 192.0.2.9. No session was closed for its address |
+| 7a | `delete interfaces host-edge2 unit 0 family inet address 192.0.2.5/24`, commit | The address stays in VPP ([limitation](network.md#limitations)) | The plugin still reported 192.0.2.5 |
+| 7b | Both addresses removed in VPP | No address | `show security nat` listed `host-edge2 untrust none (packets are dropped)`. 8 sent, 0 received; there was no route either |
+| 7c | `host-edge2` made unnumbered to a loopback with 192.0.2.1/24, and a host route to 192.0.2.2 through `host-edge2` | The packet has a route and is dropped, not forwarded with its original source | 8 sent, 0 received and 0 frames on the interface of the receiver. The counter of packets dropped without an address rose by 8, the translation failures by 8. IPv6: 2 sent, 2 received |
+| 7d | Control: the rule changed to `then source-nat address 192.0.2.77` | The same path forwards | 8 sent, 8 received from 192.0.2.77, 8 answered |
+| 7e | The rule changed back to `then source-nat interface` | Dropped again | 8 sent, 0 received; the counter rose by 8 |
+| 7f | Unnumbered removed, 192.0.2.1/24 configured again | Forwarding resumes without a restart | 8 sent, 8 received from 192.0.2.1, 8 answered. The VPP process was the same one, and the data plane was in sync |
+
+The daemon of `d19b239` was also run once with the plugin of the previous
+commit, `322690c`, which is the state after an upgrade until VPP restarts.
+The commit of a configuration with the rule failed with
+`apply failed: vpp arca-fw update failed: ERR line 5: unknown/invalid directive SNAT_IFACE (previous configuration restored)`.
+
+`NOT_RUN` for `source-nat interface`:
+
+- The release gate, the installed package with its systemd services, and
+  Debian 12.
+- An HA pair: the handover of such a session and the addresses after a
+  promotion.
+- ICMP, and more than 24 concurrent sessions at an address change.
+- Physical NICs (L5) and the TRex load of the gate.
+
+#### Measurement before and after the plugin change
+
+The plugin of `322690c` and the plugin of `d19b239` were measured under the
+same conditions on the same VM, with `scripts/tcp-baseline.go` through the
+same VPP instance and veth interfaces as above: one TCP stream for 5 seconds,
+then new connections for 5 seconds from 8 clients. Each run started a new VPP
+and checked from the session table that the source was the expected one. The
+measurement script is not in the repository, and the last 10 runs of each
+case with 2 workers used a copy of `tcp-baseline.go` that also reports the
+slow connections. The plugin was built from the
+work tree before the commit; the build from `d19b239` has the same SHA-256, so
+it is the same binary. All 60 runs ended with exit code 0 and 0 translation
+failures. The figures compare the two plugins; they are not a throughput of
+the product, for which see [Performance](performance.md).
+
+| Plugin | Rule | Workers | Runs | Stream in Mbps: median (lowest to highest) | Connections per second: median (lowest to highest) | Connections completed: median | p99 of the connect time in ms: median |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `322690c` | `source-nat address 192.0.2.77` | 0 | 5 | 2117.34 (2034.47 to 2348.12) | 4200.64 (4181.59 to 4225.51) | 21012 | 10.178 |
+| `d19b239` | `source-nat address 192.0.2.77` | 0 | 5 | 2140.03 (2025.35 to 2250.46) | 4216.79 (4183.89 to 4224.93) | 21105 | 9.936 |
+| `d19b239` | `source-nat interface` | 0 | 5 | 2211.27 (2063.79 to 2363.47) | 4209.23 (4188.85 to 4237.53) | 21059 | 9.771 |
+| `322690c` | `source-nat address 192.0.2.77` | 2 | 15 | 3277.00 (2247.35 to 4137.73) | 3717.50 (3451.85 to 4185.97) | 20624 | 9.520 |
+| `d19b239` | `source-nat address 192.0.2.77` | 2 | 15 | 3282.03 (2493.75 to 4068.97) | 3639.59 (3401.67 to 4155.69) | 20516 | 9.474 |
+| `d19b239` | `source-nat interface` | 2 | 15 | 3248.81 (2539.94 to 3922.64) | 3525.66 (3356.08 to 4097.24) | 20505 | 9.365 |
+
+- With 0 workers the medians of the new plugin are within 5% of the old one
+  and not lower.
+- With 2 workers the median of the connections per second is 2.1% lower with
+  an address rule and 5.2% lower with an interface rule, and the number of
+  connections completed in the 5 seconds is 0.5% and 0.6% lower. The runs of
+  one case differ by about 20% of the median for the connections per second
+  and by 40% to 60% for the stream, and the ranges of the three cases
+  overlap. The measurement shows no difference beyond that spread and cannot
+  exclude a smaller one.
+- In the last 10 runs of each case with 2 workers, 1 to 12 connections of a
+  run took about one second, which is one retransmitted SYN. The old plugin
+  shows this too (medians 4.5, 6.5 and 5 connections a run), and it lowers
+  the connections per second more than the number of connections completed.
+- The packets of an established session do not read the interface address. A
+  new session reads one word and takes no additional lock.

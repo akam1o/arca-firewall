@@ -227,6 +227,14 @@ The state of the changes made after v0.50.0 is:
 | Daemon control of the data plane: bond modes, commit checks for screens and IPsec, ESP lifetime, source NAT port range, default IPS failure policy, reporting of routes that VPP refuses, masking of keys, checks of command and output paths, capture directory | Go unit tests (L1). The default source NAT port range was also run with traffic, by `writes` and by the check above. The rest has not been run against VPP (L3 and L4 `NOT_RUN`). |
 | Package scripts, the interface helper and the transmit path of the host interfaces | Shell tests with stand-in commands (L2), and `freeze` on `03b90c1`, on `ffcb7d1` and on `d8abdc3`: upgrade, restart recovery, TCP and downgrade on Debian 12 and 13. The upgrade was from 0.48.0 in the first two runs and from the published 0.50.0 package on `d8abdc3`; the configuration file stayed unchanged. `trex-128000` passed on `ffcb7d1` and on `d8abdc3` with the changed transmit path. Afterwards `vppctl show errors` listed no `tx sendto temporary failure` on `ffcb7d1` and on Debian 12 on `d8abdc3`, and 21 on Debian 13 on `d8abdc3`, where every packet was delivered. |
 
+The changes made after release 1.0.0 have not been through the gate:
+
+| Area | Verification of the changes made after 1.0.0 |
+| --- | --- |
+| CLI: the curly-brace format in `show configuration` and `load`, `show configuration <path>`, `show version`, `show security match-policies`, `system host-name`, `match application any`, `configure private` and `configure exclusive`, edits while a `commit confirmed` is pending | Go unit and model tests (L1, L2), and one [lab run](cli.md#lab-run-of-the-junos-style-commands) on `d19b239` outside the gate (L3): the daemon and a real VPP on Debian 13, with 0 and with 2 workers. The run lists what is `NOT_RUN`. |
+| VPP plugin and daemon: `source-nat interface` | Go unit and model tests (L1, L2). The plugin was built against the VPP 26.10 headers and loaded into VPP, and one [lab run](nat.md#lab-run-of-source-nat-interface) on `d19b239` outside the gate sent IPv4 UDP and TCP through it on Debian 13, with 0 and with 2 workers (L3, L4). The plugin was measured before and after the change under the same conditions. The run lists what is `NOT_RUN`. |
+| gRPC-Go 1.83.2 in the gRPC and gNMI servers and in the Terraform provider | Go unit tests (L1). Not run with real processes (L3 `NOT_RUN`). |
+
 A Stable status therefore rests on the gate runs on v0.50.0, on `ffcb7d1` and
 on the release commit of 1.0.0, `d8abdc3`.
 
@@ -250,7 +258,7 @@ on the release commit of 1.0.0, `d8abdc3`.
 | --- | --- | --- | --- | --- |
 | IPv4 source NAT and destination NAT | Stable | L4 | `ha` (source NAT of a UDP session, synchronised to the standby), `ips` (destination NAT), `writes` (source and destination NAT rules, exhaustion of a two-port source NAT range) | IPv4 only; compiled-in limit of 256 NAT rules. Source NAT without a port range translates the source port from 1024-65535 and no longer preserves it; this changed after v0.50.0, and `writes` and one lab check with 1,000 flows confirmed it on `03b90c1` ([state of the evidence](#state-of-the-evidence)). |
 | Static NAT, NAT pools, twice NAT, hairpin NAT | Experimental | L2 | Unit and model tests | No gate traffic. |
-| Source NAT to the address of the output interface (`source-nat interface`) | Experimental | L2 | Unit and model tests | Not in the gate. Rules of a source rule-set only; IPv4 only. A packet whose output interface has no address is dropped. Not run on an HA pair. See [NAT](nat.md#source-nat-to-the-interface-address). |
+| Source NAT to the address of the output interface (`source-nat interface`) | Experimental | L4 | Unit and model tests; one [lab run](nat.md#lab-run-of-source-nat-interface) on `d19b239`, outside the gate | Not in the gate. Rules of a source rule-set only; IPv4 only. A packet whose output interface has no address is dropped. Not run: an HA pair, Debian 12, the installed package, ICMP, physical NICs. See [NAT](nat.md#source-nat-to-the-interface-address). |
 | NAT64, NPTv6, CGNAT | Experimental | L2 | Unit and model tests | Depends on the VPP `nat64` and `npt66` plugins. The `dns64` flag is display-only. No gate traffic. |
 | IPv6 NAT (NAT66, NAPT66) | Not supported | | | |
 
@@ -302,7 +310,7 @@ on the release commit of 1.0.0, `d8abdc3`.
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| `arcafwctl` CLI: candidate editing, `commit`, `rollback`, `load`, `show` | Stable | L3 | `cli-consistency`, `freeze` (CLI query load with no failures), `trex-128000` | Expiry of `commit confirmed` and `rollback rescue` are unit-tested only (L1/L2); the expiry test runs the real timer against a test data plane. |
+| `arcafwctl` CLI: candidate editing, `commit`, `rollback`, `load`, `show` | Stable | L3 | `cli-consistency`, `freeze` (CLI query load with no failures), `trex-128000` | `rollback rescue` is unit-tested only (L1/L2). The expiry of `commit confirmed` is not in the gate: a unit test runs the real timer against a test data plane, and one [lab run](cli.md#lab-run-of-the-junos-style-commands) on `d19b239` ran it against the daemon and VPP. The commands added after 1.0.0, among them `configure private` and the curly-brace `load`, are not in the gate either; the same lab run covers them. |
 | Backup and restore, package upgrade and downgrade, restart recovery | Stable | L4 | `freeze` | Upgrade is verified from one release per gate run: 0.48.0 on `ffcb7d1`, the published 0.50.0 package in the gate of release 1.0.0. |
 | Data plane health alarms and consistency check | Stable | L4 | `alarms`, `routed`, `freeze` | |
 | VPP Binary API of the plugin | Stable | L4 | `plugin-deb-install-api`, `routed`, `bridged`, `ha` | The socket has no authentication; access is controlled by the VPP API socket permissions. |

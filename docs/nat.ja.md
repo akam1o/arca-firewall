@@ -530,6 +530,9 @@ Packets dropped without an interface address: 0
 | `TestRenderVPPConfigAddressBookAppSetAndNAT`、`TestRenderVPPConfigNATRuleSetsAndScreens`、`TestRenderNATPoolsTwiceHairpin`、`TestTraceFlowPoolTwiceHairpin`（`internal/dataplane`） | L2 | すべての種類のルールについて、プラグイン向けに書き込む NAT の行 |
 | `TestShowSecurityScreenAndNATRuleSets`（`internal/daemon`） | L2 | `show security nat`。データプレーンは代役です |
 | `TestVPPNATRulesLive`（`internal/dataplane`）。リリース判定試験で `scripts/vpp-api-traffic.sh` が実行します | L4 | VPP を通る TCP と UDP。`198.51.100.40:41004` から `192.0.2.2:41005` への宛先 NAT と、変換後の宛先に対するポリシーの一致、`192.0.1.2` から `192.0.1.9` への送信元 NAT を確認します。v0.50.0、`ffcb7d1`、`d8abdc3` の Debian 12 と 13 で合格しました |
+| `TestSourceNATInterfaceSetRenderAndRoundTrip`、`TestSourceNATInterfaceKeepsItsPortRange`、`TestSourceNATInterfacePoolAndAddressReplaceEachOther`、`TestDeleteSourceNATInterface`、`TestSourceNATInterfaceIsRejectedWhereItHasNoMeaning`、`TestSourceNATRequiresATranslation`、`TestTraceOfSourceNATInterfaceNamesNoAddress`（`internal/config`）、`TestSourceNATOffersInterfacePoolAndAddress`（`internal/cli`）、`TestSourceNATInterfaceXMLRoundTrip`（`internal/netconf`） | L1 | `source-nat interface` のステートメント、設定表示と往復、`interface`・`pool`・`address` の相互の置き換え、送信元ルールセット以外での拒否、補完、フローの予測、NETCONF XML の往復 |
+| `TestParseVPPShowNATInterfaceAndSourceNATInterfaces`、`TestParseVPPShowNATInterfaceRejectsWhatIsNotAnAnswer`、`snat_port_range_test.go` の `SNAT_IFACE` のケース（`internal/dataplane`）、`TestSourceNATInterfaceThroughTheCLI`、`TestSourceNATInterfaceCommitRejectsARuleOutsideARuleSet`、`TestTraceOfSourceNATInterface`、`TestShowSecurityNATListsTheInterfaceAddresses`（`internal/daemon`） | L2 | `source-nat interface` についてプラグイン向けに書き込む行、プラグインの応答の解析、commit、trace、`show security nat`。データプレーンは代役です |
+| `scripts/junos-cli-live.py` のステップ 5～7。リリース判定試験には含まれません | L3、L4 | VPP を通る UDP と TCP での `source-nat interface`。下記の[ラボでの実行結果](#source-nat-interface-のラボでの実行結果)を参照してください。`d19b239` の Debian 13 で、ワーカー 0 個と 2 個の両方で合格しました |
 | リリース判定試験の `ha` と `ips` | L4 | `ha`: スタンバイに同期する UDP セッションの送信元 NAT。`ips`: 宛先 NAT。v0.50.0、`ffcb7d1`、`d8abdc3` で合格しました |
 
 - 既定の送信元ポート範囲（`port-range` を設定していない場合の 1024-65535）は、
@@ -543,3 +546,82 @@ Packets dropped without an interface address: 0
   確認していません。
 - 静的 NAT、プール、Twice NAT、ヘアピン NAT には、実通信の試験がありません
   （L3 と L4 は `NOT_RUN`）。
+
+### `source-nat interface` のラボでの実行結果
+
+コミット `d19b239`、2027-01-01 に実行、区分は L3 と L4 です。この実行はリリース
+判定試験に含まれません。環境、実行コマンド、ステップ 1～4 は
+[CLI](cli.ja.md#junos-形式のコマンドのラボでの実行結果)に記載しています。Debian 13 の
+VM 1 台で、コミットからビルドしたプラグインを読み込んだ専用の VPP インスタンスを
+起動し、デーモンを CLI ソケットから操作します。通信は IPv4 のルーティングで、ゾーン
+`trust` の `192.0.1.2` からゾーン `untrust` の `192.0.2.2` へ送ります。UDP の確認では、
+フローごとにデータグラムを 1 個だけ再送なしで送ります。「受信」は、受信側のソケットに
+届いたデータグラムの数です。これとは別に、受信側の名前空間のインターフェースに届いた
+フレームを、アドレスにかかわらず数えています。どの確認でも 2 つの数は一致しました。
+ルールは `set security nat source rule-set out rule r1 then source-nat interface` で、
+`match source-address 192.0.1.0/24` を指定しています。
+
+ワーカー 0 個と 2 個で、結果は同じでした。
+
+| ステップ | 変更 | 期待値 | 実測結果 |
+| --- | --- | --- | --- |
+| 5 | `host-edge2` に 192.0.2.1/24 がある | 送信元が 192.0.2.1 になる | UDP: 16 個を送信、192.0.2.1 から 16 個を受信、応答 16 個。TCP: 4 本中 4 本が接続し、サーバーから見た送信元は 192.0.2.1 でした。IPv6 の UDP: 4 個を送信、元の送信元のまま 4 個を受信、応答 4 個。`show security nat` は `host-edge2 untrust 192.0.2.1` と破棄 0 個を表示し、trace は `source=192.0.2.1` を表示しました。変換の失敗は 0 件でした |
+| 6a | VPP に 192.0.2.9/24 を追加 | 最も小さいアドレスを使い続ける | 4 個を送信、192.0.2.1 から 4 個を受信 |
+| 6b | VPP から 192.0.2.1/24 を削除 | そのアドレスのセッションが終了し、新しいセッションは 192.0.2.9 を使う | 192.0.2.1 のセッションは削除前 24 個、削除後 0 個で、24 個が `nat-address-removed` で終了しました。ステップ 5 の 16 フローを再度送信: 16 個を送信、192.0.2.9 から 16 個を受信、応答 16 個。新しい 4 フロー: 192.0.2.9 から 4 個を受信 |
+| 6c | `set interfaces host-edge2 unit 0 family inet address 192.0.2.5/24` を commit | 新しいセッションは 192.0.2.5 を使い、確立済みのセッションは 192.0.2.9 のまま | 新しい 4 フロー: 192.0.2.5 から 4 個を受信。確立済みの 16 フロー: 192.0.2.9 から 16 個を受信、応答 16 個。終了したセッションはありません。trace は `source=192.0.2.5` を表示しました |
+| 6d | ゾーン `untrust` に 198.51.100.1/24 を持つ VLAN ユニット `host-edge2.7` と、それを経由する 203.0.113.0/24 への静的経路を追加。その後、経路を `host-edge2` へ変更 | パケットが出ていくインターフェースのアドレスになる | 203.0.113.5 宛て: 4 個を送信、198.51.100.1 から 4 個を受信。192.0.2.2 宛て: 192.0.2.5 から 4 個を受信。ゾーンにインターフェースが 2 つあるため、trace は `source=interface` を表示しました。経路の変更後: 192.0.2.5 から 4 個を受信 |
+| 6e | VPP で `host-edge2` を down にし、up に戻す | アドレスとセッションは残る | down の間: 4 個を送信、受信 0 個。up のあと: 同じ 4 フローを 192.0.2.5 から 4 個受信し、確立済みの 16 フローを 192.0.2.9 から 16 個受信しました。アドレスを理由に終了したセッションはありません |
+| 7a | `delete interfaces host-edge2 unit 0 family inet address 192.0.2.5/24` を commit | アドレスは VPP に残る（[制限事項](network.ja.md#制限事項)） | プラグインは引き続き 192.0.2.5 を報告しました |
+| 7b | VPP から両方のアドレスを削除 | アドレスがない | `show security nat` は `host-edge2 untrust none (packets are dropped)` を表示しました。8 個を送信、受信 0 個。このときは経路もありません |
+| 7c | `host-edge2` を、192.0.2.1/24 を持つループバックの unnumbered にし、`host-edge2` 経由の 192.0.2.2 へのホスト経路を追加 | 経路はあるが、元の送信元のまま転送されずに破棄される | 8 個を送信、受信 0 個、受信側のインターフェースに届いたフレームも 0 個。アドレスがないために破棄したパケット数が 8 増え、変換の失敗が 8 増えました。IPv6: 2 個を送信、2 個を受信 |
+| 7d | 対照: ルールを `then source-nat address 192.0.2.77` に変更 | 同じ経路で転送される | 8 個を送信、192.0.2.77 から 8 個を受信、応答 8 個 |
+| 7e | ルールを `then source-nat interface` に戻す | 再び破棄される | 8 個を送信、受信 0 個。破棄したパケット数が 8 増えました |
+| 7f | unnumbered を解除し、192.0.2.1/24 を設定し直す | 再起動なしで転送が再開する | 8 個を送信、192.0.2.1 から 8 個を受信、応答 8 個。VPP のプロセスは同じままで、データプレーンは同期していました |
+
+`d19b239` のデーモンを、1 つ前のコミット `322690c` のプラグインと組み合わせた実行も
+1 回行いました。更新後に VPP を再起動するまでの状態にあたります。このルールを含む設定の
+commit は、次のエラーで失敗しました。
+`apply failed: vpp arca-fw update failed: ERR line 5: unknown/invalid directive SNAT_IFACE (previous configuration restored)`
+
+`source-nat interface` について `NOT_RUN` の項目は次のとおりです。
+
+- リリース判定試験、導入済みのパッケージと systemd サービス、Debian 12。
+- HA の 2 台構成。このルールのセッションの引き継ぎと、昇格後のアドレスは確認して
+  いません。
+- ICMP と、アドレス変更時に 24 個を超える同時セッションがある場合。
+- 物理 NIC（L5）と、判定試験の TRex による負荷。
+
+#### プラグイン変更前後の測定
+
+`322690c` のプラグインと `d19b239` のプラグインを、同じ VM 上の同じ条件で測定しました。
+上記と同じ VPP インスタンスと veth インターフェースを通して `scripts/tcp-baseline.go` を
+実行し、TCP ストリーム 1 本を 5 秒間、続けて 8 クライアントからの新規接続を 5 秒間
+測定します。実行のたびに新しい VPP を起動し、送信元が想定どおりであることをセッション
+テーブルで確認しました。測定用のスクリプトはリポジトリにありません。ワーカー 2 個の各条件の最後の 10 回は、
+遅い接続の数も出力するようにした `tcp-baseline.go` の写しを使いました。測定したプラグインは
+コミット前の作業ツリーからビルドしたものです。`d19b239` からビルドしたものと SHA-256 が
+一致するので、同じバイナリです。60 回の実行はすべて終了コード 0 で、変換の失敗は 0 件
+でした。数値は 2 つのプラグインを比べるためのもので、製品のスループットではありません。
+スループットは[性能](performance.ja.md)を参照してください。
+
+| プラグイン | ルール | ワーカー数 | 実行回数 | ストリーム（Mbps）: 中央値（最小～最大） | 毎秒の接続数: 中央値（最小～最大） | 完了した接続数: 中央値 | 接続時間の p99（ms）: 中央値 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `322690c` | `source-nat address 192.0.2.77` | 0 | 5 | 2117.34（2034.47～2348.12） | 4200.64（4181.59～4225.51） | 21012 | 10.178 |
+| `d19b239` | `source-nat address 192.0.2.77` | 0 | 5 | 2140.03（2025.35～2250.46） | 4216.79（4183.89～4224.93） | 21105 | 9.936 |
+| `d19b239` | `source-nat interface` | 0 | 5 | 2211.27（2063.79～2363.47） | 4209.23（4188.85～4237.53） | 21059 | 9.771 |
+| `322690c` | `source-nat address 192.0.2.77` | 2 | 15 | 3277.00（2247.35～4137.73） | 3717.50（3451.85～4185.97） | 20624 | 9.520 |
+| `d19b239` | `source-nat address 192.0.2.77` | 2 | 15 | 3282.03（2493.75～4068.97） | 3639.59（3401.67～4155.69） | 20516 | 9.474 |
+| `d19b239` | `source-nat interface` | 2 | 15 | 3248.81（2539.94～3922.64） | 3525.66（3356.08～4097.24） | 20505 | 9.365 |
+
+- ワーカー 0 個では、新しいプラグインの中央値は古いプラグインとの差が 5% 以内で、
+  下回っていません。
+- ワーカー 2 個では、毎秒の接続数の中央値が、アドレス指定のルールで 2.1%、
+  インターフェース指定のルールで 5.2% 低く、5 秒間に完了した接続数は 0.5% と 0.6%
+  少なくなりました。同じ条件の実行どうしの差は、毎秒の接続数で中央値の約 20%、
+  ストリームで 40～60% あり、3 つの条件の範囲は重なっています。この測定では、ばらつきを
+  超える差は確認できず、それより小さい差がないとは言えません。
+- ワーカー 2 個の各条件の最後の 10 回では、1 回の実行につき 1～12 本の接続が約 1 秒
+  かかりました。SYN の再送 1 回分です。古いプラグインでも起きており（1 回あたりの
+  中央値は 4.5 本、6.5 本、5 本）、完了した接続数よりも毎秒の接続数を大きく下げます。
+- 確立済みのセッションのパケットは、インターフェースのアドレスを読みません。新しい
+  セッションは 1 語を読むだけで、ロックは追加していません。

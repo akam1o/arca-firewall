@@ -895,3 +895,58 @@ Operational commands:
   `Junos` lines as on SRX, and `show version detail` and `brief` do not exist.
 - `clear`, `ping`, `show log`, `show chassis` and `request system reboot` do
   not exist. Use the Linux tools on the host.
+
+## Verification
+
+The levels are defined in the [feature matrix](feature-matrix.md). The
+commands in this table were added after release 1.0.0. The release gate has
+not run on them.
+
+| Check | Level | Covers |
+| --- | --- | --- |
+| `hierarchy_test.go`, `render_path_test.go`, `secret_restore_test.go`, `natorder_test.go`, `hostname_test.go`, `application_any_test.go`, `merge_test.go` (`internal/config`); `container_test.go`, `hostname_test.go` (`internal/schema`) | L1 | The curly-brace format and its round trip, the part of the configuration at a path, masked secrets, the order of NAT rules, `host-name`, `application any`, and the three-way merge of a private candidate |
+| `load_hierarchy_test.go`, `show_configuration_path_test.go`, `show_version_test.go`, `match_policies_test.go`, `private_test.go`, `confirmed_edit_test.go` (`internal/daemon`); `complete_test.go` (`internal/cli`); `main_test.go` (`cmd/arcafwctl`) | L1, L2 | The same commands through the daemon with a stand-in data plane: sessions, locks, commit, rollback, the confirmation timer and completion |
+| `scripts/junos-cli-live.py`, steps 1 to 4 | L3 | The daemon and a real VPP, in the lab run below |
+
+### Lab run of the Junos-style commands
+
+Commit `d19b239`, run on 2027-01-01, level L3. The run is not part of the
+release gate. Steps 5 to 7 of the same run are in
+[NAT](nat.md#lab-run-of-source-nat-interface).
+
+| Item | Value |
+| --- | --- |
+| Firewall | One VM, Debian 13.8 (trixie), kernel 6.12.122+deb13-amd64, four vCPUs |
+| VPP | v26.10.0-58~g939f95e2d. `scripts/vpp-api-traffic.sh` starts an instance of its own in separate namespaces. Run once with the main thread only and once with two workers |
+| Build | On the firewall, from `git archive d19b239`: the plugin with `scripts/build-plugin.sh`, `arca-firewalld` with Go 1.27.5. `show version` reported `Git commit: d19b239e6b92` and the version of VPP and of the loaded plugin |
+| Interfaces | AF_PACKET host interfaces `host-edge1` (zone `trust`) and `host-edge2` (zone `untrust`), each on a veth pair to a network namespace |
+| Driver | `scripts/junos-cli-live.py` sends the commands over the CLI socket of the daemon, in up to three sessions at a time; the text of a `load` goes in the request. Each UDP check sends one datagram per flow, without retransmission, and counts the datagrams that arrive in the other namespace and the answers |
+
+```bash
+sudo env VPP_TEST_JUNOS_CLI=1 VPP_TEST_WORKERS=2 \
+  bash scripts/vpp-api-traffic.sh build/arca_fw_plugin.so build/arca-firewalld
+```
+
+The results were the same with 0 and with 2 workers.
+
+| Step | Commands | Expected | Measured |
+| --- | --- | --- | --- |
+| 1 | `show version` | The versions of the daemon, VPP and the plugin | Host name, `arca-firewalld version: 1.0.0`, the commit, and `26.10.0-58~g939f95e2d` for VPP and for the plugin |
+| 1 | `show configuration`, `show configuration \| display set`, `show configuration security nat source rule-set out rule r1 then`, `show security match-policies` | The token is masked; the path shows its part only; the flow matches the policy | The token was shown as `********`. The path printed the three lines of `source-nat { interface; }`. The flow matched `trust/untrust/allow` with `permit` |
+| 1 | `load override` with the output of `show configuration`; then with the host name changed; `commit` | No change; then one change; the masked token is kept | `show \| compare` printed `No changes.`, then two changed lines, both for `host-name`. After the commit the saved configuration file still held the token |
+| 1 | `load merge` with `system { host-name ...; }`, `rollback 0` | The host name changes in the candidate, and the rollback discards the change | `show \| compare` listed `+    host-name junos-merged;`, and `No changes.` after `rollback 0`. The data plane was in sync |
+| 2 | Two sessions in `configure private`; each adds a zone and commits | A session does not see the change of the other before it commits, and both zones are committed | `show system status` printed `Private configuration sessions: 2`. The second session did not show the zone of the first. Both zones were in the running configuration. The data plane was in sync |
+| 3 | Both sessions set `system host-name`, and both commit | The second commit is refused and changes nothing; `update` and `commit` apply it | `conflict`, `system host-name: changed here and by another commit`, `nothing was committed`. The running host name was that of the first session. `update` printed `update complete; the private change was kept`, and the commit applied the second name |
+| 3b | A private `commit` while another session is in `configure`; then `configure exclusive`, one edit, `exit` | The commit is refused under the lock; the exclusive session discards its edit | `configuration is locked by ...`; the commit passed after the other session left. `show system status` showed `(exclusive)`. `exit` printed `discarding uncommitted changes`, and the shared candidate had `No changes.` |
+| 4 | `set ... policy allow then deny`, `commit confirmed 1`, then `set system host-name` and a new zone, without a commit | The deny is in force and the two edits are not. At the deadline the permit returns and the edits are discarded | Before: 4 datagrams sent, 4 received, 4 answered. Pending: 4 sent, 0 received; `show \| compare` listed the two edits under `--- running, confirmation pending`; the running configuration had neither. The rollback came 61 seconds after the commit. After it: 4 sent, 4 received, 4 answered; the policy was `permit`; the candidate had `No changes.`; the data plane was in sync |
+
+`NOT_RUN` for these commands:
+
+- The `arcafwctl` binary and an interactive terminal: the script speaks the
+  protocol of the CLI socket itself. `arcafwctl` is covered by unit tests
+  (L1).
+- `show version` while VPP is stopped, and a restart of the daemon while a
+  confirmation is pending: unit tests only.
+- The same statements through NETCONF, REST, gRPC and the Web UI.
+- The installed package with its systemd services, Debian 12, and the
+  release gate.

@@ -898,3 +898,55 @@ commit complete
   `Junos` の行はありません。`show version detail` と `brief` はありません。
 - `clear`、`ping`、`show log`、`show chassis`、`request system reboot` は
   ありません。ホストの Linux のツールを使ってください。
+
+## 検証結果
+
+検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。この表のコマンドは
+リリース 1.0.0 より後に追加したもので、リリース判定試験では実行していません。
+
+| 確認内容 | 区分 | 対象 |
+| --- | --- | --- |
+| `hierarchy_test.go`、`render_path_test.go`、`secret_restore_test.go`、`natorder_test.go`、`hostname_test.go`、`application_any_test.go`、`merge_test.go`（`internal/config`）、`container_test.go`、`hostname_test.go`（`internal/schema`） | L1 | 波括弧形式とその往復、パスを指定した設定の一部の表示、マスクされた秘密情報、NAT ルールの順序、`host-name`、`application any`、専用の候補設定の 3 者間マージ |
+| `load_hierarchy_test.go`、`show_configuration_path_test.go`、`show_version_test.go`、`match_policies_test.go`、`private_test.go`、`confirmed_edit_test.go`（`internal/daemon`）、`complete_test.go`（`internal/cli`）、`main_test.go`（`cmd/arcafwctl`） | L1、L2 | 同じコマンドをデーモン経由で実行します。データプレーンは代役です。セッション、ロック、commit、rollback、確認待ちのタイマー、補完を確認します |
+| `scripts/junos-cli-live.py` のステップ 1～4 | L3 | デーモンと実際の VPP。下記のラボでの実行結果を参照してください |
+
+### Junos 形式のコマンドのラボでの実行結果
+
+コミット `d19b239`、2027-01-01 に実行、区分は L3 です。この実行はリリース判定試験に
+含まれません。同じ実行のステップ 5～7 は
+[NAT](nat.ja.md#source-nat-interface-のラボでの実行結果)に記載しています。
+
+| 項目 | 内容 |
+| --- | --- |
+| ファイアウォール | VM 1 台、Debian 13.8（trixie）、カーネル 6.12.122+deb13-amd64、4 vCPU |
+| VPP | v26.10.0-58~g939f95e2d。`scripts/vpp-api-traffic.sh` が、専用の名前空間で独自のインスタンスを起動します。メインスレッドだけの構成と、ワーカー 2 個の構成で 1 回ずつ実行しました |
+| ビルド | ファイアウォール上で `git archive d19b239` からビルドしました。プラグインは `scripts/build-plugin.sh`、`arca-firewalld` は Go 1.27.5 です。`show version` は `Git commit: d19b239e6b92` と、VPP と読み込んだプラグインのバージョンを表示しました |
+| インターフェース | AF_PACKET のホストインターフェース `host-edge1`（ゾーン `trust`）と `host-edge2`（ゾーン `untrust`）。それぞれ veth でネットワーク名前空間につながっています |
+| 実行スクリプト | `scripts/junos-cli-live.py` が、デーモンの CLI ソケットにコマンドを送ります。同時に最大 3 セッションを使います。`load` のテキストは要求に含めて送ります。UDP の確認では、フローごとにデータグラムを 1 個だけ再送なしで送り、反対側の名前空間に届いた数と応答の数を数えます |
+
+```bash
+sudo env VPP_TEST_JUNOS_CLI=1 VPP_TEST_WORKERS=2 \
+  bash scripts/vpp-api-traffic.sh build/arca_fw_plugin.so build/arca-firewalld
+```
+
+ワーカー 0 個と 2 個で、結果は同じでした。
+
+| ステップ | コマンド | 期待値 | 実測結果 |
+| --- | --- | --- | --- |
+| 1 | `show version` | デーモン、VPP、プラグインのバージョン | ホスト名、`arca-firewalld version: 1.0.0`、コミット、VPP とプラグインの `26.10.0-58~g939f95e2d` を表示しました |
+| 1 | `show configuration`、`show configuration \| display set`、`show configuration security nat source rule-set out rule r1 then`、`show security match-policies` | トークンはマスクされる。パスを指定するとその部分だけを表示する。フローがポリシーに一致する | トークンは `********` と表示されました。パスの指定では `source-nat { interface; }` の 3 行を表示しました。フローは `trust/untrust/allow` に `permit` で一致しました |
+| 1 | `show configuration` の出力を `load override` で読み込む。次にホスト名を変えて読み込み、`commit` する | 最初は変更なし、次は変更 1 件。マスクされたトークンは保持される | `show \| compare` は `No changes.` を表示し、次に変更行 2 行（どちらも `host-name`）を表示しました。commit 後も、保存された設定ファイルにトークンが残っていました |
+| 1 | `system { host-name ...; }` を `load merge` で読み込み、`rollback 0` を実行する | 候補設定のホスト名が変わり、rollback でその変更が破棄される | `show \| compare` は `+    host-name junos-merged;` を表示し、`rollback 0` のあとは `No changes.` でした。データプレーンは同期していました |
+| 2 | 2 つのセッションが `configure private` に入り、それぞれゾーンを追加して commit する | commit するまで相手の変更は見えず、両方のゾーンが反映される | `show system status` は `Private configuration sessions: 2` を表示しました。2 つ目のセッションには 1 つ目のゾーンが表示されませんでした。稼働中の設定に両方のゾーンがありました。データプレーンは同期していました |
+| 3 | 両方のセッションが `system host-name` を設定し、どちらも commit する | 2 つ目の commit は拒否され、何も変わらない。`update` と `commit` で反映される | `conflict`、`system host-name: changed here and by another commit`、`nothing was committed` を表示しました。稼働中のホスト名は 1 つ目のセッションのものでした。`update` は `update complete; the private change was kept` を表示し、続く commit で 2 つ目の名前が反映されました |
+| 3b | 別のセッションが `configure` に入っている間に、専用の候補設定を `commit` する。次に `configure exclusive` で 1 件編集して `exit` する | ロック中の commit は拒否される。排他セッションは編集を破棄する | `configuration is locked by ...` を表示しました。別のセッションが抜けたあとの commit は成功しました。`show system status` は `(exclusive)` を表示しました。`exit` は `discarding uncommitted changes` を表示し、共有の候補設定は `No changes.` でした |
+| 4 | `set ... policy allow then deny`、`commit confirmed 1` のあと、commit せずに `set system host-name` とゾーンの追加を行う | deny が有効で、2 件の編集は反映されない。期限になると permit に戻り、編集は破棄される | 変更前: データグラム 4 個を送信、4 個を受信、応答 4 個。確認待ちの間: 4 個を送信、受信 0 個。`show \| compare` は `--- running, confirmation pending` の下に 2 件の編集を表示し、稼働中の設定にはどちらもありませんでした。ロールバックは commit の 61 秒後でした。ロールバック後: 4 個を送信、4 個を受信、応答 4 個。ポリシーは `permit`、候補設定は `No changes.`、データプレーンは同期していました |
+
+これらのコマンドについて `NOT_RUN` の項目は次のとおりです。
+
+- `arcafwctl` のバイナリと対話端末。スクリプトは CLI ソケットのプロトコルを
+  直接使います。`arcafwctl` は単体試験（L1）で確認しています。
+- VPP が停止している間の `show version` と、確認待ちの間のデーモンの再起動。
+  単体試験だけです。
+- NETCONF、REST、gRPC、Web UI からの同じステートメントの操作。
+- 導入済みのパッケージと systemd サービス、Debian 12、リリース判定試験。
