@@ -825,7 +825,10 @@ Configuration:
   matches no policy is always denied.
 - There are no address books inside a zone. Named addresses and address sets
   live under `security address-book global`.
-- `source-nat interface` is not supported; use `source-nat address` or a pool.
+- `source-nat interface` translates to the numerically lowest IPv4 address of
+  the output interface, which is the default primary address of Junos. There
+  are no `primary` and `preferred` address statements, and `source-nat off`
+  is not supported. See [NAT](nat.md#source-nat-to-the-interface-address).
 - `activate` and `deactivate` work for security policies only.
 - `groups`, `apply-groups`, `annotate`, `copy` and `wildcard` do not exist.
 

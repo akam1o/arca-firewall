@@ -484,6 +484,11 @@ sudo env VPP_TEST_PAIR=1 VPP_TEST_WITNESS=./witness VPP_TEST_HA=./ha.test bash s
   fallback environment variable); upstream hosts/switches may still need
   gratuitous ARP/neighbor refresh for immediate convergence. VRRP is not
   implemented.
+- `source-nat interface` translates to the address that VPP holds on the
+  output interface, so both nodes need the same addresses in
+  `vpp-ifaces.conf`. A session that the standby received is not closed when
+  an interface address is removed. This kind of rule has not been run on an
+  HA pair. See [NAT](nat.md#source-nat-to-the-interface-address).
 - Incremental sync sends new/removed/structurally changed sessions; remaining
   timeouts and packet/byte counters are not updated on every heartbeat and are
   refreshed by the periodic full sync (`ARCA_HA_FULL_SYNC_SECONDS`).

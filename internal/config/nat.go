@@ -40,6 +40,14 @@ func (c Config) SNATPortRange(n NATRule) (start, end int) {
 	return DefaultSNATPortStart, DefaultSNATPortEnd
 }
 
+// TraceSourceInterface stands for the translated source of a trace when the
+// rule translates to the address of the output interface. The address is the
+// one VPP has on the interface the route chooses, which the configuration
+// does not tell: VPP keeps an address that was deleted from the configuration
+// until it restarts, and an interface can get its address from
+// vpp-ifaces.conf.
+const TraceSourceInterface = "interface"
+
 func (c Config) validateNATPools() error {
 	for name, pool := range c.NATPools {
 		if !identRe.MatchString(name) {

@@ -298,7 +298,7 @@ func (c *Config) applyNATRuleSetRule(kind, rsName, ruleName string, tokens []str
 				switch key {
 				case "source-nat":
 					if i >= len(tokens) {
-						return fmt.Errorf("source-nat requires pool or address")
+						return fmt.Errorf("source-nat requires interface, pool or address")
 					}
 					sub := tokens[i]
 					i++
@@ -309,6 +309,7 @@ func (c *Config) applyNATRuleSetRule(kind, rsName, ruleName string, tokens []str
 						}
 						n.TranslateSourcePool = tokens[i]
 						n.TranslateSource = ""
+						n.TranslateSourceInterface = false
 						i++
 					case "source", "address", "to":
 						if i >= len(tokens) {
@@ -316,9 +317,12 @@ func (c *Config) applyNATRuleSetRule(kind, rsName, ruleName string, tokens []str
 						}
 						n.TranslateSource = tokens[i]
 						n.TranslateSourcePool = ""
+						n.TranslateSourceInterface = false
 						i++
 					case "interface":
-						return fmt.Errorf("source-nat interface is not supported; use pool or address")
+						n.TranslateSourceInterface = true
+						n.TranslateSource = ""
+						n.TranslateSourcePool = ""
 					default:
 						return fmt.Errorf("unknown source-nat action %q", sub)
 					}
@@ -397,9 +401,11 @@ func (c *Config) applyNATRuleSetRule(kind, rsName, ruleName string, tokens []str
 					case "source":
 						n.TranslateSource = val
 						n.TranslateSourcePool = ""
+						n.TranslateSourceInterface = false
 					case "source-pool":
 						n.TranslateSourcePool = val
 						n.TranslateSource = ""
+						n.TranslateSourceInterface = false
 					case "destination":
 						n.TranslateDestination = val
 						n.TranslateDestinationPool = ""
@@ -582,6 +588,7 @@ func clearNATTranslation(n *NATRule, kind string) {
 	case "source":
 		n.TranslateSource = ""
 		n.TranslateSourcePool = ""
+		n.TranslateSourceInterface = false
 		n.PortRangeStart, n.PortRangeEnd = 0, 0
 	case "destination":
 		n.TranslateDestination = ""
@@ -746,9 +753,12 @@ func (c Config) renderNATRuleSetRule(kind, rsName string, n NATRule) string {
 	switch kind {
 	case "source":
 		fmt.Fprintf(&b, "%s then source-nat", base)
-		if n.TranslateSourcePool != "" {
+		switch {
+		case n.TranslateSourceInterface:
+			b.WriteString(" interface")
+		case n.TranslateSourcePool != "":
 			fmt.Fprintf(&b, " pool %s", n.TranslateSourcePool)
-		} else {
+		default:
 			fmt.Fprintf(&b, " address %s", n.TranslateSource)
 		}
 		if n.PortRangeStart != 0 {

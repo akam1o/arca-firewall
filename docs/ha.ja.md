@@ -446,6 +446,11 @@ sudo env VPP_TEST_PAIR=1 VPP_TEST_WITNESS=./witness VPP_TEST_HA=./ha.test bash s
 - 仮想 MAC は `vpp-ifaces.conf` のインターフェース個別指定（またはフォールバックの
   環境変数）で設定します。上位ホスト／スイッチの即時収束には Gratuitous ARP／近隣
   更新が必要な場合があります。VRRP は未実装です。
+- `source-nat interface` は、VPP が出力インターフェースに持つアドレスへ変換します。
+  そのため、両ノードの `vpp-ifaces.conf` に同じアドレスが必要です。スタンバイが
+  受け取ったセッションは、インターフェースのアドレスが削除されても終了しません。
+  この種類のルールは、HA の 2 台構成では実行していません。
+  [NAT](nat.ja.md#インターフェースのアドレスへの送信元-nat)を参照してください。
 - 差分同期は新規・削除・構造変化したセッションを送信し、残り有効期限やパケット／
   バイトカウンタは毎回更新せず、定期的な全体同期（`ARCA_HA_FULL_SYNC_SECONDS`）で
   更新します。

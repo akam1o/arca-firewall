@@ -32,7 +32,7 @@ func natLines(c config.Config) []string {
 	var out []string
 	for _, line := range strings.Split(dataplane.RenderVPPConfig(c), "\n") {
 		switch strings.SplitN(line, " ", 2)[0] {
-		case "SNAT", "SNAT_POOL", "TWICE", "STATIC", "DNAT":
+		case "SNAT", "SNAT_POOL", "SNAT_IFACE", "TWICE", "STATIC", "DNAT":
 			out = append(out, line)
 		}
 	}
@@ -73,6 +73,18 @@ func TestSourceNATWithoutPortRangeTranslatesIntoTheDefaultRange(t *testing.T) {
 			"set security nat source rule-set rs rule r match source-address 192.0.2.0/24",
 			"set security nat source rule-set rs rule r then source-nat pool p",
 		}, "SNAT_POOL r trust untrust any 0 192.0.2.0/24 any 198.51.100.1 30000 30099"},
+		{"interface", []string{
+			"set security nat source rule-set rs from zone trust",
+			"set security nat source rule-set rs to zone untrust",
+			"set security nat source rule-set rs rule r match source-address 192.0.2.0/24",
+			"set security nat source rule-set rs rule r then source-nat interface",
+		}, "SNAT_IFACE r trust untrust any 0 192.0.2.0/24 any 1024 65535"},
+		{"interface with its own range", []string{
+			"set security nat source rule-set rs from zone trust",
+			"set security nat source rule-set rs to zone untrust",
+			"set security nat source rule-set rs rule r match source-address 192.0.2.0/24 destination-address 203.0.113.0/24 protocol tcp destination-port 443",
+			"set security nat source rule-set rs rule r then source-nat interface port-range 20000-20999",
+		}, "SNAT_IFACE r trust untrust tcp 443 192.0.2.0/24 203.0.113.0/24 20000 20999"},
 		{"twice", []string{
 			"set security nat twice t from-zone trust to-zone untrust protocol tcp destination-port 8080 destination-address 203.0.113.10 translate source 192.0.2.1 translate destination 10.0.0.20 translate-port 80",
 		}, "TWICE t trust untrust tcp 8080 any 203.0.113.10/32 192.0.2.1 10.0.0.20 80 1024 65535"},
@@ -183,5 +195,32 @@ func TestNATListingShowsTheEffectiveSourcePortRange(t *testing.T) {
 	}
 	if strings.Contains(got["s"], "1024") {
 		t.Errorf("static NAT translation = %q", got["s"])
+	}
+}
+
+// The address of source-nat interface is the one the output interface has
+// when the session starts, so the configuration of the interface must not
+// reach the NAT line: a line with an address would keep translating to it
+// after the interface lost it.
+func TestSourceNATInterfaceLineCarriesNoAddress(t *testing.T) {
+	lines := []string{
+		"set interfaces host-eth2 unit 0 family inet address 198.51.100.1/24",
+		"set security zones security-zone untrust interfaces host-eth2",
+		"set security nat source rule-set rs from zone trust",
+		"set security nat source rule-set rs to zone untrust",
+		"set security nat source rule-set rs rule r match source-address 192.0.2.0/24",
+		"set security nat source rule-set rs rule r then source-nat interface",
+	}
+	got := natLines(natConfig(t, lines...))
+	want := "SNAT_IFACE r trust untrust any 0 192.0.2.0/24 any 1024 65535"
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("NAT lines = %q, want %q", got, want)
+	}
+	moved := natLines(natConfig(t, append(lines,
+		"delete interfaces host-eth2 unit 0 family inet address 198.51.100.1/24",
+		"set interfaces host-eth2 unit 0 family inet address 198.51.100.77/24",
+	)...))
+	if len(moved) != 1 || moved[0] != want {
+		t.Fatalf("NAT lines after the address change = %q, want %q", moved, want)
 	}
 }

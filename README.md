@@ -53,7 +53,7 @@ parts. The [feature support matrix](docs/feature-matrix.md) is authoritative.
 | Policy objects | Address books, DNS names, applications, schedules, regression tests, impact analysis | Experimental | [Policies](docs/policies.md) |
 | Transparent bridge | Filtering between untagged bridge members | Stable (core) | [Network](docs/network.md) |
 | NAT | IPv4 source and destination NAT | Stable (core) | [NAT](docs/nat.md) |
-| NAT extensions | Static NAT, pools, twice and hairpin NAT, NAT64, NPTv6, CGNAT | Experimental | [NAT](docs/nat.md), [NAT64](docs/nat64.md) |
+| NAT extensions | Static NAT, pools, source NAT to the interface address, twice and hairpin NAT, NAT64, NPTv6, CGNAT | Experimental | [NAT](docs/nat.md), [NAT64](docs/nat64.md) |
 | Interfaces | Host interfaces from `vpp-ifaces.conf` | Stable (core) | [Installation](docs/install.md) |
 | Interface management | VLANs, bonds, tunnels and VRFs from the CLI | Experimental | [Network](docs/network.md) |
 | Routing | Static routes, BGP, OSPF and BFD through FRR, multi-WAN | Experimental | [Routing](docs/routing.md) |

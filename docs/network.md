@@ -375,6 +375,8 @@ ge-0/0/0.7           up    up    9000   untrust    198.51.100.1/24    vlan 20
   `source` or `destination` of an existing tunnel is not applied until then
   either. Only bond mode changes, bridge domain membership, the VRF of an
   interface and the routing tables of VRFs and WAN links are applied in place.
+  An address that stays in VPP this way is still an address of the interface
+  for [`source-nat interface`](nat.md#source-nat-to-the-interface-address).
 - The daemon sets every interface it manages up at each commit, including
   zone-assigned interfaces whose names start with `host-`, `ae` or `st`. It
   does not check the HA role. On an HA pair this also happens on the standby

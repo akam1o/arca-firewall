@@ -265,7 +265,7 @@ func build() *Node {
 					leaf("pool", "pool", "nat-pools", "source NAT pool"),
 					leaf("address", "ip", "", "source address"),
 					alias(leaf("source", "ip", "", "source address"), "to"),
-					flag("interface", "source interface"),
+					flag("interface", "address of the output interface"),
 				),
 				kw("translate", "translation",
 					leaf("source", "ip", "", "translated source address"),

@@ -127,6 +127,9 @@ func (c Config) NATTranslationText(n NATRule) string {
 		if n.TranslateSourcePool != "" {
 			src = "pool:" + n.TranslateSourcePool
 		}
+		if n.TranslateSourceInterface {
+			src = "interface"
+		}
 		start, end := c.SNATPortRange(n)
 		return fmt.Sprintf("source %s:%d-%d", src, start, end)
 	case "dnat":

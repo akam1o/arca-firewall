@@ -825,8 +825,11 @@ commit complete
   ポリシーにも一致しない通信は、常に拒否されます。
 - ゾーン内のアドレス帳はありません。名前付きアドレスとアドレスセットは
   `security address-book global` に定義します。
-- `source-nat interface` は使えません。`source-nat address` またはプールを
-  使います。
+- `source-nat interface` は、出力インターフェースの IPv4 アドレスのうち数値が
+  最も小さいものへ変換します。Junos の既定のプライマリアドレスと同じです。
+  アドレスの `primary` と `preferred` のステートメントはなく、`source-nat off`
+  は使えません。[NAT](nat.ja.md#インターフェースのアドレスへの送信元-nat)を
+  参照してください。
 - `activate` と `deactivate` を使えるのは、セキュリティポリシーだけです。
 - `groups`、`apply-groups`、`annotate`、`copy`、`wildcard` はありません。
 

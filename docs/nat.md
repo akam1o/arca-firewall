@@ -11,6 +11,7 @@ support status of each feature is defined in the
 | Feature | Status |
 | --- | --- |
 | IPv4 source NAT and destination NAT | Stable |
+| Source NAT to the address of the output interface (`source-nat interface`) | Experimental |
 | Static NAT, NAT pools, twice NAT, hairpin NAT | Experimental |
 | IPv6 NAT (NAT66, NAPT66) | Not supported |
 
@@ -57,6 +58,9 @@ the session that the first packet created.
   that changes its match, its translation, its pool addresses or its port
   range does the same. `show system events` shows the close reason
   `nat-removed` or `nat-changed`.
+- When an IPv4 address is removed from an interface, the sessions that a
+  `source-nat interface` rule translated to that address are closed. The
+  close reason is `nat-address-removed`.
 
 ## Source NAT
 
@@ -78,6 +82,7 @@ set security nat source rule-set <name> to zone <zone>
 set security nat source rule-set <name> rule <rule> match <condition> ...
 set security nat source rule-set <name> rule <rule> then source-nat address <ip> [port-range <start>-<end>]
 set security nat source rule-set <name> rule <rule> then source-nat pool <pool> [port-range <start>-<end>]
+set security nat source rule-set <name> rule <rule> then source-nat interface [port-range <start>-<end>]
 ```
 
 | `match` condition | Meaning |
@@ -95,7 +100,11 @@ set security nat source rule-set <name> rule <rule> then source-nat pool <pool> 
 - `from zone` is required. When `to zone` is missing and the configuration
   has exactly one other zone, that zone is used.
 - `source-nat address` takes one IPv4 address. `source-nat pool` takes a
-  [NAT pool](#nat-pools). `source-nat interface` is not supported.
+  [NAT pool](#nat-pools). `source-nat interface` takes the address of the
+  output interface; see
+  [Source NAT to the interface address](#source-nat-to-the-interface-address).
+- A rule has one of the three. Entering another one replaces the one that
+  was set. The management APIs refuse a rule that carries more than one.
 - TCP and UDP source ports are always translated; see
   [Source port translation](#source-port-translation).
 - Put the narrower rule first. In the example, `host` must come before `lan`,
@@ -103,6 +112,79 @@ set security nat source rule-set <name> rule <rule> then source-nat pool <pool> 
 - The firewall does not answer ARP for a translated address (there is no
   proxy ARP). Route the address to the firewall on the neighbouring router,
   or use an address that the firewall owns.
+
+## Source NAT to the interface address
+
+```
+set security nat source rule-set internet from zone trust
+set security nat source rule-set internet to zone untrust
+set security nat source rule-set internet rule lan match source-address 192.0.2.0/24
+set security nat source rule-set internet rule lan then source-nat interface
+```
+
+`source-nat interface` translates the source address to the IPv4 address of
+the interface that the packet leaves through. The firewall owns that
+address, so the neighbouring router needs no route for it.
+
+Which address is used:
+
+- The plugin uses the address that VPP has on the output interface when the
+  first packet of the flow is forwarded. The route lookup chooses the output
+  interface. When `to zone` has several interfaces, each flow gets the
+  address of the interface it leaves through.
+- When the interface has more than one IPv4 address, the numerically lowest
+  address is used: `192.0.2.1` before `192.0.2.9`. The prefix lengths and
+  the order in which the addresses were added do not matter.
+- The addresses are those of VPP, whatever set them: `set interfaces`,
+  `vpp-ifaces.conf` or `vppctl`. An address that is deleted from the
+  configuration stays in VPP until VPP restarts
+  ([Interfaces](network.md#limitations)), and the rule keeps using it until
+  then.
+- `port-range` works as with `source-nat address`; see
+  [Source port translation](#source-port-translation).
+
+When the interface has no address:
+
+- The packet is dropped. It is not forwarded with its original source
+  address.
+- The drop is counted in `NAT translation failures` and in
+  `Packets dropped without an interface address` of `show security nat`;
+  see [Show commands](#show-commands).
+- An unnumbered interface counts as an interface without an address. The
+  plugin does not use the address that the interface borrows.
+- The DHCP client ([DHCP](dhcp.md)) does not set an address in VPP, so an
+  interface that relies on it has no address for this rule.
+- IPv6 packets are not translated by NAT rules and are not affected.
+
+When addresses, routes or interfaces change:
+
+- The plugin follows the addresses of VPP as they change. No commit and no
+  restart is needed.
+- A session keeps the address it was created with. An address that is
+  added, also a lower one, is used by new sessions only.
+- When an address is removed from an interface, the sessions that were
+  translated to it through a `source-nat interface` rule are closed with the
+  reason `nat-address-removed`. The next packet of such a flow is handled as
+  the first packet of a new flow and gets the address that is current then,
+  or is dropped when the interface has none.
+- Setting an interface down and up does not change its addresses. The
+  sessions stay, and nothing is forwarded while the interface is down.
+- When a route changes, new sessions use the address of the new output
+  interface. Sessions that exist keep their translated address.
+- Moving an interface to another routing instance removes its addresses for
+  a moment ([VRFs](network.md#vrfs)). The sessions that were translated to
+  them are closed.
+
+Where the statement is accepted:
+
+- In the rules of a `source` rule-set only. The named `snat`, `twice` and
+  `hairpin` rules take an address, and the word `interface` is refused
+  there. The management APIs refuse the field on every other kind of rule.
+- With HA, both nodes must have the same addresses on their data
+  interfaces, as an HA pair needs in any case: a synchronised session keeps
+  the translated address of the node that created it. Sessions that were
+  received from the peer are not closed when an address is removed.
+  `source-nat interface` has not been tested with an HA pair.
 
 ## Destination NAT
 
@@ -345,12 +427,36 @@ NAT translation failures: 0 (conntrack insert_failed)
 - A twice or hairpin rule counts in `ATTEMPTS` when its destination part
   matches.
 
+When a rule uses `source-nat interface`, the output continues with the
+address that a new session gets on each interface of the `to zone` of those
+rules:
+
+```
+arca-fw> show security nat
+NAT RULE  TYPE  ZONES           MATCH                 TRANSLATION                  ATTEMPTS
+lan       snat  trust->untrust  any src 192.0.2.0/24  source interface:1024-65535  18
+NAT translation failures: 0 (conntrack insert_failed)
+
+Source NAT interface addresses:
+INTERFACE  ZONE     ADDRESS
+host-eth2  untrust  198.51.100.3
+host-eth3  untrust  none (packets are dropped)
+Packets dropped without an interface address: 0
+```
+
+- `ADDRESS` is read from the plugin when the command runs. It is the address
+  in use, which can differ from the configuration.
+- `Packets dropped without an interface address` counts the packets that a
+  `source-nat interface` rule dropped because the output interface had no
+  address. These packets are also counted as translation failures. The
+  counter starts again from 0 when VPP restarts.
+
 Other commands:
 
 | Command | Shows |
 | --- | --- |
 | `show security flow session` | Live sessions with the translated source and destination |
-| `show security flow trace ...`, `show security packet-trace ...` | The predicted NAT rule and translated addresses for a flow; see [Flow diagnostics](diagnostics.md). The prediction names the first pool address and no source port |
+| `show security flow trace ...`, `show security packet-trace ...` | The predicted NAT rule and translated addresses for a flow; see [Flow diagnostics](diagnostics.md). The prediction names the first pool address and no source port. For `source-nat interface` it names the address in operational mode when the `to zone` has one interface and the plugin reports its address, and `interface` otherwise |
 | `show security flow drop-statistics` | `nat-translation-failures` |
 | `show system alarms` | `nat-ports` at 80% and 95% use of the fullest source port range; see [Data plane health](dataplane-health.md) |
 | `show configuration \| display set` | Pools, rule-sets and named rules as `set` statements |
@@ -377,14 +483,26 @@ has grown. The Prometheus series is
 - Twice and hairpin rules use one source address and exist as named rules
   only.
 - There is no proxy ARP for translated addresses.
+- `source-nat interface` exists in the rules of a `source` rule-set only and
+  drops the packets that leave through an interface without an IPv4 address
+  of its own, such as an unnumbered interface.
+- Source ports are allocated without regard to the ports that the firewall
+  itself uses on the translated address. When a rule translates to an
+  address of the firewall, with `source-nat interface` or with
+  `source-nat address`, set a `port-range` that leaves out the ports of the
+  firewall's own services on that address.
 - NAT rules cannot be reordered with `insert`.
 - With HA, the translated addresses and ports are part of the synchronised
   session; see [High availability](ha.md).
 
 ### Differences from Junos SRX
 
-- `source-nat interface` and `source-nat off` are not supported. Use
-  `source-nat address` or a pool.
+- `source-nat interface` has the syntax and the meaning of SRX: the source
+  becomes the address of the egress interface. Where the interface has
+  several IPv4 addresses, arca-firewall uses the numerically lowest one,
+  which is also the default primary address of an interface on Junos. The
+  `primary` and `preferred` statements of Junos do not exist.
+- `source-nat off` is not supported.
 - Source NAT with a single address is written as `then source-nat address
   <ip>`; SRX needs a pool for this.
 - Pools are defined as `security nat pool <name> address <ip>`, one address

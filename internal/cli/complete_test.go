@@ -763,3 +763,25 @@ func TestConfigureModeCompletion(t *testing.T) {
 		t.Errorf("operational mode offers update: %v", texts(cands))
 	}
 }
+
+func TestSourceNATOffersInterfacePoolAndAddress(t *testing.T) {
+	const rule = "security nat source rule-set out rule r1"
+	for _, tc := range []struct {
+		line string
+		ctx  []string
+	}{
+		{"set " + rule + " then source-nat ", nil},
+		{"set then source-nat ", strings.Fields(rule)},
+	} {
+		_, cands := Complete(tc.line, tc.ctx, "configure", testDynamic())
+		for _, want := range []string{"interface", "pool", "address"} {
+			if !hasCandidate(cands, want) {
+				t.Errorf("Complete(%q, ctx=%v) lacks %s: %v", tc.line, tc.ctx, want, texts(cands))
+			}
+		}
+	}
+	_, cands := Complete("set "+rule+" then source-nat int", nil, "configure", testDynamic())
+	if len(cands) != 1 || cands[0].Text != "interface" || cands[0].Desc != "address of the output interface" {
+		t.Errorf("Complete of the prefix int: %+v", cands)
+	}
+}

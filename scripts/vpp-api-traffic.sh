@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run as root on a dedicated Linux test VM. Arguments: plugin .so, Go test binary
-# (or the arca-firewalld executable with VPP_TEST_MANAGEMENT=1).
+# (or the arca-firewalld executable with VPP_TEST_MANAGEMENT=1 or
+# VPP_TEST_JUNOS_CLI=1).
 set -euo pipefail
 [[ $# == 2 && $EUID == 0 ]] || { echo "usage: sudo $0 PLUGIN TEST_BINARY" >&2; exit 2; }
 if [[ ${ARCA_PRIVATE_PID:-} != 1 || $$ != 1 ]]; then
@@ -179,7 +180,7 @@ if [[ ${VPP_TEST_IPSEC:-0} == 1 ]]; then
   python3 "$(dirname "$(realpath "$0")")/vpp-ipsec-plaintext.py"
   exit
 fi
-if [[ ${VPP_TEST_MANAGEMENT:-0} == 1 ]]; then
+if [[ ${VPP_TEST_MANAGEMENT:-0} == 1 || ${VPP_TEST_JUNOS_CLI:-0} == 1 ]]; then
   [[ $VPP_TEST_BRIDGE == 0 && $VPP_TEST_VLAN == 0 ]] || exit 2
   ip link set lo up
   mkdir -p /run/vpp
@@ -187,6 +188,10 @@ if [[ ${VPP_TEST_MANAGEMENT:-0} == 1 ]]; then
   ln -s "$dir/cli.sock" /run/vpp/cli.sock
   if [[ -d /etc/arca-firewall ]]; then mount -t tmpfs tmpfs /etc/arca-firewall; fi
   if [[ -d /var/lib/arca-firewall ]]; then mount -t tmpfs tmpfs /var/lib/arca-firewall; fi
+  if [[ ${VPP_TEST_JUNOS_CLI:-0} == 1 ]]; then
+    python3 "$(dirname "$(realpath "$0")")/junos-cli-live.py" "$2"
+    exit
+  fi
   if [[ ${VPP_TEST_FRR:-0} == 1 ]]; then
     mount -t tmpfs tmpfs /var/tmp
     mount -t tmpfs tmpfs /var/lib

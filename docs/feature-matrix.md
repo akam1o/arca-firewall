@@ -250,6 +250,7 @@ on the release commit of 1.0.0, `d8abdc3`.
 | --- | --- | --- | --- | --- |
 | IPv4 source NAT and destination NAT | Stable | L4 | `ha` (source NAT of a UDP session, synchronised to the standby), `ips` (destination NAT), `writes` (source and destination NAT rules, exhaustion of a two-port source NAT range) | IPv4 only; compiled-in limit of 256 NAT rules. Source NAT without a port range translates the source port from 1024-65535 and no longer preserves it; this changed after v0.50.0, and `writes` and one lab check with 1,000 flows confirmed it on `03b90c1` ([state of the evidence](#state-of-the-evidence)). |
 | Static NAT, NAT pools, twice NAT, hairpin NAT | Experimental | L2 | Unit and model tests | No gate traffic. |
+| Source NAT to the address of the output interface (`source-nat interface`) | Experimental | L2 | Unit and model tests | Not in the gate. Rules of a source rule-set only; IPv4 only. A packet whose output interface has no address is dropped. Not run on an HA pair. See [NAT](nat.md#source-nat-to-the-interface-address). |
 | NAT64, NPTv6, CGNAT | Experimental | L2 | Unit and model tests | Depends on the VPP `nat64` and `npt66` plugins. The `dns64` flag is display-only. No gate traffic. |
 | IPv6 NAT (NAT66, NAPT66) | Not supported | | | |
 

@@ -33,6 +33,7 @@
 #include <vnet/ip/ip6_packet.h>
 #include <vnet/ip/ip4_inlines.h>
 #include <vnet/ip/ip_packet.h>
+#include <vnet/ip/ip.h>
 #include <vnet/udp/udp.h>
 #if __has_include(<vnet/l2/l2_in_out_feat_arc.h>)
 #include <vnet/l2/l2_in_out_feat_arc.h>
@@ -155,6 +156,7 @@ typedef struct {
   u32 external_ip;
   u8 internal_zone;
   u8 external_zone;
+  u8 to_iface; /* source NAT to the address of the output interface */
   u64 attempts;
 } arca_nat_t;
 
@@ -385,6 +387,7 @@ typedef struct {
   u64 flow_block_drops;
   u64 session_limit_drops;
   u64 nat_failures;
+  u64 nat_no_address; /* also counted in nat_failures */
   arca_zone_protect_t zone_protect[ARCA_MAX_ZONES + 1];
   arca_screen_t screen[ARCA_MAX_ZONES + 1];
   u32 cleanup_cursor;
@@ -442,6 +445,10 @@ typedef struct {
   vlib_main_t *vm;
   u32 zone_by_iface[ARCA_MAX_IFACES];
   u16 vrf_by_iface[ARCA_MAX_IFACES];
+  /* Lowest IPv4 address of each interface in host order, 0 for none. Only
+   * the main thread stores it; the workers load it for a new session. */
+  u32 iface_ip4[ARCA_MAX_IFACES];
+  int n_nat_iface;
   char zone_names[ARCA_MAX_ZONES][ARCA_MAX_ZONE_NAME];
   int n_zones;
   arca_zone_protect_t zone_protect[ARCA_MAX_ZONES + 1];
@@ -2640,7 +2647,7 @@ nat_cfg_equal (const arca_nat_t *a, const arca_nat_t *b)
       a->port_end != b->port_end || a->translate_port != b->translate_port ||
       a->internal_ip != b->internal_ip || a->external_ip != b->external_ip ||
       a->internal_zone != b->internal_zone || a->external_zone != b->external_zone ||
-      strcmp (a->name, b->name) != 0)
+      a->to_iface != b->to_iface || strcmp (a->name, b->name) != 0)
     return 0;
   for (int i = 0; i < a->pool_count && i < 16; i++)
     if (a->pool_ips[i] != b->pool_ips[i])
@@ -2716,6 +2723,86 @@ prune_sessions_for_config (const u8 *dirty, int full)
     /* Surviving references were checked against the newly installed bank. */
     memset (shd->policy_slots + ARCA_POLICY_BUCKETS * shd->slot_words, 0, shd->slot_words * sizeof (u64));
   }
+}
+
+/* Source NAT to the address of the output interface. The address is the
+ * numerically lowest IPv4 address of the interface, so it does not depend on
+ * the order in which the addresses were added. skip leaves out an address
+ * that is being removed and add counts one that is being added, so the
+ * result is the same whether VPP calls back before or after it changes the
+ * interface. */
+static u32
+nat_iface_lowest_ip4 (u32 sw_if_index, u32 skip, u32 add)
+{
+  ip_lookup_main_t *lm = &ip4_main.lookup_main;
+  ip_interface_address_t *ia = 0;
+  u32 lowest = add;
+  /* An unnumbered interface reads the address list of another interface,
+   * whose changes VPP does not report for it: it has no address here. */
+  if (vnet_get_sw_interface (vnet_get_main (), sw_if_index)->flags & VNET_SW_INTERFACE_FLAG_UNNUMBERED)
+    return 0;
+  foreach_ip_interface_address (lm, ia, sw_if_index, 0 /* honor unnumbered */, ({
+    ip4_address_t *a = ip_interface_address_get_address (lm, ia);
+    u32 ip = clib_net_to_host_u32 (a->as_u32);
+    if (ip && ip != skip && (!lowest || ip < lowest))
+      lowest = ip;
+  }));
+  return lowest;
+}
+
+static void
+nat_iface_refresh_all (void)
+{
+  vnet_interface_main_t *im = &vnet_get_main ()->interface_main;
+  for (u32 i = 0; i < ARCA_MAX_IFACES; i++) {
+    u32 ip = pool_is_free_index (im->sw_interfaces, i) ? 0 : nat_iface_lowest_ip4 (i, 0, 0);
+    __atomic_store_n (&fw_main.iface_ip4[i], ip, __ATOMIC_RELAXED);
+  }
+}
+
+static int
+nat_iface_zone_has_ip (u8 zone, u32 ip)
+{
+  for (u32 i = 0; i < ARCA_MAX_IFACES; i++)
+    if (fw_main.zone_by_iface[i] == zone && fw_main.iface_ip4[i] == ip)
+      return 1;
+  return 0;
+}
+
+/* A session that an interface rule translated to an address the interface
+ * no longer has can not get its replies. Each shard is taken in turn: a
+ * worker that read the old address holds its shard until the session is
+ * stored, and the new address is stored before the first shard is taken. */
+static void
+nat_iface_prune_address (u32 ip, u16 vrf)
+{
+  for (int sh = 0; sh < ARCA_NUM_SHARDS; sh++) {
+    arca_shard_t *shd = &fw_main.shards[sh];
+    clib_spinlock_lock (&shd->lock);
+    for (int i = next_occupied (shd, shd->occupied, 0); i < shd->max_sessions; i = next_occupied (shd, shd->occupied, i + 1)) {
+      arca_session_t *s = &shd->sessions[i];
+      if (!s->used || s->family == 6 || s->t_src != ip || s->to_vrf != vrf || !s->nat_name[0])
+        continue;
+      const arca_policy_ref_t *nat = policy_ref_find (fw_main.bank->by_nat, fw_main.n_nat, s->nat_name);
+      if (nat && fw_main.nat[nat->index].to_iface)
+        fw_session_free_reason (sh, i, "nat-address-removed");
+    }
+    clib_spinlock_unlock (&shd->lock);
+  }
+}
+
+/* Runs on the main thread, with or without the worker barrier. */
+static void
+nat_iface_address_change (ip4_main_t *im, uword opaque, u32 sw_if_index, ip4_address_t *address,
+                          u32 address_length, u32 if_address_index, u32 is_del)
+{
+  if (sw_if_index >= ARCA_MAX_IFACES)
+    return;
+  u32 ip = clib_net_to_host_u32 (address->as_u32);
+  u32 lowest = is_del ? nat_iface_lowest_ip4 (sw_if_index, ip, 0) : nat_iface_lowest_ip4 (sw_if_index, 0, ip);
+  __atomic_store_n (&fw_main.iface_ip4[sw_if_index], lowest, __ATOMIC_RELAXED);
+  if (is_del && fw_main.n_nat_iface && fw_main.shards)
+    nat_iface_prune_address (ip, fw_main.vrf_by_iface[sw_if_index]);
 }
 
 static void
@@ -3190,6 +3277,35 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
       n->translate_ip = ntohl (in.s_addr);
       n->port_start = (u16) strtoul (toks[9], NULL, 10);
       n->port_end = (u16) strtoul (toks[10], NULL, 10);
+    } else if (strcmp (toks[0], "SNAT_IFACE") == 0 && nt == 10) {
+      if (next->n_nat >= ARCA_MAX_NAT) {
+        snprintf (err, err_len, "line %d: too many nat rules", lineno);
+        rc = -1;
+        break;
+      }
+      arca_nat_t *n = &next->nat[next->n_nat++];
+      memset (n, 0, sizeof (*n));
+      n->kind = ARCA_NAT_SNAT;
+      n->to_iface = 1;
+      snprintf (n->name, sizeof (n->name), "%s", toks[1]);
+      int fz = zone_id (next, toks[2]), tz = zone_id (next, toks[3]);
+      int proto = parse_proto (toks[4]);
+      if (fz <= 0 || tz <= 0 || proto < 0) {
+        snprintf (err, err_len, "line %d: invalid snat interface", lineno);
+        rc = -1;
+        break;
+      }
+      n->from_zone = (u8) fz;
+      n->to_zone = (u8) tz;
+      n->proto = (u8) proto;
+      n->dport = (u16) strtoul (toks[5], NULL, 10);
+      if (parse_cidr_csv (toks[6], &n->src) != 0 || parse_cidr_csv (toks[7], &n->dst) != 0) {
+        snprintf (err, err_len, "line %d: invalid snat interface cidr", lineno);
+        rc = -1;
+        break;
+      }
+      n->port_start = (u16) strtoul (toks[8], NULL, 10);
+      n->port_end = (u16) strtoul (toks[9], NULL, 10);
     } else if (strcmp (toks[0], "SNAT_POOL") == 0 && nt == 11) {
       if (next->n_nat >= ARCA_MAX_NAT) {
         snprintf (err, err_len, "line %d: too many nat rules", lineno);
@@ -3409,6 +3525,12 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
   bind_policy_bank (&fw_main, next->bank);
   fw_main.n_rules = next->n_rules;
   fw_main.n_nat = next->n_nat;
+  fw_main.n_nat_iface = 0;
+  for (int i = 0; i < fw_main.n_nat; i++)
+    fw_main.n_nat_iface += fw_main.nat[i].to_iface;
+  /* The address callback keeps the addresses current. Reading them again
+   * here only repairs an event this plugin did not see. */
+  nat_iface_refresh_all ();
   fw_main.n_pbr = next->n_pbr;
   fw_main.n_cgnat = next->n_cgnat;
   memcpy (fw_main.inline_socket, next->inline_socket, sizeof (fw_main.inline_socket));
@@ -4317,7 +4439,7 @@ apply_cgnat_rules (arca_shard_t *sh, u8 from_zone, u8 to_zone, u8 proto, u32 o_s
 
 static int
 apply_snat_rules (arca_shard_t *sh, u8 from_zone, u8 to_zone, u8 proto, u32 o_src, u32 o_dst,
-                  u16 o_sport, u16 o_dport, u16 from_vrf, u32 *new_src, u16 *new_sport,
+                  u16 o_sport, u16 o_dport, u16 from_vrf, u32 tx, u32 *new_src, u16 *new_sport,
                   u8 *nat_flags, u8 *port_claimed, char *nat_name, int nat_name_len)
 {
   *new_src = o_src;
@@ -4371,9 +4493,20 @@ apply_snat_rules (arca_shard_t *sh, u8 from_zone, u8 to_zone, u8 proto, u32 o_sr
         }
         return 0;
       }
-      *new_src = n->translate_ip;
+      u32 translate_ip = n->translate_ip;
+      if (n->to_iface) {
+        /* An interface without an address drops the packet: it must not
+         * leave with its original source. */
+        translate_ip = tx < ARCA_MAX_IFACES ? __atomic_load_n (&fw_main.iface_ip4[tx], __ATOMIC_RELAXED) : 0;
+        if (!translate_ip) {
+          sh->nat_failures++;
+          sh->nat_no_address++;
+          return -1;
+        }
+      }
+      *new_src = translate_ip;
       if (n->port_start && (proto == 6 || proto == 17)) {
-        int p = alloc_snat_port (n->translate_ip, proto, n->port_start, n->port_end, from_vrf);
+        int p = alloc_snat_port (translate_ip, proto, n->port_start, n->port_end, from_vrf);
         if (p < 0) {
           sh->nat_failures++;
           return -1;
@@ -4842,7 +4975,7 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
     else if (s && s->nat_name[0])
       snprintf (nat_name, sizeof (nat_name), "%s", s->nat_name);
     if (apply_snat_rules (sh, from_zone, to_zone, proto, o_src, o_dst,
-                          o_sport, o_dport, from_vrf, &t_src, &t_sport,
+                          o_sport, o_dport, from_vrf, tx, &t_src, &t_sport,
                           &nat_flags, &port_claimed, nat_name, sizeof (nat_name)) != 0) {
       if (s)
         fw_session_free (shard, sidx);
@@ -6539,6 +6672,7 @@ show_consistency (vlib_main_t *vm)
             (r->kind != ARCA_NAT_SNAT && r->kind != ARCA_NAT_TWICE))
           continue;
         int match = r->kind == ARCA_NAT_TWICE ? r->translate_ip2 == p.ip :
+                    r->to_iface ? nat_iface_zone_has_ip (r->to_zone, p.ip) :
                     !r->pool_count && r->translate_ip == p.ip;
         for (int k = 0; k < r->pool_count; k++)
           match |= r->pool_ips[k] == p.ip;
@@ -6702,12 +6836,12 @@ arca_fw_show_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *
     show_events (vm, 0);
     return 0;
   }
-  return clib_error_return (0, "usage: arca-fw show config-digest|rules|sessions|qos|blocks|inspection|datapath|inline|flow-blocks|events");
+  return clib_error_return (0, "usage: arca-fw show config-digest|rules|sessions|qos|blocks|inspection|datapath|inline|flow-blocks|events|nat-interface");
 }
 
 VLIB_CLI_COMMAND (arca_fw_show_command, static) = {
   .path = "arca-fw show",
-  .short_help = "arca-fw show consistency|config-digest|rules|sessions|qos|blocks|inspection|datapath|inline|flow-blocks|events",
+  .short_help = "arca-fw show consistency|config-digest|rules|sessions|qos|blocks|inspection|datapath|inline|flow-blocks|events|nat-interface",
   .function = arca_fw_show_cli,
 };
 
@@ -6732,6 +6866,49 @@ VLIB_CLI_COMMAND (arca_fw_update_command, static) = {
   .path = "arca-fw update",
   .short_help = "arca-fw update <file>",
   .function = arca_fw_update_cli,
+  .is_mp_safe = 1,
+};
+
+/* One NATIF line for each interface of a zone that an interface rule
+ * translates to, with the address a new session gets there. */
+static clib_error_t *
+arca_fw_nat_interface_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  vnet_main_t *vnm = vnet_get_main ();
+  u64 drops = 0;
+  for (u32 i = 0; i < ARCA_MAX_IFACES; i++) {
+    u32 zone = fw_main.zone_by_iface[i];
+    if (!zone || zone > (u32) fw_main.n_zones || pool_is_free_index (vnm->interface_main.sw_interfaces, i))
+      continue;
+    int used = 0;
+    for (int j = 0; j < fw_main.n_nat && !used; j++)
+      used = fw_main.nat[j].to_iface && fw_main.nat[j].to_zone == zone;
+    if (!used)
+      continue;
+    u32 ip = __atomic_load_n (&fw_main.iface_ip4[i], __ATOMIC_RELAXED);
+    if (ip) {
+      ip4_address_t a = { .as_u32 = clib_host_to_net_u32 (ip) };
+      vlib_cli_output (vm, "NATIF %U %s %U", format_vnet_sw_if_index_name, vnm, i,
+                       fw_main.zone_names[zone - 1], format_ip4_address, &a);
+    } else {
+      vlib_cli_output (vm, "NATIF %U %s -", format_vnet_sw_if_index_name, vnm, i,
+                       fw_main.zone_names[zone - 1]);
+    }
+  }
+  for (int sh = 0; sh < ARCA_NUM_SHARDS; sh++) {
+    arca_shard_t *shd = &fw_main.shards[sh];
+    clib_spinlock_lock (&shd->lock);
+    drops += shd->nat_no_address;
+    clib_spinlock_unlock (&shd->lock);
+  }
+  vlib_cli_output (vm, "NATIF_DROPS %llu", (unsigned long long) drops);
+  return 0;
+}
+
+VLIB_CLI_COMMAND (arca_fw_nat_interface_command, static) = {
+  .path = "arca-fw show nat-interface",
+  .short_help = "arca-fw show nat-interface",
+  .function = arca_fw_nat_interface_cli,
   .is_mp_safe = 1,
 };
 
@@ -6817,6 +6994,8 @@ arca_fw_init (vlib_main_t *vm)
   fw_main.hash_inited = 1;
   clib_bihash_init_40_8 (&fw_main.nat_port_hash, "arca-fw-nat-ports", 16384, 8 << 20);
   fw_main.nat_port_inited = 1;
+  ip4_add_del_interface_address_callback_t cb = { .function = nat_iface_address_change };
+  vec_add1 (ip4_main.add_del_interface_address_callbacks, cb);
   return 0;
 }
 

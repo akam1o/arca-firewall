@@ -189,6 +189,13 @@ Each session records its rule and NAT rule. When an update removes or changes
 one of them, the session closes with reason `rule-removed`, `rule-changed`,
 `nat-removed` or `nat-changed`; other sessions continue.
 
+For `source-nat interface` the plugin keeps the numerically lowest IPv4
+address of each interface. VPP calls the plugin on the main thread when an
+address is added or removed, and the plugin stores the new value; a worker
+reads one word when it creates a session and looks no address up. When an
+address is removed, the sessions that such a rule translated to it close with
+reason `nat-address-removed`.
+
 Timeouts are configured per protocol (TCP established, TCP unreplied, UDP,
 ICMP). A TCP reset or a completed FIN exchange closes the session at once.
 Expired sessions are removed when a lookup hits them, when their shard has no

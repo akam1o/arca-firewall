@@ -58,7 +58,7 @@ func findNATRule(cfg config.Config, s dataplane.Session) *config.NATRule {
 	}
 	for i := range cfg.NATRules {
 		n := &cfg.NATRules[i]
-		if s.TransSrc != "" && (n.TranslateSource == s.TransSrc || n.TranslateSourcePool != "") {
+		if s.TransSrc != "" && (n.TranslateSource == s.TransSrc || n.TranslateSourcePool != "" || n.TranslateSourceInterface) {
 			return n
 		}
 		if s.TransDst != "" && n.TranslateDestination == s.TransDst {

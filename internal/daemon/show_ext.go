@@ -509,7 +509,13 @@ func (e *Engine) showPacketTraceLocked(args []string, mode string) (string, erro
 	}
 	fmt.Fprintf(&b, "Applied rule: %s\n", rule)
 	fmt.Fprintf(&b, "Reason: %s\n", res.Reason)
+	// A session keeps the address it was given, so any address is accepted
+	// for a rule that translates to the address of the output interface.
+	interfaceNAT := res.TranslatedSource == config.TraceSourceInterface
 	if res.NATRule != "" {
+		if interfaceNAT && mode != "configure" {
+			res.TranslatedSource = e.traceSourceNATInterfaceLocked(cfg, res.ToZone)
+		}
 		fmt.Fprintf(&b, "NAT prediction: rule=%s kind=%s source=%s destination=%s\n",
 			res.NATRule, res.NATKind,
 			formatEndpoint(res.TranslatedSource, portString(res.TranslatedSourcePort)),
@@ -535,7 +541,7 @@ func (e *Engine) showPacketTraceLocked(args []string, mode string) (string, erro
 				s.Rule, formatEndpoint(s.TransSrc, s.TransSrcPort),
 				formatEndpoint(s.TransDst, s.TransDstPort), s.Expires, s.Packets, s.Bytes)
 			match := s.Rule == res.Rule &&
-				(s.TransSrc == "" || s.TransSrc == res.TranslatedSource) &&
+				(s.TransSrc == "" || s.TransSrc == res.TranslatedSource || interfaceNAT) &&
 				(s.TransDst == "" || s.TransDst == res.TranslatedDestination)
 			if match {
 				observedMatch = "yes"
@@ -548,6 +554,29 @@ func (e *Engine) showPacketTraceLocked(args []string, mode string) (string, erro
 	fmt.Fprintf(&b, "Observed session: %s\n", observed)
 	fmt.Fprintf(&b, "Observed match: %s\n", observedMatch)
 	return b.String(), nil
+}
+
+// traceSourceNATInterfaceLocked names the address of source-nat interface
+// for a packet that leaves to the zone. Only a zone with one interface tells
+// the output interface without a route lookup, and only the data plane knows
+// the address of that interface.
+func (e *Engine) traceSourceNATInterfaceLocked(cfg config.Config, zone string) string {
+	dp, ok := e.DP.(interface {
+		SourceNATInterfaces() (dataplane.SourceNATInterfaceStatus, error)
+	})
+	if !ok || len(cfg.ZoneInterfaces()[zone]) != 1 {
+		return config.TraceSourceInterface
+	}
+	st, err := dp.SourceNATInterfaces()
+	if err != nil {
+		return config.TraceSourceInterface
+	}
+	for _, row := range st.Interfaces {
+		if row.Interface == cfg.ZoneInterfaces()[zone][0] && row.Zone == zone && row.Address != "" {
+			return row.Address
+		}
+	}
+	return config.TraceSourceInterface
 }
 
 func orDash(s string) string {

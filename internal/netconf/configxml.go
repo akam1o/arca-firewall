@@ -612,6 +612,7 @@ type XMLNATRule struct {
 	DestinationAddressBook   string `xml:"destination-address-book,attr,omitempty"`
 	TranslateSource          string `xml:"translate-source,attr,omitempty"`
 	TranslateSourcePool      string `xml:"translate-source-pool,attr,omitempty"`
+	TranslateSourceInterface bool   `xml:"translate-source-interface,attr,omitempty"`
 	TranslateDestination     string `xml:"translate-destination,attr,omitempty"`
 	TranslateDestinationPool string `xml:"translate-destination-pool,attr,omitempty"`
 	TranslatePort            int    `xml:"translate-port,attr,omitempty"`
@@ -1191,6 +1192,7 @@ func ConfigToXML(c config.Config) XMLConfig {
 			SourceAddress: n.SourceAddress, SourceAddressBook: n.SourceAddressBook,
 			DestinationAddress: n.DestinationAddress, DestinationAddressBook: n.DestinationAddressBook,
 			TranslateSource: n.TranslateSource, TranslateSourcePool: n.TranslateSourcePool, TranslateDestination: n.TranslateDestination,
+			TranslateSourceInterface: n.TranslateSourceInterface,
 			TranslateDestinationPool: n.TranslateDestinationPool,
 			TranslatePort:            n.TranslatePort, PortRangeStart: n.PortRangeStart, PortRangeEnd: n.PortRangeEnd,
 			InternalZone: n.InternalZone, ExternalZone: n.ExternalZone,
@@ -1662,6 +1664,7 @@ func ConfigFromXML(x XMLConfig) config.Config {
 			SourceAddress: n.SourceAddress, SourceAddressBook: n.SourceAddressBook,
 			DestinationAddress: n.DestinationAddress, DestinationAddressBook: n.DestinationAddressBook,
 			TranslateSource: n.TranslateSource, TranslateSourcePool: n.TranslateSourcePool, TranslateDestination: n.TranslateDestination,
+			TranslateSourceInterface: n.TranslateSourceInterface,
 			TranslateDestinationPool: n.TranslateDestinationPool,
 			TranslatePort:            n.TranslatePort, PortRangeStart: n.PortRangeStart, PortRangeEnd: n.PortRangeEnd,
 			InternalZone: n.InternalZone, ExternalZone: n.ExternalZone,

@@ -10,6 +10,7 @@
 | 機能 | 区分 |
 | --- | --- |
 | IPv4 の送信元 NAT と宛先 NAT | Stable |
+| 出力インターフェースのアドレスへの送信元 NAT（`source-nat interface`） | Experimental |
 | 静的 NAT、NAT プール、Twice NAT、ヘアピン NAT | Experimental |
 | IPv6 NAT（NAT66、NAPT66） | 未対応 |
 
@@ -56,6 +57,9 @@ NAT64、NPTv6、CGNAT は
   閉じられます。ルールの一致条件、変換内容、プールのアドレス、ポート範囲を
   変更する commit でも同じです。終了理由の `nat-removed` と `nat-changed` は
   `show system events` で確認できます。
+- インターフェースから IPv4 アドレスを削除すると、`source-nat interface` の
+  ルールがそのアドレスに変換していたセッションは閉じられます。終了理由は
+  `nat-address-removed` です。
 
 ## 送信元 NAT
 
@@ -77,6 +81,7 @@ set security nat source rule-set <name> to zone <zone>
 set security nat source rule-set <name> rule <rule> match <condition> ...
 set security nat source rule-set <name> rule <rule> then source-nat address <ip> [port-range <start>-<end>]
 set security nat source rule-set <name> rule <rule> then source-nat pool <pool> [port-range <start>-<end>]
+set security nat source rule-set <name> rule <rule> then source-nat interface [port-range <start>-<end>]
 ```
 
 | `match` の条件 | 意味 |
@@ -95,7 +100,11 @@ set security nat source rule-set <name> rule <rule> then source-nat pool <pool> 
   ある場合は、そのゾーンを使います。
 - `source-nat address` には IPv4 アドレスを 1 つ指定します。
   `source-nat pool` には [NAT プール](#nat-プール)を指定します。
-  `source-nat interface` には対応していません。
+  `source-nat interface` は出力インターフェースのアドレスを使います。
+  [インターフェースのアドレスへの送信元 NAT](#インターフェースのアドレスへの送信元-nat)を
+  参照してください。
+- ルールが持つのは、この 3 つのうち 1 つです。別のものを入力すると、設定
+  済みのものと置き換わります。管理 API は、複数を指定したルールを拒否します。
 - TCP と UDP の送信元ポートは常に変換します。
   [送信元ポートの変換](#送信元ポートの変換)を参照してください。
 - 範囲の狭いルールを先に置いてください。この例では、`lan` も `192.0.2.10` に
@@ -103,6 +112,78 @@ set security nat source rule-set <name> rule <rule> then source-nat pool <pool> 
 - ファイアウォールは、変換後のアドレスに対する ARP に応答しません（プロキシ
   ARP はありません）。隣接するルーターでそのアドレスをファイアウォールに
   向けるか、ファイアウォールが持つアドレスを使ってください。
+
+## インターフェースのアドレスへの送信元 NAT
+
+```
+set security nat source rule-set internet from zone trust
+set security nat source rule-set internet to zone untrust
+set security nat source rule-set internet rule lan match source-address 192.0.2.0/24
+set security nat source rule-set internet rule lan then source-nat interface
+```
+
+`source-nat interface` は、送信元アドレスを、パケットが出ていく
+インターフェースの IPv4 アドレスに変換します。このアドレスはファイアウォールが
+持っているので、隣接するルーターに経路を追加する必要はありません。
+
+使われるアドレス:
+
+- プラグインは、フローの最初のパケットを転送する時点で VPP が出力
+  インターフェースに持っているアドレスを使います。出力インターフェースは経路
+  検索で決まります。`to zone` に複数のインターフェースがある場合、フローは
+  それぞれ、出ていくインターフェースのアドレスに変換されます。
+- インターフェースに IPv4 アドレスが複数ある場合は、数値として最も小さい
+  アドレスを使います。`192.0.2.1` と `192.0.2.9` なら `192.0.2.1` です。
+  プレフィックス長と、アドレスを追加した順序は関係しません。
+- 対象は VPP にあるアドレスです。`set interfaces`、`vpp-ifaces.conf`、
+  `vppctl` のどれで設定したものでも同じです。設定から削除したアドレスは、VPP を
+  再起動するまで VPP に残ります（[インターフェース](network.ja.md#制限事項)）。
+  それまで、ルールはそのアドレスを使い続けます。
+- `port-range` は `source-nat address` と同じように使えます。
+  [送信元ポートの変換](#送信元ポートの変換)を参照してください。
+
+インターフェースにアドレスがない場合:
+
+- パケットを破棄します。元の送信元アドレスのまま転送することはありません。
+- 破棄したパケットは、`show security nat` の `NAT translation failures` と
+  `Packets dropped without an interface address` に加算されます。
+  [表示コマンド](#表示コマンド)を参照してください。
+- unnumbered のインターフェースは、アドレスのないインターフェースとして
+  扱います。プラグインは、借用しているアドレスを使いません。
+- DHCP クライアント（[DHCP](dhcp.ja.md)）は VPP にアドレスを設定しません。
+  DHCP クライアントに頼るインターフェースには、このルールで使えるアドレスが
+  ありません。
+- IPv6 パケットは NAT ルールでは変換されないので、影響を受けません。
+
+アドレス、経路、インターフェースが変わった場合:
+
+- プラグインは、VPP のアドレスの変化に追従します。commit も再起動も必要
+  ありません。
+- セッションは、作成されたときのアドレスを使い続けます。追加したアドレスは、
+  より小さいアドレスであっても、新しいセッションだけが使います。
+- インターフェースからアドレスを削除すると、`source-nat interface` のルールで
+  そのアドレスに変換していたセッションは、理由 `nat-address-removed` で閉じ
+  られます。そのフローの次のパケットは、新しいフローの最初のパケットとして
+  扱われ、その時点のアドレスに変換されます。インターフェースにアドレスが
+  なければ破棄されます。
+- インターフェースを down にして up に戻しても、アドレスは変わりません。
+  セッションは残り、down の間は何も転送されません。
+- 経路が変わると、新しいセッションは新しい出力インターフェースのアドレスを
+  使います。既存のセッションは、変換後のアドレスを保ちます。
+- インターフェースを別のルーティングインスタンスに移すと、そのアドレスは
+  一時的に削除されます（[VRF](network.ja.md#vrf)）。そのアドレスに変換していた
+  セッションは閉じられます。
+
+指定できる場所:
+
+- `source` ルールセットのルールだけです。名前付きの `snat`、`twice`、
+  `hairpin` のルールにはアドレスを指定します。そこに `interface` と書くと
+  拒否されます。管理 API は、ほかの種類のルールでこのフィールドを拒否します。
+- HA では、2 台のノードのデータインターフェースに同じアドレスが必要です。
+  これは HA の構成そのものの前提でもあります。同期したセッションは、作成した
+  ノードの変換後アドレスを保つためです。対向から受け取ったセッションは、
+  アドレスを削除しても閉じられません。`source-nat interface` は、HA の 2 台
+  構成では試験していません。
 
 ## 宛先 NAT
 
@@ -343,12 +424,35 @@ NAT translation failures: 0 (conntrack insert_failed)
 - Twice NAT とヘアピン NAT のルールは、宛先の変換が一致したときに `ATTEMPTS`
   を加算します。
 
+`source-nat interface` を使うルールがある場合は、そのルールの `to zone` にある
+インターフェースごとに、新しいセッションが使うアドレスを続けて表示します。
+
+```
+arca-fw> show security nat
+NAT RULE  TYPE  ZONES           MATCH                 TRANSLATION                  ATTEMPTS
+lan       snat  trust->untrust  any src 192.0.2.0/24  source interface:1024-65535  18
+NAT translation failures: 0 (conntrack insert_failed)
+
+Source NAT interface addresses:
+INTERFACE  ZONE     ADDRESS
+host-eth2  untrust  198.51.100.3
+host-eth3  untrust  none (packets are dropped)
+Packets dropped without an interface address: 0
+```
+
+- `ADDRESS` は、コマンドを実行した時点でプラグインから読み取った値です。
+  実際に使われるアドレスであり、設定とは異なる場合があります。
+- `Packets dropped without an interface address` は、出力インターフェースに
+  アドレスがないために `source-nat interface` のルールが破棄したパケットの
+  数です。このパケットは、変換の失敗としても数えます。VPP を再起動すると 0 から
+  数え直します。
+
 そのほかのコマンド:
 
 | コマンド | 表示内容 |
 | --- | --- |
 | `show security flow session` | 有効なセッションと、変換後の送信元および宛先 |
-| `show security flow trace ...`、`show security packet-trace ...` | フローに対して予測した NAT ルールと変換後のアドレス。[フロー診断](diagnostics.ja.md)を参照してください。予測では、プールの先頭のアドレスを表示し、送信元ポートは表示しません |
+| `show security flow trace ...`、`show security packet-trace ...` | フローに対して予測した NAT ルールと変換後のアドレス。[フロー診断](diagnostics.ja.md)を参照してください。予測では、プールの先頭のアドレスを表示し、送信元ポートは表示しません。`source-nat interface` では、運用モードで `to zone` のインターフェースが 1 つだけあり、プラグインがそのアドレスを報告している場合はそのアドレスを、それ以外の場合は `interface` を表示します |
 | `show security flow drop-statistics` | `nat-translation-failures` |
 | `show system alarms` | 最も使用率の高い送信元ポート範囲が 80% と 95% に達したときの `nat-ports`。[データプレーンの状態確認](dataplane-health.ja.md)を参照してください |
 | `show configuration \| display set` | プール、ルールセット、名前付きルールの `set` 文 |
@@ -374,14 +478,25 @@ NAT translation failures: 0 (conntrack insert_failed)
 - Twice NAT とヘアピン NAT のルールは、送信元アドレスを 1 つだけ使い、
   名前付きルールでだけ設定できます。
 - 変換後のアドレスに対するプロキシ ARP はありません。
+- `source-nat interface` を使えるのは `source` ルールセットのルールだけです。
+  unnumbered のインターフェースのように、自身の IPv4 アドレスを持たない
+  インターフェースから出るパケットは破棄します。
+- 送信元ポートは、ファイアウォール自身が変換後のアドレスで使っているポートを
+  考慮せずに割り当てます。`source-nat interface` または `source-nat address` で
+  ファイアウォールのアドレスに変換する場合は、そのアドレスでファイアウォール
+  自身のサービスが使うポートを含まない `port-range` を設定してください。
 - NAT ルールは `insert` で並べ替えられません。
 - HA では、変換後のアドレスとポートも同期するセッションに含まれます。
   [アクティブ／スタンバイ HA](ha.ja.md)を参照してください。
 
 ### Junos SRX との違い
 
-- `source-nat interface` と `source-nat off` には対応していません。
-  `source-nat address` またはプールを使ってください。
+- `source-nat interface` の構文と意味は SRX と同じで、送信元を出力
+  インターフェースのアドレスに変換します。インターフェースに IPv4 アドレスが
+  複数ある場合、arca-firewall は数値として最も小さいアドレスを使います。これは
+  Junos のインターフェースの既定のプライマリアドレスと同じです。Junos の
+  `primary` と `preferred` の文はありません。
+- `source-nat off` には対応していません。
 - 単一アドレスの送信元 NAT は `then source-nat address <ip>` と記述します。
   SRX では、この場合にもプールが必要です。
 - プールは `security nat pool <name> address <ip>` で、1 つの文に 1 つの

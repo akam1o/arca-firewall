@@ -194,7 +194,9 @@ func (c Config) TraceFlow(q TraceQuery) (TraceResult, error) {
 				}
 				res.NATRule = n.Name
 				res.NATKind = "snat"
-				if n.TranslateSourcePool != "" {
+				if n.TranslateSourceInterface {
+					res.TranslatedSource = TraceSourceInterface
+				} else if n.TranslateSourcePool != "" {
 					pool := c.NATPools[n.TranslateSourcePool]
 					if len(pool.Addresses) > 0 {
 						res.TranslatedSource = pool.Addresses[0]

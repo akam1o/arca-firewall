@@ -3343,7 +3343,47 @@ func (e *Engine) showNATLocked() (string, error) {
 	if st, err := e.DP.ConntrackStats(); err == nil {
 		fmt.Fprintf(&b, "NAT translation failures: %d (conntrack insert_failed)\n", st.TranslationFailures())
 	}
+	b.WriteString(e.sourceNATInterfaceTextLocked(cfg))
 	return b.String(), nil
+}
+
+// sourceNATInterfaceTextLocked lists, for the rules with source-nat
+// interface, the address a new session gets on each interface of their output
+// zones. The addresses come from the data plane, which is what translates.
+func (e *Engine) sourceNATInterfaceTextLocked(cfg config.Config) string {
+	used := false
+	for _, n := range cfg.NATRules {
+		used = used || n.TranslateSourceInterface
+	}
+	if !used {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\nSource NAT interface addresses:\n")
+	dp, ok := e.DP.(interface {
+		SourceNATInterfaces() (dataplane.SourceNATInterfaceStatus, error)
+	})
+	if !ok {
+		b.WriteString("  not reported by this data plane\n")
+		return b.String()
+	}
+	st, err := dp.SourceNATInterfaces()
+	if err != nil {
+		fmt.Fprintf(&b, "  unavailable: %v\n", err)
+		return b.String()
+	}
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "INTERFACE\tZONE\tADDRESS")
+	for _, row := range st.Interfaces {
+		addr := row.Address
+		if addr == "" {
+			addr = "none (packets are dropped)"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", row.Interface, row.Zone, addr)
+	}
+	w.Flush()
+	fmt.Fprintf(&b, "Packets dropped without an interface address: %d\n", st.NoAddressDrops)
+	return b.String()
 }
 
 // showPolicyMatchLocked answers show security policy-match and show security

@@ -98,6 +98,7 @@ type NATRule struct {
 	DestinationAddressBook   string `json:"destination_address_book,omitempty"`
 	TranslateSource          string `json:"translate_source,omitempty"`
 	TranslateSourcePool      string `json:"translate_source_pool,omitempty"`
+	TranslateSourceInterface bool   `json:"translate_source_interface,omitempty"`
 	TranslateDestination     string `json:"translate_destination,omitempty"`
 	TranslateDestinationPool string `json:"translate_destination_pool,omitempty"`
 	TranslatePort            int    `json:"translate_port,omitempty"`
@@ -1024,7 +1025,14 @@ func (c Config) Validate() error {
 			}
 			switch n.Kind {
 			case "snat":
-				if n.TranslateSourcePool != "" {
+				if n.TranslateSourceInterface {
+					if n.TranslateSource != "" || n.TranslateSourcePool != "" {
+						return fmt.Errorf("%s: specify one of source-nat interface, pool and address", where)
+					}
+					if n.RuleSet == "" {
+						return fmt.Errorf("%s: source-nat interface takes a rule of a source rule-set", where)
+					}
+				} else if n.TranslateSourcePool != "" {
 					if n.TranslateSource != "" {
 						return fmt.Errorf("%s: specify either translate source or source-pool, not both", where)
 					}
@@ -1060,7 +1068,7 @@ func (c Config) Validate() error {
 				} else if err := validateSingleIP(n.TranslateDestination); err != nil {
 					return fmt.Errorf("%s: translate destination: %v", where, err)
 				}
-				if n.TranslateSource != "" || n.TranslateSourcePool != "" || n.PortRangeStart != 0 || n.PortRangeEnd != 0 {
+				if n.TranslateSource != "" || n.TranslateSourcePool != "" || n.TranslateSourceInterface || n.PortRangeStart != 0 || n.PortRangeEnd != 0 {
 					return fmt.Errorf("%s: dnat does not accept source translation or port-range", where)
 				}
 				if n.TranslatePort != 0 && (n.TranslatePort < 1 || n.TranslatePort > 65535) {
@@ -1069,6 +1077,9 @@ func (c Config) Validate() error {
 			case "twice", "hairpin":
 				if n.TranslateSourcePool != "" {
 					return fmt.Errorf("%s: %s does not accept source-pool (use translate source)", where, n.Kind)
+				}
+				if n.TranslateSourceInterface {
+					return fmt.Errorf("%s: %s does not accept source-nat interface (use translate source)", where, n.Kind)
 				}
 				if err := validateSingleIP(n.TranslateSource); err != nil {
 					return fmt.Errorf("%s: translate source: %v", where, err)
@@ -1089,7 +1100,8 @@ func (c Config) Validate() error {
 			if n.FromZone != "" || n.ToZone != "" || n.Protocol != "" || n.DestinationPort != 0 ||
 				n.Application != "" || n.SourceAddress != "" || n.SourceAddressBook != "" ||
 				n.DestinationAddress != "" || n.DestinationAddressBook != "" ||
-				n.TranslateSource != "" || n.TranslateSourcePool != "" || n.TranslateDestination != "" || n.TranslatePort != 0 ||
+				n.TranslateSource != "" || n.TranslateSourcePool != "" || n.TranslateSourceInterface ||
+				n.TranslateDestination != "" || n.TranslatePort != 0 ||
 				n.PortRangeStart != 0 || n.PortRangeEnd != 0 {
 				return fmt.Errorf("%s: static nat does not accept match or translate fields", where)
 			}
@@ -2106,9 +2118,11 @@ func (c *Config) setNAT(args []string) error {
 			case "source":
 				n.TranslateSource = val
 				n.TranslateSourcePool = ""
+				n.TranslateSourceInterface = false
 			case "source-pool":
 				n.TranslateSourcePool = val
 				n.TranslateSource = ""
+				n.TranslateSourceInterface = false
 			case "destination":
 				n.TranslateDestination = val
 			default:
@@ -2531,6 +2545,7 @@ func (c *Config) Delete(args []string) error {
 				n.TranslatePort = 0
 			case "translate":
 				n.TranslateSource, n.TranslateSourcePool, n.TranslateDestination = "", "", ""
+				n.TranslateSourceInterface = false
 			default:
 				return fmt.Errorf("unknown nat delete keyword %q", args[3])
 			}

@@ -704,7 +704,11 @@ func renderVPPConfigAt(cfg config.Config, now time.Time, pbrRoutes []routing.Pol
 					proto = "any"
 				}
 				portStart, portEnd := cfg.SNATPortRange(n)
-				if n.TranslateSourcePool != "" {
+				if n.TranslateSourceInterface {
+					fmt.Fprintf(&b, "SNAT_IFACE %s %s %s %s %d %s %s %d %d\n",
+						n.Name, n.FromZone, n.ToZone, proto, app.DestinationPort,
+						src, dst, portStart, portEnd)
+				} else if n.TranslateSourcePool != "" {
 					pool := cfg.NATPools[n.TranslateSourcePool]
 					fmt.Fprintf(&b, "SNAT_POOL %s %s %s %s %d %s %s %s %d %d\n",
 						n.Name, n.FromZone, n.ToZone, proto, app.DestinationPort,

@@ -37,7 +37,7 @@ arca-firewall は、転送処理を [FD.io VPP](https://fd.io/) で行う Linux 
 | ポリシーの構成要素 | アドレス帳、DNS 名、アプリケーション、スケジュール、回帰試験、変更影響分析 | Experimental | [ポリシー](docs/policies.ja.md) |
 | 透過ブリッジ | タグなしのブリッジメンバー間の検査 | Stable（中核部分） | [ネットワーク](docs/network.ja.md) |
 | NAT | IPv4 の送信元 NAT と宛先 NAT | Stable（中核部分） | [NAT](docs/nat.ja.md) |
-| NAT の拡張 | 静的 NAT、プール、Twice NAT、ヘアピン NAT、NAT64、NPTv6、CGNAT | Experimental | [NAT](docs/nat.ja.md)、[NAT64](docs/nat64.ja.md) |
+| NAT の拡張 | 静的 NAT、プール、インターフェースのアドレスへの送信元 NAT、Twice NAT、ヘアピン NAT、NAT64、NPTv6、CGNAT | Experimental | [NAT](docs/nat.ja.md)、[NAT64](docs/nat64.ja.md) |
 | インターフェース | `vpp-ifaces.conf` によるホストインターフェース | Stable（中核部分） | [導入](docs/install.ja.md) |
 | インターフェース管理 | CLI からの VLAN、ボンド、トンネル、VRF の設定 | Experimental | [ネットワーク](docs/network.ja.md) |
 | 経路制御 | 静的経路、FRR による BGP・OSPF・BFD、マルチ WAN | Experimental | [経路制御](docs/routing.ja.md) |
