@@ -764,9 +764,11 @@ def services():
 
     sh("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(ROOT / "ssh_host_ed25519_key"))
     os.makedirs("/run/sshd", exist_ok=True)
-    (ROOT / "sshd.conf").write_text(
-        "Port 22\nPort 8000\nHostKey %s\nPidFile none\nLoginGraceTime 5\nUsePAM no\nPerSourcePenalties no\n"
-        % (ROOT / "ssh_host_ed25519_key"))
+    conf = "Port 22\nPort 8000\nHostKey %s\nPidFile none\nLoginGraceTime 5\nUsePAM no\n" % (ROOT / "ssh_host_ed25519_key")
+    (ROOT / "sshd.conf").write_text(conf + "PerSourcePenalties no\n")
+    # OpenSSH before 9.8, as in Debian 12, has no penalties and refuses the option.
+    if subprocess.run(["/usr/sbin/sshd", "-t", "-f", ROOT / "sshd.conf"], capture_output=True).returncode:
+        (ROOT / "sshd.conf").write_text(conf)
     log = open(ROOT / "sshd.log", "w")
     sshd = subprocess.Popen(["ip", "netns", "exec", "peer2", "/usr/sbin/sshd", "-D", "-e", "-f", ROOT / "sshd.conf"],
                             stdout=log, stderr=log)
