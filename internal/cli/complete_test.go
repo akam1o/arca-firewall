@@ -724,3 +724,23 @@ func TestShowConfigurationPathCompletion(t *testing.T) {
 		t.Errorf("operational mode must start at the top; got %v", texts(cands))
 	}
 }
+
+func TestLoadCompletion(t *testing.T) {
+	_, cands := Complete("load ", nil, "configure", Dynamic{})
+	for _, want := range []string{"set", "merge", "override"} {
+		if !hasCandidate(cands, want) {
+			t.Errorf("load does not offer %q; got %v", want, texts(cands))
+		}
+	}
+	for _, action := range []string{"set", "merge", "override"} {
+		if _, cands = Complete("load "+action+" ", nil, "configure", Dynamic{}); !hasCandidate(cands, "terminal") {
+			t.Errorf("load %s does not offer terminal; got %v", action, texts(cands))
+		}
+		if _, cands = Complete("load "+action+" terminal ", nil, "configure", Dynamic{}); !hasCandidate(cands, "relative") {
+			t.Errorf("load %s terminal does not offer relative; got %v", action, texts(cands))
+		}
+		if _, cands = Complete("load "+action+" terminal relative ", nil, "configure", Dynamic{}); len(cands) != 0 {
+			t.Errorf("load %s terminal relative offers %v", action, texts(cands))
+		}
+	}
+}

@@ -240,7 +240,7 @@ func configureCommands() []Candidate {
 		c("show", "show configuration or status"),
 		c("commit", "check or commit candidate configuration"),
 		c("rollback", "discard candidate changes"),
-		c("load", "load set-format configuration"),
+		c("load", "load configuration from a file or the terminal"),
 		c("exit", "leave configuration mode"),
 		c("quit", "exit CLI"),
 		c("help", "command help"),
@@ -274,7 +274,13 @@ func completeTokens(tokens []string, mode string, dyn Dynamic) []Candidate {
 		return completeSchema(tokens[1:], "edit", dyn)
 	case "load":
 		if len(tokens) == 1 {
-			return list(c("set", "load set-format commands"), c("merge", "merge into candidate"), c("override", "replace candidate"))
+			return list(c("set", "load set commands"), c("merge", "merge the curly-brace format or set commands into the candidate"), c("override", "replace the candidate"))
+		}
+		if len(tokens) == 2 {
+			return list(c("terminal", "read the configuration from the terminal"))
+		}
+		if len(tokens) == 3 {
+			return list(c("relative", "read at the current edit level (the default)"))
 		}
 		return nil
 	case "commit":

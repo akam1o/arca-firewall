@@ -437,7 +437,8 @@ from-zone trust to-zone untrust {
   repeat the name of the level.
 - A deactivated statement carries `inactive:`.
 - A value that contains `;`, `{`, `}`, `#`, `"` or `\` is enclosed in double
-  quotes, with `\` in front of each `"` and `\` in it.
+  quotes, with `\` in front of each `"` and `\` in it. A description of more
+  than one word is one quoted value.
 - The statements of a level are in the order of the configuration schema.
   Statements whose order has a meaning, such as policies, keep the configured
   order.
@@ -455,22 +456,89 @@ wherever they stand on the line, and the filters apply to the lines of that
 output. A list without entries is `[]` in JSON. `| no-more` is accepted; the
 CLI does not page output.
 
-`load` reads set commands from a file or from the terminal on the host where
-`arcafwctl` runs:
+`load` reads a configuration from a file or from the terminal on the host
+where `arcafwctl` runs:
 
-- `load set <file>` and `load merge <file>` apply the commands on top of the
-  candidate. Other settings and the policy order are kept, and new policies
-  are appended.
-- `load override <file>` replaces the whole candidate with the file.
-- `load set terminal`, `load merge terminal` and `load override terminal` read
-  lines until a line that contains only `EOF` or `.`, or until end of input.
+- `load merge <file>` applies the file on top of the candidate. Other settings
+  and the policy order are kept, and new policies are appended.
+- `load override <file>` replaces the whole candidate with the file, also
+  inside an edit level.
+- `load set <file>` applies set commands on top of the candidate, as
+  `load merge` does.
+- `terminal` in place of the file reads lines until a line that contains only
+  `EOF` or `.`, or until end of input.
 
-A load is applied as a whole: if one line has an error, the candidate is left
-unchanged. Inside an edit context, the lines are taken as relative to it. The
-output of `show configuration | display set` can be loaded back with
-`load override`; values, policy order and inactive state are preserved. Because
-that output masks secrets, a configuration with keys or passwords is copied
-with `arcafwctl backup` and `restore` instead.
+`load merge` and `load override` read either the curly-brace format that
+`show configuration` prints or set commands, and tell the two apart from the
+text. `load set` reads set commands only, and the curly-brace format is an
+error there. One input holds one of the two formats.
+
+```text
+arca-fw# load merge terminal
+Enter the configuration. End with a line that holds EOF or a period, or with Ctrl-D.
+security {
+    zones {
+        security-zone dmz {
+            interfaces eth3;
+        }
+    }
+    policies {
+        from-zone dmz to-zone untrust {
+            inactive: policy dmz-out {
+                match {
+                    source-address any;
+                    destination-address any;
+                    application any;
+                }
+                then {
+                    permit;
+                }
+            }
+        }
+    }
+}
+EOF
+load complete
+```
+
+In the curly-brace format a statement ends with `;`, and a level is opened
+with `{` and closed with `}`. A value in double quotes can hold `;`, `{`, `}`
+and `#`, and `\"` and `\\` in it stand for the quote and the backslash. Quoted
+text with spaces is read for a description, which is free text. In any other
+statement and in the name of a level it is an error, because a `set` command
+takes such a value as one word. A list is written `[ a b ]` where the `set`
+command takes one. `#` to the end of the line and `/* ... */` are comments,
+and empty lines are skipped. `inactive:` before a policy deactivates it; the
+other statements cannot be deactivated, and `inactive:` before them is an
+error. The statements are applied in the order of the text, so policies keep
+their order. Levels can be nested 32 deep, and the text can be 8 MiB long.
+
+A load is applied as a whole. Every statement goes through the checks of the
+`set` command, and if one of them has an error, the candidate is left
+unchanged. The error names the line of the input and the statement:
+
+```text
+arca-fw# load merge /tmp/dmz.conf
+error: line 4: set security zones security-zone dmz interfaces: set: interfaces requires a value
+```
+
+Inside an edit level, the text is taken as relative to that level, in both
+formats. `relative` after the file name is accepted and changes nothing. A set
+command that starts with the path of the level itself is taken as complete.
+
+The output of `show configuration` and of `show configuration | display set`
+can be loaded back with `load override`; values, policy order and inactive
+state are preserved, and `show | compare` then shows no change. Both outputs
+show secrets as `********`. When a loaded statement holds that mask, the value
+is taken from the same statement of the candidate or, when the candidate does
+not have it, of the committed configuration. The statement must be the same
+in everything but the secret. When there is no such statement, the load fails
+and applies nothing, so the mask is never stored as a key or a password.
+Loading the saved output on the device it was saved on therefore keeps the
+secrets, but a configuration is moved to another device with
+`arcafwctl backup` and `restore`. A `set` command and an edit in the Web UI
+treat the mask in the same way. The errors of a load do not show secret
+values.
 
 ## Commit, rollback and locks
 
@@ -579,8 +647,19 @@ Commit and candidate:
   and `configure exclusive` are accepted and do the same as `configure`.
 - While a `commit confirmed` is pending, the candidate cannot be edited.
 - `commit at` does not exist.
-- `load merge` behaves like `load set`. All `load` variants read set commands
-  only; the brace format printed by `show configuration` cannot be loaded.
+- Inside an edit level, `load merge` and `load set` always read the text
+  relative to that level. Junos reads it from the top level unless `relative`
+  is given; here `relative` is accepted and is the default. To load a
+  configuration that starts at the top level, run `top` first.
+- `load replace`, `load update` and `load patch` do not exist, and the
+  `replace:` tag in the curly-brace format is an error. `inactive:` is
+  accepted before security policies only.
+- `load` reads a file on the host where `arcafwctl` runs. There are no URLs
+  and no files on the device as in Junos.
+- A load of a configuration whose secrets are masked keeps the values of
+  unchanged statements and fails on the others. Junos shows secrets in an
+  encrypted form that can be loaded on another device; here that is done
+  with `arcafwctl backup` and `restore`.
 
 Operational commands:
 

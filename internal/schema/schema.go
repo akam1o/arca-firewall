@@ -1548,6 +1548,16 @@ var nodeOrder = func() map[*Node]int {
 	return order
 }()
 
+// TakesText reports whether tokens end in a statement whose value is free
+// text: the words that follow are one value, however many they are.
+func TakesText(tokens []string) bool {
+	res, err := walk(tokens, true, false)
+	if err != nil || res.Leaf == nil || len(res.Segments) == 0 {
+		return false
+	}
+	return res.Segments[len(res.Segments)-1].Leaf && res.Leaf.Trailing && res.Leaf.ValueLabel == "text"
+}
+
 // Container divides a configuration path at its innermost complete level.
 // container is the canonical path of the keyword and instance levels that are
 // complete; rest is what the path names inside that level: the keyword of an

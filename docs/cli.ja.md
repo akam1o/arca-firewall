@@ -443,7 +443,8 @@ from-zone trust to-zone untrust {
   繰り返しません。
 - 無効化したステートメントには `inactive:` が付きます。
 - `;`、`{`、`}`、`#`、`"`、`\` を含む値は二重引用符で囲み、その中の `"` と
-  `\` には `\` を付けます。
+  `\` には `\` を付けます。2 語以上の description は、全体を 1 つの値として
+  引用符で囲みます。
 - 同じ階層のステートメントは設定スキーマの順に並びます。ポリシーのように順序に
   意味のあるものは、設定の順序を保ちます。
 
@@ -460,22 +461,90 @@ show security policies | match allow | except allow-http\s | count
 なります。`| no-more` は受け付けますが、CLI はもともと出力をページ単位で
 止めません。
 
-`load` は、`arcafwctl` を実行しているホスト上のファイルまたは端末から set
-コマンドを読み込みます。
+`load` は、`arcafwctl` を実行しているホスト上のファイルまたは端末から設定を
+読み込みます。
 
-- `load set <file>` と `load merge <file>` は、候補設定にコマンドを追加で適用
-  します。ほかの設定とポリシーの順序は保たれ、新しいポリシーは末尾に追加され
-  ます。
+- `load merge <file>` は、ファイルの内容を候補設定に追加で適用します。ほかの
+  設定とポリシーの順序は保たれ、新しいポリシーは末尾に追加されます。
 - `load override <file>` は、候補設定全体をファイルの内容で置き換えます。
-- `load set terminal`、`load merge terminal`、`load override terminal` は、
-  `EOF` または `.` だけの行か、入力の終わりまでを読み込みます。
+  edit の階層の中で実行しても、候補設定全体を置き換えます。
+- `load set <file>` は、`load merge` と同じく、set コマンドを候補設定に追加で
+  適用します。
+- ファイル名の代わりに `terminal` を指定すると、`EOF` または `.` だけの行か、
+  入力の終わりまでを読み込みます。
 
-読み込みは全体が 1 つの操作として扱われ、1 行でもエラーがあると候補設定は
-変更されません。階層の中で実行すると、各行はその位置からの相対指定として
-扱われます。`show configuration | display set` の出力は `load override` で
-読み込み直せ、値、ポリシーの順序、無効化の状態が保たれます。ただし、この出力
-では秘密情報がマスクされるため、鍵やパスワードを含む設定を移す場合は
-`arcafwctl backup` と `restore` を使ってください。
+`load merge` と `load override` は、`show configuration` が出力する波括弧形式
+と set コマンドのどちらも読み込めます。どちらの形式かは入力の内容から判定
+します。`load set` が読み込むのは set コマンドだけで、波括弧形式を渡すと
+エラーになります。1 回の入力に書けるのは、どちらか一方の形式です。
+
+```text
+arca-fw# load merge terminal
+Enter the configuration. End with a line that holds EOF or a period, or with Ctrl-D.
+security {
+    zones {
+        security-zone dmz {
+            interfaces eth3;
+        }
+    }
+    policies {
+        from-zone dmz to-zone untrust {
+            inactive: policy dmz-out {
+                match {
+                    source-address any;
+                    destination-address any;
+                    application any;
+                }
+                then {
+                    permit;
+                }
+            }
+        }
+    }
+}
+EOF
+load complete
+```
+
+波括弧形式では、ステートメントを `;` で終え、階層を `{` で開いて `}` で閉じ
+ます。二重引用符で囲んだ値には `;`、`{`、`}`、`#` を書けます。その中では
+引用符を `\"`、バックスラッシュを `\\` と書きます。空白を含む値を引用符で
+囲めるのは、自由な文字列を取る description だけです。ほかのステートメントと
+階層の名前では、`set` コマンドが値を 1 語として扱うため、エラーになります。
+リストは、`set` コマンドがリストを取る位置に `[ a b ]` と書きます。`#` から
+行末までと `/* ... */` はコメントで、空行は読み飛ばします。ポリシーの前に
+`inactive:` を書くと、そのポリシーを無効化します。ほかのステートメントは
+無効化できず、`inactive:` を付けるとエラーになります。ステートメントは入力の
+順に適用するので、ポリシーの順序は保たれます。階層の深さは 32 まで、入力の
+長さは 8 MiB までです。
+
+読み込みは全体が 1 つの操作として扱われます。すべてのステートメントに `set`
+コマンドと同じ検査を行い、1 つでもエラーがあると候補設定は変更されません。
+エラーには、入力の行番号とステートメントを表示します。
+
+```text
+arca-fw# load merge /tmp/dmz.conf
+error: line 4: set security zones security-zone dmz interfaces: set: interfaces requires a value
+```
+
+edit の階層の中で実行すると、どちらの形式でも、入力はその階層からの相対指定
+として扱われます。ファイル名の後の `relative` は受け付けますが、動作は変わり
+ません。その階層自体のパスで始まる set コマンドは、完全なコマンドとして
+扱われます。
+
+`show configuration` と `show configuration | display set` の出力は
+`load override` で読み込み直せます。値、ポリシーの順序、無効化の状態が保たれ、
+読み込んだ後の `show | compare` は差分を表示しません。どちらの出力でも、秘密
+情報は `********` と表示されます。読み込むステートメントにこのマスクが含まれ
+ている場合、値は候補設定の同じステートメントから引き継ぎます。候補設定にない
+ときは、コミット済みの設定の同じステートメントから引き継ぎます。秘密情報
+以外がすべて一致するステートメントが対象です。該当するステートメントがない
+ときは、読み込みは失敗して何も適用しません。マスクの文字列が鍵やパスワード
+として保存されることはありません。したがって、保存した出力をその機器で読み
+込み直す場合は秘密情報が保たれますが、設定を別の機器へ移す場合は
+`arcafwctl backup` と `restore` を使ってください。`set` コマンドと Web UI での
+編集も、マスクを同じように扱います。読み込みのエラーに秘密情報の値は表示
+されません。
 
 ## コミット、ロールバック、ロック
 
@@ -587,9 +656,20 @@ arca-fw# commit check detail
   `configure` と同じです。
 - `commit confirmed` の確認待ちの間は、候補設定を編集できません。
 - `commit at` はありません。
-- `load merge` の動作は `load set` と同じです。`load` が読み込めるのは、どの
-  指定でも set コマンドだけです。`show configuration` が出力する波括弧形式は
-  読み込めません。
+- edit の階層の中では、`load merge` と `load set` は常に入力をその階層からの
+  相対指定として読み込みます。Junos は `relative` を指定しないかぎり最上位から
+  読み込みます。arca-firewall では `relative` を受け付け、指定しなくても同じ
+  動作になります。最上位から始まる設定を読み込むときは、先に `top` を実行して
+  ください。
+- `load replace`、`load update`、`load patch` はありません。波括弧形式の
+  `replace:` タグはエラーになります。`inactive:` を書けるのは、セキュリティ
+  ポリシーの前だけです。
+- `load` が読み込むのは、`arcafwctl` を実行しているホスト上のファイルです。
+  Junos のような URL の指定や機器上のファイルの指定はできません。
+- 秘密情報をマスクした設定を読み込むと、変更のないステートメントは値を
+  引き継ぎ、それ以外は失敗します。Junos は秘密情報を暗号化した形式で表示し、
+  別の機器でも読み込めます。arca-firewall では `arcafwctl backup` と
+  `restore` を使います。
 
 運用コマンド
 

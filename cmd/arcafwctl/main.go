@@ -11,6 +11,7 @@ import (
 
 	"github.com/akam1o/arca-firewall/internal/buildinfo"
 	"github.com/akam1o/arca-firewall/internal/cli"
+	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/daemon"
 )
 
@@ -290,8 +291,17 @@ func transformContent(content string, ctx []string) string {
 }
 
 func (s *shell) handleLoad(args []string) bool {
+	// "relative" reads the text at the current edit level, which is what a
+	// load inside an edit level does here with or without it.
+	if len(args) == 3 {
+		if _, err := cli.Resolve(args[2], "relative"); err != nil {
+			fmt.Fprintln(os.Stderr, "usage: load set|merge|override <file|terminal> [relative]")
+			return false
+		}
+		args = args[:2]
+	}
 	if len(args) < 1 || len(args) > 2 {
-		fmt.Fprintln(os.Stderr, "usage: load set|merge|override <file|terminal>")
+		fmt.Fprintln(os.Stderr, "usage: load set|merge|override <file|terminal> [relative]")
 		return false
 	}
 	action, err := cli.Resolve(args[0], "set", "merge", "override")
@@ -301,7 +311,7 @@ func (s *shell) handleLoad(args []string) bool {
 	}
 	var content string
 	if len(args) == 2 && args[1] == "terminal" {
-		fmt.Println("Enter configuration commands, one per line. End with EOF.")
+		fmt.Println("Enter the configuration. End with a line that holds EOF or a period, or with Ctrl-D.")
 		block, err := s.editor.ReadBlock()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
@@ -316,10 +326,14 @@ func (s *shell) handleLoad(args []string) bool {
 		}
 		content = string(data)
 	} else {
-		fmt.Fprintln(os.Stderr, "usage: load set|merge|override <file|terminal>")
+		fmt.Fprintln(os.Stderr, "usage: load set|merge|override <file|terminal> [relative]")
 		return false
 	}
-	content = transformContent(content, s.ctx)
+	// The daemon places the text at the edit level. Set commands are placed
+	// here as well, which a daemon of an earlier release relies on.
+	if !config.IsHierarchyText(content) {
+		content = transformContent(content, s.ctx)
+	}
 	return s.c.loadContent(action, content, s.mode, s.ctx)
 }
 

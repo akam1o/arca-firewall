@@ -58,3 +58,23 @@ func TestContainerRejectsWhatIsNotADescent(t *testing.T) {
 		}
 	}
 }
+
+func TestTakesText(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"security policies from-zone a to-zone b policy p description", true},
+		{"security policies from-zone a to-zone b policy p description web", true},
+		{"interfaces eth1 description", true},
+		{"system host-name", false},
+		{"security policies from-zone a to-zone b policy p", false},
+		{"security ipsec profile p pre-shared-key", false},
+		{"no-such-statement", false},
+		{"", false},
+	} {
+		if got := TakesText(strings.Fields(tc.path)); got != tc.want {
+			t.Errorf("TakesText(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+}

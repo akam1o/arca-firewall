@@ -25,11 +25,13 @@ import (
 	"github.com/akam1o/arca-firewall/internal/auth"
 	"github.com/akam1o/arca-firewall/internal/buildinfo"
 	"github.com/akam1o/arca-firewall/internal/capture"
+	"github.com/akam1o/arca-firewall/internal/cli"
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
 	"github.com/akam1o/arca-firewall/internal/dhcp"
 	"github.com/akam1o/arca-firewall/internal/pki"
 	"github.com/akam1o/arca-firewall/internal/routing"
+	"github.com/akam1o/arca-firewall/internal/schema"
 	"github.com/akam1o/arca-firewall/internal/snmp"
 	"github.com/akam1o/arca-firewall/internal/suricata"
 	"github.com/akam1o/arca-firewall/internal/telemetry"
@@ -1636,6 +1638,57 @@ func (e *Engine) LoadFor(owner, line, content string) (string, error) {
 
 // LoadForAuthor loads configuration commands with author for RBAC/audit.
 func (e *Engine) LoadForAuthor(owner, author, line, content string) (string, error) {
+	return e.LoadForAuthorContext(owner, author, line, content, nil)
+}
+
+// maxLoadBytes bounds the configuration text of one load.
+const maxLoadBytes = 8 << 20
+
+// loadStatements turns the text of a load into configuration commands with
+// the input line each one came from. "load merge" and "load override" read
+// the hierarchical curly-brace format or set commands; "load set" reads set
+// commands. The commands are relative to ctx, the edit level of the session.
+// Nothing is applied here: a syntax error returns no commands.
+func loadStatements(action, content string, ctx []string) ([]config.Statement, error) {
+	if len(content) > maxLoadBytes {
+		return nil, fmt.Errorf("configuration text is larger than %d MiB", maxLoadBytes>>20)
+	}
+	if len(ctx) > 0 && !schema.ValidPath(ctx) {
+		return nil, fmt.Errorf("invalid edit level %q", strings.Join(ctx, " "))
+	}
+	var stmts []config.Statement
+	if config.IsHierarchyText(content) {
+		if action == "set" {
+			return nil, fmt.Errorf("load set reads set commands; read the curly-brace format with load merge or load override")
+		}
+		var err error
+		if stmts, err = config.ParseHierarchy(content); err != nil {
+			return nil, err
+		}
+	} else {
+		stmts = config.ParseSetText(content)
+	}
+	for i := range stmts {
+		st := &stmts[i]
+		st.Text = cli.ApplyContext(st.Text, ctx)
+		if st.Spaced == "" {
+			continue
+		}
+		// The words of a quoted value are one value only where the statement
+		// takes free text. Elsewhere the set language would read them as
+		// further statements.
+		st.Spaced = cli.ApplyContext(st.Spaced, ctx)
+		if !schema.TakesText(strings.Fields(st.Spaced)[1:]) {
+			return nil, fmt.Errorf("line %d: %s: a quoted value with spaces is read for a description only", st.Line, st.Spaced)
+		}
+	}
+	return stmts, nil
+}
+
+// LoadForAuthorContext loads configuration text into the candidate at the
+// edit level ctx. The candidate changes only when every statement is
+// accepted.
+func (e *Engine) LoadForAuthorContext(owner, author, line, content string, ctx []string) (string, error) {
 	tokens := strings.Fields(line)
 	if len(tokens) < 2 || tokens[0] != "load" {
 		return "", fmt.Errorf("usage: load set|merge|override <file>")
@@ -1668,15 +1721,57 @@ func (e *Engine) LoadForAuthor(owner, author, line, content string) (string, err
 	default:
 		return "", fmt.Errorf("unsupported load action %q (want set, merge or override)", action)
 	}
-	if err := next.ApplyConfigContent(content); err != nil {
+	fail := func(err error) (string, error) {
+		// The text of a load can hold secrets, and so can the statement an
+		// error names.
+		err = errors.New(redactSecrets(err.Error()))
 		e.appendAuditLocked(author, "load "+action, "error", err.Error())
 		return "", err
+	}
+	stmts, err := loadStatements(action, content, ctx)
+	if err != nil {
+		return fail(err)
+	}
+	// A display masks secret values. A masked statement keeps the value that
+	// the candidate, or else the configuration in operation, has for the same
+	// statement; the mask itself is never stored as a value.
+	restore := e.secretRestorerLocked()
+	for _, st := range stmts {
+		text, err := unmask(restore, st.Text)
+		if err != nil {
+			return fail(fmt.Errorf("line %d: %s: %v", st.Line, st.Text, err))
+		}
+		if err := next.ApplyConfigLine(text); err != nil {
+			return fail(fmt.Errorf("line %d: %s: %v", st.Line, st.Text, err))
+		}
 	}
 	next.EnsureDefaults()
 	next.Normalize()
 	e.Candidate = next
 	e.appendAuditLocked(author, "load "+action, "ok", "loaded configuration lines")
 	return "load complete", nil
+}
+
+// unmask returns a configuration statement with the secret values that a
+// display replaced by the mask, taken from the configurations of restore.
+// The mask is never stored as a value: a statement that no configuration has
+// is an error.
+func unmask(restore *config.SecretRestorer, stmt string) (string, error) {
+	if !config.HoldsMaskedSecret(stmt) {
+		return stmt, nil
+	}
+	orig, ok := restore.Restore(stmt)
+	if !ok {
+		return "", errors.New("the value is masked, and the configuration has no such statement to take the value from; enter the value, or use backup and restore to move a configuration to another device")
+	}
+	return orig, nil
+}
+
+// secretRestorerLocked returns the restorer of masked values for edits of
+// the candidate: the candidate comes first, then the configuration in
+// operation.
+func (e *Engine) secretRestorerLocked() *config.SecretRestorer {
+	return config.NewSecretRestorer(e.Candidate, e.activeConfigLocked())
 }
 
 // Execute runs one CLI command and returns its output.
@@ -1800,7 +1895,15 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 		if len(tokens) < 2 {
 			return "", fmt.Errorf("incomplete set command")
 		}
-		if err := e.Candidate.Set(tokens[1:]); err != nil {
+		args := tokens[1:]
+		if stmt := "set " + strings.Join(args, " "); config.HoldsMaskedSecret(stmt) {
+			orig, err := unmask(e.secretRestorerLocked(), stmt)
+			if err != nil {
+				return "", err
+			}
+			args = strings.Fields(orig)[1:]
+		}
+		if err := e.Candidate.Set(args); err != nil {
 			return "", err
 		}
 		return "", nil
@@ -4019,7 +4122,7 @@ const helpText = `Commands:
   set interfaces <parent> vlan <id> [unit <name>] [zone <zone>] / delete interfaces <parent> vlan <id>
   set interfaces <bond> lacp mode <active|passive|on> members <iface>... [zone <zone>]
   delete interfaces <iface> [members <iface>... | vrf | zone]
-  load set|merge|override <file|terminal>  load set-format configuration lines (CLI command)
+  load set|merge|override <file|terminal> [relative]  load the curly-brace format or set commands (CLI command; load set reads set commands only)
   commit check                      validate candidate without applying
   commit check detail               validate and analyze policy/session/management impact
   commit                            apply candidate and make it the committed configuration

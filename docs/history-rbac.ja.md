@@ -32,7 +32,7 @@ load merge terminal
 - 履歴はデーモンの状態ファイルへ永続化され（直近 100 件）、再起動後も保持されます。
   旧状態ファイルから更新した場合は初期リビジョンを自動追加します。
 - `arcafwctl` の `save <file>` は候補／稼働設定を set 形式で保存し、
-  `load merge terminal` は set 形式の行を原子的に読み込みます。
+  `load merge terminal` は set 形式の行か波括弧形式を原子的に読み込みます。
 
 ## 監査ログ
 

@@ -22,8 +22,8 @@ arca-firewall の列は、デーモンの設定エンジンで実行して確認
 | コミット済み設定の表示 | `show configuration [path]`、`show configuration [path] \| display set` | `show configuration [path]`、`show configuration [path] \| display set` | arca-firewall では、パスを指定したときの表示形式は `\| display set` だけです |
 | 候補設定の一部の表示 | 設定モードの `show configuration <path>`、`edit <path>` 内の `show` | 設定モードの `show <path>`、`edit <path>` 内の `show` | arca-firewall の設定モードでは、`show <path>` は運用コマンドとして動作します |
 | 差分の表示 | `show \| compare`、`show \| compare rollback <n>` | `show \| compare`、`show \| compare rollback <n>` | |
-| 読み込み | `load set\|merge\|override <file\|terminal>` | `load set\|merge\|override <file\|terminal>` | arca-firewall が読み込むのは、どの指定でも set コマンドです。`merge` は `set` と同じ動作です |
-| 保存 | `save <file>` | `save <file>` | arca-firewall は、秘密情報をマスクした set コマンドを書き出します |
+| 読み込み | `load set\|merge\|override <file\|terminal>` | `load set\|merge\|override <file\|terminal>` | `merge` と `override` は、波括弧形式と set コマンドのどちらも読み込みます。edit の階層の中では、入力は常にその階層からの相対指定です。`replace`、`update`、`patch` はありません |
+| 保存 | `save <file>` | `save <file>` | arca-firewall は、秘密情報をマスクした set コマンドを書き出します。このファイルを読み込むと、変更のないステートメントの秘密情報だけが引き継がれます |
 | 設定モードからの運用コマンド | `run show ...` | `run <command>` | |
 | 並べ替え、名前の変更、無効化 | `insert ... before\|after ...`、`rename ... to ...`、`activate`、`deactivate` | `insert`、`rename`、`activate`、`deactivate` | arca-firewall ではセキュリティポリシーだけが対象です |
 | 検証 | `commit check`、`commit check detail` | `commit check` | `detail` を付けると、ポリシーへの影響の報告と回帰テストが加わります |

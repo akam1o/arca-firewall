@@ -34,7 +34,8 @@ load merge terminal
 - Revisions are persisted in the daemon state file (last 100 kept) and are
   loaded on restart. An initial revision is seeded when upgrading older state.
 - `save <file>` on `arcafwctl` writes the candidate/active configuration in
-  set format; `load merge terminal` imports set-format lines atomically.
+  set format; `load merge terminal` imports set-format lines or the
+  curly-brace format atomically.
 
 ## Audit logs
 

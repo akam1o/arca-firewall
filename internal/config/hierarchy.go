@@ -99,6 +99,13 @@ func RenderHierarchy(setText string, ctx []string) string {
 			continue
 		}
 		levels, stmt, order := splitRelative(ctx, fields[1:])
+		if len(stmt) > 2 {
+			// Free text is one value, which is quoted when it holds spaces.
+			full := append(append([]string(nil), ctx...), fields[1:]...)
+			if schema.TakesText(full[:len(full)-len(stmt)+1]) {
+				stmt = []string{stmt[0], strings.Join(stmt[1:], " ")}
+			}
+		}
 		n := root
 		for i, level := range levels {
 			n = n.child(level, order[i])
@@ -171,7 +178,7 @@ func writeHierNode(b *strings.Builder, n *hierNode, indent string) {
 }
 
 func quoteHierToken(tok string) string {
-	if tok != "" && !strings.ContainsAny(tok, "{};#\"\\") && !strings.HasPrefix(tok, "/*") && tok != "inactive:" {
+	if tok != "" && !strings.ContainsAny(tok, " \t{};#\"\\") && !strings.HasPrefix(tok, "/*") && tok != "inactive:" {
 		return tok
 	}
 	var b strings.Builder
@@ -190,6 +197,11 @@ func quoteHierToken(tok string) string {
 type Statement struct {
 	Line int
 	Text string
+	// Spaced is the part of Text before the first quoted value that holds
+	// white space, or empty when the statement has no such value. The set
+	// language splits a statement into words, so the words of such a value
+	// are read as one value only where the statement takes free text.
+	Spaced string
 }
 
 type hierToken struct {
@@ -283,19 +295,25 @@ func ParseHierarchy(text string) ([]Statement, error) {
 	var path []string
 	var stack []frame
 	var cur []hierToken
-	emit := func(verb string, line int, words []string) error {
+	emit := func(verb string, line int, words []string, spaced int) error {
 		for _, w := range words {
 			if strings.ContainsAny(w, "\n\r") {
 				return fmt.Errorf("line %d: value spans more than one line", line)
 			}
 		}
-		out = append(out, Statement{Line: line, Text: verb + " " + strings.Join(words, " ")})
+		st := Statement{Line: line, Text: verb + " " + strings.Join(words, " ")}
+		if spaced >= 0 {
+			st.Spaced = verb + " " + strings.Join(words[:spaced], " ")
+		}
+		out = append(out, st)
 		return nil
 	}
-	// statementWords returns the words of the pending statement and whether it
-	// carried the inactive: prefix.
-	statementWords := func() ([]string, bool, error) {
+	// statementWords returns the words of the pending statement, the index of
+	// its first quoted word that holds white space (-1 without one), and
+	// whether it carried the inactive: prefix.
+	statementWords := func() ([]string, int, bool, error) {
 		inactive := false
+		spaced := -1
 		words := make([]string, 0, len(cur))
 		for i, t := range cur {
 			if i == 0 && !t.quoted && t.text == "inactive:" {
@@ -303,14 +321,17 @@ func ParseHierarchy(text string) ([]Statement, error) {
 				continue
 			}
 			if i == 0 && !t.quoted && strings.HasSuffix(t.text, ":") && len(cur) > 1 {
-				return nil, false, fmt.Errorf("line %d: unsupported statement prefix %q", t.line, t.text)
+				return nil, -1, false, fmt.Errorf("line %d: unsupported statement prefix %q", t.line, t.text)
 			}
-			if t.quoted && t.text == "" {
-				return nil, false, fmt.Errorf("line %d: empty quoted string", t.line)
+			if t.quoted && strings.TrimSpace(t.text) == "" {
+				return nil, -1, false, fmt.Errorf("line %d: empty quoted string", t.line)
+			}
+			if t.quoted && spaced < 0 && strings.ContainsAny(t.text, " \t") {
+				spaced = len(words)
 			}
 			words = append(words, t.text)
 		}
-		return words, inactive, nil
+		return words, spaced, inactive, nil
 	}
 	for _, t := range toks {
 		if t.quoted {
@@ -319,12 +340,15 @@ func ParseHierarchy(text string) ([]Statement, error) {
 		}
 		switch t.text {
 		case "{":
-			words, inactive, err := statementWords()
+			words, spaced, inactive, err := statementWords()
 			if err != nil {
 				return nil, err
 			}
 			if len(words) == 0 {
 				return nil, fmt.Errorf("line %d: \"{\" without a statement name", t.line)
+			}
+			if spaced >= 0 {
+				return nil, fmt.Errorf("line %d: the name of a level cannot hold spaces", cur[spaced].line)
 			}
 			if len(stack) >= maxHierarchyDepth {
 				return nil, fmt.Errorf("line %d: hierarchy is nested deeper than %d levels", t.line, maxHierarchyDepth)
@@ -343,18 +367,18 @@ func ParseHierarchy(text string) ([]Statement, error) {
 			stack = stack[:len(stack)-1]
 			if len(out) == f.emitted {
 				// An empty block still names its level.
-				if err := emit("set", f.line, path); err != nil {
+				if err := emit("set", f.line, path, -1); err != nil {
 					return nil, err
 				}
 			}
 			if f.inactive {
-				if err := emit("deactivate", f.line, path); err != nil {
+				if err := emit("deactivate", f.line, path, -1); err != nil {
 					return nil, err
 				}
 			}
 			path = path[:len(path)-f.tokens]
 		case ";":
-			words, inactive, err := statementWords()
+			words, spaced, inactive, err := statementWords()
 			if err != nil {
 				return nil, err
 			}
@@ -362,11 +386,14 @@ func ParseHierarchy(text string) ([]Statement, error) {
 				return nil, fmt.Errorf("line %d: \";\" without a statement", t.line)
 			}
 			full := append(append([]string(nil), path...), words...)
-			if err := emit("set", cur[0].line, full); err != nil {
+			if spaced >= 0 {
+				spaced += len(path)
+			}
+			if err := emit("set", cur[0].line, full, spaced); err != nil {
 				return nil, err
 			}
 			if inactive {
-				if err := emit("deactivate", cur[0].line, full); err != nil {
+				if err := emit("deactivate", cur[0].line, full, -1); err != nil {
 					return nil, err
 				}
 			}
@@ -386,7 +413,8 @@ func ParseHierarchy(text string) ([]Statement, error) {
 
 // IsHierarchyText reports whether configuration text is in the hierarchical
 // curly-brace format rather than a list of set commands. The first statement
-// decides: a set-format file starts with a configuration command.
+// decides: a set-format file starts with a configuration command, and the
+// line of that command does not end with "{" or ";".
 func IsHierarchyText(text string) bool {
 	toks, err := lexHierarchy(text)
 	if err != nil {
@@ -401,15 +429,14 @@ func IsHierarchyText(text string) bool {
 	}
 	switch first.text {
 	case "set", "delete", "activate", "deactivate", "insert", "rename":
+		last := first
 		for _, t := range toks[1:] {
 			if t.line != first.line {
 				break
 			}
-			if !t.quoted && (t.text == "{" || t.text == ";") {
-				return true
-			}
+			last = t
 		}
-		return false
+		return !last.quoted && (last.text == "{" || last.text == ";")
 	}
 	return true
 }

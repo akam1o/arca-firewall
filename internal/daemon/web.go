@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -459,9 +460,24 @@ func (e *Engine) WebApply(owner, author, content string) (string, error) {
 		return "", err
 	}
 	next := e.Candidate.Clone()
-	if err := next.ApplyConfigContent(content); err != nil {
-		e.appendAuditLocked(author, "load merge", "error", redactSecrets(content)+": "+err.Error())
-		return "", err
+	var restore *config.SecretRestorer
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		text := line
+		if config.HoldsMaskedSecret(line) {
+			if restore == nil {
+				restore = e.secretRestorerLocked()
+			}
+			var err error
+			if text, err = unmask(restore, line); err != nil {
+				e.appendAuditLocked(author, "load merge", "error", redactSecrets(line)+": "+err.Error())
+				return "", errors.New(redactSecrets(line + ": " + err.Error()))
+			}
+		}
+		if err := next.ApplyConfigLine(text); err != nil {
+			e.appendAuditLocked(author, "load merge", "error", redactSecrets(content)+": "+err.Error())
+			return "", errors.New(redactSecrets(line + ": " + err.Error()))
+		}
 	}
 	next.EnsureDefaults()
 	next.Normalize()

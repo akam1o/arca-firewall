@@ -235,3 +235,95 @@ func TestShellEditAndCommitQuit(t *testing.T) {
 	c.close()
 	<-done
 }
+
+// A load inside an edit level sends the curly-brace format as it is, with the
+// edit level for the daemon to place it at, and places set commands itself.
+func TestShellLoadAtAnEditLevel(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "test.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var got []daemon.Request
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		dec := json.NewDecoder(conn)
+		enc := json.NewEncoder(conn)
+		for {
+			var req daemon.Request
+			if err := dec.Decode(&req); err != nil {
+				return
+			}
+			got = append(got, req)
+			if err := enc.Encode(daemon.Response{OK: true}); err != nil {
+				return
+			}
+		}
+	}()
+	c := &client{socket: sock}
+	if err := c.connect(); err != nil {
+		t.Fatal(err)
+	}
+	defer c.close()
+	s := newShell(c)
+	if ok, _ := s.runLine("configure"); !ok {
+		t.Fatal("configure failed")
+	}
+	if ok, _ := s.runLine("edit security zones"); !ok || len(s.ctx) != 2 {
+		t.Fatalf("edit failed: %v", s.ctx)
+	}
+	brace := "security-zone dmz {\n    interfaces eth3;\n}\n"
+	braceFile := filepath.Join(dir, "zones.conf")
+	setFile := filepath.Join(dir, "zones.set")
+	if err := os.WriteFile(braceFile, []byte(brace), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(setFile, []byte("set security-zone lab interfaces eth4\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		"load merge " + braceFile,
+		"load override " + braceFile + " relative",
+		"load set " + setFile,
+		"load merge " + setFile + " rel",
+	} {
+		if ok, _ := s.runLine(line); !ok {
+			t.Fatalf("%s failed", line)
+		}
+	}
+	for _, line := range []string{"load merge " + braceFile + " absolute", "load merge", "load merge " + braceFile + " relative extra"} {
+		if ok, _ := s.runLine(line); ok {
+			t.Fatalf("%s was accepted", line)
+		}
+	}
+	c.close()
+	<-done
+	var loads []daemon.Request
+	for _, req := range got {
+		if strings.HasPrefix(req.Line, "load ") {
+			loads = append(loads, req)
+		}
+	}
+	if len(loads) != 4 {
+		t.Fatalf("%d load requests: %+v", len(loads), loads)
+	}
+	want := []struct{ line, content string }{
+		{"load merge", brace},
+		{"load override", brace},
+		{"load set", "set security zones security-zone lab interfaces eth4\n"},
+		{"load merge", "set security zones security-zone lab interfaces eth4\n"},
+	}
+	for i, w := range want {
+		if loads[i].Line != w.line || loads[i].Content != w.content || strings.Join(loads[i].Context, " ") != "security zones" || loads[i].Mode != "configure" {
+			t.Errorf("load %d: %+v, want %q with %q", i, loads[i], w.line, w.content)
+		}
+	}
+}

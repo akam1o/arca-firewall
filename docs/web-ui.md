@@ -34,9 +34,12 @@ arca-firewalld --web-addr 127.0.0.1:9443 \
   commit/commit confirmed/confirm. Reads are available to any authenticated
   user; RBAC-disabled sessions can inspect but all Web changes are denied.
 - Candidate edits use the shared CLI/NETCONF configuration lock (`web-<session>`
-  owner) and `load merge` semantics; Compare/Commit Check/Commit return and
-  verify the server-side candidate hash, rejecting stale application after the
-  candidate changes. Secrets are redacted in candidate/committed/diff output.
+  owner) and apply set commands as `load set` does; Compare/Commit Check/Commit
+  return and verify the server-side candidate hash, rejecting stale application
+  after the candidate changes. Secrets are redacted in candidate/committed/diff
+  output. An edit that holds the mask `********` in place of a secret keeps the
+  value when the statement is otherwise unchanged and is rejected when it is
+  not, so the mask is never stored as a secret.
 - Pending confirmed commits are shown on every page with the server deadline,
   countdown and confirm action; rollback/confirmation behavior uses the existing
   daemon pending-commit timer and persisted state.

@@ -85,7 +85,7 @@ Junos SRX と同じ機能は同じ構文と挙動で操作できるようにす�
 
 | 項目 | 完了条件 | 必要な検証区分 | 状況 |
 | --- | --- | --- | --- |
-| 階層形式の表示と読み込み | `show configuration` が set 文と同じ階層の波括弧形式を出力する。`load merge` と `load override` が波括弧形式と set 形式を判別して読み込み、構文エラーは行番号を示して何も適用しない。表示を読み戻した設定が元と一致する。マスクされた秘密の値は読み込まない | L1、L3 | 表示は実装済み（L1 合格）。読み込みと L3 は未着手 |
+| 階層形式の表示と読み込み | `show configuration` が set 文と同じ階層の波括弧形式を出力する。`load merge` と `load override` が波括弧形式と set 形式を判別して読み込み、構文エラーは行番号を示して何も適用しない。表示を読み戻した設定が元と一致する。マスクされた秘密の値は保存しない。設定の同じステートメントから値を引き継ぐか、読み込みが失敗する | L1、L3 | 実装済み。L1 合格。L3 は未実施 |
 | `system host-name` | `set system host-name` と `delete system host-name` を正規とし、`hostname` を互換エイリアスとして受け付ける。表示は `host-name` で、従来の設定ファイルを読み込める | L1 | 実装済み。L1 合格 |
 | `match application any` | `application any` がすべてのプロトコルとポートに一致し、`application` を省略したポリシーと同じ規則をデータプレーンに渡す。`protocol` や `destination-port` との併用は拒否する | L1 | 実装済み。L1 合格 |
 | `show security match-policies` | SRX の引数名で `show security policy-match` と同じ判定を行う。無効化したポリシー、順序、暗黙の拒否、IPv4/IPv6、引数の不足と不正を試験する | L1 | 実装済み。L1 合格 |

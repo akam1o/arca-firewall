@@ -117,7 +117,7 @@ func handleConn(conn net.Conn, engine *Engine) {
 		case req.Line == "restore":
 			out, err = engine.RestoreForAuthor(owner, author, req.Content)
 		case strings.HasPrefix(strings.TrimSpace(req.Line), "load "):
-			out, err = engine.LoadForAuthor(owner, author, req.Line, req.Content)
+			out, err = engine.LoadForAuthorContext(owner, author, req.Line, req.Content, req.Context)
 		default:
 			out, err = engine.ExecuteForAuthorContext(owner, author, req.Line, req.Mode, req.Context)
 		}

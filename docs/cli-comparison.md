@@ -23,8 +23,8 @@ differences that were verified in the implementation are listed in
 | Show the committed configuration | `show configuration [path]`, `show configuration [path] \| display set` | `show configuration [path]`, `show configuration [path] \| display set` | With a path, arca-firewall takes `\| display set` only |
 | Show one part of the candidate | `show configuration <path>` in configuration mode, `show` inside `edit <path>` | `show <path>` in configuration mode, `show` inside `edit <path>` | In configuration mode, arca-firewall runs `show <path>` as the operational command |
 | Compare | `show \| compare`, `show \| compare rollback <n>` | `show \| compare`, `show \| compare rollback <n>` | |
-| Load | `load set\|merge\|override <file\|terminal>` | `load set\|merge\|override <file\|terminal>` | arca-firewall reads set commands in every variant; `merge` is the same as `set` |
-| Save | `save <file>` | `save <file>` | arca-firewall writes set commands with secrets masked |
+| Load | `load set\|merge\|override <file\|terminal>` | `load set\|merge\|override <file\|terminal>` | `merge` and `override` read the curly-brace format or set commands. Inside an edit level the text is always relative to it. No `replace`, `update` or `patch` |
+| Save | `save <file>` | `save <file>` | arca-firewall writes set commands with secrets masked. Loading the file keeps the secrets of unchanged statements only |
 | Run an operational command in configuration mode | `run show ...` | `run <command>` | |
 | Reorder, rename, deactivate | `insert ... before\|after ...`, `rename ... to ...`, `activate`, `deactivate` | `insert`, `rename`, `activate`, `deactivate` | Security policies only in arca-firewall |
 | Validate | `commit check`, `commit check detail` | `commit check` | `detail` adds the policy impact report and the regression tests |

@@ -8,7 +8,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 
 ### 変更
 
-- `show configuration`、設定モードの `show`、`show | compare` は、`set` 文と同じ階層の波括弧形式で表示します。各ステートメントは `| display set` の 1 行に対応し、同じ階層のステートメントは設定スキーマの順に並び、無効化したステートメントには `inactive:` が付きます。これまでの表示は、`application-sets` や `router-advertisements` のように `set` の階層にない名前でステートメントをまとめており、そのまま入力し直せませんでした。この表示を読み取るスクリプトは、`| display set` か `| display json` を使ってください。どちらも内容は変わっていません。
+- `show configuration`、設定モードの `show`、`show | compare` は、`set` 文と同じ階層の波括弧形式で表示します。各ステートメントは `| display set` の 1 行に対応し、同じ階層のステートメントは設定スキーマの順に並び、無効化したステートメントには `inactive:` が付きます。2 語以上の description は、全体を 1 つの値として引用符で囲みます。これまでの表示は、`application-sets` や `router-advertisements` のように `set` の階層にない名前でステートメントをまとめており、そのまま入力し直せませんでした。この表示を読み取るスクリプトは、`| display set` か `| display json` を使ってください。どちらも内容は変わっていません。
 - `[edit ...]` の中の `show` は、その階層より下だけを表示します。これまでは、囲んでいる階層も繰り返して表示していました。
 - リリース検証: `scripts/freeze-lab.py` は、更新と切り戻しの前後で、`show configuration` の表示ではなく `show configuration | display json` を照合します。`previous.conf` はこの形式で保存してください。
 
@@ -16,6 +16,9 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 
 - Junos と同じ `set system host-name <name>` と `delete system host-name` を追加しました。`set system hostname` も引き続き受け付け、同じ項目を設定します。表示と `| display set` の出力は `host-name` になったので、このリリースで保存した set 形式のファイルは 1.0.1 以前では読み込めません。保存した設定ファイルと管理 API のフィールド名は `hostname` のままです。
 - セキュリティポリシーと NAT ルールに、Junos と同じ `match application any` を追加しました。`application`、`protocol`、`destination-port` を指定しないポリシーと同じく、すべてのプロトコルとポートに一致します。アプリケーションの定義は作りません。1 つのコマンドで `protocol` や `destination-port` と一緒に指定するとエラーになります。`any` という名前のアプリケーションかアプリケーションセットを定義している設定では、引き続きその定義が使われ、ポリシーか NAT ルールが参照している間は削除できません。
+- `load merge` と `load override` は、`show configuration` が出力する波括弧形式を、ファイルと端末のどちらからも読み込めるようになりました。set コマンドも引き続き読み込めます。どちらの形式かは入力の内容から判定します。ステートメントには入力の順に `set` コマンドと同じ検査を行い、edit の階層の中ではその階層からの相対指定として扱います。エラーには入力の行番号を表示し、候補設定は変更しません。コメント、引用符で囲んだ値、リスト、ポリシーの前の `inactive:` を読み込めます。空白を含む値を引用符で囲めるのは description だけで、ほかの位置ではエラーになります。階層の深さは 32 まで、入力の長さは 8 MiB までです。`load set` が読み込むのは set コマンドだけで、波括弧形式は拒否します。gRPC の `Load` 要求も同じ形式を読み込みます。
+- `load ... <file|terminal> relative` を受け付けます。edit の階層の中での読み込みはこれまでも相対指定だったので、指定しても動作は変わりません。
+- `show configuration` と `show configuration | display set` の出力を、出力した機器で `load override` を使って読み込み直せます。秘密情報が `********` と表示されているステートメントは、候補設定の同じステートメントの値を引き継ぎます。候補設定にないときは、コミット済みの設定の同じステートメントから引き継ぎます。
 - `show configuration <path>` を追加しました。設定の一部だけを表示します。運用モードではコミット済みの設定を、設定モードでは候補設定を対象とし、設定モードではパスを現在の `[edit ...]` より下として扱います。パスの解釈は `edit` のパスと同じで、短縮形、補完、`?` を使えます。`| display set` を付けると、その部分のコマンドを出力します。運用モードでは完全なコマンド、設定モードでは edit の階層からの相対指定です。続けて `| match`、`| except`、`| count` を指定できます。設定の構文にないパスはエラーになり、構文として正しく設定がないパスは何も表示しません。`| display json` と `| display xml` は設定全体を表示する形式で、パスと一緒に指定するとエラーになります。
 - 無効化したポリシーの `[edit ...]` の中で実行する `show` と、そのパスを指定した `show configuration` は、先頭にコメント `## inactive: <path>` を出力します。この印は 1 つ上の階層に付くため、これまでは表示されませんでした。
 - Junos の引数名でフローに一致するポリシーを調べる `show security match-policies from-zone <zone> to-zone <zone> source-ip <ip> destination-ip <ip> source-port <port> destination-port <port> protocol <protocol>` を追加しました。判定と表示は `show security policy-match` と同じで、`show security policy-match` は変わりません。プロトコルは `tcp`、`udp`、`icmp`、`icmp6` か、その番号で指定します。`source-port` は省略でき、結果には影響しません。`global`、`result-count`、`source-identity` には対応しておらず、指定するとエラーになります。
@@ -29,6 +32,8 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 
 ### セキュリティ
 
+- `load`、`set` コマンド、Web UI での編集は、秘密情報の位置にマスク `********` が入ったステートメントがあり、秘密情報以外がすべて一致するステートメントが設定にないときに失敗します。これまでは成功し、`********` を鍵やパスワードとして保存していました。そのため、`save` が書き出したファイルを別の機器で読み込むと、ファイル内の事前共有鍵とパスワードがすべてこの文字列になっていました。秘密情報を持つステートメントを追加または変更するときは、値そのものを指定する必要があります。description のように秘密情報でない値に書いたマスクは、そのまま保存します。
+- `load` と Web UI での編集のエラー、およびその監査ログは、秘密情報の値を `********` と表示します。
 - `arca-firewalld` のビルドに使う gRPC-Go を 1.79.3 から 1.83.2 に更新しました。`govulncheck` は、1.79.3 の GO-2026-6443、GO-2026-6348、GO-2026-6061 に gRPC と gNMI のサーバーから到達できると報告していました。どちらのサーバーも既定では無効です。更新後は脆弱性を報告しません。1.0.0 のパッケージには gRPC-Go 1.79.3 が入っています。
 - Terraform プロバイダー: モジュールが Go 1.27.5 のツールチェーンを選ぶようにし、gRPC-Go を 1.67.1 から 1.83.2 に、`golang.org/x/net` を 0.28.0 から 0.65.0 に、`golang.org/x/text` を 0.19.0 から 0.45.0 に更新しました。`govulncheck` は、この 3 つのモジュールと Go 1.27.0 の標準ライブラリについて、到達できる脆弱性を 21 件報告していました。更新後は報告しません。プロバイダーはソースからビルドして使うので、ビルドし直してください。
 

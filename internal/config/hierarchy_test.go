@@ -100,7 +100,7 @@ func TestRenderHierarchyKeepsSectionOrderStable(t *testing.T) {
 
 func TestRenderHierarchyQuotesSpecialTokens(t *testing.T) {
 	got := RenderHierarchy("set security policies from-zone a to-zone b policy p description x;y {z} #tag \"q\" back\\slash\n", nil)
-	want := `description "x;y" "{z}" "#tag" "\"q\"" "back\\slash";`
+	want := `description "x;y {z} #tag \"q\" back\\slash";`
 	if !strings.Contains(got, want) {
 		t.Fatalf("got:\n%s\nwant a line with %s", got, want)
 	}
@@ -110,6 +110,46 @@ func TestRenderHierarchyQuotesSpecialTokens(t *testing.T) {
 	}
 	if len(stmts) != 1 || stmts[0].Text != `set security policies from-zone a to-zone b policy p description x;y {z} #tag "q" back\slash` {
 		t.Fatalf("read back %+v", stmts)
+	}
+	if got, want := stmts[0].Spaced, "set security policies from-zone a to-zone b policy p description"; got != want {
+		t.Fatalf("Spaced = %q, want %q", got, want)
+	}
+}
+
+// Free text is one value: it is quoted when it holds spaces, and a value of
+// one plain word is not.
+func TestRenderHierarchyWritesFreeTextAsOneValue(t *testing.T) {
+	got := RenderHierarchy("set security policies from-zone a to-zone b policy p description web servers only\n"+
+		"set security policies from-zone a to-zone b policy q description web\n"+
+		"set interfaces eth1 description uplink to isp\n", nil)
+	for _, want := range []string{`description "web servers only";`, "description web;", `description "uplink to isp";`} {
+		if !strings.Contains(got, want+"\n") {
+			t.Errorf("no line %s in:\n%s", want, got)
+		}
+	}
+	stmts, err := ParseHierarchy(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spaced := map[string]string{}
+	for _, st := range stmts {
+		spaced[st.Text] = st.Spaced
+	}
+	for text, want := range map[string]string{
+		"set security policies from-zone a to-zone b policy p description web servers only": "set security policies from-zone a to-zone b policy p description",
+		"set security policies from-zone a to-zone b policy q description web":              "",
+		"set interfaces eth1 description uplink to isp":                                     "set interfaces eth1 description",
+	} {
+		if got, ok := spaced[text]; !ok || got != want {
+			t.Errorf("%q: Spaced = %q (read: %v), want %q", text, got, ok, want)
+		}
+	}
+}
+
+func TestParseHierarchyRejectsSpacesInALevelName(t *testing.T) {
+	_, err := ParseHierarchy("security {\n    zones {\n        security-zone \"a b\" {\n            interfaces eth1;\n        }\n    }\n}\n")
+	if err == nil || err.Error() != "line 3: the name of a level cannot hold spaces" {
+		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -269,6 +309,7 @@ func TestParseHierarchyErrorsNameTheLine(t *testing.T) {
 		{"empty statement", "system {\n  ;\n}\n", `line 2: ";" without a statement`},
 		{"nameless block", "{\n}\n", `line 1: "{" without a statement name`},
 		{"unknown prefix", "system {\n  protect: hostname fw;\n}\n", `line 2: unsupported statement prefix "protect:"`},
+		{"blank value", "system {\n  hostname \" \";\n}\n", "line 2: empty quoted string"},
 		{"too deep", deep, "line 33: hierarchy is nested deeper than 32 levels"},
 	} {
 		stmts, err := ParseHierarchy(tc.text)
@@ -294,6 +335,10 @@ func TestIsHierarchyText(t *testing.T) {
 		{"/* c */\nsystem { hostname fw; }\n", true},
 		{"hostname fw;\n", true},
 		{"set {\n    x;\n}\n", true},
+		// A value of a set command can hold the characters of the format.
+		{"set security policies from-zone a to-zone b policy p description x;y {z}\nset system host-name fw\n", false},
+		{"##\n## inactive: security policies from-zone a to-zone b policy p\n##\nmatch {\n    protocol any;\n}\n", true},
+		{"# only a comment\n", false},
 	} {
 		if got := IsHierarchyText(tc.text); got != tc.want {
 			t.Errorf("IsHierarchyText(%q) = %v, want %v", tc.text, got, tc.want)
