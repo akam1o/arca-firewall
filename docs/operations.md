@@ -256,9 +256,10 @@ point is the one to check:
   describes. Deleting only the `dynamic-application` statement is not
   enough: it leaves a policy that matches every protocol and port.
 
-The release gate upgrades from the published 1.2.0 package with a small lab
-configuration, which has no `dynamic-application`, and downgrades to it; the
-items above were not exercised across the upgrade in the lab (`NOT_RUN`).
+The gate of release 1.3.0 upgraded from the published 1.2.0 package with a
+small lab configuration, which has no `dynamic-application`, and downgraded
+to it, and passed on Debian 12 and 13; the items above were not exercised
+across the upgrade in the lab (`NOT_RUN`).
 What 1.2.0 does with a configuration of 1.3.0 was checked with the
 configuration code of 1.2.0 (L1), not with the installed packages.
 
@@ -558,22 +559,22 @@ the daemon every two seconds; `journalctl -u arca-firewalld` shows the reason.
 The release gate runs the following sequence on Debian 12 and Debian 13
 virtual machines for every release, using
 `scripts/operational-baseline.sh` from the source repository. The numbers are
-from the gate of release 1.2.0, run on the release commit `a51e14c` with the
+from the gate of release 1.3.0, run on the release commit `6441ef7` with the
 published packages. They are single runs on virtual machines and are not
-guarantees. The earlier release was 1.1.0, installed from its published
+guarantees. The earlier release was 1.2.0, installed from its published
 packages. The same numbers are in the `lab-evidence.json` attached to the
-release. The gate of release 1.1.0 used 1.0.0 as the earlier release and the
-gate of release 1.0.0 used 0.50.0, and their numbers are in the
-`lab-evidence.json` attached to each release.
+release. The gate of release 1.2.0 used 1.1.0 as the earlier release, the
+gate of release 1.1.0 used 1.0.0 and the gate of release 1.0.0 used 0.50.0,
+and their numbers are in the `lab-evidence.json` attached to each release.
 
 | Step | Debian 12 | Debian 13 |
 | --- | --- | --- |
-| Upgrade from 1.1.0, configuration file unchanged, services active | Pass | Pass |
-| Restore of a backup written by 1.1.0, configuration identical | Pass | Pass |
-| Four parallel CLI clients running `show system status` and `show security flow session` | 2,497 pairs, 0 failed | 2,323 pairs, 0 failed |
-| `systemctl restart arca-firewalld` until `show system status` answers | 1,044 ms | 1,033 ms |
-| `systemctl restart vpp` until services and plugin answer | 1,269 ms | 1,331 ms |
-| Downgrade to 1.1.0, configuration file unchanged, services active | Pass | Pass |
+| Upgrade from 1.2.0, configuration file unchanged, services active | Pass | Pass |
+| Restore of a backup written by 1.2.0, configuration identical | Pass | Pass |
+| Four parallel CLI clients running `show system status` and `show security flow session` | 2,465 pairs, 0 failed | 2,320 pairs, 0 failed |
+| `systemctl restart arca-firewalld` until `show system status` answers | 1,055 ms | 1,033 ms |
+| `systemctl restart vpp` until services and plugin answer | 1,279 ms | 1,328 ms |
+| Downgrade to 1.2.0, configuration file unchanged, services active | Pass | Pass |
 
 The gate fails when the daemon restart takes longer than 2,500 ms or the VPP
 restart longer than 3,000 ms; the limits are in `scripts/release-gate.json`.

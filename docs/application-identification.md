@@ -7,8 +7,8 @@ a security policy can match on it with `match dynamic-application`. The
 syntax follows the unified policies of Junos SRX.
 
 Application identification is Experimental. It was added in release 1.3.0.
-The release gate runs it in the `application-identification` lab entry, and
-parts of the verification are still open. What was run and what is open is
+In the gate of that release the `application-identification` lab entry
+passed on Debian 12 and 13, and parts of the verification are still open. What was run and what is open is
 listed under [Verification](#verification), and the support status is in the
 [feature support matrix](feature-matrix.md).
 
@@ -387,7 +387,8 @@ The daemon and the plugin have to be of the same build.
   itself is measured only in the lab run.
 - The gate entry `application-identification` of `scripts/release-lab.sh`
   runs the three commands of the lab run. It is in the release gate from
-  release 1.3.0.
+  release 1.3.0; the result is under
+  [Run in the gate of release 1.3.0](#run-in-the-gate-of-release-130).
 
 ### Lab run
 
@@ -464,8 +465,10 @@ generator VM and were not run (`NOT_RUN`).
 
 `NOT_RUN`:
 
-- The release gate: the entry `application-identification` with packages
-  built by CI, and Debian 12.
+- The release gate. At the time of this run the entry
+  `application-identification` had not run with packages built by CI, and
+  not on Debian 12. The later run is under
+  [Run in the gate of release 1.3.0](#run-in-the-gate-of-release-130).
 - 4 workers. The VM has 4 vCPUs, and VPP does not start with 4 workers on
   it.
 - The daemon on a bridged path. Part B runs routed; bridged, the plugin is
@@ -581,10 +584,52 @@ The run sent 56 frames: 52 were delivered and 4 were dropped, as expected.
 
 `NOT_RUN`:
 
-- The release gate, and Debian 12.
+- The release gate, and Debian 12, at the time of this run. The later run
+  is under [Run in the gate of release 1.3.0](#run-in-the-gate-of-release-130).
 - Two VMs. The two VPP instances share the links inside one VM.
 - Several workers. The pair test runs without workers.
 - `arca-firewalld` synchronizing the configuration and the sessions. The
   directives are loaded into the plugins directly, and the HA managers are
   those of the test binary.
 - IPv6 sessions, sessions with NAT, and a switchover under load.
+
+### Run in the gate of release 1.3.0
+
+Commit `6441ef7`, run on 2027-01-02, levels L3 and L4. `scripts/release-lab.sh`
+ran the three commands above one after the other as the gate entry
+`application-identification`. The daemon, `arcafwctl` and the plugin are those
+of the packages that CI built for this commit and that release 1.3.0
+publishes.
+
+| Item | Debian 12 | Debian 13 |
+| --- | --- | --- |
+| Firewall | One VM, kernel 6.1.0-59-amd64, 4 vCPUs | One VM, kernel 6.12.122+deb13-amd64, 4 vCPUs |
+| VPP | v26.10.0-58~g939f95e2d | v26.10.0-58~g939f95e2d |
+| Part A, routed, 2 workers | The 15 steps A1 to A7, for IPv4 and for IPv6, and A8 passed. 290 frames sent, 246 delivered, 44 dropped | The 15 steps A1 to A7, for IPv4 and for IPv6, and A8 passed. 290 frames sent, 246 delivered, 44 dropped |
+| Part B, routed, 2 workers, the packaged daemon | The 7 steps B1 to B6 and the rollback of B4 passed. Of 53 exchanges 32 were answered, 20 refused and 1 left unidentified | The 7 steps B1 to B6 and the rollback of B4 passed. Of 53 exchanges 32 were answered, 20 refused and 1 left unidentified |
+| Part A, bridged, 2 workers | The 15 steps passed. 290 frames sent, 246 delivered, 44 dropped | The 15 steps passed. 290 frames sent, 246 delivered, 44 dropped |
+| Part H, HA pair, no workers | The 5 steps H1 to H5 passed. 56 frames sent, 52 delivered, 4 dropped | The 5 steps H1 to H5 passed. 56 frames sent, 52 delivered, 4 dropped |
+| H5, from the kill to the election | 4,375 ms | 4,627 ms |
+
+The numbers delivered and dropped are the expected ones. Both logs passed the
+checks of the gate entry (`scripts/validation_profiles.py`), which are the
+ones listed for the two runs above. The logs are in the `lab-logs.tar.gz`
+attached to release 1.3.0.
+
+`NOT_RUN`. This run adds Debian 12 and the installed package to the two runs
+above. The other items that they list are still open, among them:
+
+- 4 workers, and flows of several workers that are identified at the same
+  moment.
+- The daemon on a bridged path.
+- `dynamic-application` together with NAT, with a logical system, with
+  screens or with a schedule, with packets.
+- REST, NETCONF, the Web UI and the Terraform provider with
+  `dynamic-application`, with real processes. gNMI was not tested.
+- `arca-firewalld` synchronizing the configuration and the sessions to the
+  peer, two VMs, several workers on the HA pair, IPv6 sessions, sessions with
+  NAT, and a switchover under load.
+- An upgrade and a downgrade with `dynamic-application` in the
+  configuration. The configuration of the gate entry `freeze` has no
+  `dynamic-application`.
+- Physical NICs (L5) and long runs (L6). Neither is a release requirement.

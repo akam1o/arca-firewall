@@ -218,10 +218,10 @@ between its zones in 1.2.0. It refuses a configuration with
 that use `dynamic-application`, or restore the backup taken before the
 upgrade. These two points were checked by loading a configuration of 1.3.0
 with the configuration code of 1.2.0 (L1), not with the installed packages.
-The gate of release 1.3.0 upgrades from the published 1.2.0 package and
-downgrades to it with a small lab configuration, which has no
-`dynamic-application`; the items above were not exercised across the upgrade
-in the lab (`NOT_RUN`).
+The gate of release 1.3.0 upgraded from the published 1.2.0 package and
+downgraded to it with a small lab configuration, which has no
+`dynamic-application`, and passed on Debian 12 and 13; the items above were
+not exercised across the upgrade in the lab (`NOT_RUN`).
 
 ## Changes in 1.2.0
 

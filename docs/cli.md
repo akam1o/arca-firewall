@@ -928,7 +928,8 @@ commands in this table were added in release 1.1.0. From that release on the
 gate entry `junos-cli` runs `scripts/junos-cli-live.py` with the packaged
 daemon and plugin on Debian 12 and 13, with two workers. In the gate of
 release 1.1.0, on the release commit `63c1882`, every step passed on both,
-and again in the gate of release 1.2.0, on the release commit `a51e14c`;
+and again in the gates of releases 1.2.0 and 1.3.0, on the release commits
+`a51e14c` and `6441ef7`;
 the logs are in the `lab-logs.tar.gz` attached to each release. The run
 recorded below was made before the entry existed.
 

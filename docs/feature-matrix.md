@@ -43,7 +43,8 @@ been tested.
 | L5 | Physical NIC |
 | L6 | 168-hour sustained load |
 
-No feature has reached L5 or L6. L6 is planned after 1.0.
+No feature has reached L5 or L6. Neither is a release requirement, and
+neither has been run (`NOT_RUN`).
 
 ## Release gate
 
@@ -271,13 +272,61 @@ passed on `a51e14c`.
 The gate of release 1.3.0 has 42 checks: the 40 of release 1.2.0 and the
 `application-identification` entry on each of Debian 12 and Debian 13.
 `upgrade_from` is 1.2.0, so `freeze` upgrades from the published 1.2.0
-package and downgrades to it. The thresholds are unchanged. The tag workflow
-builds the packages again, requires lab evidence that was recorded for the
-tagged commit with packages of the same SHA-256, evaluates the `release`
-profile and publishes only when all 42 checks pass. The validation report,
-the lab evidence (`lab-evidence.json`) and the raw logs (`lab-logs.tar.gz`)
-of that run are attached to release 1.3.0. The results in the tables of this
-document are those of `d8abdc3`, `63c1882` and `a51e14c`.
+package and downgrades to it. The thresholds are unchanged.
+
+All 42 checks passed on the release commit `6441ef7`, with the packages that
+CI built for that commit. The kernel of the Debian 12 VM was 6.1.0-59 and
+that of the Debian 13 VM 6.12.122; each Debian release ran every entry on one
+VM, with VPP 26.10.0-58. The tag workflow built the packages again, required
+lab evidence that was recorded for the tagged commit with packages of the
+same SHA-256, evaluated the `release` profile, and then signed and published
+the release. The validation report, the lab evidence (`lab-evidence.json`)
+and the raw logs (`lab-logs.tar.gz`) of that run are attached to release
+1.3.0, and the measurements are in
+[performance](performance.md#measured-results). Where a table of this
+document cites a gate entry on `d8abdc3`, on `63c1882` or on `a51e14c`, that
+entry also passed on `6441ef7`.
+
+- `application-identification` passed every step on Debian 12 and 13: the
+  22 routed steps with the packaged daemon and a VPP instance with 2 workers
+  (A1 to A8 and B1 to B6), the 15 bridged steps with the packaged plugin and
+  2 workers (A1 to A8), and the 5 steps on an HA pair of two VPP instances
+  without workers (H1 to H5). Routed and bridged, 246 of the 290 hand-built
+  frames were delivered and 44 were dropped. Of the 53 exchanges of real
+  clients and servers 32 were answered, 20 were refused and one was left
+  unidentified. On the HA pair 52 of 56 frames were delivered and 4 were
+  dropped. All of this is as expected. The HA managers elected the standby
+  4,375 ms after the active manager was killed on Debian 12 and 4,627 ms
+  after it on Debian 13. 4 workers, the daemon on a bridged path,
+  `dynamic-application` together with NAT, a logical system, screens or a
+  schedule, the management APIs with real processes, the daemon
+  synchronizing the configuration of an HA pair and an upgrade or downgrade
+  with `dynamic-application` in the configuration were not run (`NOT_RUN`);
+  the [run](application-identification.md#run-in-the-gate-of-release-130)
+  lists them.
+- `logical-systems` and `junos-cli` passed every step on both Debian
+  releases. In the switchover by the HA managers of `logical-systems` the
+  established flows were delivered 4,732 ms after the stop on Debian 12 and
+  4,782 ms after it on Debian 13.
+- `freeze` found `show configuration | display json` identical after the
+  upgrade from the published 1.2.0 package, after the restore of the 1.2.0
+  backup and after the downgrade. Its lab configuration has zones and one
+  policy, and no `dynamic-application`. The
+  [changes in 1.3.0](compatibility.md#changes-in-130) were not exercised
+  across the upgrade (`NOT_RUN`).
+- `trex-128000` ran with 6 vCPUs on the firewall VM, and the other entries
+  with 4. After it, `vppctl show errors` listed 28
+  `tx sendto temporary failure` on the egress host interface on Debian 12
+  and 136 on Debian 13, and nothing else. Every packet was delivered.
+- The published files were verified with the commands of the
+  [installation guide](install.md#verify-the-release): cosign 3.1.7 reported
+  `Verified OK` for `SHA256SUMS`, both packages and the nine other signed
+  files, refused `SHA256SUMS` when given the identity of another tag, and
+  every file matched `SHA256SUMS`. The published packages have the SHA-256
+  of the packages that ran in the lab. The check ran on macOS, not on a
+  Debian host.
+- Physical NICs (L5) and sustained load (L6) were not run (`NOT_RUN`).
+  Neither is a release requirement.
 
 #### Lab run on commit `03b90c1`
 
@@ -338,7 +387,7 @@ The state of the changes made after v0.50.0 is:
 | VPP plugin: IP-in-IP between the endpoints of an IPsec profile is dropped | `ipsec` on `03b90c1`, on `ffcb7d1` and on `d8abdc3` (L4), and the tunnel checks above. |
 | Authentication and limits of the management interfaces, HA token, TLS and configuration sequence, external authentication, SNMPv3, file modes, `commit confirmed` timer | Go unit tests (L1). The `commit confirmed` timer was also run once on the installed package, as shown above. The rest has not been run on Debian, with real VPP or in the lab. |
 | Daemon control of the data plane: bond modes, commit checks for screens and IPsec, ESP lifetime, source NAT port range, default IPS failure policy, reporting of routes that VPP refuses, masking of keys, checks of command and output paths, capture directory | Go unit tests (L1). The default source NAT port range was also run with traffic, by `writes` and by the check above. The rest has not been run against VPP (L3 and L4 `NOT_RUN`). |
-| Package scripts, the interface helper and the transmit path of the host interfaces | Shell tests with stand-in commands (L2), and `freeze` on `03b90c1`, on `ffcb7d1` and on `d8abdc3`: upgrade, restart recovery, TCP and downgrade on Debian 12 and 13. The upgrade was from 0.48.0 in the first two runs and from the published 0.50.0 package on `d8abdc3`; the configuration file stayed unchanged. `trex-128000` passed on `ffcb7d1` and on `d8abdc3` with the changed transmit path. Afterwards `vppctl show errors` listed no `tx sendto temporary failure` on `ffcb7d1` and on Debian 12 on `d8abdc3`, and 21 on Debian 13 on `d8abdc3`, where every packet was delivered. On `63c1882`, where `freeze` upgraded from the published 1.0.0 package, it listed 19 on Debian 12 and 21 on Debian 13, and every packet was delivered. On `a51e14c`, where `freeze` upgraded from the published 1.1.0 package, it listed no counter on either release, and every packet was delivered. |
+| Package scripts, the interface helper and the transmit path of the host interfaces | Shell tests with stand-in commands (L2), and `freeze` on `03b90c1`, on `ffcb7d1` and on `d8abdc3`: upgrade, restart recovery, TCP and downgrade on Debian 12 and 13. The upgrade was from 0.48.0 in the first two runs and from the published 0.50.0 package on `d8abdc3`; the configuration file stayed unchanged. `trex-128000` passed on `ffcb7d1` and on `d8abdc3` with the changed transmit path. Afterwards `vppctl show errors` listed no `tx sendto temporary failure` on `ffcb7d1` and on Debian 12 on `d8abdc3`, and 21 on Debian 13 on `d8abdc3`, where every packet was delivered. On `63c1882`, where `freeze` upgraded from the published 1.0.0 package, it listed 19 on Debian 12 and 21 on Debian 13, and every packet was delivered. On `a51e14c`, where `freeze` upgraded from the published 1.1.0 package, it listed no counter on either release, and every packet was delivered. On `6441ef7`, where `freeze` upgraded from the published 1.2.0 package, it listed 28 on Debian 12 and 136 on Debian 13, and every packet was delivered. |
 
 The changes made after release 1.0.0 are in release 1.1.0. The gate of that
 release, with the `junos-cli` entry, passed on the release commit `63c1882`
@@ -361,19 +410,20 @@ verified as follows:
 | Logical systems: `logical-systems`, `system login`, `system security-profile`, the `logical-system` argument of the show commands, `show system security-profile`, the metrics | Go unit and model tests (L1, L2), and one [lab run](logical-systems.md#lab-run) on `546896a` outside the gate (L3, L4): the daemon and a real VPP on Debian 13, with 0, 1, 2 and 4 workers, with single IPv4 and IPv6 UDP datagrams. The run lists what is `NOT_RUN`. The log of the run with 2 workers passed the checks of the gate entry `logical-systems`; that is not a gate result, because the binaries were built in the lab. The gate entry `logical-systems` ran the same script and the test on an HA pair with the packaged daemon and plugin on Debian 12 and 13, and passed on `a51e14c`. |
 | VPP plugin: the system of each zone and session, the session limits of a system, the drop between systems, zone numbers and zone counters that a commit keeps | Built against the VPP 26.10 headers on Debian 13 and loaded into VPP. The change is on the path of every new session, with or without logical systems. On `546896a`, outside the gate, `routed`, `bridged`, `writes`, `ips`, `dhcp`, `ipsec`, `alarms`, `junos-cli` and `ha` ran once with the changed plugin on Debian 13, and every log passed the checks of its gate entry (L3, L4). The plugin was measured before and after the change under the same conditions with 0, 1, 2 and 4 workers ([measurement](logical-systems.md#measurement-before-and-after-the-change)). `plugin-deb-install-api`, `freeze`, `trex-128000` and every entry on Debian 12 were `NOT_RUN` in that run. In the gate of release 1.2.0 every entry, these among them, passed on `a51e14c` with the packaged plugin, on Debian 12 and 13. No test sends packets through a zone limit or a screen across a commit (`NOT_RUN`). |
 
-The changes made after release 1.2.0 are in release 1.3.0. For that release
-the tag workflow requires the gate, with the `application-identification`
-entry, on the release commit; the result is in the lab evidence of the
-release. The runs recorded in this document are:
+The changes made after release 1.2.0 are in release 1.3.0. The gate of that
+release, with the `application-identification` entry, passed on the release
+commit `6441ef7` ([gate of release 1.3.0](#gate-of-release-130)). The changes
+were verified as follows:
 
 | Area | Verification of the changes made after 1.2.0 |
 | --- | --- |
-| Application identification: `match dynamic-application`, `application junos-defaults`, the `dynamic-application` argument of the show commands and of the regression tests, `show services application-identification`, the application in the sessions, the events, the log and the management APIs | Go unit and model tests (L1, L2), and one [lab run](application-identification.md#lab-run) on `6991ce6` outside the gate (L3, L4): the daemon, `arcafwctl` and a real VPP on Debian 13, routed and bridged, with 0, 1 and 2 workers, with hand-built IPv4 and IPv6 frames and with real clients and servers, and an [HA pair](application-identification.md#run-on-an-ha-pair) of two VPP instances without workers. The run lists what is `NOT_RUN`: 4 workers, which the VM with 4 vCPUs cannot start, among others. The log of a run as `scripts/release-lab.sh` makes it passed the checks of the gate entry `application-identification`; that is not a gate result, because the binaries were built in the lab and Debian 12 was not run. The gate with this entry is `NOT_RUN`. |
-| VPP plugin: the candidates of a new flow, the session that is being identified, the bytes held for each direction, the application in the session, in the events and in the session deltas | Built against the VPP 26.10 headers on Debian 13 and loaded into VPP. The change is on the path of every new session; a flow that no policy with `dynamic-application` can match is not identified. On `6991ce6`, outside the gate, `routed`, `bridged`, `writes`, `ips`, `dhcp`, `ipsec`, `alarms`, `junos-cli`, `logical-systems` and `ha` ran once with the changed plugin on Debian 13, and every log passed the checks of its gate entry (L3, L4). The plugin was measured before and after the change under the same conditions with 0, 1 and 2 workers ([measurement](application-identification.md#measurement-before-and-after-the-change)); 4 workers and connections that are identified at a high rate were not measured. `plugin-deb-install-api`, `freeze`, `trex-128000` and every entry on Debian 12 are `NOT_RUN`. |
+| Application identification: `match dynamic-application`, `application junos-defaults`, the `dynamic-application` argument of the show commands and of the regression tests, `show services application-identification`, the application in the sessions, the events, the log and the management APIs | Go unit and model tests (L1, L2), and one [lab run](application-identification.md#lab-run) on `6991ce6` outside the gate (L3, L4): the daemon, `arcafwctl` and a real VPP on Debian 13, routed and bridged, with 0, 1 and 2 workers, with hand-built IPv4 and IPv6 frames and with real clients and servers, and an [HA pair](application-identification.md#run-on-an-ha-pair) of two VPP instances without workers. The run lists what is `NOT_RUN`: 4 workers, which the VM with 4 vCPUs cannot start, among others. The log of a run as `scripts/release-lab.sh` makes it passed the checks of the gate entry `application-identification`; that is not a gate result, because the binaries were built in the lab and Debian 12 was not run. The gate entry `application-identification` ran the same three commands with the packaged daemon and plugin on Debian 12 and 13, and passed on `6441ef7`. |
+| VPP plugin: the candidates of a new flow, the session that is being identified, the bytes held for each direction, the application in the session, in the events and in the session deltas | Built against the VPP 26.10 headers on Debian 13 and loaded into VPP. The change is on the path of every new session; a flow that no policy with `dynamic-application` can match is not identified. On `6991ce6`, outside the gate, `routed`, `bridged`, `writes`, `ips`, `dhcp`, `ipsec`, `alarms`, `junos-cli`, `logical-systems` and `ha` ran once with the changed plugin on Debian 13, and every log passed the checks of its gate entry (L3, L4). The plugin was measured before and after the change under the same conditions with 0, 1 and 2 workers ([measurement](application-identification.md#measurement-before-and-after-the-change)); 4 workers and connections that are identified at a high rate were not measured. `plugin-deb-install-api`, `freeze`, `trex-128000` and every entry on Debian 12 were `NOT_RUN` in that run. In the gate of release 1.3.0 every entry, these among them, passed on `6441ef7` with the packaged plugin, on Debian 12 and 13. |
 
 A Stable status therefore rests on the gate runs on v0.50.0, on `ffcb7d1`,
 on the release commit of 1.0.0, `d8abdc3`, on the release commit of 1.1.0,
-`63c1882`, and on the release commit of 1.2.0, `a51e14c`.
+`63c1882`, on the release commit of 1.2.0, `a51e14c`, and on the release
+commit of 1.3.0, `6441ef7`.
 
 ## Feature matrix
 
@@ -389,7 +439,7 @@ on the release commit of 1.0.0, `d8abdc3`, on the release commit of 1.1.0,
 | Policy regression tests and change impact analysis | Experimental | L2 | Unit tests | Evaluated against the Go policy model, not the data plane. |
 | Screens and DoS limits | Experimental | L2 | Unit and model tests | Enforced: the land check and the SYN-flood, UDP-flood and IP-sweep thresholds. The thresholds are rate limits per zone and per session-table shard, without per-source tracking, and `icmp ip-sweep threshold` limits new flows of every protocol; this differs from SRX. `commit` refuses every other screen option; a stored configuration that contains one still loads and `show security screen` marks it `(not enforced)`. No gate traffic. |
 | Logical systems: zones, policies, NAT, routing table, sessions, users and resource limits of each virtual firewall | Experimental | L4 | `logical-systems` from release 1.2.0; unit and model tests; one [lab run](logical-systems.md#lab-run) on `546896a`, outside the gate, with 0, 1, 2 and 4 workers | In the gate from release 1.2.0, where it passed on `a51e14c` on Debian 12 and 13 ([run](logical-systems.md#run-in-the-gate-of-release-120)): IPv4 and IPv6 UDP through a private VPP instance with 2 workers, and the HA synchronization and a switchover between two VPP instances without workers. The tests send UDP only: TCP, ICMP, screens, and destination and static NAT in a logical system were not sent. The HA pair is two VPP instances without workers, with the configuration loaded into the plugins directly ([run](logical-systems.md#run-on-an-ha-pair)); the daemon synchronizing the configuration was not run. Systems are not connected to each other. A user of a logical system has the CLI only, and the login from the OS account was not run. With several workers a system can exceed its session maximum by about the number of workers. |
-| Application identification: seven applications from the first bytes of a flow, `match dynamic-application` in the security policies, the application in the sessions and in the HA synchronization | Experimental | L4 | `application-identification` from release 1.3.0; unit and model tests; one [lab run](application-identification.md#lab-run) on `6991ce6`, outside the gate, routed and bridged with 0, 1 and 2 workers, and on an [HA pair](application-identification.md#run-on-an-ha-pair) without workers | In the gate from release 1.3.0: hand-built frames through a private VPP instance with 2 workers, routed and bridged, real clients and servers through the packaged daemon, routed, and the HA synchronization and a switchover between two VPP instances without workers. Seven applications, decided once from at most 16 bytes of each direction: no application groups, no custom signatures, no signature package, and TLS is not decrypted. A TCP flow is forwarded until its first data identifies it, and a flow that is then denied is closed without a reset. `dynamic-application` cannot be combined with `then permit inspect`, and traffic to the firewall itself is not identified. Not run with packets: 4 workers, `dynamic-application` together with NAT, a logical system, screens or a schedule, and the daemon on a bridged path. The HA pair is two VPP instances without workers, with the configuration loaded into the plugins directly; the daemon synchronizing the configuration was not run. REST, NETCONF, the Web UI and the Terraform provider have unit and model tests only. |
+| Application identification: seven applications from the first bytes of a flow, `match dynamic-application` in the security policies, the application in the sessions and in the HA synchronization | Experimental | L4 | `application-identification` from release 1.3.0; unit and model tests; one [lab run](application-identification.md#lab-run) on `6991ce6`, outside the gate, routed and bridged with 0, 1 and 2 workers, and on an [HA pair](application-identification.md#run-on-an-ha-pair) without workers | In the gate from release 1.3.0, where it passed on `6441ef7` on Debian 12 and 13 ([run](application-identification.md#run-in-the-gate-of-release-130)): hand-built frames through a private VPP instance with 2 workers, routed and bridged, real clients and servers through the packaged daemon, routed, and the HA synchronization and a switchover between two VPP instances without workers. Seven applications, decided once from at most 16 bytes of each direction: no application groups, no custom signatures, no signature package, and TLS is not decrypted. A TCP flow is forwarded until its first data identifies it, and a flow that is then denied is closed without a reset. `dynamic-application` cannot be combined with `then permit inspect`, and traffic to the firewall itself is not identified. Not run with packets: 4 workers, `dynamic-application` together with NAT, a logical system, screens or a schedule, and the daemon on a bridged path. The HA pair is two VPP instances without workers, with the configuration loaded into the plugins directly; the daemon synchronizing the configuration was not run. REST, NETCONF, the Web UI and the Terraform provider have unit and model tests only. |
 
 ### Address translation
 
@@ -477,6 +527,6 @@ on the release commit of 1.0.0, `d8abdc3`, on the release commit of 1.1.0,
 | QoS on bridged paths | |
 | SNMPv1, SNMPv2c, SNMP SET, SNMP traps | |
 | Interactive OIDC browser login | Bearer tokens only. |
-| Physical NIC validation (L5) | Not run. |
-| 168-hour sustained load (L6) | Planned after 1.0. |
+| Physical NIC validation (L5) | Not run. Not a release requirement. |
+| Sustained load and the 168-hour run (L6) | Not run. Not a release requirement. |
 | Virtual firewalls, layer-7 application identification, DNS proxy and URL filtering, dynamic address groups, EVPN/VXLAN | See the [roadmap](../ROADMAP.md). |

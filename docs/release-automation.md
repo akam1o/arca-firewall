@@ -204,8 +204,8 @@ The release stays a draft until the last step of `publish`. When an earlier step
 - The expiry of `commit confirmed` and `rollback rescue` are covered by unit tests only (L1). The expiry test drives the real deadline timer of the engine against the test data plane; no check runs it on an installed system.
 - The performance thresholds in `scripts/release-gate.json` (TCP throughput, connection rate and p99 latency, restart recovery and HA failover time) are set for one lab VM profile only and are regression bounds, not performance claims for other hardware. The only packet-rate requirement is the lossless 128,000 packets per second run; higher rates are not part of the decision.
 - The `dhcp` entry passes against sockets that the test opens itself, not against the daemon's DHCP service on a real link.
-- No physical NIC is involved (L5); every lab entry runs on virtual machines and virtual interfaces.
-- There is no 168-hour soak test (L6). It is planned after 1.0.
+- No physical NIC is involved (L5); every lab entry runs on virtual machines and virtual interfaces. Physical NIC validation is not a release requirement.
+- There is no sustained load test and no 168-hour soak test (L6). Neither is a release requirement.
 - The lab measurements and their raw logs are uploaded by the maintainer who ran the lab. The workflow checks that they belong to the tagged commit and to the rebuilt packages, derives every entry again from its raw log and applies the thresholds, but it cannot prove how or where they were measured.
 - The signing and publishing steps run only in GitHub Actions for a tag. Outside of it, only the unsigned asset assembly is checked, by `make release-validation-selftest`.
 
