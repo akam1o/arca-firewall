@@ -76,6 +76,9 @@ func findNATRule(cfg config.Config, s dataplane.Session) *config.NATRule {
 func (e *Engine) WebSnapshot(author string) (webui.Snapshot, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.denyLogicalSystemUserLocked(author); err != nil {
+		return webui.Snapshot{}, err
+	}
 	cfg := e.activeConfigLocked()
 	committed := e.Committed.Clone()
 	candidate := e.Candidate.Clone()

@@ -785,3 +785,81 @@ func TestSourceNATOffersInterfacePoolAndAddress(t *testing.T) {
 		t.Errorf("Complete of the prefix int: %+v", cands)
 	}
 }
+
+func TestLogicalSystemCompletion(t *testing.T) {
+	dyn := ParseDynamic(strings.Join([]string{
+		"set system security-profile gold policy maximum 10",
+		"set system login class ls1-admin logical-system LS1",
+		"set system login user alice class ls1-admin",
+		"set security zones security-zone trust interfaces eth0",
+		"set security address-book global address web 192.0.2.10/32",
+		"set security policies from-zone trust to-zone trust policy root-only match application any",
+		"set logical-systems LS1",
+		"set logical-systems LS1 interfaces eth1 unit 0",
+		"set logical-systems LS1 table 1",
+		"set logical-systems LS1 security zones security-zone dmz interfaces eth1",
+		"set logical-systems LS1 security zones security-zone inside",
+		"set logical-systems LS1 security address-book global address db 10.1.0.10/32",
+		"set logical-systems LS1 applications application app8080 protocol tcp destination-port 8080",
+		"set logical-systems LS1 security policies from-zone inside to-zone dmz policy to-db match application any",
+		"set logical-systems LS2",
+	}, "\n"))
+	for _, tc := range []struct {
+		line       string
+		ctx        []string
+		want, none []string
+	}{
+		{"set ", nil, []string{"logical-systems", "security", "system"}, nil},
+		{"set logical-systems ", nil, []string{"LS1", "LS2"}, []string{"trust"}},
+		{"set logical-systems LS1 ", nil, []string{"interfaces", "table", "security", "applications", "routing-options"}, []string{"system", "routing-instances", "logical-systems"}},
+		{"set logical-systems LS1 security ", nil, []string{"zones", "policies", "address-book", "nat", "screen"}, []string{"flow", "ike", "ipsec"}},
+		{"set logical-systems LS1 security zones security-zone ", nil, []string{"dmz", "inside"}, []string{"trust"}},
+		{"set logical-systems LS1 security zones security-zone dmz ", nil, []string{"interfaces", "screen"}, []string{"host-inbound-traffic"}},
+		{"set logical-systems LS1 security policies from-zone ", nil, []string{"dmz", "inside"}, []string{"trust"}},
+		{"set logical-systems LS1 security policies from-zone inside to-zone dmz policy ", nil, []string{"to-db"}, []string{"root-only"}},
+		{"set logical-systems LS1 security policies from-zone inside to-zone dmz policy to-db match destination-address ", nil, []string{"db"}, []string{"web"}},
+		{"set logical-systems LS1 security policies from-zone inside to-zone dmz policy to-db match application ", nil, []string{"app8080", "any"}, nil},
+		{"set logical-systems LS2 security zones security-zone ", nil, nil, []string{"trust", "dmz"}},
+		{"set logical-systems LS9 security zones security-zone ", nil, nil, []string{"trust", "dmz"}},
+		{"set security zones security-zone ", nil, []string{"trust"}, []string{"dmz", "inside", "LS1"}},
+		{"set security policies from-zone trust to-zone trust policy root-only match destination-address ", nil, []string{"web"}, []string{"db"}},
+		// From inside the logical system the names are the same.
+		{"set security-zone ", []string{"logical-systems", "LS1", "security", "zones"}, []string{"dmz", "inside"}, []string{"trust"}},
+		{"set policy ", []string{"logical-systems", "LS1", "security", "policies", "from-zone", "inside", "to-zone", "dmz"}, []string{"to-db"}, []string{"root-only"}},
+		{"edit logical-systems LS1 security policies from-zone ", nil, []string{"dmz", "inside"}, []string{"trust"}},
+		{"show configuration logical-systems ", nil, []string{"LS1", "LS2"}, nil},
+		{"show configuration logical-systems LS1 security zones security-zone ", nil, []string{"dmz", "inside"}, []string{"trust"}},
+		{"delete logical-systems LS1 interfaces ", nil, []string{"eth1"}, nil},
+		{"deactivate ", nil, []string{"security", "logical-systems"}, nil},
+		{"deactivate logical-systems ", nil, []string{"LS1", "LS2"}, nil},
+		{"deactivate logical-systems LS1 security policies from-zone ", nil, []string{"dmz", "inside"}, []string{"trust"}},
+		{"insert logical-systems LS1 security policies from-zone inside to-zone dmz policy ", nil, []string{"to-db"}, []string{"root-only"}},
+		{"deactivate security policies from-zone ", nil, []string{"trust"}, []string{"dmz"}},
+		// Profiles and classes.
+		{"set system ", nil, []string{"security-profile", "login"}, nil},
+		{"set system security-profile ", nil, []string{"gold"}, nil},
+		{"set system security-profile gold ", nil, []string{"policy", "zone", "flow-session", "nat-source-rule", "nat-destination-rule", "nat-static-rule", "logical-system", "root-logical-system"}, nil},
+		{"set system security-profile gold policy ", nil, []string{"maximum", "reserved"}, nil},
+		{"set system security-profile gold logical-system ", nil, []string{"LS1", "LS2"}, nil},
+		{"set system login ", nil, []string{"class", "user"}, nil},
+		{"set system login class ", nil, []string{"ls1-admin"}, nil},
+		{"set system login class ls1-admin logical-system ", nil, []string{"LS1", "LS2"}, nil},
+		{"set system login user ", nil, []string{"alice"}, nil},
+		{"set system login user alice class ", nil, []string{"ls1-admin"}, nil},
+	} {
+		_, items := Complete(tc.line, tc.ctx, "configure", dyn)
+		for _, want := range tc.want {
+			if !hasCandidate(items, want) {
+				t.Errorf("%q in %v: no %q in %v", tc.line, tc.ctx, want, texts(items))
+			}
+		}
+		for _, none := range tc.none {
+			if hasCandidate(items, none) {
+				t.Errorf("%q in %v: %q is offered: %v", tc.line, tc.ctx, none, texts(items))
+			}
+		}
+	}
+	if _, items := Complete("deactivate ", nil, "configure", testDynamic()); hasCandidate(items, "logical-systems") {
+		t.Errorf("logical-systems is offered without one: %v", texts(items))
+	}
+}

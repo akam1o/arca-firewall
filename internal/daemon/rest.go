@@ -44,6 +44,10 @@ func (e *Engine) currentRevisionLocked() int {
 func (e *Engine) RESTConfig(author string, includeSecrets bool) (restapi.ConfigResponse, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.denyLogicalSystemUserLocked(author); err != nil {
+		e.appendAuditLocked(author, "show", "error", err.Error())
+		return restapi.ConfigResponse{}, err
+	}
 	role, rbacEnabled := e.roleForAuthorLocked(author)
 	if includeSecrets && !(rbacEnabled && config.RoleRank(role) >= config.RoleRank("admin")) {
 		err := fmt.Errorf("permission denied: include_secrets requires admin role with RBAC enabled")
@@ -182,6 +186,9 @@ func (e *Engine) RESTApply(author string, cfg config.Config, comment string) (re
 func (e *Engine) RESTZoneGet(author, name string) (bool, string, int, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.denyLogicalSystemUserLocked(author); err != nil {
+		return false, "", 0, err
+	}
 	exists := false
 	for _, z := range e.Committed.Zones {
 		if z == name {
@@ -196,6 +203,9 @@ func (e *Engine) RESTZoneGet(author, name string) (bool, string, int, error) {
 func (e *Engine) RESTPolicyGet(author, from, to, name string) (*config.Policy, bool, string, int, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.denyLogicalSystemUserLocked(author); err != nil {
+		return nil, false, "", 0, err
+	}
 	key := from + "/" + to + "/" + name
 	for _, p := range e.Committed.Policies {
 		if p.Key() == key {

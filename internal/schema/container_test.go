@@ -49,8 +49,8 @@ func TestContainerRejectsWhatIsNotADescent(t *testing.T) {
 		// A set command may go on with a statement of an enclosing level.
 		{"security zones system host-name", `"system" is not a statement of security zones`},
 		{"security policies from-zone a to-zone b policy p match protocol tcp then permit", `"then" is not a statement of security policies from-zone a to-zone b policy p match`},
-		{"system host-name fw1 security", `"security" is not a statement of system`},
-		{"system host-name fw1 security zones", `"security" is not a statement of system`},
+		{"system host-name fw1 interfaces", `"interfaces" is not a statement of system`},
+		{"system host-name fw1 interfaces eth0", `"interfaces" is not a statement of system`},
 	} {
 		_, _, err := Container(strings.Fields(tc.path))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {

@@ -58,6 +58,8 @@ VLIB_PLUGIN_REGISTER () = {
 
 #define ARCA_MAX_ZONES 64
 #define ARCA_MAX_ZONE_NAME 48
+#define ARCA_MAX_LSYS 32
+#define ARCA_MAX_LSYS_NAME 20
 #define ARCA_MAX_RULES 4096
 #define ARCA_MAX_NAT 256
 #define ARCA_MAX_CIDRS 128
@@ -184,7 +186,7 @@ typedef struct {
   u8 fin_acked;
   u32 fin_end[2];
   u8 nat_port_claimed;
-  u8 pad0;
+  u8 lsys; /* logical system charged for the session, 0 root */
   u32 gen;
   u16 from_vrf;
   u16 to_vrf;
@@ -388,6 +390,9 @@ typedef struct {
   u64 session_limit_drops;
   u64 nat_failures;
   u64 nat_no_address; /* also counted in nat_failures */
+  u64 lsys_limit_drops[ARCA_MAX_LSYS + 1];     /* own maximum reached */
+  u64 lsys_pool_drops[ARCA_MAX_LSYS + 1];      /* firewall full or the rest reserved */
+  u64 lsys_isolation_drops[ARCA_MAX_LSYS + 1]; /* towards another system */
   arca_zone_protect_t zone_protect[ARCA_MAX_ZONES + 1];
   arca_screen_t screen[ARCA_MAX_ZONES + 1];
   u32 cleanup_cursor;
@@ -454,6 +459,18 @@ typedef struct {
   arca_zone_protect_t zone_protect[ARCA_MAX_ZONES + 1];
   arca_screen_t screen[ARCA_MAX_ZONES + 1];
   u32 zone_active_sessions[ARCA_MAX_ZONES + 1];
+  u8 zone_seen[ARCA_MAX_ZONES]; /* named by the configuration being read */
+  /* Logical systems. Number 0 is the root system, which also holds the
+   * zones no ZONE_LSYS line names. */
+  char lsys_names[ARCA_MAX_LSYS][ARCA_MAX_LSYS_NAME];
+  int n_lsys;
+  u8 lsys_seen[ARCA_MAX_LSYS];
+  u8 zone_lsys[ARCA_MAX_ZONES + 1];
+  u32 lsys_max[ARCA_MAX_LSYS + 1];
+  u32 lsys_reserved[ARCA_MAX_LSYS + 1];
+  u32 lsys_active[ARCA_MAX_LSYS + 1];
+  u8 lsys_limits;   /* some system has a maximum or a reservation */
+  u8 lsys_reserves; /* some system has a reservation */
 
   arca_policy_bank_t *bank;
   arca_rule_t *rules;
@@ -570,6 +587,75 @@ bind_policy_bank (arca_fw_main_t *cfg, arca_policy_bank_t *bank)
 
 #define ARCA_SESSION_LIMIT_REACHED() \
   (__atomic_load_n (&fw_main.active_sessions, __ATOMIC_RELAXED) >= (int) fw_main.session_limit)
+
+/* Whether a new session from zone has to be refused: 1 when the firewall is
+ * full or what is left of it is reserved for other logical systems, 2 when
+ * the zone's own system is at its maximum. A system below its reservation is
+ * admitted as long as the firewall is not full. The check and the creation
+ * are not one step, so concurrent workers can overshoot a limit by about one
+ * session each, as they always could the global one. */
+static int
+fw_session_limit_reached (u8 zone)
+{
+  if (ARCA_SESSION_LIMIT_REACHED ())
+    return 1;
+  if (!fw_main.lsys_limits)
+    return 0;
+  u8 l = fw_main.zone_lsys[zone];
+  u32 mine = __atomic_load_n (&fw_main.lsys_active[l], __ATOMIC_RELAXED);
+  if (fw_main.lsys_max[l] && mine >= fw_main.lsys_max[l])
+    return 2;
+  if (!fw_main.lsys_reserves || mine < fw_main.lsys_reserved[l])
+    return 0;
+  u64 held = 0;
+  for (int k = 0; k <= fw_main.n_lsys; k++) {
+    u32 active = __atomic_load_n (&fw_main.lsys_active[k], __ATOMIC_RELAXED);
+    held += active > fw_main.lsys_reserved[k] ? active : fw_main.lsys_reserved[k];
+  }
+  return held >= fw_main.session_limit;
+}
+
+static void
+fw_session_limit_drop (arca_shard_t *sh, u8 zone, int why)
+{
+  sh->session_limit_drops++;
+  if (why == 2)
+    sh->lsys_limit_drops[fw_main.zone_lsys[zone]]++;
+  else
+    sh->lsys_pool_drops[fw_main.zone_lsys[zone]]++;
+}
+
+/* Zones of different logical systems never exchange packets, whatever the
+ * rules and the routes say. */
+static_always_inline int
+fw_lsys_apart (arca_shard_t *sh, u8 from_zone, u8 to_zone)
+{
+  u8 l = fw_main.zone_lsys[from_zone];
+  if (PREDICT_TRUE (l == fw_main.zone_lsys[to_zone]))
+    return 0;
+  sh->lsys_isolation_drops[l]++;
+  return 1;
+}
+
+static void
+fw_lsys_account_dec (u8 lsys)
+{
+  if (lsys > ARCA_MAX_LSYS)
+    return;
+  u32 old = __atomic_load_n (&fw_main.lsys_active[lsys], __ATOMIC_RELAXED);
+  while (old > 0 && !__atomic_compare_exchange_n (&fw_main.lsys_active[lsys], &old, old - 1, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+    ;
+}
+
+static void
+fw_lsys_account_move (arca_session_t *s, u8 lsys)
+{
+  if (s->lsys == lsys || lsys > ARCA_MAX_LSYS)
+    return;
+  fw_lsys_account_dec (s->lsys);
+  __atomic_add_fetch (&fw_main.lsys_active[lsys], 1, __ATOMIC_RELAXED);
+  s->lsys = lsys;
+}
 
 static void
 lock_all_shards (void)
@@ -1314,17 +1400,72 @@ qos_apply (vlib_main_t *vm, vlib_buffer_t *b, int family, ip4_header_t *ip4,
   return 1;
 }
 
+/* A name keeps its number from one configuration to the next: sessions and
+ * live counts refer to it, and a commit in one logical system must not
+ * renumber the zones of another. The table starts with the names in use. A
+ * new name takes a free number, and only when none is left one that this
+ * configuration has not named so far; if that name does come later it gets
+ * another number, and the sessions of its rules are pruned as changed. */
+static int
+stable_id (char *names, int width, int max, int *count, u8 *seen, const char *name)
+{
+  int spare = -1;
+  for (int i = 0; i < *count; i++) {
+    const char *have = names + i * width;
+    if (strcmp (have, name) == 0) {
+      seen[i] = 1;
+      return i + 1;
+    }
+    if (spare < 0 && !have[0])
+      spare = i;
+  }
+  if (spare < 0 && *count < max)
+    spare = (*count)++;
+  for (int i = 0; spare < 0 && i < *count; i++)
+    if (!seen[i])
+      spare = i;
+  if (spare < 0)
+    return -1;
+  snprintf (names + spare * width, width, "%s", name);
+  seen[spare] = 1;
+  return spare + 1;
+}
+
 static int
 zone_id (arca_fw_main_t *cfg, const char *name)
 {
+  return stable_id (cfg->zone_names[0], ARCA_MAX_ZONE_NAME, ARCA_MAX_ZONES, &cfg->n_zones,
+                    cfg->zone_seen, name);
+}
+
+/* The root system is number 0 and has no entry in the table. */
+static int
+lsys_id (arca_fw_main_t *cfg, const char *name)
+{
+  if (strcmp (name, "root") == 0)
+    return 0;
+  return stable_id (cfg->lsys_names[0], ARCA_MAX_LSYS_NAME, ARCA_MAX_LSYS, &cfg->n_lsys,
+                    cfg->lsys_seen, name);
+}
+
+/* Frees the numbers the configuration did not name and sums up its limits. */
+static void
+lsys_resolve (arca_fw_main_t *cfg)
+{
   for (int i = 0; i < cfg->n_zones; i++)
-    if (strcmp (cfg->zone_names[i], name) == 0)
-      return i + 1;
-  if (cfg->n_zones >= ARCA_MAX_ZONES)
-    return -1;
-  snprintf (cfg->zone_names[cfg->n_zones], ARCA_MAX_ZONE_NAME, "%s", name);
-  cfg->n_zones++;
-  return cfg->n_zones;
+    if (!cfg->zone_seen[i])
+      cfg->zone_names[i][0] = 0;
+  while (cfg->n_zones > 0 && !cfg->zone_names[cfg->n_zones - 1][0])
+    cfg->n_zones--;
+  for (int i = 0; i < cfg->n_lsys; i++)
+    if (!cfg->lsys_seen[i])
+      cfg->lsys_names[i][0] = 0;
+  while (cfg->n_lsys > 0 && !cfg->lsys_names[cfg->n_lsys - 1][0])
+    cfg->n_lsys--;
+  for (int l = 0; l <= ARCA_MAX_LSYS; l++) {
+    cfg->lsys_reserves |= cfg->lsys_reserved[l] != 0;
+    cfg->lsys_limits |= cfg->lsys_max[l] != 0 || cfg->lsys_reserved[l] != 0;
+  }
 }
 
 static int
@@ -1702,6 +1843,7 @@ fw_session_free_reason (int shard, int idx, const char *reason)
     while (old > 0 && !__atomic_compare_exchange_n (&fw_main.zone_active_sessions[s->from_zone], &old, old - 1, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
       ;
   }
+  fw_lsys_account_dec (s->lsys);
   s->used = 0;
   sh->occupied[idx / 64] &= ~((u64) 1 << (idx % 64));
   if (sh->active_sessions > 0)
@@ -2678,6 +2820,17 @@ policy_ref_find (arca_policy_ref_t *refs, int count, const char *name)
   return lo < count && !strcmp (refs[lo].name, name) ? &refs[lo] : NULL;
 }
 
+/* Sessions taken over from a peer or a file carry no zone. The rule that
+ * admitted them names their logical system. */
+static u8
+fw_rule_lsys (const char *rule_key)
+{
+  if (!fw_main.n_lsys || !fw_main.bank || !rule_key[0])
+    return 0;
+  const arca_policy_ref_t *r = policy_ref_find (fw_main.bank->by_rule, fw_main.n_rules, rule_key);
+  return r ? fw_main.zone_lsys[fw_main.rules[r->index].from_zone] : 0;
+}
+
 static void
 prune_sessions_for_config (const u8 *dirty, int full)
 {
@@ -2905,6 +3058,10 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
   next->timeout_tcp_unreplied = 30;
   next->timeout_udp = 30;
   next->timeout_icmp = 30;
+  next->n_zones = fw_main.n_zones;
+  memcpy (next->zone_names, fw_main.zone_names, sizeof (next->zone_names));
+  next->n_lsys = fw_main.n_lsys;
+  memcpy (next->lsys_names, fw_main.lsys_names, sizeof (next->lsys_names));
 
   char line[8192];
   int lineno = 0;
@@ -2996,6 +3153,29 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
         pair->family = 4;
       }
       next->n_ipsec_local++;
+    } else if (strcmp (toks[0], "LSYS") == 0 && nt == 4) {
+      int l = lsys_id (next, toks[1]);
+      if (l < 0) {
+        snprintf (err, err_len, "line %d: too many logical systems", lineno);
+        rc = -1;
+        break;
+      }
+      next->lsys_max[l] = (u32) strtoul (toks[2], NULL, 10);
+      next->lsys_reserved[l] = (u32) strtoul (toks[3], NULL, 10);
+      if (next->lsys_max[l] && next->lsys_reserved[l] > next->lsys_max[l]) {
+        snprintf (err, err_len, "line %d: logical system reserves more than its maximum", lineno);
+        rc = -1;
+        break;
+      }
+    } else if (strcmp (toks[0], "ZONE_LSYS") == 0 && nt == 3) {
+      int z = zone_id (next, toks[1]);
+      int l = lsys_id (next, toks[2]);
+      if (z <= 0 || z > ARCA_MAX_ZONES || l < 0) {
+        snprintf (err, err_len, "line %d: invalid zone_lsys", lineno);
+        rc = -1;
+        break;
+      }
+      next->zone_lsys[z] = (u8) l;
     } else if (strcmp (toks[0], "ZONE_PROTECT") == 0 && nt == 9) {
       int z = zone_id (next, toks[1]);
       if (z <= 0 || z > ARCA_MAX_ZONES) {
@@ -3453,6 +3633,8 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
   }
   fclose (f);
   if (rc == 0)
+    lsys_resolve (next);
+  if (rc == 0)
     rule_index_build (next);
   if (rc == 0)
     rc = qos_resolve (next, err, err_len);
@@ -3516,8 +3698,25 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
     goto finish_reload;
   }
   clib_spinlock_lock (&fw_main.lock);
+  /* A zone or logical system that an update leaves in place keeps its drop
+   * counts and the state of its rate limiters. */
+  u8 zone_kept[ARCA_MAX_ZONES + 1] = { 0 }, lsys_kept[ARCA_MAX_LSYS + 1] = { 0 };
+  lsys_kept[0] = incremental;
+  for (int z = 1; incremental && z <= ARCA_MAX_ZONES; z++)
+    zone_kept[z] = next->zone_names[z - 1][0] &&
+                   !strcmp (fw_main.zone_names[z - 1], next->zone_names[z - 1]);
+  for (int l = 1; incremental && l <= ARCA_MAX_LSYS; l++)
+    lsys_kept[l] = next->lsys_names[l - 1][0] &&
+                   !strcmp (fw_main.lsys_names[l - 1], next->lsys_names[l - 1]);
   fw_main.n_zones = next->n_zones;
   memcpy (fw_main.zone_names, next->zone_names, sizeof (fw_main.zone_names));
+  fw_main.n_lsys = next->n_lsys;
+  memcpy (fw_main.lsys_names, next->lsys_names, sizeof (fw_main.lsys_names));
+  memcpy (fw_main.zone_lsys, next->zone_lsys, sizeof (fw_main.zone_lsys));
+  memcpy (fw_main.lsys_max, next->lsys_max, sizeof (fw_main.lsys_max));
+  memcpy (fw_main.lsys_reserved, next->lsys_reserved, sizeof (fw_main.lsys_reserved));
+  fw_main.lsys_limits = next->lsys_limits;
+  fw_main.lsys_reserves = next->lsys_reserves;
   memcpy (fw_main.zone_by_iface, next->zone_by_iface, sizeof (fw_main.zone_by_iface));
   memcpy (fw_main.vrf_by_iface, next->vrf_by_iface, sizeof (fw_main.vrf_by_iface));
   memcpy (fw_main.zone_protect, next->zone_protect, sizeof (fw_main.zone_protect));
@@ -3568,21 +3767,58 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
     u32 reload_now = arca_now ();
     for (int sh = 0; sh < ARCA_NUM_SHARDS; sh++) {
       arca_shard_t *shd = &fw_main.shards[sh];
-      memcpy (shd->zone_protect, fw_main.zone_protect, sizeof (shd->zone_protect));
-      memcpy (shd->screen, fw_main.screen, sizeof (shd->screen));
+      for (int l = 0; l <= ARCA_MAX_LSYS; l++)
+        if (!lsys_kept[l])
+          shd->lsys_limit_drops[l] = shd->lsys_pool_drops[l] = shd->lsys_isolation_drops[l] = 0;
+      shd->zone_protect[0] = fw_main.zone_protect[0];
+      shd->screen[0] = fw_main.screen[0];
       for (int z = 1; z <= ARCA_MAX_ZONES; z++) {
         arca_zone_protect_t *zp = &shd->zone_protect[z];
+        arca_screen_t *sc = &shd->screen[z];
+        u64 zone_drops[4] = { zp->session_limit_drops, zp->rate_drops, zp->packet_drops, zp->spoof_drops };
+        u64 zone_tokens[2] = { zp->session_tokens, zp->packet_tokens };
+        u32 zone_last[2] = { zp->session_last, zp->packet_last };
+        u32 zone_rate[4] = { zp->session_rate, zp->session_burst, zp->packet_rate, zp->packet_burst };
+        arca_screen_t screen_was = *sc;
+        *zp = fw_main.zone_protect[z];
+        *sc = fw_main.screen[z];
         zp->session_tokens = zp->session_burst;
         zp->packet_tokens = zp->packet_burst;
         zp->session_last = reload_now;
         zp->packet_last = reload_now;
-        arca_screen_t *sc = &shd->screen[z];
         sc->syn_tokens = sc->syn_flood_threshold;
         sc->sweep_tokens = sc->ip_sweep_threshold;
         sc->udp_tokens = sc->udp_flood_threshold;
         sc->syn_last = reload_now;
         sc->sweep_last = reload_now;
         sc->udp_last = reload_now;
+        if (!zone_kept[z])
+          continue;
+        zp->session_limit_drops = zone_drops[0];
+        zp->rate_drops = zone_drops[1];
+        zp->packet_drops = zone_drops[2];
+        zp->spoof_drops = zone_drops[3];
+        sc->drops = screen_was.drops;
+        if (zp->session_rate == zone_rate[0] && zp->session_burst == zone_rate[1]) {
+          zp->session_tokens = zone_tokens[0];
+          zp->session_last = zone_last[0];
+        }
+        if (zp->packet_rate == zone_rate[2] && zp->packet_burst == zone_rate[3]) {
+          zp->packet_tokens = zone_tokens[1];
+          zp->packet_last = zone_last[1];
+        }
+        if (sc->syn_flood_threshold == screen_was.syn_flood_threshold) {
+          sc->syn_tokens = screen_was.syn_tokens;
+          sc->syn_last = screen_was.syn_last;
+        }
+        if (sc->ip_sweep_threshold == screen_was.ip_sweep_threshold) {
+          sc->sweep_tokens = screen_was.sweep_tokens;
+          sc->sweep_last = screen_was.sweep_last;
+        }
+        if (sc->udp_flood_threshold == screen_was.udp_flood_threshold) {
+          sc->udp_tokens = screen_was.udp_tokens;
+          sc->udp_last = screen_was.udp_last;
+        }
       }
     }
   }
@@ -3729,9 +3965,11 @@ screen_allow (arca_shard_t *sh, u8 zone, u8 family, const u8 *src, const u8 *dst
 }
 
 static void
-fw_session_mark_active (int shard, u8 zone)
+fw_session_mark_active (int shard, arca_session_t *s, u8 zone, u8 lsys)
 {
   arca_shard_t *sh = &fw_main.shards[shard];
+  s->lsys = lsys <= ARCA_MAX_LSYS ? lsys : 0;
+  __atomic_add_fetch (&fw_main.lsys_active[s->lsys], 1, __ATOMIC_RELAXED);
   sh->active_sessions++;
   __atomic_add_fetch (&fw_main.active_sessions, 1, __ATOMIC_RELAXED);
   if (zone > 0 && zone <= ARCA_MAX_ZONES)
@@ -4005,7 +4243,7 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    if (!from_zone || !to_zone) {
+    if (!from_zone || !to_zone || fw_lsys_apart (sh, from_zone, to_zone)) {
       if (s)
         fw_session_free (shard, sidx);
       sh->default_drops++;
@@ -4052,10 +4290,11 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    if (!s && ARCA_SESSION_LIMIT_REACHED ()) {
+    if (!s && fw_session_limit_reached (from_zone)) {
       fw_sessions_cleanup (shard, now);
-      if (ARCA_SESSION_LIMIT_REACHED ()) {
-        sh->session_limit_drops++;
+      int refused = fw_session_limit_reached (from_zone);
+      if (refused) {
+        fw_session_limit_drop (sh, from_zone, refused);
         nexts[i] = 0;
         clib_spinlock_unlock (&sh->lock);
         continue;
@@ -4086,6 +4325,7 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
         fw_zone_account_dec (old_zone);
         fw_zone_account_inc (from_zone);
       }
+      fw_lsys_account_move (s, fw_main.zone_lsys[from_zone]);
       s->last_seen = now;
       s->timeout = fw_session_timeout (proto, 0);
       s->packets++;
@@ -4113,7 +4353,7 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
       s->from_vrf = from_vrf;
       s->to_vrf = to_vrf;
       s->pbr_table = (u16) pbr_table;
-      fw_session_mark_active (shard, from_zone);
+      fw_session_mark_active (shard, s, from_zone, fw_main.zone_lsys[from_zone]);
       memcpy (s->o_src6, src, 16);
       memcpy (s->o_dst6, dst, 16);
       memcpy (s->t_src6, src, 16);
@@ -4682,10 +4922,11 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
       u16 new_dport = dport;
       int nat = apply_dnat_rules (sh, from_zone, proto, src, dst, dport, &new_dst, &new_dport);
       if (nat >= 0) {
-        if (ARCA_SESSION_LIMIT_REACHED ()) {
+        if (fw_session_limit_reached (from_zone)) {
           fw_sessions_cleanup (shard, now);
-          if (ARCA_SESSION_LIMIT_REACHED ()) {
-            sh->session_limit_drops++;
+          int refused = fw_session_limit_reached (from_zone);
+          if (refused) {
+            fw_session_limit_drop (sh, from_zone, refused);
             nexts[i] = 0;
             clib_spinlock_unlock (&sh->lock);
             continue;
@@ -4718,7 +4959,9 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
         ns->last_seen = now;
         ns->timeout = fw_session_timeout (proto, 0);
         snprintf (ns->nat_name, sizeof (ns->nat_name), "%s", fw_main.nat[nat].name);
-        fw_session_mark_active (shard, 0);
+        /* Charged to the system it came in through before a rule confirms
+         * it, so that unconfirmed sessions cannot use up the shared room. */
+        fw_session_mark_active (shard, ns, 0, fw_main.zone_lsys[from_zone]);
         fw_session_add_keys (shard, idx, ns);
         rewrite_packet (b, 0, ip4, proto, src, new_dst, sport, new_dport);
       }
@@ -4856,7 +5099,7 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    if (!from_zone || !to_zone) {
+    if (!from_zone || !to_zone || fw_lsys_apart (sh, from_zone, to_zone)) {
       if (s)
         fw_session_free (shard, sidx);
       sh->default_drops++;
@@ -4930,10 +5173,11 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    if (!s && ARCA_SESSION_LIMIT_REACHED ()) {
+    if (!s && fw_session_limit_reached (from_zone)) {
       fw_sessions_cleanup (shard, now);
-      if (ARCA_SESSION_LIMIT_REACHED ()) {
-        sh->session_limit_drops++;
+      int refused = fw_session_limit_reached (from_zone);
+      if (refused) {
+        fw_session_limit_drop (sh, from_zone, refused);
         nexts[i] = 0;
         clib_spinlock_unlock (&sh->lock);
         continue;
@@ -4997,6 +5241,7 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
         fw_zone_account_dec (old_zone);
         fw_zone_account_inc (from_zone);
       }
+      fw_lsys_account_move (s, fw_main.zone_lsys[from_zone]);
       s->from_vrf = from_vrf;
       s->to_vrf = to_vrf;
       if (!s->pbr_table && pbr_table)
@@ -5052,7 +5297,7 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
       if (nat_name[0])
         snprintf (s->nat_name, sizeof (s->nat_name), "%s", nat_name);
-      fw_session_mark_active (shard, from_zone);
+      fw_session_mark_active (shard, s, from_zone, fw_main.zone_lsys[from_zone]);
       fw_session_add_keys (shard, sidx, s);
       fw_event_add (1, s, NULL);
     }
@@ -5241,7 +5486,7 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    if (!from_zone || !to_zone) {
+    if (!from_zone || !to_zone || fw_lsys_apart (sh, from_zone, to_zone)) {
       sh->default_drops++;
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
@@ -5281,10 +5526,11 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    if (ARCA_SESSION_LIMIT_REACHED ()) {
+    if (fw_session_limit_reached (from_zone)) {
       fw_sessions_cleanup (shard, now);
-      if (ARCA_SESSION_LIMIT_REACHED ()) {
-        sh->session_limit_drops++;
+      int refused = fw_session_limit_reached (from_zone);
+      if (refused) {
+        fw_session_limit_drop (sh, from_zone, refused);
         nexts[i] = 0;
         clib_spinlock_unlock (&sh->lock);
         continue;
@@ -5321,7 +5567,7 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
     s->packets = 1;
     s->bytes = vlib_buffer_length_in_chain (vm, b);
     snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
-    fw_session_mark_active (shard, from_zone);
+    fw_session_mark_active (shard, s, from_zone, fw_main.zone_lsys[from_zone]);
     fw_session_add_keys (shard, idx, s);
     fw_event_add (1, s, NULL);
     clib_spinlock_unlock (&sh->lock);
@@ -5442,7 +5688,7 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    if (!from_zone || !to_zone) {
+    if (!from_zone || !to_zone || fw_lsys_apart (sh, from_zone, to_zone)) {
       sh->default_drops++;
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
@@ -5482,10 +5728,11 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
-    if (ARCA_SESSION_LIMIT_REACHED ()) {
+    if (fw_session_limit_reached (from_zone)) {
       fw_sessions_cleanup (shard, now);
-      if (ARCA_SESSION_LIMIT_REACHED ()) {
-        sh->session_limit_drops++;
+      int refused = fw_session_limit_reached (from_zone);
+      if (refused) {
+        fw_session_limit_drop (sh, from_zone, refused);
         nexts[i] = 0;
         clib_spinlock_unlock (&sh->lock);
         continue;
@@ -5524,7 +5771,7 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
     s->packets = 1;
     s->bytes = vlib_buffer_length_in_chain (vm, b);
     snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
-    fw_session_mark_active (shard, from_zone);
+    fw_session_mark_active (shard, s, from_zone, fw_main.zone_lsys[from_zone]);
     fw_session_add_keys (shard, idx, s);
     fw_event_add (1, s, NULL);
     clib_spinlock_unlock (&sh->lock);
@@ -5734,6 +5981,9 @@ show_rules (vlib_main_t *vm)
   u64 z_packet[ARCA_MAX_ZONES + 1] = {0};
   u64 z_spoof[ARCA_MAX_ZONES + 1] = {0};
   u64 z_screen[ARCA_MAX_ZONES + 1] = {0};
+  u64 l_limit[ARCA_MAX_LSYS + 1] = {0};
+  u64 l_pool[ARCA_MAX_LSYS + 1] = {0};
+  u64 l_isolation[ARCA_MAX_LSYS + 1] = {0};
   if (rule_hits)
     memset (rule_hits, 0, sizeof (u64) * nr);
   if (nat_attempts)
@@ -5754,6 +6004,11 @@ show_rules (vlib_main_t *vm)
       z_spoof[z] += zp->spoof_drops;
       z_screen[z] += shd->screen[z].drops;
     }
+    for (int l = 0; l <= fw_main.n_lsys; l++) {
+      l_limit[l] += shd->lsys_limit_drops[l];
+      l_pool[l] += shd->lsys_pool_drops[l];
+      l_isolation[l] += shd->lsys_isolation_drops[l];
+    }
     default_drops += shd->default_drops;
     session_limit_drops += shd->session_limit_drops;
     nat_failures += shd->nat_failures;
@@ -5764,11 +6019,25 @@ show_rules (vlib_main_t *vm)
   for (int i = 0; i < nn; i++)
     vlib_cli_output (vm, "NAT %s %llu", fw_main.nat[i].name, (unsigned long long) nat_attempts[i]);
   for (int z = 1; z <= nz; z++) {
+    if (!fw_main.zone_names[z - 1][0])
+      continue;
     vlib_cli_output (vm, "ZONE %s %llu %llu %llu %llu %u", fw_main.zone_names[z - 1],
                      (unsigned long long) z_session_limit[z], (unsigned long long) z_rate[z],
                      (unsigned long long) z_packet[z], (unsigned long long) z_spoof[z],
                      __atomic_load_n (&fw_main.zone_active_sessions[z], __ATOMIC_RELAXED));
     vlib_cli_output (vm, "SCREEN %s %llu", fw_main.zone_names[z - 1], (unsigned long long) z_screen[z]);
+  }
+  /* One line for the root system and one for each logical system, once any
+   * is configured or limited: sessions, maximum, reservation, refusals at the
+   * maximum, refusals for lack of room, packets towards another system. */
+  for (int l = 0; (fw_main.n_lsys || fw_main.lsys_limits) && l <= fw_main.n_lsys; l++) {
+    if (l && !fw_main.lsys_names[l - 1][0])
+      continue;
+    vlib_cli_output (vm, "LSYS %s %u %u %u %llu %llu %llu", l ? fw_main.lsys_names[l - 1] : "root",
+                     __atomic_load_n (&fw_main.lsys_active[l], __ATOMIC_RELAXED),
+                     fw_main.lsys_max[l], fw_main.lsys_reserved[l],
+                     (unsigned long long) l_limit[l], (unsigned long long) l_pool[l],
+                     (unsigned long long) l_isolation[l]);
   }
   vlib_cli_output (vm, "STATS %llu %llu %llu %d %u", (unsigned long long) default_drops,
                    (unsigned long long) session_limit_drops, (unsigned long long) nat_failures,
@@ -5911,6 +6180,7 @@ reset_sessions_silent (void)
   }
   __atomic_store_n (&fw_main.active_sessions, 0, __ATOMIC_RELAXED);
   memset (fw_main.zone_active_sessions, 0, sizeof (fw_main.zone_active_sessions));
+  memset (fw_main.lsys_active, 0, sizeof (fw_main.lsys_active));
 }
 
 static int
@@ -6028,7 +6298,7 @@ import_sessions_file (vlib_main_t *vm, const char *path)
     if (s->nat_flags && family == 4 && (s->proto == 6 || s->proto == 17) &&
         nat_port_claim (s->t_src, s->proto, s->t_sport, s->from_vrf))
       s->nat_port_claimed = 1;
-    fw_session_mark_active (shard, 0);
+    fw_session_mark_active (shard, s, 0, fw_rule_lsys (s->rule_key));
     fw_session_add_keys (shard, idx, s);
   }
   fclose (f);
@@ -6123,6 +6393,7 @@ apply_session_delta (const arca_fw_delta_t *d, u32 now)
     next.bytes = old->bytes;
     next.from_zone = old->from_zone;
     next.to_zone = old->to_zone;
+    next.lsys = old->lsys;
     session_policy_index (&fw_main.shards[shard], idx, old, 0);
     fw_session_del_keys (old);
     if (old->nat_port_claimed && !keep_port)
@@ -6135,7 +6406,7 @@ apply_session_delta (const arca_fw_delta_t *d, u32 now)
         nat_port_release (next.t_src, next.proto, next.t_sport, next.from_vrf);
       return -1;
     }
-    fw_session_mark_active (shard, 0);
+    fw_session_mark_active (shard, &next, 0, fw_rule_lsys (next.rule_key));
   }
   arca_shard_t *sh = &fw_main.shards[shard];
   next.gen = ++sh->next_gen;
@@ -6273,7 +6544,7 @@ sync_sessions_file (vlib_main_t *vm, const char *path)
     arca_shard_t *sh = &fw_main.shards[shard];
     arca_session_t *s = &sh->sessions[idx];
     u64 keep_packets = 0, keep_bytes = 0;
-    u8 keep_zone = 0;
+    u8 keep_zone = 0, keep_lsys = 0;
     if (!is_new) {
       if (s->nat_port_claimed) {
         nat_port_release (s->t_src, s->proto, s->t_sport, s->from_vrf);
@@ -6284,6 +6555,7 @@ sync_sessions_file (vlib_main_t *vm, const char *path)
       keep_packets = s->packets;
       keep_bytes = s->bytes;
       keep_zone = s->from_zone;
+      keep_lsys = s->lsys;
       memset (s, 0, sizeof (*s));
     }
     s->used = 1;
@@ -6293,6 +6565,7 @@ sync_sessions_file (vlib_main_t *vm, const char *path)
     s->packets = keep_packets;
     s->bytes = keep_bytes;
     s->from_zone = keep_zone;
+    s->lsys = keep_lsys;
     if (family == 6) {
       memcpy (s->o_src6, src6, 16);
       memcpy (s->o_dst6, dst6, 16);
@@ -6325,7 +6598,7 @@ sync_sessions_file (vlib_main_t *vm, const char *path)
         nat_port_claim (s->t_src, s->proto, s->t_sport, s->from_vrf))
       s->nat_port_claimed = 1;
     if (is_new)
-      fw_session_mark_active (shard, 0);
+      fw_session_mark_active (shard, s, 0, fw_rule_lsys (s->rule_key));
     fw_session_add_keys (shard, idx, s);
   }
   fclose (f);

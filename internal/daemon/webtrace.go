@@ -65,6 +65,9 @@ func traceEventMatches(q webui.TraceQuery, proto, src, sport, dst, dport string)
 func (e *Engine) WebTrace(author string, q webui.TraceQuery) (webui.TraceResult, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.denyLogicalSystemUserLocked(author); err != nil {
+		return webui.TraceResult{}, err
+	}
 	cfg := e.Committed.Clone()
 	candidate := e.Candidate.Clone()
 	if cfg.Hostname == "" {

@@ -171,8 +171,11 @@ func (e *Engine) showPoliciesLocked(mode string, args []string) (string, error) 
 		w.Flush()
 	}
 	_ = cfg
-	fmt.Fprintf(&b, "Default transit drops: %d\n", counters[dataplane.DefaultDropComment])
-	fmt.Fprintf(&b, "Management default drops: %d\n", counters[dataplane.InputDropComment])
+	// The data plane counts these for the firewall as a whole.
+	if e.scope == nil || e.scope.lsys == "" {
+		fmt.Fprintf(&b, "Default transit drops: %d\n", counters[dataplane.DefaultDropComment])
+		fmt.Fprintf(&b, "Management default drops: %d\n", counters[dataplane.InputDropComment])
+	}
 	if st, err := e.DP.ConntrackStats(); err == nil {
 		fmt.Fprintf(&b, "Session table: %d/%d\n", st.Count, st.Max)
 		fmt.Fprintf(&b, "Session table full drops: %d\n", st.TableFullDrops())

@@ -966,9 +966,36 @@ func build() *Node {
 			flag("other-config", "other configuration flag"),
 		),
 	)
+	limit := func(name, desc string) *Node {
+		return kw(name, desc,
+			leaf("maximum", "number", "", "most a system may use"),
+			leaf("reserved", "number", "", "amount kept for a system"),
+		)
+	}
+	securityProfile := inst("security-profile", "name", "security-profiles", "resource limits of logical systems",
+		limit("zone", "security zones"),
+		limit("policy", "security policies"),
+		limit("flow-session", "sessions"),
+		limit("nat-source-rule", "source NAT rules"),
+		limit("nat-destination-rule", "destination NAT rules"),
+		limit("nat-static-rule", "static NAT rules"),
+		leaf("logical-system", "name", "logical-systems", "logical system the profile applies to"),
+		flag("root-logical-system", "apply the profile to the root system"),
+	)
+	login := kw("login", "login classes",
+		inst("class", "name", "login-classes", "login class",
+			leaf("logical-system", "name", "logical-systems", "logical system the users of the class work in"),
+			trailingLeaf("permissions", "permission...", "", "not supported: roles are set under system rbac"),
+		),
+		inst("user", "name", "users", "user",
+			leaf("class", "name", "login-classes", "login class"),
+		),
+	)
 	system := kw("system", "system settings",
 		respelled(leaf("host-name", "name", "", "system host name"), "hostname"),
 		rbac,
+		login,
+		securityProfile,
 		auth,
 		snmp,
 		services,
@@ -1027,8 +1054,43 @@ func build() *Node {
 		),
 	)
 
+	// A logical system holds the statements below with the same syntax as the
+	// root system.
+	lsysSecurity := cloneNode(security, "security", "security settings")
+	var lsysKept []*Node
+	for _, ch := range lsysSecurity.Children {
+		switch ch.Name {
+		case "zones":
+			for _, zone := range ch.Children {
+				var kept []*Node
+				for _, item := range zone.Children {
+					if item.Name != "host-inbound-traffic" {
+						kept = append(kept, item)
+					}
+				}
+				zone.Children = kept
+			}
+			lsysKept = append(lsysKept, ch)
+		case "policies", "address-book", "nat", "screen":
+			lsysKept = append(lsysKept, ch)
+		}
+	}
+	lsysSecurity.Children = lsysKept
+	logicalSystems := inst("logical-systems", "name", "logical-systems", "logical system",
+		kw("interfaces", "logical interfaces of the logical system",
+			value("interfaces", "interface",
+				leaf("unit", "unit", "", "logical unit"),
+			),
+		),
+		leaf("table", "id", "", "routing table ID"),
+		lsysSecurity,
+		cloneNode(applications, "applications", applications.Desc),
+		kw("routing-options", "routing options", staticRoutes()),
+	)
+
 	return kw("", "root",
 		system,
+		logicalSystems,
 		classOfService,
 		security,
 		applications,

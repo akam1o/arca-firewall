@@ -23,6 +23,9 @@ type privateSession struct {
 	Candidate config.Config
 	Since     time.Time
 	Author    string
+	// Lsys is the logical system the user of the session is bound to. Such a
+	// session changes the configuration of that system only.
+	Lsys string
 }
 
 // configureLocked enters configuration mode. configure and configure

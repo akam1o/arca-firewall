@@ -15,10 +15,11 @@ DEVELOPMENT = """go-test go-vet gofmt-check git-diff-check shell-syntax
 cross-build-linux-amd64 terraform-provider-tests ansible-py-compile
 license-review sbom-generate cli-consistency""".split()
 SUITES = {"12": "bookworm", "13": "trixie"}
-LAB = ("routed", "bridged", "writes", "ips", "dhcp", "ipsec", "ha", "alarms", "junos-cli", "freeze", "trex-128000")
+LAB = ("routed", "bridged", "writes", "ips", "dhcp", "ipsec", "ha", "alarms", "junos-cli", "logical-systems", "freeze", "trex-128000")
 IPS = runpy.run_path(str(Path(__file__).with_name("check-ips-delivery.py")))["check"]
 SERVICES = "services=vpp=active arca-firewall-vpp-ifaces=active arca-firewalld=active *"
 STAMP = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
+LSYS_STEPS = ("A1", "A2", "A3", "A4", "A5", "B1", "B2", "B2b", "B3a", "B3b", "B3c", "B4", "B5", "B6", "B7")
 KEEP = ("--- PASS:", "CLI matches:", "sent=1 received=", "qos=[{", "IPS_RESULT ",
         "IPS_BUFFER ", "direct=", "Witness a->b ", "target=", "sessions=", "PASS mode=",
         "HA_SYNC ", "Configuration generation:", "WARNING ", "CRITICAL ", "IPS_ALARM ",
@@ -28,7 +29,8 @@ KEEP = ("--- PASS:", "CLI matches:", "sent=1 received=", "qos=[{", "IPS_RESULT "
         "PASS: all nine arca-fw show commands", "IPSEC_PLAIN ", "snat-full: ",
         "DATAPATH workers=", "arca-firewalld version: ", "expected received=", "expected source=",
         "rolled back ", "closed with nat-address-removed=", "dropped without an address=",
-        "PASS: Junos-style CLI", *(f"PASS {step}: " for step in ("1", "2", "3", "3b", "4", "5", "6", "7")))
+        "PASS: Junos-style CLI", *(f"PASS {step}: " for step in ("1", "2", "3", "3b", "4", "5", "6", "7")),
+        "PASS: logical systems", *(f"PASS {step}: " for step in LSYS_STEPS), ": data plane {", "plugin refused: ")
 # UDP flows of junos-cli-live.py: step, datagrams sent, datagrams that arrive, their source address at the peer.
 JUNOS = (("4 before", 4, 4, "192.0.2.1"), ("4 pending, policy deny", 4, 0, ""), ("4 after the deadline", 4, 4, "192.0.2.1"),
          ("5 udp", 16, 16, "192.0.2.1"), ("5 ipv6 is not translated", 4, 4, "2001:db8:1::2"),
@@ -41,6 +43,19 @@ JUNOS = (("4 before", 4, 4, "192.0.2.1"), ("4 pending, policy deny", 4, 0, ""), 
          ("7b no address and no route", 8, 0, ""), ("7c interface rule without an address", 8, 0, ""),
          ("7c ipv6 still forwarded", 2, 2, "2001:db8:1::2"), ("7d control with source-nat address", 8, 8, "192.0.2.77"),
          ("7e interface rule without an address", 8, 0, ""), ("7f address restored", 8, 8, "192.0.2.1"))
+
+
+# logical-systems-live.py: the data plane counters after some of the steps. Each system has
+# [sessions, maximum, reserved, drops at the maximum, drops full or reserved, drops between systems].
+LSYS = (("A1", "{'root': [0, 0, 0, 0, 0, 0], 'LS1': [0, 0, 0, 0, 0, 12], 'LS2': [0, 0, 0, 0, 0, 4]}"),
+        ("A4", "{'root': [0, 0, 0, 0, 0, 0], 'LS1': [8, 0, 0, 10, 6, 0], 'LS0': [0, 0, 2, 0, 0, 0]}"),
+        ("B2 between systems", "{'root': [2, 0, 0, 0, 0, 5], 'LS1': [4, 4, 0, 2, 0, 2], 'LS2': [6, 0, 0, 0, 0, 2]}"),
+        ("B4 pending", "{'root': [2, 0, 0, 0, 0, 5], 'LS1': [6, 8, 0, 2, 0, 2], 'LS2': [0, 0, 0, 0, 0, 2]}"),
+        ("B5", "{'root': [2, 0, 0, 0, 1, 5], 'LS1': [6, 8, 0, 2, 2, 2], 'LS2': [6, 0, 6, 0, 1, 2]}"),
+        ("B6", "{'root': [2, 0, 0, 0, 1, 5], 'LS1': [12, 14, 0, 2, 2, 2], 'LS2': [10, 0, 0, 0, 1, 2]}"),
+        ("B7", "{'root': [2, 0, 0, 0, 1, 5], 'LS1': [12, 14, 0, 2, 2, 2]}"))
+LSYS_FLOW = (r"^(.+): sent=(\d+) received=(\d+) wire=(\d+) replies=(\d+)(?: sources=\['([^']*)'\])? "
+             r"expected received=(\d+) replies=(\d+)(?: source=(\S+))?$")
 
 
 def require(condition, message):
@@ -187,6 +202,26 @@ def measure(name, text, gate, osid, version):
         one(text, "7c: dropped without an address=8 NAT failures=8 expected 8 and 8")
         one(text, r"PASS: Junos-style CLI \(1-4\) and source-nat interface \(5-7\) against the real daemon, "
                   r"VPP and packets, workers=2")
+    elif name == "logical-systems":
+        one(text, r"DATAPATH workers=2 shards=[1-9]\d*")
+        one(text, "arca-firewalld version: " + re.escape(version))
+        for step in LSYS_STEPS:
+            one(text, rf"PASS {step}: .*")
+        for step, counters in LSYS:
+            one(text, re.escape(f"{step}: data plane {counters}") + ".*")
+        flows = re.findall(LSYS_FLOW, text, re.M)
+        require(len(flows) == len({f[0] for f in flows}) == 68 and
+                all(f[2] == f[3] == f[4] == f[6] == f[7] and f[5] == f[8] for f in flows),
+                "a flow of logical-systems is missing, repeated or differs from what it expects")
+
+        def total(column, source=None):
+            return sum(int(f[column]) for f in flows if source in (None, f[5]))
+        require((total(1), total(2), sum(f[2] == "0" for f in flows)) == (168, 111, 19) and
+                (total(2, "10.11.2.77"), total(2, "10.11.1.2")) == (8, 6),
+                "logical-systems did not send, deliver and translate the packets of its steps")
+        one(text, r"plugin refused: ERR line \d+: logical system reserves more than its maximum")
+        one(text, r"plugin refused: ERR line \d+: too many logical systems")
+        one(text, "PASS: logical systems against the real daemon, plugin and packets, workers=2")
     else:
         rate = int(name.split("-")[1])
         count = rate * 5

@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
-from validation_profiles import DEVELOPMENT, JUNOS, LAB, SUITES, collect, evaluate, expected_skips, load_gate, result  # noqa: E402
+from validation_profiles import DEVELOPMENT, JUNOS, LAB, LSYS, LSYS_STEPS, SUITES, collect, evaluate, expected_skips, load_gate, result  # noqa: E402
 
 GATE = dict(revision=0, upgrade_from="1.1.0",
             tcp=dict(min_mbps={"0": 100, "1": 150, "2": 200}, max_drain_ms=50, min_cps=2000, max_p99_ms=10),
@@ -87,6 +87,19 @@ IPS_BUFFER held=0 bytes=0 resumed=0 denied=0 expired=0 cleared=64 drops=0"""
                           "7c: dropped without an address=8 NAT failures=8 expected 8 and 8",
                           "PASS: Junos-style CLI (1-4) and source-nat interface (5-7) against the real daemon, "
                           "VPP and packets, workers=2"])
+    if name == "logical-systems":
+        flows = ([("nat", 8, 8, "10.11.2.77"), ("plain", 6, 6, "10.11.1.2"), ("more", 5, 5, ""), ("full", 5, 0, ""),
+                  ("no route", 1, 0, "")] +
+                 [(f"flow {i}", 2, 2, "") for i in range(46)] + [(f"refused {i}", 3, 0, "") for i in range(17)])
+        return "\n".join(["DATAPATH workers=2 shards=64", "arca-firewalld version: 1.2.3"] +
+                         [f"PASS {step}: done" for step in LSYS_STEPS] +
+                         [f"{step}: data plane {counters} sessions listed" for step, counters in LSYS] +
+                         [f"{step}: sent={sent} received={rx} wire={rx} replies={rx}" + (f" sources=['{source}']" if source else "") +
+                          f" expected received={rx} replies={rx}" + (f" source={source}" if source else "")
+                          for step, sent, rx, source in flows] +
+                         ["plugin refused: ERR line 10: logical system reserves more than its maximum",
+                          "plugin refused: ERR line 40: too many logical systems",
+                          "PASS: logical systems against the real daemon, plugin and packets, workers=2"])
     rate = int(name.split("-")[1])
     n = rate * 5
     return ("target=8192 tx=8192 rx=8192 missing=0 elapsed=1 pps=8192 oerrors=0 ierrors=0\n"
@@ -237,6 +250,18 @@ class Profiles(unittest.TestCase):
                          ("before=24 after=0", "before=24 after=1"), ("nat-address-removed=24", "nat-address-removed=23"),
                          ("dropped without an address=8", "dropped without an address=7")):
             self.rejected(old, new, only="junos-cli")
+        for old, new in (("version: 1.2.3", "version: 1.2.2"), ("DATAPATH workers=2", "DATAPATH workers=1"),
+                         ("PASS B3b: done", ""), ("packets, workers=2", "packets, workers=4"),
+                         ("flow 7: sent=2 received=2 wire=2", "flow 7: sent=2 received=2 wire=1"),
+                         ("flow 7: sent=2 received=2 wire=2 replies=2 expected received=2 replies=2\n", ""),
+                         ("refused 3: sent=3 received=0 wire=0 replies=0 expected received=0",
+                          "refused 3: sent=3 received=3 wire=3 replies=3 expected received=3"),
+                         ("nat: sent=8 received=8 wire=8 replies=8 sources=['10.11.2.77'] expected received=8 replies=8 source=10.11.2.77",
+                          "nat: sent=8 received=8 wire=8 replies=8 sources=['10.11.1.2'] expected received=8 replies=8 source=10.11.1.2"),
+                         ("'LS2': [0, 0, 0, 0, 0, 4]}", "'LS2': [0, 0, 0, 0, 0, 3]}"),
+                         ("'LS1': [12, 14, 0, 2, 2, 2]} sessions", "'LS1': [13, 14, 0, 2, 2, 2]} sessions"),
+                         ("too many logical systems", "accepted")):
+            self.rejected(old, new, only="logical-systems")
         self.assertTrue(self.passed("ci"))
 
     def test_identity(self):

@@ -639,6 +639,9 @@ func merge3(base, mine, theirs Config, preferMine bool) (Config, []MergeConflict
 	if err != nil {
 		return Config{}, nil, fmt.Errorf("the changes cannot be combined: %w", err)
 	}
+	// The statements of a logical system are read back the way they were
+	// written: without those that only the root system sets.
+	merged.lsysLocal = mine.lsysLocal
 	got := buildMergeTree(merged.RenderSet())
 	have := stringSet(got.lines(nil, nil))
 	want := stringSet(lines)
@@ -677,6 +680,7 @@ func merge3(base, mine, theirs Config, preferMine bool) (Config, []MergeConflict
 	if len(mg.gaps) > 0 {
 		_, swapped := run(true)
 		other, err := loadMergeLines(swapped)
+		other.lsysLocal = mine.lsysLocal
 		if err == nil {
 			other.NATRules = natRulesOrderedLike(other.NATRules, merged.NATRules)
 		}

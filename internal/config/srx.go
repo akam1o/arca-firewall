@@ -743,6 +743,14 @@ func (c *Config) deletePolicySRX(args []string) error {
 
 // SetPolicyActiveCommand implements activate/deactivate security policies ...
 func (c *Config) SetPolicyActiveCommand(args []string, active bool) error {
+	verb := "deactivate"
+	if active {
+		verb = "activate"
+	}
+	return c.lsysApply(verb, args, func(c *Config, args []string) error { return c.setPolicyActiveCommand(args, active) })
+}
+
+func (c *Config) setPolicyActiveCommand(args []string, active bool) error {
 	from, to, name, rest, err := parsePolicyPath(args)
 	if err != nil {
 		return err
@@ -760,6 +768,10 @@ func (c *Config) SetPolicyActiveCommand(args []string, active bool) error {
 
 // InsertPolicyCommand implements insert security policies ... policy <name> before|after [policy] <other>
 func (c *Config) InsertPolicyCommand(args []string) error {
+	return c.lsysApply("insert", args, (*Config).insertPolicyCommand)
+}
+
+func (c *Config) insertPolicyCommand(args []string) error {
 	from, to, name, rest, err := parsePolicyPath(args)
 	if err != nil {
 		return err
@@ -809,6 +821,10 @@ func (c *Config) InsertPolicyCommand(args []string) error {
 
 // RenamePolicyCommand implements rename security policies ... policy <old> to [policy] <new>
 func (c *Config) RenamePolicyCommand(args []string) error {
+	return c.lsysApply("rename", args, (*Config).renamePolicyCommand)
+}
+
+func (c *Config) renamePolicyCommand(args []string) error {
 	from, to, name, rest, err := parsePolicyPath(args)
 	if err != nil {
 		return err
@@ -1132,12 +1148,14 @@ func (c *Config) setSchedules(args []string) error {
 
 // RenderSet renders the configuration as set/deactivate commands suitable for
 // "show configuration | display set" and load set/merge/override.
-func (c Config) RenderSet() string {
+func (c Config) renderSet() string {
 	var b strings.Builder
 	if c.Hostname != "" {
 		fmt.Fprintf(&b, "set system host-name %s\n", c.Hostname)
 	}
 	b.WriteString(c.RenderRBACSet())
+	b.WriteString(c.RenderLoginSet())
+	b.WriteString(c.RenderSecurityProfileSet())
 	b.WriteString(c.RenderAuthSet())
 	b.WriteString(c.RenderSNMPSet())
 	b.WriteString(c.RenderServicesSet())

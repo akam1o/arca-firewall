@@ -16,6 +16,25 @@ func natRuleKey(n NATRule) string {
 // configures, and the block the curly-brace format puts the rule in. Both are
 // empty for a path that is not part of a rule.
 func natStatementRule(tokens []string) (key, block string) {
+	if lsys, rest := lsysPath(tokens); lsys != "" {
+		key, block = natStatementRule(rest)
+		if key == "" {
+			return "", ""
+		}
+		// The rule is stored under the names of the logical system.
+		parts := strings.Split(key, "/")
+		for i := 1; i < len(parts); i++ {
+			if parts[i] != "" {
+				parts[i] = lsys + "." + parts[i]
+			}
+		}
+		if i := strings.IndexByte(block, '/'); i >= 0 {
+			block = block[:i+1] + lsys + "." + block[i+1:]
+		} else {
+			block = lsys + "." + block
+		}
+		return strings.Join(parts, "/"), block
+	}
 	if len(tokens) < 4 || tokens[0] != "security" || tokens[1] != "nat" {
 		return "", ""
 	}

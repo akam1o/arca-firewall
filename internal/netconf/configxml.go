@@ -60,6 +60,44 @@ type XMLConfig struct {
 	Routing             *XMLRouting            `xml:"routing,omitempty"`
 	Management          *XMLManagement         `xml:"management,omitempty"`
 	Flow                XMLFlow                `xml:"flow"`
+	LogicalSystems      *XMLLogicalSystems     `xml:"logical-systems,omitempty"`
+	SecurityProfiles    *XMLSecurityProfiles   `xml:"security-profiles,omitempty"`
+	Login               *XMLLogin              `xml:"login,omitempty"`
+}
+
+// XMLLogicalSystems names the logical systems. Their objects are in the
+// lists of the configuration under "<logical system>.<name>".
+type XMLLogicalSystems struct {
+	Systems []XMLLogicalSystem `xml:"logical-system"`
+}
+type XMLLogicalSystem struct {
+	Name string `xml:"name,attr"`
+}
+type XMLSecurityProfiles struct {
+	Profiles []XMLSecurityProfile `xml:"security-profile"`
+}
+type XMLSecurityProfile struct {
+	Name           string             `xml:"name,attr"`
+	Root           bool               `xml:"root-logical-system,attr,omitempty"`
+	Limits         []XMLResourceLimit `xml:"limit"`
+	LogicalSystems []string           `xml:"logical-system"`
+}
+type XMLResourceLimit struct {
+	Resource string `xml:"resource,attr"`
+	Maximum  int    `xml:"maximum,attr,omitempty"`
+	Reserved int    `xml:"reserved,attr,omitempty"`
+}
+type XMLLogin struct {
+	Classes []XMLLoginClass `xml:"class"`
+	Users   []XMLLoginUser  `xml:"user"`
+}
+type XMLLoginClass struct {
+	Name          string `xml:"name,attr"`
+	LogicalSystem string `xml:"logical-system,attr,omitempty"`
+}
+type XMLLoginUser struct {
+	Name  string `xml:"name,attr"`
+	Class string `xml:"class,attr"`
 }
 
 type XMLManagement struct {
@@ -1092,6 +1130,32 @@ func ConfigToXML(c config.Config) XMLConfig {
 		}
 		x.RBAC = xr
 	}
+	if len(c.LogicalSystems) > 0 {
+		x.LogicalSystems = &XMLLogicalSystems{}
+		for _, name := range c.LogicalSystemNames() {
+			x.LogicalSystems.Systems = append(x.LogicalSystems.Systems, XMLLogicalSystem{Name: name})
+		}
+	}
+	if len(c.SecurityProfiles) > 0 {
+		x.SecurityProfiles = &XMLSecurityProfiles{}
+		for _, name := range sortedMapKeysGeneric(c.SecurityProfiles) {
+			p := c.SecurityProfiles[name]
+			xp := XMLSecurityProfile{Name: name, Root: p.Root, LogicalSystems: append([]string(nil), p.LogicalSystems...)}
+			for _, resource := range sortedMapKeysGeneric(p.Limits) {
+				xp.Limits = append(xp.Limits, XMLResourceLimit{Resource: resource, Maximum: p.Limits[resource].Maximum, Reserved: p.Limits[resource].Reserved})
+			}
+			x.SecurityProfiles.Profiles = append(x.SecurityProfiles.Profiles, xp)
+		}
+	}
+	if c.Login != nil {
+		x.Login = &XMLLogin{}
+		for _, name := range sortedMapKeysGeneric(c.Login.Classes) {
+			x.Login.Classes = append(x.Login.Classes, XMLLoginClass{Name: name, LogicalSystem: c.Login.Classes[name].LogicalSystem})
+		}
+		for _, name := range sortedMapKeysGeneric(c.Login.Users) {
+			x.Login.Users = append(x.Login.Users, XMLLoginUser{Name: name, Class: c.Login.Users[name]})
+		}
+	}
 	if c.Auth != nil {
 		xa := &XMLAuth{}
 		serverList := func(list []config.AuthServer) []XMLAuthServer {
@@ -1934,6 +1998,40 @@ func ConfigFromXML(x XMLConfig) config.Config {
 		TCPUnreplied:   x.Flow.TCPUnreplied,
 		UDPTimeout:     x.Flow.UDPTimeout,
 		ICMPTimeout:    x.Flow.ICMPTimeout,
+	}
+	if x.LogicalSystems != nil && len(x.LogicalSystems.Systems) > 0 {
+		c.LogicalSystems = map[string]*config.LogicalSystem{}
+		for _, s := range x.LogicalSystems.Systems {
+			c.LogicalSystems[s.Name] = &config.LogicalSystem{}
+		}
+	}
+	if x.SecurityProfiles != nil && len(x.SecurityProfiles.Profiles) > 0 {
+		c.SecurityProfiles = map[string]*config.SecurityProfile{}
+		for _, xp := range x.SecurityProfiles.Profiles {
+			p := &config.SecurityProfile{Root: xp.Root, LogicalSystems: append([]string(nil), xp.LogicalSystems...)}
+			for _, l := range xp.Limits {
+				if p.Limits == nil {
+					p.Limits = map[string]config.ResourceLimit{}
+				}
+				p.Limits[l.Resource] = config.ResourceLimit{Maximum: l.Maximum, Reserved: l.Reserved}
+			}
+			c.SecurityProfiles[xp.Name] = p
+		}
+	}
+	if x.Login != nil {
+		c.Login = &config.LoginConfig{}
+		for _, class := range x.Login.Classes {
+			if c.Login.Classes == nil {
+				c.Login.Classes = map[string]*config.LoginClass{}
+			}
+			c.Login.Classes[class.Name] = &config.LoginClass{LogicalSystem: class.LogicalSystem}
+		}
+		for _, user := range x.Login.Users {
+			if c.Login.Users == nil {
+				c.Login.Users = map[string]string{}
+			}
+			c.Login.Users[user.Name] = user.Class
+		}
 	}
 	c.EnsureDefaults()
 	c.Normalize()

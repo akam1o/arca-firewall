@@ -178,6 +178,11 @@ type Engine struct {
 	sharedCandidate *config.Config
 	// applySeq counts the commits that put a configuration into operation.
 	applySeq uint64
+	// execLsys is the logical system the user of the command being executed
+	// is bound to, and scope the system a show command is limited to while
+	// it runs.
+	execLsys string
+	scope    *showScope
 }
 
 // NewEngine loads persisted state and applies the active configuration. It
@@ -618,6 +623,9 @@ func (e *Engine) clearFailClosedLocked() {
 }
 
 func (e *Engine) activeConfigLocked() config.Config {
+	if e.scope != nil {
+		return e.scope.active
+	}
 	if e.Pending != nil {
 		return e.Pending.Applied
 	}
@@ -1450,6 +1458,7 @@ func (e *Engine) Metrics() (string, error) {
 	fmt.Fprintf(&b, "arca_firewall_sessions_active %d\n", stats.Count)
 	b.WriteString("# TYPE arca_firewall_sessions_limit gauge\n")
 	fmt.Fprintf(&b, "arca_firewall_sessions_limit %d\n", stats.Max)
+	b.WriteString(logicalSystemMetrics(cfg, counters))
 	if ds, ok := e.DP.(interface {
 		DatapathStats() (dataplane.DatapathStats, error)
 	}); ok {
@@ -1762,8 +1771,13 @@ func (e *Engine) LoadForAuthorContext(owner, author, line, content string, ctx [
 	if err := e.checkLockLocked(owner); err != nil {
 		return "", err
 	}
-	if err := e.authorizeLocked(author, "load"); err != nil {
+	if err := e.authorizeRoleLocked(author, "load"); err != nil {
 		e.appendAuditLocked(author, "load", "error", err.Error())
+		return "", err
+	}
+	lsys := e.userLogicalSystemLocked(author)
+	if err := e.loadLogicalSystemLocked(lsys, owner, author, action); err != nil {
+		e.appendAuditLocked(author, "load "+action, "error", lsysAuditDetail(lsys, err.Error()))
 		return "", err
 	}
 	var next config.Config
@@ -1778,8 +1792,8 @@ func (e *Engine) LoadForAuthorContext(owner, author, line, content string, ctx [
 	fail := func(err error) (string, error) {
 		// The text of a load can hold secrets, and so can the statement an
 		// error names.
-		err = errors.New(redactSecrets(err.Error()))
-		e.appendAuditLocked(author, "load "+action, "error", err.Error())
+		err = errors.New(config.LogicalSystemLocalText(lsys, redactSecrets(err.Error())))
+		e.appendAuditLocked(author, "load "+action, "error", lsysAuditDetail(lsys, err.Error()))
 		return "", err
 	}
 	stmts, err := loadStatements(action, content, ctx)
@@ -1791,7 +1805,13 @@ func (e *Engine) LoadForAuthorContext(owner, author, line, content string, ctx [
 	// statement; the mask itself is never stored as a value.
 	restore := e.secretRestorerLocked()
 	for _, st := range stmts {
-		text, err := unmask(restore, st.Text)
+		stmt := st.Text
+		if lsys != "" {
+			if stmt, err = logicalSystemStatement(lsys, stmt); err != nil {
+				return fail(fmt.Errorf("line %d: %s: %v", st.Line, st.Text, err))
+			}
+		}
+		text, err := unmask(restore, stmt)
 		if err != nil {
 			return fail(fmt.Errorf("line %d: %s: %v", st.Line, st.Text, err))
 		}
@@ -1802,7 +1822,7 @@ func (e *Engine) LoadForAuthorContext(owner, author, line, content string, ctx [
 	next.EnsureDefaults()
 	next.Normalize()
 	e.Candidate = next
-	e.appendAuditLocked(author, "load "+action, "ok", "loaded configuration lines")
+	e.appendAuditLocked(author, "load "+action, "ok", lsysAuditDetail(lsys, "loaded configuration lines"))
 	return "load complete", nil
 }
 
@@ -1884,15 +1904,16 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "commit", "rollback", "update", "capture", "support-bundle", "request":
 		audit = true
 	}
-	if err := e.authorizeLocked(author, action); err != nil {
-		e.appendAuditLocked(author, action, "error", redactSecrets(line)+": "+err.Error())
+	lsys := e.userLogicalSystemLocked(author)
+	if err := e.authorizeRoleLocked(author, action); err != nil {
+		e.appendAuditLocked(author, action, "error", lsysAuditDetail(lsys, redactSecrets(line)+": "+err.Error()))
 		return "", err
 	}
 	defer func() {
 		if !audit && retErr == nil {
 			return
 		}
-		detail := redactSecrets(line)
+		detail := lsysAuditDetail(lsys, redactSecrets(line))
 		if reconcile && out != "" {
 			detail += ": " + out
 		}
@@ -1909,6 +1930,15 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 		}
 		e.appendAuditLocked(author, action, outcome, detail)
 	}()
+	if p := e.private[owner]; p != nil && p.Lsys != lsys {
+		// The private candidate was read as another system sees the
+		// configuration.
+		delete(e.private, owner)
+		return "", fmt.Errorf("the logical system of user %q changed; the private candidate was discarded", author)
+	}
+	if lsys != "" {
+		return e.logicalSystemDispatchLocked(lsys, owner, author, tokens, mode, ctx)
+	}
 	if p := e.private[owner]; p != nil {
 		return e.privateDispatchLocked(p, owner, author, tokens, mode, ctx, reconcile)
 	}
@@ -2087,17 +2117,20 @@ func resolveToken(val string, candidates ...string) (string, error) {
 func (e *Engine) showPipelineLocked(tokens []string, mode string, ctx []string) (string, error) {
 	clean, format := extractDisplayFormat(tokens)
 	base, pipeline := splitPipeline(clean)
-	var out string
-	var err error
-	if format != "" {
-		out, err = e.showStructuredLocked(base, mode, ctx, format)
-	} else {
-		out, err = e.showLocked(base, mode, ctx)
-	}
+	out, err := e.showSystemsLocked(base, mode, ctx, format)
 	if err != nil {
 		return "", err
 	}
 	return applyPipeline(out, pipeline)
+}
+
+// showOnceLocked runs a show command on the configuration and the data plane
+// the engine holds at the moment.
+func (e *Engine) showOnceLocked(base []string, mode string, ctx []string, format string) (string, error) {
+	if format != "" {
+		return e.showStructuredLocked(base, mode, ctx, format)
+	}
+	return e.showLocked(base, mode, ctx)
 }
 
 // splitPipeline splits a show command from a trailing | match/except/count
@@ -2344,54 +2377,47 @@ func (e *Engine) showCGNATLocked() (string, error) {
 	return b.String(), nil
 }
 
-func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string, error) {
+// resolveShowTokens returns a show command with the keywords that select what
+// is shown written in full.
+func resolveShowTokens(tokens []string) ([]string, error) {
 	tokens = append([]string(nil), tokens...)
 	if len(tokens) >= 2 && tokens[1] != "|" {
 		kw, err := resolveToken(tokens[1], "configuration", "security", "system", "interfaces", "route", "bgp", "compare", "class-of-service", "version")
 		if err != nil {
-			return "", fmt.Errorf("unknown show command %q: %v", strings.Join(tokens, " "), err)
+			return nil, fmt.Errorf("unknown show command %q: %v", strings.Join(tokens, " "), err)
 		}
 		tokens[1] = kw
 	}
-	if len(tokens) >= 2 && tokens[1] == "configuration" {
-		return e.showConfigurationLocked(tokens[2:], mode, ctx)
-	}
-	if len(tokens) >= 2 && tokens[1] == "version" {
-		if len(tokens) != 2 {
-			return "", fmt.Errorf("usage: show version")
-		}
-		return e.showVersionLocked(), nil
+	if len(tokens) >= 2 && (tokens[1] == "configuration" || tokens[1] == "version") {
+		return tokens, nil
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
 		kw, err := resolveToken(tokens[2], "policies", "policy-match", "match-policies", "policy-diagnostics", "flow", "nat", "nat64", "nptv6", "cgnat", "ike", "ipsec", "wireguard", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace", "qos", "pki", "dataplane")
 		if err != nil {
-			return "", fmt.Errorf("unknown show security command: %v", err)
+			return nil, fmt.Errorf("unknown show security command: %v", err)
 		}
 		tokens[2] = kw
 		if kw == "dataplane" {
-			if len(tokens) != 4 || tokens[3] == "" || !strings.HasPrefix("consistency", tokens[3]) {
-				return "", fmt.Errorf("usage: show security dataplane consistency")
-			}
-			return e.consistencyLocked(false)
+			return tokens, nil
 		}
 		if kw == "flow" && len(tokens) >= 4 && tokens[3] != "|" {
 			sub, err := resolveToken(tokens[3], "session", "trace", "traceoptions", "drop-statistics")
 			if err != nil {
-				return "", fmt.Errorf("unknown show security flow command: %v", err)
+				return nil, fmt.Errorf("unknown show security flow command: %v", err)
 			}
 			tokens[3] = sub
 		}
 		if kw == "ipsec" && len(tokens) >= 4 && tokens[3] != "|" {
 			sub, err := resolveToken(tokens[3], "sa")
 			if err != nil {
-				return "", fmt.Errorf("unknown show security ipsec command: %v", err)
+				return nil, fmt.Errorf("unknown show security ipsec command: %v", err)
 			}
 			tokens[3] = sub
 		}
 		if kw == "ike" && len(tokens) >= 4 && tokens[3] != "|" {
 			sub, err := resolveToken(tokens[3], "proposals", "policies", "gateways", "remote-access")
 			if err != nil {
-				return "", fmt.Errorf("unknown show security ike command: %v", err)
+				return nil, fmt.Errorf("unknown show security ike command: %v", err)
 			}
 			tokens[3] = sub
 		}
@@ -2403,11 +2429,40 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		if tokens[2] == "a" {
 			tokens[2] = "audit"
 		} // preserve the existing abbreviation
-		sub, err := resolveToken(tokens[2], "status", "events", "telemetry", "commit", "audit", "dhcp", "router-advertisement", "capabilities", "configuration-drift", "alarms")
+		if tokens[2] == "s" {
+			tokens[2] = "status"
+		} // preserve the existing abbreviation
+		sub, err := resolveToken(tokens[2], "status", "events", "telemetry", "commit", "audit", "dhcp", "router-advertisement", "capabilities", "configuration-drift", "alarms", "security-profile")
 		if err != nil {
-			return "", fmt.Errorf("unknown show system command: %v", err)
+			return nil, fmt.Errorf("unknown show system command: %v", err)
 		}
 		tokens[2] = sub
+	}
+	return tokens, nil
+}
+
+func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string, error) {
+	tokens, err := resolveShowTokens(tokens)
+	if err != nil {
+		return "", err
+	}
+	if len(tokens) >= 2 && tokens[1] == "configuration" {
+		return e.showConfigurationLocked(tokens[2:], mode, ctx)
+	}
+	if len(tokens) >= 2 && tokens[1] == "version" {
+		if len(tokens) != 2 {
+			return "", fmt.Errorf("usage: show version")
+		}
+		return e.showVersionLocked(), nil
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "dataplane" {
+		if len(tokens) != 4 || tokens[3] == "" || !strings.HasPrefix("consistency", tokens[3]) {
+			return "", fmt.Errorf("usage: show security dataplane consistency")
+		}
+		return e.consistencyLocked(false)
+	}
+	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] == "security-profile" {
+		return e.showSecurityProfileLocked(tokens[3:], "")
 	}
 	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] == "alarms" {
 		if len(tokens) != 3 {
@@ -3382,7 +3437,10 @@ func (e *Engine) sourceNATInterfaceTextLocked(cfg config.Config) string {
 		fmt.Fprintf(w, "%s\t%s\t%s\n", row.Interface, row.Zone, addr)
 	}
 	w.Flush()
-	fmt.Fprintf(&b, "Packets dropped without an interface address: %d\n", st.NoAddressDrops)
+	if e.scope == nil || e.scope.lsys == "" {
+		// The counter is not kept per logical system.
+		fmt.Fprintf(&b, "Packets dropped without an interface address: %d\n", st.NoAddressDrops)
+	}
 	return b.String()
 }
 
@@ -4265,6 +4323,16 @@ const helpText = `Commands:
   show system capabilities          check local feature dependencies
   show system audit [limit N]       list audit log entries
   set system rbac enabled <on|off> | default-role <role> | user <name> role <read-only|operator|admin>
+  set logical-systems <name> interfaces <iface> unit <n> | security ... | applications ... | routing-options static ...
+                                    a logical system: its interfaces, zones, policies, NAT and static routes
+  set system login class <class> logical-system <name> | user <user> class <class>
+                                    bind a user to a logical system
+  set system security-profile <name> <zone|policy|flow-session|nat-source-rule|nat-destination-rule|nat-static-rule> maximum <n> [reserved <n>]
+  set system security-profile <name> logical-system <name> | root-logical-system
+  show system security-profile [<resource>|all-resource] [logical-system <name>|all]
+                                    resources used by each system and their limits
+  show security policies|zones|screen|nat|address-book|applications|flow session ... logical-system <name>|all
+                                    the same command for one logical system or for every system
   set system services dhcp server <name> interface <iface> pool <start>-<end> gateway <ip> [dns <ip>] [netmask <ip>] [lease-time <s>] [server-id <ip>]
   set system services dhcp relay <name> interface <iface> server <ip> [address <ip>] [option82 <on|off>]
   set system services dhcp client <name> interface <iface> [hostname <name>] [renew-time <s>]

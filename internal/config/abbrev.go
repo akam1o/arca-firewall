@@ -40,5 +40,5 @@ func resolveSystemKeyword(val string) (string, error) {
 	if val != "" && (strings.HasPrefix("hostname", val) || strings.HasPrefix("host-name", val)) {
 		return "host-name", nil
 	}
-	return resolveKeyword(val, "host-name", "rbac", "auth", "snmp", "services")
+	return resolveKeyword(val, "host-name", "rbac", "auth", "snmp", "services", "security-profile", "login")
 }

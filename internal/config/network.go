@@ -56,7 +56,7 @@ func (c Config) validateNetwork() error {
 		if !ifaceRe.MatchString(iface) {
 			return fmt.Errorf("invalid interface name %q in vrf assignment", iface)
 		}
-		if _, ok := c.Interfaces[iface]; !ok {
+		if _, ok := c.Interfaces[iface]; !ok && !c.isLsysInstance(vrfName) {
 			return fmt.Errorf("interface %q assigned to vrf %q is not assigned to a zone", iface, vrfName)
 		}
 		if _, ok := c.VRFs[vrfName]; !ok {

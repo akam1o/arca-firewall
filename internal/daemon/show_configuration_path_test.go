@@ -141,7 +141,7 @@ func TestShowConfigurationPathErrorsAndEmptyParts(t *testing.T) {
 		// an enclosing level, a path may not.
 		"show configuration security zones system host-name",
 		"show configuration security policies from-zone trust to-zone untrust policy allow-web match protocol tcp then permit",
-		"show configuration system host-name fw1 security",
+		"show configuration system host-name fw1 interfaces",
 	} {
 		if out, err := e.Execute(line, "operational"); err == nil || !strings.Contains(err.Error(), "invalid configuration path") {
 			t.Errorf("%s: err = %v, output %q", line, err, out)

@@ -80,6 +80,16 @@ type Config struct {
 	Management          *ManagementConfig              `json:"management,omitempty"`
 	Policies            []Policy                       `json:"policies,omitempty"`
 	Flow                Flow                           `json:"flow"`
+	LogicalSystems      map[string]*LogicalSystem      `json:"logical_systems,omitempty"`
+	SecurityProfiles    map[string]*SecurityProfile    `json:"security_profiles,omitempty"`
+	Login               *LoginConfig                   `json:"login,omitempty"`
+
+	// lsysTables holds the routing tables of the logical systems while a
+	// command of the root system runs without them.
+	lsysTables map[int]bool
+	// lsysLocal marks the configuration of a logical system as the logical
+	// system shows it: RenderSet leaves out what only the root system sets.
+	lsysLocal bool
 }
 
 // NATRule describes SNAT, DNAT or static NAT.
@@ -821,6 +831,21 @@ func (c Config) Clone() Config {
 		}
 		out.RBAC = r
 	}
+	if c.LogicalSystems != nil {
+		out.LogicalSystems = make(map[string]*LogicalSystem, len(c.LogicalSystems))
+		for k := range c.LogicalSystems {
+			out.LogicalSystems[k] = &LogicalSystem{}
+		}
+	}
+	if c.SecurityProfiles != nil {
+		out.SecurityProfiles = make(map[string]*SecurityProfile, len(c.SecurityProfiles))
+		for k, v := range c.SecurityProfiles {
+			out.SecurityProfiles[k] = v.clone()
+		}
+	}
+	if c.Login != nil {
+		out.Login = c.Login.clone()
+	}
 	out.Auth = c.cloneAuth()
 	out.SNMP = c.cloneSNMP()
 	if c.Telemetry != nil {
@@ -877,7 +902,7 @@ var (
 )
 
 // Validate checks configuration consistency and returns a descriptive error.
-func (c Config) Validate() error {
+func (c Config) validate() error {
 	if c.SchemaVersion != 0 && c.SchemaVersion != 1 {
 		return fmt.Errorf("unsupported configuration schema_version %d (want 1)", c.SchemaVersion)
 	}
@@ -1635,7 +1660,12 @@ func (c Config) Marshal() ([]byte, error) {
 }
 
 // Set applies a candidate edit command (without the leading "set").
+// Set applies a set command. args is the command without the verb.
 func (c *Config) Set(args []string) error {
+	return c.lsysApply("set", args, (*Config).set)
+}
+
+func (c *Config) set(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("incomplete set command")
 	}
@@ -1692,12 +1722,18 @@ func (c *Config) Set(args []string) error {
 			if err == nil && kw == "services" {
 				return c.setSystemServices(args[2:])
 			}
+			if err == nil && kw == "security-profile" {
+				return c.setSystemSecurityProfile(args[2:])
+			}
+			if err == nil && kw == "login" {
+				return c.setSystemLogin(args[2:])
+			}
 			if len(args) == 3 && kw == "host-name" {
 				c.Hostname = args[2]
 				return nil
 			}
 		}
-		return fmt.Errorf("usage: set system host-name <name> | rbac ... | auth ... | snmp ... | services ...")
+		return fmt.Errorf("usage: set system host-name <name> | rbac ... | login ... | security-profile ... | auth ... | snmp ... | services ...")
 	case "zone":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: set zone <zone>")
@@ -2304,7 +2340,12 @@ func (c *Config) setPolicy(args []string) error {
 }
 
 // Delete applies a candidate delete command (without the leading "delete").
+// Delete applies a delete command. args is the command without the verb.
 func (c *Config) Delete(args []string) error {
+	return c.lsysApply("delete", args, (*Config).delete)
+}
+
+func (c *Config) delete(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("incomplete delete command")
 	}
@@ -2361,6 +2402,12 @@ func (c *Config) Delete(args []string) error {
 			if err == nil && kw == "services" {
 				return c.deleteSystemServices(args[2:])
 			}
+			if err == nil && kw == "security-profile" {
+				return c.deleteSystemSecurityProfile(args[2:])
+			}
+			if err == nil && kw == "login" {
+				return c.deleteSystemLogin(args[2:])
+			}
 			if kw == "host-name" && len(args) == 3 && args[2] != c.Hostname {
 				return fmt.Errorf("system host-name is %q, not %q", c.Hostname, args[2])
 			}
@@ -2369,7 +2416,7 @@ func (c *Config) Delete(args []string) error {
 				return nil
 			}
 		}
-		return fmt.Errorf("usage: delete system host-name | rbac ... | auth ... | snmp ... | services ...")
+		return fmt.Errorf("usage: delete system host-name | rbac ... | login ... | security-profile ... | auth ... | snmp ... | services ...")
 	case "zone":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: delete zone <zone>")

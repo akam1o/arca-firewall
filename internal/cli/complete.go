@@ -43,6 +43,12 @@ type Dynamic struct {
 	Screens         []string
 	WANLinks        []string
 	WireGuardIfaces []string
+
+	LogicalSystems   []string
+	SecurityProfiles []string
+	LoginClasses     []string
+	// Systems holds the names each logical system defines, by its name.
+	Systems map[string]Dynamic
 }
 
 // ParseDynamic extracts names from "show configuration | display set" output.
@@ -59,12 +65,28 @@ func ParseDynamic(text string) Dynamic {
 		}
 		*dst = append(*dst, v)
 	}
+	systems := map[string][]string{}
 	for _, line := range strings.Split(text, "\n") {
 		f := strings.Fields(line)
+		if len(f) >= 3 && f[0] == "set" && f[1] == "logical-systems" {
+			// The statements of a logical system name its own objects.
+			add(&d.LogicalSystems, f[2])
+			systems[f[2]] = append(systems[f[2]], "set "+strings.Join(f[3:], " "))
+			continue
+		}
 		if len(f) < 5 || f[0] != "set" {
 			continue
 		}
 		switch {
+		case f[1] == "system" && f[2] == "security-profile":
+			add(&d.SecurityProfiles, f[3])
+		case f[1] == "system" && f[2] == "login" && f[3] == "class":
+			add(&d.LoginClasses, f[4])
+		case f[1] == "system" && f[2] == "login" && f[3] == "user":
+			add(&d.Users, f[4])
+			if len(f) >= 7 && f[5] == "class" {
+				add(&d.LoginClasses, f[6])
+			}
 		case f[1] == "security" && f[2] == "zones" && f[3] == "security-zone":
 			add(&d.Zones, f[4])
 			if len(f) >= 7 && (f[5] == "interfaces" || f[5] == "interface") {
@@ -162,8 +184,26 @@ func ParseDynamic(text string) Dynamic {
 	sort.Strings(d.Users)
 	sort.Strings(d.NATRuleSets)
 	sort.Strings(d.Screens)
+	sort.Strings(d.LogicalSystems)
+	sort.Strings(d.SecurityProfiles)
+	sort.Strings(d.LoginClasses)
 	for k := range d.Policies {
 		sort.Strings(d.Policies[k])
+	}
+	for name, lines := range systems {
+		if d.Systems == nil {
+			d.Systems = map[string]Dynamic{}
+		}
+		d.Systems[name] = ParseDynamic(strings.Join(lines, "\n"))
+	}
+	return d
+}
+
+// system returns the names that are visible at path: those of the logical
+// system the path is in, or those of the root system.
+func (d Dynamic) system(path []string) Dynamic {
+	if len(path) >= 2 && path[0] == "logical-systems" {
+		return d.Systems[path[1]]
 	}
 	return d
 }
@@ -338,8 +378,17 @@ func completeTokens(tokens []string, mode string, dyn Dynamic) []Candidate {
 	return nil
 }
 
-func completeSchema(args []string, verb string, dyn Dynamic) []Candidate {
+func completeSchema(args []string, verb string, all Dynamic) []Candidate {
 	lookup := func(kind string, path []string) []string {
+		switch kind {
+		case "logical-systems":
+			return all.LogicalSystems
+		case "security-profiles":
+			return all.SecurityProfiles
+		case "login-classes":
+			return all.LoginClasses
+		}
+		dyn := all.system(path)
 		switch kind {
 		case "zones":
 			return dyn.Zones
@@ -439,7 +488,16 @@ func uniqueStrings(items []string) []string {
 func completePolicyPath(verb string, args []string, dyn Dynamic) []Candidate {
 	// args must start with security policies ...
 	if len(args) == 0 {
+		if len(dyn.LogicalSystems) > 0 {
+			return list(c("security", "security hierarchy"), c("logical-systems", "logical system"))
+		}
 		return list(c("security", "security hierarchy"))
+	}
+	if args[0] == "logical-systems" {
+		if len(args) == 1 {
+			return values(dyn.LogicalSystems, "logical system")
+		}
+		return completePolicyPath(verb, args[2:], dyn.Systems[args[1]])
 	}
 	if args[0] != "security" {
 		return nil

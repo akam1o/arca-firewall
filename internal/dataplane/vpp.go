@@ -489,6 +489,7 @@ func renderVPPConfigAt(cfg config.Config, now time.Time, pbrRoutes []routing.Pol
 	}
 
 	renderQoSLines(&b, cfg)
+	renderLogicalSystemLines(&b, cfg)
 
 	protectZones := make([]string, 0, len(cfg.ZoneProtections))
 	for z := range cfg.ZoneProtections {
@@ -750,6 +751,40 @@ func renderVPPConfigAt(cfg config.Config, now time.Time, pbrRoutes []routing.Pol
 	return b.String()
 }
 
+// renderLogicalSystemLines names the logical systems with their session
+// limits, then the zones of each. The plugin counts the sessions of a
+// system, holds it to its maximum, keeps what the others have reserved
+// free, and drops packets between zones of different systems. A zone that
+// no line names belongs to the root system.
+func renderLogicalSystemLines(b *strings.Builder, cfg config.Config) {
+	root := cfg.SystemResourceLimit("", config.ResourceSession)
+	if len(cfg.LogicalSystems) == 0 && root == (config.ResourceLimit{}) {
+		return
+	}
+	fmt.Fprintf(b, "LSYS %s %d %d\n", RootLogicalSystem, root.Maximum, root.Reserved)
+	for _, name := range cfg.LogicalSystemNames() {
+		limit := cfg.SystemResourceLimit(name, config.ResourceSession)
+		fmt.Fprintf(b, "LSYS %s %d %d\n", name, limit.Maximum, limit.Reserved)
+	}
+	zones := vppZones(cfg)
+	for zone := range cfg.ZoneProtections {
+		zones[zone] = true
+	}
+	for zone := range cfg.ZoneScreens {
+		zones[zone] = true
+	}
+	names := make([]string, 0, len(zones))
+	for zone := range zones {
+		if cfg.LogicalSystemOf(zone) != "" {
+			names = append(names, zone)
+		}
+	}
+	sort.Strings(names)
+	for _, zone := range names {
+		fmt.Fprintf(b, "ZONE_LSYS %s %s\n", zone, cfg.LogicalSystemOf(zone))
+	}
+}
+
 type vppStats struct {
 	DefaultDrops      uint64
 	SessionLimitDrops uint64
@@ -761,6 +796,23 @@ type vppStats struct {
 // ZoneCounterKey returns the counter map key for a per-zone drop reason.
 func ZoneCounterKey(zone, reason string) string {
 	return "zone:" + zone + ":" + reason
+}
+
+// RootLogicalSystem is the name the data plane gives the root system. No
+// logical system can be called that.
+const RootLogicalSystem = "root"
+
+// The per-system values of the data plane, as LogicalSystemCounterKey names
+// them, in the order the plugin prints them.
+var LogicalSystemCounters = []string{"sessions", "maximum", "reserved", "limit-drops", "pool-drops", "isolation-drops"}
+
+// LogicalSystemCounterKey returns the counter map key for a value of a
+// logical system, or of the root system when lsys is "".
+func LogicalSystemCounterKey(lsys, what string) string {
+	if lsys == "" {
+		lsys = RootLogicalSystem
+	}
+	return "lsys:" + lsys + ":" + what
 }
 
 func parseVPPShowRules(output string) (map[string]uint64, vppStats, bool) {
@@ -816,6 +868,23 @@ func parseVPPShowRules(output string) (map[string]uint64, vppStats, bool) {
 				continue
 			}
 			result[ZoneCounterKey(fields[1], "screen-drops")] = drops
+		case "LSYS":
+			if len(fields) != 2+len(LogicalSystemCounters) {
+				continue
+			}
+			values := make([]uint64, len(LogicalSystemCounters))
+			ok := true
+			for i := range values {
+				v, err := strconv.ParseUint(fields[2+i], 10, 64)
+				ok = ok && err == nil
+				values[i] = v
+			}
+			if !ok {
+				continue
+			}
+			for i, what := range LogicalSystemCounters {
+				result["lsys:"+fields[1]+":"+what] = values[i]
+			}
 		case "STATS":
 			if len(fields) != 6 {
 				continue

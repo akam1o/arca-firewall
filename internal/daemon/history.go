@@ -109,7 +109,18 @@ func requiredRoleForAction(action string) string {
 	}
 }
 
+// authorizeLocked checks whether the role of author permits action on the
+// firewall as a whole. A user bound to a logical system is refused: only the
+// CLI commands limit what such a user reads and changes to that system, and
+// they check the role with authorizeRoleLocked.
 func (e *Engine) authorizeLocked(author, action string) error {
+	if err := e.denyLogicalSystemUserLocked(author); err != nil {
+		return err
+	}
+	return e.authorizeRoleLocked(author, action)
+}
+
+func (e *Engine) authorizeRoleLocked(author, action string) error {
 	role, scopes, rbacEnabled, err := e.resolveAuthorLocked(author)
 	if err != nil {
 		return err

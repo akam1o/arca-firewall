@@ -810,7 +810,7 @@ func (c *Config) nextFreeVRFTable() int {
 		used[v.Table] = true
 	}
 	for i := 1; i <= 65535; i++ {
-		if !used[i] {
+		if !used[i] && !c.lsysTables[i] {
 			return i
 		}
 	}
