@@ -182,6 +182,44 @@ or Experimental. For Experimental features:
 - The release gate exercises one upgrade and one downgrade path per release;
   the feature matrix names the versions.
 
+## Changes in 1.1.0
+
+Release 1.1.0 makes the CLI follow Junos SRX. The changes below go beyond
+what the rules above allow in a minor release; keeping the earlier behaviour
+would have kept the difference from Junos. The complete list is in the
+[changelog](../CHANGELOG.md), and what to check is in
+[operations](operations.md#upgrading-from-100).
+
+- Structured output: `show configuration | display set` and `save` print
+  `set system host-name` instead of `set system hostname`. Both forms load,
+  so a set file of 1.0.0 loads into 1.1.0. A set file that 1.1.0 saved with a
+  host name does not load into 1.0.0. The field in `config.json`, in backups,
+  in `| display json` and in the management APIs is still `hostname`.
+- Structured output: `| display set` lists named NAT rules and NAT rule-sets
+  in evaluation order. 1.0.0 listed the rule-sets first.
+- Commands: `configure exclusive` discards the uncommitted changes when the
+  session leaves configuration mode, and `configure private` edits a
+  candidate of the session. In 1.0.0 both did the same as `configure`.
+  `configure` followed by any other word is an error; 1.0.0 ignored the
+  words.
+- Commands: while a `commit confirmed` is pending, the candidate can be
+  edited, `show | compare` compares the candidate with the running
+  configuration, and revision 0 is the applied configuration in
+  `rollback <n>` and `show system commit`.
+- Validation: a bracketed list after `match application`, `application-set`,
+  `protocol` or `destination-port`, or for an address of a NAT rule, is an
+  error. 1.0.0 used the first value and dropped the rest.
+- The text of `show configuration` without `| display` is the curly-brace
+  format. Text output is not an interface; scripts that read it need
+  `| display set` or `| display json`.
+
+`config.json`, `state.json` and backups keep `schema_version` 1. The one new
+field is `translate_source_interface` of a source NAT rule. 1.0.0 does not
+know it, so a downgrade needs the backup taken before the upgrade, as for
+every added field. The gate of release 1.1.0 upgrades from the published
+1.0.0 package and downgrades to it with a small lab configuration; the items
+above were not exercised across the upgrade in the lab (`NOT_RUN`).
+
 ## Releases before 1.0
 
 For 0.x:

@@ -399,8 +399,8 @@ arca-fw> show configuration security policies | display set | match permit
 arca-fw> show version
 Hostname: fw1
 Product: arca-firewall
-arca-firewalld version: 1.0.1
-arcafwctl version: 1.0.1
+arca-firewalld version: 1.1.0
+arcafwctl version: 1.1.0
 Git commit: 0123456789ab
 Build: go1.26.0 linux/amd64
 VPP version: 26.10-release
@@ -902,13 +902,17 @@ commit complete
 ## 検証結果
 
 検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。この表のコマンドは
-リリース 1.0.0 より後に追加したもので、リリース判定試験では実行していません。
+リリース 1.1.0 で追加したものです。このリリースからは、判定試験の `junos-cli` が、
+パッケージのデーモンとプラグインを使い、Debian 12 と 13 でワーカー 2 個の構成で
+`scripts/junos-cli-live.py` を実行します。リリース 1.1.0 の判定試験の結果は、
+リリースに添付したラボ証跡にあります。下記の実行結果は、この試験項目を追加する前の
+ものです。
 
 | 確認内容 | 区分 | 対象 |
 | --- | --- | --- |
 | `hierarchy_test.go`、`render_path_test.go`、`secret_restore_test.go`、`natorder_test.go`、`hostname_test.go`、`application_any_test.go`、`merge_test.go`（`internal/config`）、`container_test.go`、`hostname_test.go`（`internal/schema`） | L1 | 波括弧形式とその往復、パスを指定した設定の一部の表示、マスクされた秘密情報、NAT ルールの順序、`host-name`、`application any`、専用の候補設定の 3 者間マージ |
 | `load_hierarchy_test.go`、`show_configuration_path_test.go`、`show_version_test.go`、`match_policies_test.go`、`private_test.go`、`confirmed_edit_test.go`（`internal/daemon`）、`complete_test.go`（`internal/cli`）、`main_test.go`（`cmd/arcafwctl`） | L1、L2 | 同じコマンドをデーモン経由で実行します。データプレーンは代役です。セッション、ロック、commit、rollback、確認待ちのタイマー、補完を確認します |
-| `scripts/junos-cli-live.py` のステップ 1～4 | L3 | デーモンと実際の VPP。下記のラボでの実行結果を参照してください |
+| `scripts/junos-cli-live.py` のステップ 1～4 | L3 | デーモンと実際の VPP。下記のラボでの実行結果と、判定試験の `junos-cli` で実行します |
 
 ### Junos 形式のコマンドのラボでの実行結果
 

@@ -38,7 +38,7 @@ make release-validation PROFILE=release  # reads build/evidence
 | `ha` | 2 つの VPP インスタンスと witness を使います。セッション同期が両ノードで最新であることを確認します。アクティブノードの HA プロセスを停止した後、スタンバイが引き継ぐ前に送ったパケットは転送されません。その後、スタンバイが送信元 NAT の往復 33 回を転送し、旧ノードはそのどれも転送せず、引き継ぎは `ha.max_failover_ms`（7,000 ms）以内に完了します。 |
 | `alarms` | 警告と重大のしきい値でのリソースアラーム、その解除、整合性監査の不整合、IPS のバッファーとキューのアラームです。[データプレーンの状態確認](dataplane-health.ja.md)を参照してください。 |
 | `junos-cli` | パッケージの `arca-firewalld` とプラグインを、ワーカー 2 個の VPP インスタンスで動かし、CLI ソケット経由で操作します。`show version` が試験対象のバージョンを表示すること、`show configuration` の出力を読み込み直しても差分が出ないこと、2 つの `configure private` セッションが別々の変更をコミットでき、競合するコミットは拒否されること、`commit confirmed 1` の確認待ち中の編集がロールバックで破棄され、ロールバックがコミットの 55～90 秒後に起きることを確認します。`source-nat interface` では、UDP パケットと TCP 接続がすべて出力インターフェースのアドレスから届いて応答が返ること（アドレスの変更後と 2 つ目の出力インターフェースでも同じ）、削除したアドレスのセッションが閉じること、アドレスのないインターフェースからは 1 パケットも出ないこと（8 パケットを送り、破棄と NAT 失敗がそれぞれ 8 件）を確認します。IPv6 は変換せずに転送されます。 |
-| `freeze` | インストールしたパッケージと実際の systemd サービスを使います。設定を保ったままの `upgrade_from` のリリース（0.50.0）の公開パッケージからのアップグレードとダウングレード、そのリリースのバックアップの復元、並列に繰り返す CLI コマンドが 1 つも失敗しないこと、デーモンの再起動後と VPP の再起動後の復旧が `recovery.max_daemon_restart_ms` と `recovery.max_vpp_restart_ms` 以内であること、ワーカー 0、1、2 個での TCP 通信が `tcp.min_mbps`、`tcp.max_drain_ms`、`tcp.min_cps`、`tcp.max_p99_ms` を満たすことを確認します。 |
+| `freeze` | インストールしたパッケージと実際の systemd サービスを使います。設定を保ったままの `upgrade_from` のリリース（1.0.0）の公開パッケージからのアップグレードとダウングレード、そのリリースのバックアップの復元、並列に繰り返す CLI コマンドが 1 つも失敗しないこと、デーモンの再起動後と VPP の再起動後の復旧が `recovery.max_daemon_restart_ms` と `recovery.max_vpp_restart_ms` 以内であること、ワーカー 0、1、2 個での TCP 通信が `tcp.min_mbps`、`tcp.max_drain_ms`、`tcp.min_cps`、`tcp.max_p99_ms` を満たすことを確認します。 |
 | `trex-128000` | 別の VM から毎秒 128,000 パケットを 5 秒間送り、その間に 8,192 セッションと 20 回の commit を処理します。パケットが 1 つも失われず、送信レートが指定値の 95% 以上であることを確認します。 |
 
 閾値と `upgrade_from` は `scripts/release-gate.json` で宣言します。閾値は確定しており、このファイルの `status` は「confirmed for 1.0 on the lab VM profile」です。
@@ -52,7 +52,7 @@ make release-validation PROFILE=release  # reads build/evidence
 | `recovery.max_daemon_restart_ms` | 2,500 ms |
 | `recovery.max_vpp_restart_ms` | 3,000 ms |
 | `ha.max_failover_ms` | 7,000 ms |
-| `upgrade_from` | 0.50.0 |
+| `upgrade_from` | 1.0.0 |
 
 値は、4 vCPU のラボ VM での測定値から決めた退行検出用の境界です。根拠にした測定は、このファイルの `derived_from` に書いてあります。ほかのハードウェアでの性能を示す値ではありません。
 

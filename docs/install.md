@@ -129,7 +129,7 @@ keyless signing. Verification needs `cosign`; install it as described in the
 [Sigstore documentation](https://docs.sigstore.dev/cosign/system_config/installation/).
 
 1. Verify the signature of `SHA256SUMS`. Replace `<version>` with the release
-   you downloaded, for example `1.0.0`:
+   you downloaded, for example `1.1.0`:
 
    ```sh
    cosign verify-blob SHA256SUMS \

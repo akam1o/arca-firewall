@@ -38,7 +38,7 @@ The eleven lab measurements are taken on a Debian 12 VM and a Debian 13 VM with 
 | `ha` | Two VPP instances with a witness: session synchronisation is current on both nodes; after the HA process of the active node is stopped, a packet sent before the standby takes over is not forwarded; the standby then forwards 33 source NAT round trips, the old node forwards none of them, and the takeover completes within `ha.max_failover_ms` (7,000 ms). |
 | `alarms` | Resource alarms at the warning and critical thresholds, their clearing, an inconsistent consistency audit, and the IPS buffer and queue alarms; see [data-plane health](dataplane-health.md). |
 | `junos-cli` | The packaged `arca-firewalld` and plugin with a VPP instance of two workers, driven through the CLI socket. `show version` reports the version under test; the output of `show configuration` loads back without a change; two `configure private` sessions commit different changes and a conflicting commit is refused; edits made while `commit confirmed 1` is pending are discarded by the rollback, which happens 55 to 90 seconds after the commit. With `source-nat interface`, every UDP datagram and TCP connection arrives from the address of the output interface and is answered, also after the address changes and over a second output interface; the sessions of a removed address are closed; and no datagram leaves an interface without an address: 8 are sent, and 8 are counted as dropped and as NAT failures. IPv6 is forwarded untranslated. |
-| `freeze` | With the installed package and the real systemd services: upgrade from the published package of the `upgrade_from` release (0.50.0) and downgrade with the configuration preserved, restore of a backup of that release, repeated CLI commands in parallel with none failing, recovery after a daemon restart and after a VPP restart within `recovery.max_daemon_restart_ms` and `recovery.max_vpp_restart_ms`, and TCP runs with 0, 1 and 2 workers that meet `tcp.min_mbps`, `tcp.max_drain_ms`, `tcp.min_cps` and `tcp.max_p99_ms`. |
+| `freeze` | With the installed package and the real systemd services: upgrade from the published package of the `upgrade_from` release (1.0.0) and downgrade with the configuration preserved, restore of a backup of that release, repeated CLI commands in parallel with none failing, recovery after a daemon restart and after a VPP restart within `recovery.max_daemon_restart_ms` and `recovery.max_vpp_restart_ms`, and TCP runs with 0, 1 and 2 workers that meet `tcp.min_mbps`, `tcp.max_drain_ms`, `tcp.min_cps` and `tcp.max_p99_ms`. |
 | `trex-128000` | 128,000 packets per second for five seconds from a separate VM, with 8,192 sessions and 20 commits during the traffic: no packet is lost and at least 95% of the offered rate is reached. |
 
 The thresholds and `upgrade_from` are declared in `scripts/release-gate.json`. They are set: the `status` field of the file reads "confirmed for 1.0 on the lab VM profile".
@@ -52,7 +52,7 @@ The thresholds and `upgrade_from` are declared in `scripts/release-gate.json`. T
 | `recovery.max_daemon_restart_ms` | 2,500 ms |
 | `recovery.max_vpp_restart_ms` | 3,000 ms |
 | `ha.max_failover_ms` | 7,000 ms |
-| `upgrade_from` | 0.50.0 |
+| `upgrade_from` | 1.0.0 |
 
 The values are regression bounds derived from measurements on the 4-vCPU lab VM; `derived_from` in the file names them. They are not performance claims for other hardware.
 

@@ -394,8 +394,8 @@ arca-fw> show configuration security policies | display set | match permit
 arca-fw> show version
 Hostname: fw1
 Product: arca-firewall
-arca-firewalld version: 1.0.1
-arcafwctl version: 1.0.1
+arca-firewalld version: 1.1.0
+arcafwctl version: 1.1.0
 Git commit: 0123456789ab
 Build: go1.26.0 linux/amd64
 VPP version: 26.10-release
@@ -899,14 +899,17 @@ Operational commands:
 ## Verification
 
 The levels are defined in the [feature matrix](feature-matrix.md). The
-commands in this table were added after release 1.0.0. The release gate has
-not run on them.
+commands in this table were added in release 1.1.0. From that release on the
+gate entry `junos-cli` runs `scripts/junos-cli-live.py` with the packaged
+daemon and plugin on Debian 12 and 13, with two workers. The results of the
+gate of release 1.1.0 are in the lab evidence attached to the release; the
+run recorded below was made before the entry existed.
 
 | Check | Level | Covers |
 | --- | --- | --- |
 | `hierarchy_test.go`, `render_path_test.go`, `secret_restore_test.go`, `natorder_test.go`, `hostname_test.go`, `application_any_test.go`, `merge_test.go` (`internal/config`); `container_test.go`, `hostname_test.go` (`internal/schema`) | L1 | The curly-brace format and its round trip, the part of the configuration at a path, masked secrets, the order of NAT rules, `host-name`, `application any`, and the three-way merge of a private candidate |
 | `load_hierarchy_test.go`, `show_configuration_path_test.go`, `show_version_test.go`, `match_policies_test.go`, `private_test.go`, `confirmed_edit_test.go` (`internal/daemon`); `complete_test.go` (`internal/cli`); `main_test.go` (`cmd/arcafwctl`) | L1, L2 | The same commands through the daemon with a stand-in data plane: sessions, locks, commit, rollback, the confirmation timer and completion |
-| `scripts/junos-cli-live.py`, steps 1 to 4 | L3 | The daemon and a real VPP, in the lab run below |
+| `scripts/junos-cli-live.py`, steps 1 to 4 | L3 | The daemon and a real VPP, in the lab run below and in the gate entry `junos-cli` |
 
 ### Lab run of the Junos-style commands
 

@@ -4,7 +4,7 @@ English | [日本語](CHANGELOG.ja.md)
 
 All notable changes to arca-firewall are recorded in this file. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). The project intends to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0; 0.x releases made incompatible changes without notice. Release dates are omitted because the 0.x tags carry no meaningful dates. An entry describes what a release added or changed, not the current support status of a feature; for that, see [docs/feature-matrix.md](docs/feature-matrix.md).
 
-## [Unreleased]
+## [1.1.0]
 
 ### Changed
 
@@ -19,10 +19,11 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 - `show configuration | display set` lists the named NAT rules and the NAT rule-sets in evaluation order. It listed the rule-sets first, so a configuration that was loaded from the output evaluated the rule-set rules before the named rules, whatever the order had been.
 - Release validation: `scripts/freeze-lab.py` compares `show configuration | display json` across the upgrade and the downgrade instead of the text of `show configuration`. Save `previous.conf` in that format.
 - Release validation: the gate has a `junos-cli` lab entry for each Debian release, which makes 38 mandatory checks instead of 36. `scripts/release-lab.sh` runs `scripts/junos-cli-live.py` against the packaged daemon and plugin with two workers: the Junos-style commands of this release through the CLI socket, and `source-nat interface` with packets. Stage `scripts/junos-cli-live.py` in the lab with the other scripts.
+- Release validation: `freeze` upgrades from the published 1.0.0 packages and downgrades to them (`upgrade_from` in `scripts/release-gate.json`, revision 5). The thresholds are unchanged.
 
 ### Added
 
-- `set system host-name <name>` and `delete system host-name`, as on Junos. `set system hostname` is still accepted and sets the same item. The display and `| display set` now print `host-name`, so a set file that is saved from this release does not load on 1.0.1 or earlier. The field in saved configuration files and in the management APIs remains `hostname`.
+- `set system host-name <name>` and `delete system host-name`, as on Junos. `set system hostname` is still accepted and sets the same item. The display and `| display set` now print `host-name`, so a set file that is saved from this release does not load on 1.0.0 or earlier. The field in saved configuration files and in the management APIs remains `hostname`.
 - `match application any` in security policies and NAT rules, as on Junos. It matches every protocol and port, as a policy without `application`, `protocol` and `destination-port` does, and is not an application object. Giving it with `protocol` or `destination-port` in one command is an error. A configuration that defines its own application or application set named `any` keeps using that definition, and the definition cannot be deleted while a policy or NAT rule refers to it.
 - `load merge` and `load override` read the curly-brace format that `show configuration` prints, from a file or the terminal, and still read set commands; the format is told from the text. The statements go through the checks of the `set` command in the order of the text, inside an edit level they are relative to it, and an error names the line of the input and leaves the candidate unchanged. Comments, quoted values, lists and `inactive:` before a policy are read; quoted text with spaces is read for a description and is an error elsewhere. Levels can be nested 32 deep and the text can be 8 MiB long. `load set` reads set commands only and rejects the curly-brace format. The gRPC `Load` request reads the same formats.
 - `load ... <file|terminal> relative` is accepted. A load inside an edit level was relative to it already, so the word changes nothing.
@@ -690,6 +691,7 @@ Versions 0.49.1 (documentation only) and 0.49.2 (a development stage) were not t
   - Added `show security policies`, `show security flow session` and `show system status`.
   - Added `set flow timeout …` and a session limit.
 
+[1.1.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.1.0
 [1.0.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.0.0
 [0.50.0]: https://github.com/akam1o/arca-firewall/releases/tag/v0.50.0
 [0.49.8]: https://github.com/akam1o/arca-firewall/releases/tag/v0.49.8

@@ -171,8 +171,10 @@ Plan a maintenance window. For an active/standby pair, see
    ```
 
    Keep the package of the installed version as well; you need it to roll
-   back. When the installed version is 0.50.0 or earlier, also work through
-   [Upgrading from 0.50.0 or earlier](#upgrading-from-0500-or-earlier) now.
+   back. When the installed version is 1.0.0, read
+   [Upgrading from 1.0.0](#upgrading-from-100) now. When it is 0.50.0 or
+   earlier, also work through
+   [Upgrading from 0.50.0 or earlier](#upgrading-from-0500-or-earlier).
 
 3. Verify the new package as described in the
    [installation guide](install.md#verify-the-release).
@@ -214,11 +216,49 @@ Plan a maintenance window. For an active/standby pair, see
    The last command compares the configuration with the set commands saved
    before the upgrade and prints nothing when they are identical. After an
    upgrade from 0.50.0 it prints the lines with IKE pre-shared keys and
-   WireGuard keys, because the newer release masks them. Then pass traffic
-   and check `show security flow session`.
+   WireGuard keys, because the newer release masks them. After an upgrade
+   from 1.0.0 to 1.1.0 it prints the host name, which 1.1.0 writes as
+   `set system host-name`, and the NAT lines when both named NAT rules and
+   rule-sets are configured, because 1.1.0 lists them in evaluation order.
+   Then pass traffic and check `show security flow session`.
 
 Until VPP is restarted, the old plugin keeps running with the new daemon.
 That combination is not supported.
+
+### Upgrading from 1.0.0
+
+A stored configuration and a backup of 1.0.0 load unchanged into 1.1.0, and
+no default changes. Release 1.1.0 changes the CLI where it differed from
+Junos SRX. Check these points before you install the package:
+
+- **Scripts that read `show configuration`** without `| display` get the
+  curly-brace format with the hierarchy of the `set` statements. Read
+  `| display set` or `| display json` instead.
+- **Set files**: `| display set` and `save` write `set system host-name`.
+  1.1.0 reads both forms, and 1.0.0 reads `set system hostname` only. Keep
+  the set file saved before the upgrade in case you roll back.
+- **Set files written by hand**: a bracketed list after `match application`,
+  `application-set`, `protocol` or `destination-port`, or for an address of
+  a NAT rule, is an error. 1.0.0 used the first value and dropped the rest.
+- **`configure exclusive`** discards the uncommitted changes when the session
+  leaves configuration mode, and **`configure private`** edits a candidate of
+  the session. In 1.0.0 both did the same as `configure`. `configure`
+  followed by another word is an error, and `arcafwctl -c` stops at a
+  `configure` that is refused. Check the scripts that use these commands.
+- **`commit confirmed`**: the candidate can be edited while the confirmation
+  is pending, and `show | compare` then compares it with the running
+  configuration. `rollback <n>` and `show system commit` count the applied
+  configuration as revision 0.
+- **gRPC**: the `Execute` request refuses `configure private`.
+- **`source-nat interface`** needs the plugin of 1.1.0: restart VPP, as step
+  5 says, before you commit such a rule. 1.0.0 does not know the rule, so a
+  rollback has to restore the backup taken before the upgrade, as
+  [Rollback to the previous release](#rollback-to-the-previous-release)
+  describes.
+
+The release gate upgrades from the published 1.0.0 package with a small lab
+configuration and downgrades to it; the items above were not exercised
+across the upgrade in the lab (`NOT_RUN`).
 
 ### Upgrading from 0.50.0 or earlier
 
@@ -453,7 +493,8 @@ from the gate of release 1.0.0, run on the release commit `d8abdc3` with the
 published packages. They are single runs on virtual machines and are not
 guarantees. The earlier release was 0.50.0, installed from its published
 packages. The same numbers are in the `lab-evidence.json` attached to the
-release.
+release. The gate of release 1.1.0 uses 1.0.0 as the earlier release, and its
+numbers are in the `lab-evidence.json` attached to that release.
 
 | Step | Debian 12 | Debian 13 |
 | --- | --- | --- |

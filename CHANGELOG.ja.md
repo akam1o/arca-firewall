@@ -4,7 +4,7 @@
 
 arca-firewall の主な変更をこのファイルに記録します。書式は [Keep a Changelog 1.1.0](https://keepachangelog.com/ja/1.1.0/) に従います。1.0.0 以降は[セマンティックバージョニング](https://semver.org/lang/ja/spec/v2.0.0.html)に従う予定です。0.x の各版では、予告なく互換性のない変更を加えました。0.x のタグの日付には意味がないため、公開日は記載していません。各項目はその版で追加・変更した内容であり、機能の現在の対応状況ではありません。対応状況は [docs/feature-matrix.ja.md](docs/feature-matrix.ja.md) を参照してください。
 
-## [Unreleased]
+## [1.1.0]
 
 ### 変更
 
@@ -19,10 +19,11 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 - `show configuration | display set` は、名前付きの NAT ルールと NAT ルールセットを評価順に出力します。これまではルールセットを先に出力していたため、この出力から読み込んだ設定は、以前の順序にかかわらず、ルールセットのルールを名前付きルールより先に評価していました。
 - リリース検証: `scripts/freeze-lab.py` は、更新と切り戻しの前後で、`show configuration` の表示ではなく `show configuration | display json` を照合します。`previous.conf` はこの形式で保存してください。
 - リリース検証: 判定試験に、Debian のリリースごとのラボ試験 `junos-cli` を追加しました。必須の件数は 36 件から 38 件になります。`scripts/release-lab.sh` が、パッケージのデーモンとプラグインをワーカー 2 個で動かし、`scripts/junos-cli-live.py` を実行します。このリリースで追加した Junos 形式のコマンドを CLI ソケット経由で、`source-nat interface` を実パケットで確認します。ラボには、ほかのスクリプトと一緒に `scripts/junos-cli-live.py` を配置してください。
+- リリース検証: `freeze` は、公開済みの 1.0.0 のパッケージから更新し、そのパッケージへ切り戻します（`scripts/release-gate.json` の `upgrade_from`、リビジョン 5）。しきい値は変わりません。
 
 ### 追加
 
-- Junos と同じ `set system host-name <name>` と `delete system host-name` を追加しました。`set system hostname` も引き続き受け付け、同じ項目を設定します。表示と `| display set` の出力は `host-name` になったので、このリリースで保存した set 形式のファイルは 1.0.1 以前では読み込めません。保存した設定ファイルと管理 API のフィールド名は `hostname` のままです。
+- Junos と同じ `set system host-name <name>` と `delete system host-name` を追加しました。`set system hostname` も引き続き受け付け、同じ項目を設定します。表示と `| display set` の出力は `host-name` になったので、このリリースで保存した set 形式のファイルは 1.0.0 以前では読み込めません。保存した設定ファイルと管理 API のフィールド名は `hostname` のままです。
 - セキュリティポリシーと NAT ルールに、Junos と同じ `match application any` を追加しました。`application`、`protocol`、`destination-port` を指定しないポリシーと同じく、すべてのプロトコルとポートに一致します。アプリケーションの定義は作りません。1 つのコマンドで `protocol` や `destination-port` と一緒に指定するとエラーになります。`any` という名前のアプリケーションかアプリケーションセットを定義している設定では、引き続きその定義が使われ、ポリシーか NAT ルールが参照している間は削除できません。
 - `load merge` と `load override` は、`show configuration` が出力する波括弧形式を、ファイルと端末のどちらからも読み込めるようになりました。set コマンドも引き続き読み込めます。どちらの形式かは入力の内容から判定します。ステートメントには入力の順に `set` コマンドと同じ検査を行い、edit の階層の中ではその階層からの相対指定として扱います。エラーには入力の行番号を表示し、候補設定は変更しません。コメント、引用符で囲んだ値、リスト、ポリシーの前の `inactive:` を読み込めます。空白を含む値を引用符で囲めるのは description だけで、ほかの位置ではエラーになります。階層の深さは 32 まで、入力の長さは 8 MiB までです。`load set` が読み込むのは set コマンドだけで、波括弧形式は拒否します。gRPC の `Load` 要求も同じ形式を読み込みます。
 - `load ... <file|terminal> relative` を受け付けます。edit の階層の中での読み込みはこれまでも相対指定だったので、指定しても動作は変わりません。
@@ -690,6 +691,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
   - `show security policies`、`show security flow session`、`show system status` を追加しました。
   - `set flow timeout …` とセッション数の上限を追加しました。
 
+[1.1.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.1.0
 [1.0.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.0.0
 [0.50.0]: https://github.com/akam1o/arca-firewall/releases/tag/v0.50.0
 [0.49.8]: https://github.com/akam1o/arca-firewall/releases/tag/v0.49.8
