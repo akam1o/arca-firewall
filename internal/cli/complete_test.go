@@ -666,3 +666,61 @@ func TestShowVersionCompletion(t *testing.T) {
 		}
 	}
 }
+
+func TestShowConfigurationPathCompletion(t *testing.T) {
+	dyn := Dynamic{Zones: []string{"trust", "untrust"}}
+	for _, mode := range []string{"operational", "configure"} {
+		_, cands := Complete("show configuration ", nil, mode, dyn)
+		for _, want := range []string{"security", "system", "interfaces", "|"} {
+			if !hasCandidate(cands, want) {
+				t.Errorf("%s: show configuration does not offer %q; got %v", mode, want, texts(cands))
+			}
+		}
+		if _, cands = Complete("show configuration sec", nil, mode, dyn); !hasCandidate(cands, "security") {
+			t.Errorf("%s: show configuration sec does not complete to security; got %v", mode, texts(cands))
+		}
+		_, cands = Complete("show configuration security ", nil, mode, dyn)
+		for _, want := range []string{"zones", "policies", "nat", "|"} {
+			if !hasCandidate(cands, want) {
+				t.Errorf("%s: show configuration security does not offer %q; got %v", mode, want, texts(cands))
+			}
+		}
+		if _, cands = Complete("show configuration security zones security-zone ", nil, mode, dyn); !hasCandidate(cands, "trust") || !hasCandidate(cands, "untrust") {
+			t.Errorf("%s: zone names are not offered; got %v", mode, texts(cands))
+		}
+		_, cands = Complete("show configuration security zones | ", nil, mode, dyn)
+		for _, want := range []string{"display", "match", "except", "count"} {
+			if !hasCandidate(cands, want) {
+				t.Errorf("%s: the pipe does not offer %q; got %v", mode, want, texts(cands))
+			}
+		}
+		// With a path only the set format is available.
+		_, cands = Complete("show configuration security zones | display ", nil, mode, dyn)
+		if !hasCandidate(cands, "set") || hasCandidate(cands, "json") || hasCandidate(cands, "xml") {
+			t.Errorf("%s: display with a path must offer set only; got %v", mode, texts(cands))
+		}
+		_, cands = Complete("show configuration | display ", nil, mode, dyn)
+		for _, want := range []string{"set", "json", "xml"} {
+			if !hasCandidate(cands, want) {
+				t.Errorf("%s: display without a path does not offer %q; got %v", mode, want, texts(cands))
+			}
+		}
+	}
+
+	// In configuration mode the path is below the edit level; run and
+	// operational mode start at the top.
+	ctx := []string{"security", "zones"}
+	_, cands := Complete("show configuration ", ctx, "configure", dyn)
+	if !hasCandidate(cands, "security-zone") || hasCandidate(cands, "system") {
+		t.Errorf("the path is not completed below the edit level; got %v", texts(cands))
+	}
+	if _, cands = Complete("show configuration security-zone ", ctx, "configure", dyn); !hasCandidate(cands, "trust") {
+		t.Errorf("zone names are not offered below the edit level; got %v", texts(cands))
+	}
+	if _, cands = Complete("run show configuration ", ctx, "configure", dyn); !hasCandidate(cands, "system") {
+		t.Errorf("run show configuration must start at the top; got %v", texts(cands))
+	}
+	if _, cands = Complete("show configuration ", ctx, "operational", dyn); !hasCandidate(cands, "system") {
+		t.Errorf("operational mode must start at the top; got %v", texts(cands))
+	}
+}

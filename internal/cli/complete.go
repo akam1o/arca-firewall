@@ -189,6 +189,11 @@ func Complete(line string, ctx []string, mode string, dyn Dynamic) (int, []Candi
 		}
 	}
 
+	if mode == "configure" && len(ctx) > 0 && len(tokens) >= 2 && tokens[0] == "show" && tokens[1] == "configuration" && (len(tokens) == 2 || tokens[2] != "|") {
+		// The path of show configuration is taken below the edit level.
+		tokens = append([]string{"show", "configuration"}, append(append([]string(nil), ctx...), tokens[2:]...)...)
+	}
+
 	var cands []Candidate
 	if len(tokens) == 0 {
 		if mode == "configure" {
@@ -584,15 +589,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 			return list(c("set", "set commands"), c("json", "JSON output"), c("xml", "XML output"))
 		}
 	case "configuration":
-		if len(args) == 1 {
-			return list(c("|", "pipe output"))
-		}
-		if len(args) == 2 && args[1] == "|" {
-			return list(c("display", "display format"))
-		}
-		if len(args) == 3 && args[1] == "|" && args[2] == "display" {
-			return list(c("set", "set commands"), c("json", "JSON output"), c("xml", "XML output"))
-		}
+		return completeShowConfiguration(args[1:], dyn)
 	case "interfaces":
 		if len(args) == 1 {
 			return list(c("terse", "brief interface summary"))
@@ -671,6 +668,27 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		}
 	}
 	return nil
+}
+
+// completeShowConfiguration completes show configuration [<path>] [| display
+// <format>]. The path is completed as the path of edit is.
+func completeShowConfiguration(args []string, dyn Dynamic) []Candidate {
+	for i, tok := range args {
+		if tok != "|" {
+			continue
+		}
+		switch rest := args[i+1:]; {
+		case len(rest) == 0:
+			return list(c("display", "display format"), c("match", "include matching lines"), c("except", "exclude matching lines"), c("count", "count lines"))
+		case len(rest) == 1 && rest[0] == "display":
+			if i > 0 {
+				return list(c("set", "set commands"))
+			}
+			return list(c("set", "set commands"), c("json", "JSON output"), c("xml", "XML output"))
+		}
+		return nil
+	}
+	return append(completeSchema(args, "edit", dyn), c("|", "pipe output"))
 }
 
 // completeMatchPolicies completes the arguments of show security

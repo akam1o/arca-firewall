@@ -19,7 +19,8 @@ arca-firewall の列は、デーモンの設定エンジンで実行して確認
 | 階層の移動 | `edit <path>`、`up`、`top` | `edit <path>`、`up`、`top` | |
 | 補完とヘルプ | Tab、`?`、一意に決まる省略形 | Tab または Space、`?`、一意に決まる省略形 | |
 | 候補設定の表示 | `show`、`show \| display set` | `show`、`show \| display set` | 現在の `[edit ...]` 以下が対象です |
-| コミット済み設定の表示 | `show configuration`、`show configuration \| display set` | `show configuration [path]`、`show configuration \| display set` | arca-firewall の運用モードではパスを指定できません |
+| コミット済み設定の表示 | `show configuration [path]`、`show configuration [path] \| display set` | `show configuration [path]`、`show configuration [path] \| display set` | arca-firewall では、パスを指定したときの表示形式は `\| display set` だけです |
+| 候補設定の一部の表示 | 設定モードの `show configuration <path>`、`edit <path>` 内の `show` | 設定モードの `show <path>`、`edit <path>` 内の `show` | arca-firewall の設定モードでは、`show <path>` は運用コマンドとして動作します |
 | 差分の表示 | `show \| compare`、`show \| compare rollback <n>` | `show \| compare`、`show \| compare rollback <n>` | |
 | 読み込み | `load set\|merge\|override <file\|terminal>` | `load set\|merge\|override <file\|terminal>` | arca-firewall が読み込むのは、どの指定でも set コマンドです。`merge` は `set` と同じ動作です |
 | 保存 | `save <file>` | `save <file>` | arca-firewall は、秘密情報をマスクした set コマンドを書き出します |

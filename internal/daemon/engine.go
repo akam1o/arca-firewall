@@ -2200,6 +2200,9 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		}
 		tokens[1] = kw
 	}
+	if len(tokens) >= 2 && tokens[1] == "configuration" {
+		return e.showConfigurationLocked(tokens[2:], mode, ctx)
+	}
 	if len(tokens) >= 2 && tokens[1] == "version" {
 		if len(tokens) != 2 {
 			return "", fmt.Errorf("usage: show version")
@@ -2286,7 +2289,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	if len(tokens) == 3 && tokens[1] == "security" && tokens[2] == "pki" {
 		return e.showPKILocked()
 	}
-	if len(tokens) == 1 || (len(tokens) == 2 && tokens[1] == "configuration") {
+	if len(tokens) == 1 {
 		if mode == "configure" {
 			return e.Candidate.RenderSubtree(ctx), nil
 		}
@@ -2337,12 +2340,6 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		return diff, nil
 	}
 	if len(tokens) >= 4 && tokens[1] == "|" && tokens[2] == "display" && tokens[3] == "set" {
-		if mode == "configure" {
-			return e.Candidate.RenderSetMasked(ctx), nil
-		}
-		return e.activeConfigLocked().RenderSetMasked(nil), nil
-	}
-	if len(tokens) >= 5 && tokens[1] == "configuration" && tokens[2] == "|" && tokens[3] == "display" && tokens[4] == "set" {
 		if mode == "configure" {
 			return e.Candidate.RenderSetMasked(ctx), nil
 		}
@@ -3507,6 +3504,54 @@ func (e *Engine) showEventsLocked() (string, error) {
 	return b.String(), nil
 }
 
+// showConfigurationLocked shows the configuration or the part of it at a
+// path: show configuration [<path>] [| display set]. Operational mode shows
+// the committed configuration; configuration mode shows the candidate, with
+// the path taken below the current edit level.
+func (e *Engine) showConfigurationLocked(args []string, mode string, ctx []string) (string, error) {
+	const usage = "usage: show configuration [<path>] [| display set|json|xml]"
+	path, display := args, []string(nil)
+	for i, tok := range args {
+		if tok == "|" {
+			path, display = args[:i], args[i+1:]
+			break
+		}
+	}
+	asSet := false
+	if display != nil {
+		if len(display) != 2 {
+			return "", fmt.Errorf("%s", usage)
+		}
+		if kw, err := resolveToken(display[0], "display"); err != nil || kw != "display" {
+			return "", fmt.Errorf("%s", usage)
+		}
+		if kw, err := resolveToken(display[1], "set"); err != nil || kw != "set" {
+			return "", fmt.Errorf("%s", usage)
+		}
+		asSet = true
+	}
+	cfg := e.activeConfigLocked()
+	if mode == "configure" {
+		cfg = e.Candidate
+	} else {
+		ctx = nil
+	}
+	if len(path) == 0 {
+		if asSet {
+			return cfg.RenderSetMasked(ctx), nil
+		}
+		return cfg.RenderSubtree(ctx), nil
+	}
+	hier, set, err := cfg.RenderPath(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	if asSet {
+		return set, nil
+	}
+	return hier, nil
+}
+
 // ClientInfo is what a management client reports about its own program.
 type ClientInfo struct {
 	Version string
@@ -3903,6 +3948,7 @@ const helpText = `Commands:
   show                              show candidate (config mode) or active configuration
   show | compare                    diff candidate against committed configuration
   show configuration | display set  render scoped candidate/active configuration as set commands
+  show configuration <path> [| display set]  show one part: committed in operational mode, candidate below the edit level in configuration mode
   show ... | match|except <regex> | count  filter show output
   run show <command>                run an operational show command from configuration mode
   set security zones security-zone <name> [interfaces <iface>]

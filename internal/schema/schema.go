@@ -1548,6 +1548,57 @@ var nodeOrder = func() map[*Node]int {
 	return order
 }()
 
+// Container divides a configuration path at its innermost complete level.
+// container is the canonical path of the keyword and instance levels that are
+// complete; rest is what the path names inside that level: the keyword of an
+// instance whose name is not given, an instance that can hold nothing, or the
+// start of a statement. A path is a
+// descent: unlike a set command, it cannot continue with a statement of an
+// enclosing level, and the error names the first word that does.
+func Container(tokens []string) (container, rest []string, err error) {
+	if len(tokens) == 0 {
+		return nil, nil, nil
+	}
+	res, err := walk(tokens, true, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	cur := root
+	used := 0
+	inside := false
+	for _, seg := range res.Segments {
+		if seg.Node == nil || len(seg.Tokens) == 0 {
+			return nil, nil, fmt.Errorf("unknown keyword %q", strings.Join(tokens, " "))
+		}
+		child := false
+		for _, ch := range cur.Children {
+			if ch == seg.Node {
+				child = true
+				break
+			}
+		}
+		// A named instance that holds nothing is a statement of its level.
+		level := !seg.Leaf && !(seg.Node.Kind == KindInstance && (len(seg.Tokens) < 2 || len(seg.Node.Children) == 0))
+		if !child || (inside && level) {
+			where := "the top level"
+			if used > 0 {
+				where = strings.Join(res.Canonical[:used], " ")
+			}
+			return nil, nil, fmt.Errorf("%q is not a statement of %s", seg.Tokens[0], where)
+		}
+		if !level {
+			inside = true
+			continue
+		}
+		used += len(seg.Tokens)
+		cur = seg.Node
+	}
+	if used > len(res.Canonical) {
+		return nil, nil, fmt.Errorf("unknown keyword %q", strings.Join(tokens, " "))
+	}
+	return append([]string(nil), res.Canonical[:used]...), append([]string(nil), res.Canonical[used:]...), nil
+}
+
 // Split divides a configuration path into the hierarchy levels that enclose
 // it and the statement at the innermost level. Keyword and instance levels
 // are returned with their canonical names; the statement starts at the first

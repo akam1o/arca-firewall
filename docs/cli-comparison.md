@@ -20,7 +20,8 @@ differences that were verified in the implementation are listed in
 | Move through the hierarchy | `edit <path>`, `up`, `top` | `edit <path>`, `up`, `top` | |
 | Completion and help | Tab, `?`, unambiguous abbreviations | Tab or Space, `?`, unambiguous abbreviations | |
 | Show the candidate | `show`, `show \| display set` | `show`, `show \| display set` | Scoped to the current `[edit ...]` level |
-| Show the committed configuration | `show configuration`, `show configuration \| display set` | `show configuration [path]`, `show configuration \| display set` | arca-firewall takes no path in operational mode |
+| Show the committed configuration | `show configuration [path]`, `show configuration [path] \| display set` | `show configuration [path]`, `show configuration [path] \| display set` | With a path, arca-firewall takes `\| display set` only |
+| Show one part of the candidate | `show configuration <path>` in configuration mode, `show` inside `edit <path>` | `show <path>` in configuration mode, `show` inside `edit <path>` | In configuration mode, arca-firewall runs `show <path>` as the operational command |
 | Compare | `show \| compare`, `show \| compare rollback <n>` | `show \| compare`, `show \| compare rollback <n>` | |
 | Load | `load set\|merge\|override <file\|terminal>` | `load set\|merge\|override <file\|terminal>` | arca-firewall reads set commands in every variant; `merge` is the same as `set` |
 | Save | `save <file>` | `save <file>` | arca-firewall writes set commands with secrets masked |

@@ -309,12 +309,55 @@ or send router advertisements; see [DHCP](dhcp.md).
 arca-fw# show configuration | display set
 arca-fw# show | compare
 arca-fw# run show security policies
+arca-fw> show configuration security zones
+arca-fw> show configuration security policies | display set | match permit
 ```
 
 - `show configuration` shows the committed configuration in operational mode
   and the candidate in configuration mode. `| display set` renders it as `set`
   and `deactivate` lines, `| display json` and `| display xml` as structured
   data. Secret values are masked in all of these forms.
+- `show configuration <path>` shows one part of it. The path is written as
+  the path of `edit` is, with the same abbreviations, completion and `?`. A
+  path that names a level shows what is inside that level. A path that ends
+  at a statement, or at the keyword of named items such as `security zones
+  security-zone`, shows the statements that start with it. `| display set`
+  prints the complete commands of that part in operational mode, and commands
+  relative to the `[edit ...]` level in configuration mode, where the path is
+  taken below that level. `| match`, `| except` and `| count` can follow. A
+  path that the configuration syntax does not have is an error; a path that
+  is valid and holds nothing prints nothing.
+
+  ```
+  arca-fw> show configuration security zones
+  security-zone trust {
+      interfaces eth1;
+  }
+  security-zone untrust {
+      interfaces eth2;
+  }
+  arca-fw> show configuration security zones security-zone trust | display set
+  set security zones security-zone trust
+  set security zones security-zone trust interfaces eth1
+  arca-fw> show configuration security bogus
+  error: invalid configuration path "security bogus": unknown keyword "bogus"
+  ```
+
+  When the level that is shown is itself deactivated, the output starts with
+  a comment that says so, as on Junos:
+
+  ```
+  arca-fw> show configuration security policies from-zone trust to-zone untrust policy old-rule
+  ##
+  ## inactive: security policies from-zone trust to-zone untrust policy old-rule
+  ##
+  match {
+      protocol any;
+  }
+  then {
+      deny;
+  }
+  ```
 - In configuration mode, `show` and `show | display set` cover only the
   current `[edit ...]` subtree. `show | display set` prints relative commands;
   applying them again at the same level changes nothing.
@@ -541,9 +584,13 @@ Commit and candidate:
 
 Operational commands:
 
-- `show configuration` in operational mode takes no path. To see one part,
-  use `show` inside `edit <path>` in configuration mode, or
-  `show configuration | display set | match <regex>`.
+- In configuration mode, `show <path>` is not the candidate at that path:
+  `show security policies` and the like are the operational commands there
+  too. Use `show configuration <path>`, or `show` inside `edit <path>`.
+- `show configuration <path>` takes `| display set` only. `| display json`
+  and `| display xml` show the whole configuration and are errors with a
+  path. `| display inheritance`, `| display detail` and `| display omit` do
+  not exist.
 - `show security match-policies` accepts `from-zone`, `to-zone`, `source-ip`,
   `destination-ip`, `source-port`, `destination-port` and `protocol` only;
   `global`, `result-count`, `source-identity` and the like are errors.

@@ -730,6 +730,9 @@ func (e *Engine) showStructuredLocked(tokens []string, mode string, ctx []string
 	}
 	tokens[1] = kw
 	if kw == "configuration" {
+		if len(tokens) > 2 {
+			return "", fmt.Errorf("| display %s shows the whole configuration; it is not available with a path (use | display set)", format)
+		}
 		cfg := e.activeConfigLocked()
 		if mode == "configure" {
 			cfg = e.Candidate

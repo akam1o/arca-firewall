@@ -88,8 +88,13 @@ func splitRelative(ctx, rel []string) (levels [][]string, stmt []string, order [
 func RenderHierarchy(setText string, ctx []string) string {
 	ctx = canonicalContext(ctx)
 	root := &hierNode{}
+	rootInactive := false
 	for _, line := range strings.Split(setText, "\n") {
 		fields := strings.Fields(line)
+		if len(fields) == 1 && fields[0] == "deactivate" && len(ctx) > 0 {
+			rootInactive = true
+			continue
+		}
 		if len(fields) < 2 || (fields[0] != "set" && fields[0] != "deactivate") {
 			continue
 		}
@@ -101,12 +106,21 @@ func RenderHierarchy(setText string, ctx []string) string {
 		if len(stmt) > 0 {
 			n = n.child(stmt, order[len(levels)])
 		}
-		if fields[0] == "deactivate" && n != root {
-			n.inactive = true
+		if fields[0] == "deactivate" {
+			if n != root {
+				n.inactive = true
+			} else if len(ctx) > 0 {
+				rootInactive = true
+			}
 		}
 	}
 	root.sortChildren()
 	var b strings.Builder
+	if rootInactive {
+		// The level itself is deactivated. Its marker belongs to the enclosing
+		// level, which is not shown, so it is given as a comment as Junos does.
+		fmt.Fprintf(&b, "##\n## inactive: %s\n##\n", strings.Join(ctx, " "))
+	}
 	for _, ch := range root.children {
 		writeHierNode(&b, ch, "")
 	}

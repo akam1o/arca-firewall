@@ -125,6 +125,45 @@ func (c Config) setSubtree(full string, ctx []string) string {
 	return b.String()
 }
 
+// RenderPath returns what the configuration holds at path for display, with
+// secret values masked: hier in the hierarchical curly-brace format and set as
+// set and deactivate lines. path is written below ctx, the level the command
+// is given at, and is resolved as an edit path is. A path that names a level
+// shows what is inside that level; a path that ends inside a level, at a
+// statement or at the keyword of named instances, shows the statements that
+// start with it. The set lines are relative to ctx, so they are complete
+// commands when ctx is empty. A path that the schema does not know is an
+// error; a path that holds nothing gives empty text.
+func (c Config) RenderPath(ctx, path []string) (hier, set string, err error) {
+	ctx = canonicalContext(ctx)
+	full, err := schema.CanonicalPath(append(append([]string(nil), ctx...), path...))
+	if err != nil {
+		return "", "", fmt.Errorf("invalid configuration path %q: %v", strings.Join(path, " "), err)
+	}
+	if len(full) < len(ctx) || !tokensHavePrefix(full, ctx) {
+		return "", "", fmt.Errorf("invalid configuration path %q", strings.Join(path, " "))
+	}
+	container, _, err := schema.Container(full)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid configuration path %q: %v", strings.Join(path, " "), err)
+	}
+	if len(container) < len(ctx) {
+		container = ctx
+	}
+	rel := full[len(ctx):]
+	skip := len(container) - len(ctx)
+	var setText, inner strings.Builder
+	for _, line := range strings.Split(c.RenderSetMasked(ctx), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || (fields[0] != "set" && fields[0] != "deactivate") || !tokensHavePrefix(fields[1:], rel) {
+			continue
+		}
+		setText.WriteString(line + "\n")
+		inner.WriteString(strings.Join(append([]string{fields[0]}, fields[1+skip:]...), " ") + "\n")
+	}
+	return RenderHierarchy(inner.String(), container), setText.String(), nil
+}
+
 // RenderSubtree returns the configuration below ctx in the hierarchical
 // curly-brace format for display, with secret values masked. The enclosing
 // levels are not repeated: the text is what a load at ctx reads back.

@@ -316,12 +316,55 @@ show system router-advertisement
 arca-fw# show configuration | display set
 arca-fw# show | compare
 arca-fw# run show security policies
+arca-fw> show configuration security zones
+arca-fw> show configuration security policies | display set | match permit
 ```
 
 - `show configuration` は、運用モードではコミット済みの設定を、設定モードでは
   候補設定を表示します。`| display set` を付けると `set` と `deactivate` の
   行として、`| display json` と `| display xml` を付けると構造化データとして
   表示します。どの形式でも秘密情報はマスクされます。
+- `show configuration <path>` は、その一部だけを表示します。パスは `edit` の
+  パスと同じ書き方で、短縮形、補完、`?` も同じように使えます。パスが階層を
+  指すときは、その階層の中身を表示します。パスがステートメントの途中や、
+  `security zones security-zone` のように名前付きの項目のキーワードで終わる
+  ときは、それで始まるステートメントを表示します。`| display set` を付けると、
+  運用モードではその部分の完全なコマンドを出力します。設定モードではパスを
+  現在の `[edit ...]` より下として扱い、その階層からの相対指定のコマンドを
+  出力します。続けて `| match`、`| except`、`| count` を指定できます。設定の
+  構文にないパスはエラーになり、構文として正しく設定がないパスは何も表示
+  しません。
+
+  ```
+  arca-fw> show configuration security zones
+  security-zone trust {
+      interfaces eth1;
+  }
+  security-zone untrust {
+      interfaces eth2;
+  }
+  arca-fw> show configuration security zones security-zone trust | display set
+  set security zones security-zone trust
+  set security zones security-zone trust interfaces eth1
+  arca-fw> show configuration security bogus
+  error: invalid configuration path "security bogus": unknown keyword "bogus"
+  ```
+
+  表示する階層そのものが無効化されているときは、Junos と同じく、そのことを
+  示すコメントを先頭に出力します。
+
+  ```
+  arca-fw> show configuration security policies from-zone trust to-zone untrust policy old-rule
+  ##
+  ## inactive: security policies from-zone trust to-zone untrust policy old-rule
+  ##
+  match {
+      protocol any;
+  }
+  then {
+      deny;
+  }
+  ```
 - 設定モードの `show` と `show | display set` は、現在の `[edit ...]` 以下だけ
   を表示します。`show | display set` は相対指定のコマンドを出力するので、同じ
   階層で再入力しても設定は変わりません。
@@ -550,9 +593,14 @@ arca-fw# commit check detail
 
 運用コマンド
 
-- 運用モードの `show configuration` には、パスを指定できません。一部だけを
-  表示するには、設定モードで `edit <path>` に入って `show` を実行するか、
-  `show configuration | display set | match <regex>` を使います。
+- 設定モードの `show <path>` は、そのパスの候補設定を表示するコマンドでは
+  ありません。`show security policies` などは、設定モードでも運用コマンドと
+  して動作します。候補設定の一部を見るには、`show configuration <path>` を
+  使うか、`edit <path>` に入って `show` を実行します。
+- `show configuration <path>` に指定できる表示形式は `| display set` だけ
+  です。`| display json` と `| display xml` は設定全体を表示する形式で、
+  パスと一緒に指定するとエラーになります。`| display inheritance`、
+  `| display detail`、`| display omit` はありません。
 - `show security match-policies` は、`from-zone`、`to-zone`、`source-ip`、
   `destination-ip`、`source-port`、`destination-port`、`protocol` だけを
   受け付けます。`global`、`result-count`、`source-identity` などを指定すると
