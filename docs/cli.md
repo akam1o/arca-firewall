@@ -901,9 +901,10 @@ Operational commands:
 The levels are defined in the [feature matrix](feature-matrix.md). The
 commands in this table were added in release 1.1.0. From that release on the
 gate entry `junos-cli` runs `scripts/junos-cli-live.py` with the packaged
-daemon and plugin on Debian 12 and 13, with two workers. The results of the
-gate of release 1.1.0 are in the lab evidence attached to the release; the
-run recorded below was made before the entry existed.
+daemon and plugin on Debian 12 and 13, with two workers. In the gate of
+release 1.1.0, on the release commit `63c1882`, every step passed on both;
+the logs are in the `lab-logs.tar.gz` attached to the release. The run
+recorded below was made before the entry existed.
 
 | Check | Level | Covers |
 | --- | --- | --- |

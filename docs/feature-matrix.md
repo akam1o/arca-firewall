@@ -174,13 +174,43 @@ daemon and the maintainer scripts of the package did not change.
 The gate of release 1.1.0 has 38 checks: the 36 of release 1.0.0 and the
 `junos-cli` entry on each of Debian 12 and Debian 13. `upgrade_from` is
 1.0.0, so `freeze` upgrades from the published 1.0.0 package and downgrades
-to it. The thresholds are unchanged. The tag workflow builds the packages
-again, requires lab evidence that was recorded for the tagged commit with
-packages of the same SHA-256, evaluates the `release` profile and publishes
-only when all 38 checks pass. The validation report, the lab evidence
-(`lab-evidence.json`) and the raw logs (`lab-logs.tar.gz`) of that run are
-attached to release 1.1.0. The results in the tables of this document are
-those of `d8abdc3`.
+to it. The thresholds are unchanged.
+
+All 38 checks passed on the release commit `63c1882`, with the packages that
+CI built for that commit. The kernel of the Debian 12 VM was 6.1.0-59 and
+that of the Debian 13 VM 6.12.122; each Debian release ran every entry on one
+VM, with VPP 26.10.0-58. The tag workflow built the packages again, required
+lab evidence that was recorded for the tagged commit with packages of the
+same SHA-256, evaluated the `release` profile, and then signed and published
+the release. The validation report, the lab evidence (`lab-evidence.json`)
+and the raw logs (`lab-logs.tar.gz`) of that run are attached to release
+1.1.0, and the measurements are in
+[performance](performance.md#measured-results). Where a table of this
+document cites a gate entry on `d8abdc3`, that entry also passed on
+`63c1882`.
+
+- `junos-cli` passed every step on Debian 12 and 13, with 2 workers. For
+  `source-nat interface`, 16 UDP flows and 4 TCP connections left with the
+  address of the output interface and were answered, removing the address
+  closed its sessions, and an output interface without an address delivered
+  0 of 16 packets and counted 16 as dropped.
+- `freeze` found `show configuration | display json` identical after the
+  upgrade from the published 1.0.0 package, after the restore of the 1.0.0
+  backup and after the downgrade. Its lab configuration has zones and one
+  policy. The [changes in 1.1.0](compatibility.md#changes-in-110) that
+  concern stored set files, NAT rules and private or confirmed commits were
+  not exercised across the upgrade (`NOT_RUN`).
+- `trex-128000` ran with 6 vCPUs on the firewall VM, and the other entries
+  with 4. After it, `vppctl show errors` listed 19
+  `tx sendto temporary failure` on the egress host interface on Debian 12
+  and 21 on Debian 13, and no other counter. Every packet was delivered.
+- The published files were verified with the commands of the
+  [installation guide](install.md#verify-the-release): cosign 3.1.7 reported
+  `Verified OK` for `SHA256SUMS`, both packages and the nine other signed
+  files, refused `SHA256SUMS` when given the identity of another tag, and
+  every file matched `SHA256SUMS`. The published packages have the SHA-256
+  of the packages that ran in the lab. The check ran on macOS, not on a
+  Debian host.
 
 #### Lab run on commit `03b90c1`
 
@@ -241,22 +271,22 @@ The state of the changes made after v0.50.0 is:
 | VPP plugin: IP-in-IP between the endpoints of an IPsec profile is dropped | `ipsec` on `03b90c1`, on `ffcb7d1` and on `d8abdc3` (L4), and the tunnel checks above. |
 | Authentication and limits of the management interfaces, HA token, TLS and configuration sequence, external authentication, SNMPv3, file modes, `commit confirmed` timer | Go unit tests (L1). The `commit confirmed` timer was also run once on the installed package, as shown above. The rest has not been run on Debian, with real VPP or in the lab. |
 | Daemon control of the data plane: bond modes, commit checks for screens and IPsec, ESP lifetime, source NAT port range, default IPS failure policy, reporting of routes that VPP refuses, masking of keys, checks of command and output paths, capture directory | Go unit tests (L1). The default source NAT port range was also run with traffic, by `writes` and by the check above. The rest has not been run against VPP (L3 and L4 `NOT_RUN`). |
-| Package scripts, the interface helper and the transmit path of the host interfaces | Shell tests with stand-in commands (L2), and `freeze` on `03b90c1`, on `ffcb7d1` and on `d8abdc3`: upgrade, restart recovery, TCP and downgrade on Debian 12 and 13. The upgrade was from 0.48.0 in the first two runs and from the published 0.50.0 package on `d8abdc3`; the configuration file stayed unchanged. `trex-128000` passed on `ffcb7d1` and on `d8abdc3` with the changed transmit path. Afterwards `vppctl show errors` listed no `tx sendto temporary failure` on `ffcb7d1` and on Debian 12 on `d8abdc3`, and 21 on Debian 13 on `d8abdc3`, where every packet was delivered. |
+| Package scripts, the interface helper and the transmit path of the host interfaces | Shell tests with stand-in commands (L2), and `freeze` on `03b90c1`, on `ffcb7d1` and on `d8abdc3`: upgrade, restart recovery, TCP and downgrade on Debian 12 and 13. The upgrade was from 0.48.0 in the first two runs and from the published 0.50.0 package on `d8abdc3`; the configuration file stayed unchanged. `trex-128000` passed on `ffcb7d1` and on `d8abdc3` with the changed transmit path. Afterwards `vppctl show errors` listed no `tx sendto temporary failure` on `ffcb7d1` and on Debian 12 on `d8abdc3`, and 21 on Debian 13 on `d8abdc3`, where every packet was delivered. On `63c1882`, where `freeze` upgraded from the published 1.0.0 package, it listed 19 on Debian 12 and 21 on Debian 13, and every packet was delivered. |
 
-The changes made after release 1.0.0 are in release 1.1.0. For that release
-the tag workflow requires the gate, with the `junos-cli` entry, on the release
-commit; the result is in the lab evidence of the release. The runs recorded
-in this document are:
+The changes made after release 1.0.0 are in release 1.1.0. The gate of that
+release, with the `junos-cli` entry, passed on the release commit `63c1882`
+([gate of release 1.1.0](#gate-of-release-110)). The changes were verified
+as follows:
 
 | Area | Verification of the changes made after 1.0.0 |
 | --- | --- |
-| CLI: the curly-brace format in `show configuration` and `load`, `show configuration <path>`, `show version`, `show security match-policies`, `system host-name`, `match application any`, `configure private` and `configure exclusive`, edits while a `commit confirmed` is pending | Go unit and model tests (L1, L2), and one [lab run](cli.md#lab-run-of-the-junos-style-commands) on `d19b239` outside the gate (L3): the daemon and a real VPP on Debian 13, with 0 and with 2 workers. The run lists what is `NOT_RUN`. The gate entry `junos-cli` runs the same script with the packaged daemon and plugin on Debian 12 and 13, with 2 workers. |
-| VPP plugin and daemon: `source-nat interface` | Go unit and model tests (L1, L2). The plugin was built against the VPP 26.10 headers and loaded into VPP, and one [lab run](nat.md#lab-run-of-source-nat-interface) on `d19b239` outside the gate sent IPv4 UDP and TCP through it on Debian 13, with 0 and with 2 workers (L3, L4). The plugin was measured before and after the change under the same conditions. The run lists what is `NOT_RUN`. The gate entry `junos-cli` runs the same script with the packaged daemon and plugin on Debian 12 and 13, with 2 workers. |
+| CLI: the curly-brace format in `show configuration` and `load`, `show configuration <path>`, `show version`, `show security match-policies`, `system host-name`, `match application any`, `configure private` and `configure exclusive`, edits while a `commit confirmed` is pending | Go unit and model tests (L1, L2), and one [lab run](cli.md#lab-run-of-the-junos-style-commands) on `d19b239` outside the gate (L3): the daemon and a real VPP on Debian 13, with 0 and with 2 workers. The run lists what is `NOT_RUN`. The gate entry `junos-cli` ran the same script with the packaged daemon and plugin on Debian 12 and 13, with 2 workers, and passed on `63c1882`. |
+| VPP plugin and daemon: `source-nat interface` | Go unit and model tests (L1, L2). The plugin was built against the VPP 26.10 headers and loaded into VPP, and one [lab run](nat.md#lab-run-of-source-nat-interface) on `d19b239` outside the gate sent IPv4 UDP and TCP through it on Debian 13, with 0 and with 2 workers (L3, L4). The plugin was measured before and after the change under the same conditions. The run lists what is `NOT_RUN`. The gate entry `junos-cli` ran the same script with the packaged daemon and plugin on Debian 12 and 13, with 2 workers, and passed on `63c1882`. |
 | gRPC-Go 1.83.2 in the gRPC and gNMI servers and in the Terraform provider | Go unit tests (L1). Not run with real processes (L3 `NOT_RUN`). |
 
-A Stable status therefore rests on the gate runs on v0.50.0, on `ffcb7d1` and
-on the release commit of 1.0.0, `d8abdc3`, and for release 1.1.0 on the run
-on its own commit that the tag workflow requires.
+A Stable status therefore rests on the gate runs on v0.50.0, on `ffcb7d1`,
+on the release commit of 1.0.0, `d8abdc3`, and on the release commit of
+1.1.0, `63c1882`.
 
 ## Feature matrix
 
@@ -278,7 +308,7 @@ on its own commit that the tag workflow requires.
 | --- | --- | --- | --- | --- |
 | IPv4 source NAT and destination NAT | Stable | L4 | `ha` (source NAT of a UDP session, synchronised to the standby), `ips` (destination NAT), `writes` (source and destination NAT rules, exhaustion of a two-port source NAT range) | IPv4 only; compiled-in limit of 256 NAT rules. Source NAT without a port range translates the source port from 1024-65535 and no longer preserves it; this changed after v0.50.0, and `writes` and one lab check with 1,000 flows confirmed it on `03b90c1` ([state of the evidence](#state-of-the-evidence)). |
 | Static NAT, NAT pools, twice NAT, hairpin NAT | Experimental | L2 | Unit and model tests | No gate traffic. |
-| Source NAT to the address of the output interface (`source-nat interface`) | Experimental | L4 | `junos-cli` from release 1.1.0; unit and model tests; one [lab run](nat.md#lab-run-of-source-nat-interface) on `d19b239`, outside the gate | In the gate from release 1.1.0: IPv4 UDP and TCP through a private VPP instance with 2 workers. Rules of a source rule-set only; IPv4 only. A packet whose output interface has no address is dropped. Not run: an HA pair, the installed package with its services, ICMP, physical NICs. See [NAT](nat.md#source-nat-to-the-interface-address). |
+| Source NAT to the address of the output interface (`source-nat interface`) | Experimental | L4 | `junos-cli` from release 1.1.0; unit and model tests; one [lab run](nat.md#lab-run-of-source-nat-interface) on `d19b239`, outside the gate | In the gate from release 1.1.0: IPv4 UDP and TCP through a private VPP instance with 2 workers. Passed on `63c1882` on Debian 12 and 13. Rules of a source rule-set only; IPv4 only. A packet whose output interface has no address is dropped. Not run: an HA pair, the installed package with its services, ICMP, physical NICs. See [NAT](nat.md#source-nat-to-the-interface-address). |
 | NAT64, NPTv6, CGNAT | Experimental | L2 | Unit and model tests | Depends on the VPP `nat64` and `npt66` plugins. The `dns64` flag is display-only. No gate traffic. |
 | IPv6 NAT (NAT66, NAPT66) | Not supported | | | |
 
@@ -330,7 +360,7 @@ on its own commit that the tag workflow requires.
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| `arcafwctl` CLI: candidate editing, `commit`, `rollback`, `load`, `show` | Stable | L3 | `cli-consistency`, `freeze` (CLI query load with no failures), `trex-128000`, `junos-cli` from release 1.1.0 | `rollback rescue` is unit-tested only (L1/L2). The expiry of `commit confirmed` and the commands added in 1.1.0, among them `configure private` and the curly-brace `load`, are in the gate from release 1.1.0 (`junos-cli`), through the CLI socket of the daemon and not through the `arcafwctl` binary. Before that, a unit test ran the real timer against a test data plane, and one [lab run](cli.md#lab-run-of-the-junos-style-commands) on `d19b239` ran them against the daemon and VPP. |
+| `arcafwctl` CLI: candidate editing, `commit`, `rollback`, `load`, `show` | Stable | L3 | `cli-consistency`, `freeze` (CLI query load with no failures), `trex-128000`, `junos-cli` from release 1.1.0 | `rollback rescue` is unit-tested only (L1/L2). The expiry of `commit confirmed` and the commands added in 1.1.0, among them `configure private` and the curly-brace `load`, are in the gate from release 1.1.0 (`junos-cli`) and passed on `63c1882`, through the CLI socket of the daemon and not through the `arcafwctl` binary. Before that, a unit test ran the real timer against a test data plane, and one [lab run](cli.md#lab-run-of-the-junos-style-commands) on `d19b239` ran them against the daemon and VPP. |
 | Backup and restore, package upgrade and downgrade, restart recovery | Stable | L4 | `freeze` | Upgrade is verified from one release per gate run: 0.48.0 on `ffcb7d1`, the published 0.50.0 package in the gate of release 1.0.0, the published 1.0.0 package in the gate of release 1.1.0. |
 | Data plane health alarms and consistency check | Stable | L4 | `alarms`, `routed`, `freeze` | |
 | VPP Binary API of the plugin | Stable | L4 | `plugin-deb-install-api`, `routed`, `bridged`, `ha` | The socket has no authentication; access is controlled by the VPP API socket permissions. |

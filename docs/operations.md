@@ -489,21 +489,21 @@ the daemon every two seconds; `journalctl -u arca-firewalld` shows the reason.
 The release gate runs the following sequence on Debian 12 and Debian 13
 virtual machines for every release, using
 `scripts/operational-baseline.sh` from the source repository. The numbers are
-from the gate of release 1.0.0, run on the release commit `d8abdc3` with the
+from the gate of release 1.1.0, run on the release commit `63c1882` with the
 published packages. They are single runs on virtual machines and are not
-guarantees. The earlier release was 0.50.0, installed from its published
+guarantees. The earlier release was 1.0.0, installed from its published
 packages. The same numbers are in the `lab-evidence.json` attached to the
-release. The gate of release 1.1.0 uses 1.0.0 as the earlier release, and its
+release. The gate of release 1.0.0 used 0.50.0 as the earlier release, and its
 numbers are in the `lab-evidence.json` attached to that release.
 
 | Step | Debian 12 | Debian 13 |
 | --- | --- | --- |
-| Upgrade from 0.50.0, configuration file unchanged, services active | Pass | Pass |
-| Restore of a backup written by 0.50.0, configuration identical | Pass | Pass |
-| Four parallel CLI clients running `show system status` and `show security flow session` | 2,974 pairs, 0 failed | 2,777 pairs, 0 failed |
-| `systemctl restart arca-firewalld` until `show system status` answers | 1,047 ms | 1,031 ms |
-| `systemctl restart vpp` until services and plugin answer | 1,306 ms | 1,284 ms |
-| Downgrade to 0.50.0, configuration file unchanged, services active | Pass | Pass |
+| Upgrade from 1.0.0, configuration file unchanged, services active | Pass | Pass |
+| Restore of a backup written by 1.0.0, configuration identical | Pass | Pass |
+| Four parallel CLI clients running `show system status` and `show security flow session` | 2,525 pairs, 0 failed | 2,320 pairs, 0 failed |
+| `systemctl restart arca-firewalld` until `show system status` answers | 1,043 ms | 1,032 ms |
+| `systemctl restart vpp` until services and plugin answer | 1,317 ms | 1,266 ms |
+| Downgrade to 1.0.0, configuration file unchanged, services active | Pass | Pass |
 
 The gate fails when the daemon restart takes longer than 2,500 ms or the VPP
 restart longer than 3,000 ms; the limits are in `scripts/release-gate.json`.
