@@ -171,8 +171,9 @@ Plan a maintenance window. For an active/standby pair, see
    ```
 
    Keep the package of the installed version as well; you need it to roll
-   back. When the installed version is 1.0.0, read
-   [Upgrading from 1.0.0](#upgrading-from-100) now. When it is 0.50.0 or
+   back. When the installed version is 1.1.0, read
+   [Upgrading from 1.1.0](#upgrading-from-110) now. When it is 1.0.0, also
+   read [Upgrading from 1.0.0](#upgrading-from-100). When it is 0.50.0 or
    earlier, also work through
    [Upgrading from 0.50.0 or earlier](#upgrading-from-0500-or-earlier).
 
@@ -224,6 +225,38 @@ Plan a maintenance window. For an active/standby pair, see
 
 Until VPP is restarted, the old plugin keeps running with the new daemon.
 That combination is not supported.
+
+### Upgrading from 1.1.0
+
+A stored configuration and a backup of 1.1.0 load unchanged into 1.2.0, and
+no default changes. Release 1.2.0 adds logical systems as an Experimental
+feature. Without logical systems, the first two points are the ones to
+check:
+
+- **`set system se`** is an error, because it can mean `services` or
+  `security-profile`. 1.1.0 completed it to `services`. Change scripts and
+  set files that use this abbreviation to `set system services`.
+- **Zone counters and rate limits**: across a commit the plugin keeps the
+  drop counters of the zones that stay in the configuration, and the tokens
+  of the rate limits and screen thresholds whose values do not change. 1.1.0
+  set the counters to 0 and refilled the rate limits on every commit. Review
+  monitoring that expects the counters to return to 0 on a commit.
+- **Logical systems and `flow-session` limits** need the plugin of 1.2.0:
+  restart VPP, as step 5 says, before you commit them. Until the restart such
+  a commit fails with `unknown/invalid directive LSYS`, and the running
+  configuration stays in effect.
+- **Rollback**: 1.1.0 does not know the fields `logical_systems`,
+  `security_profiles` and `login`. It loads the file without an error and
+  treats every object as part of the root system, so the separation, the
+  limits and the binding of users are lost. Before a rollback, delete the
+  logical systems, login classes and security profiles, or restore the
+  backup taken before the upgrade, as
+  [Rollback to the previous release](#rollback-to-the-previous-release)
+  describes.
+
+The release gate upgrades from the published 1.1.0 package with a small lab
+configuration, which has no logical system, and downgrades to it; the items
+above were not exercised across the upgrade in the lab (`NOT_RUN`).
 
 ### Upgrading from 1.0.0
 

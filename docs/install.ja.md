@@ -100,7 +100,7 @@ echo "deb [trusted=yes] https://packagecloud.io/fdio/release/debian bookworm mai
 
 リリース用のワークフローは、すべてのファイルに [Sigstore](https://www.sigstore.dev/) のキーレス署名を付けます。検証には `cosign` が必要です。[Sigstore のドキュメント](https://docs.sigstore.dev/cosign/system_config/installation/)に従って導入してください。
 
-1. `SHA256SUMS` の署名を検証します。`<version>` は、ダウンロードしたリリースのバージョン（例: `1.1.0`）に置き換えます。
+1. `SHA256SUMS` の署名を検証します。`<version>` は、ダウンロードしたリリースのバージョン（例: `1.2.0`）に置き換えます。
 
    ```sh
    cosign verify-blob SHA256SUMS \

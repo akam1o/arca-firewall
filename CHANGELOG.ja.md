@@ -4,19 +4,18 @@
 
 arca-firewall の主な変更をこのファイルに記録します。書式は [Keep a Changelog 1.1.0](https://keepachangelog.com/ja/1.1.0/) に従います。1.0.0 以降は[セマンティックバージョニング](https://semver.org/lang/ja/spec/v2.0.0.html)に従う予定です。0.x の各版では、予告なく互換性のない変更を加えました。0.x のタグの日付には意味がないため、公開日は記載していません。各項目はその版で追加・変更した内容であり、機能の現在の対応状況ではありません。対応状況は [docs/feature-matrix.ja.md](docs/feature-matrix.ja.md) を参照してください。
 
-## [Unreleased]
-
-以下は開発中の変更で、まだリリースに含まれていません。
+## [1.2.0]
 
 ### 変更
 
 - `set system se` は `services` と `security-profile` のどちらとも解釈できるため、エラーになります。これまでは `services` に補完していました。`set system ser` 以上を入力してください。
 - VPP プラグイン: commit をまたいで、設定に残るゾーンの状態を保ちます。対象は、ゾーンの制限とスクリーンが破棄したパケットの数、および commit で値が変わらないレート制限とスクリーンしきい値のトークンです。これまでは、commit のたびにこれらの数を 0 に戻し、レート制限を満たし直していました。ゾーンは、プラグイン内の番号も commit をまたいで保ちます。このため、ある論理システムの commit は、ほかのシステムのゾーンに影響しません。論理システムのラボ実行では、論理システムのカウンタが保たれることを確認しました。ゾーンのカウンタとレート制限は、実パケットでは確認していません（`NOT_RUN`）。
-- リリース判定: 判定試験に、Debian の各リリースで実行するラボ項目 `logical-systems` を追加しました。必須項目は 38 件から 40 件になります。`scripts/release-lab.sh` は、パッケージのデーモンとプラグインに対し、ワーカー 2 個で `scripts/logical-systems-live.py` を実行します。続けて、ワーカーなしの VPP 2 つを HA の 2 台として `scripts/logical-systems-pair.py` を実行し、論理システムのセッションの同期と切り替えを確認します。ラボには、ほかのスクリプトと一緒に `scripts/logical-systems-live.py` と `scripts/logical-systems-pair.py` を配置してください。この項目を含む判定試験は、まだ実行していません。
+- リリース判定: 判定試験に、Debian の各リリースで実行するラボ項目 `logical-systems` を追加しました。必須項目は 38 件から 40 件になります。`scripts/release-lab.sh` は、パッケージのデーモンとプラグインに対し、ワーカー 2 個で `scripts/logical-systems-live.py` を実行します。続けて、ワーカーなしの VPP 2 つを HA の 2 台として `scripts/logical-systems-pair.py` を実行し、論理システムのセッションの同期と切り替えを確認します。ラボには、ほかのスクリプトと一緒に `scripts/logical-systems-live.py` と `scripts/logical-systems-pair.py` を配置してください。
+- リリース検証: `freeze` は、公開済みの 1.1.0 のパッケージから更新し、そのパッケージへ切り戻します（`scripts/release-gate.json` の `upgrade_from`、リビジョン 6）。しきい値は変わりません。
 
 ### 追加
 
-- 論理システム。Junos SRX の `logical-systems` と同じく、1 台の arca-firewall の中に仮想ファイアウォールを作ります。`set logical-systems <name> ...` で、システムごとのセキュリティゾーン、ポリシー、アドレス帳、アプリケーション、NAT ルール、スクリーン、静的経路を、ルートシステムと同じステートメントで設定します。`edit logical-systems <name>` に入って接頭辞なしで同じコマンドを入力しても、同じ候補設定になります。インターフェースはルートシステムが定義し、`set logical-systems <name> interfaces <interface> unit <unit>` でユニットをシステムに渡します。ユニットはそのシステムのルーティングテーブルに入り、テーブルの ID は `logical-systems <name> table <id>` として表示されます。2 つのシステムで、同じ名前と同じ IP アドレスを使えます。パケットは、到着したシステムのゾーンにだけ転送します。経路やルールが別のシステムへ向かわせるパケットは、プラグインが破棄して数えます。論理システムは 32 個まで作れます。論理システムにないステートメントは、理由を示して拒否します。`host-inbound-traffic`、`inspect`、`scheduler-name`、`dns-name`、`next-table`、ルーティングプロトコル、VPN、QoS、DHCP などです。システム間を接続する機能はありません。この機能は Experimental です。この機能を含むリリース判定試験は、まだ実行していません。HA の 2 台構成は、2 つの VPP のプラグインと HA マネージャーで確認しました。デーモンが論理システムを含む設定を相手に同期する経路は実行していません（`NOT_RUN`）。保存した設定ファイルと管理 API でのフィールド名は `logical_systems`、`security_profiles`、`login` です。リリース 1.1.0 以前は、このファイルをエラーなく読み込み、すべてのオブジェクトをルートシステムのものとして扱います。ダウングレードの前に、論理システム、ログインクラス、セキュリティプロファイルを削除してください。このリリースのプラグインが必要です。更新後に VPP を再起動するまで、論理システムまたは `flow-session` の制限を含む commit は `unknown/invalid directive LSYS` で失敗し、稼働中の設定がそのまま動作し続けます。Junos SRX との差異を含め、[docs/logical-systems.ja.md](docs/logical-systems.ja.md) を参照してください。
+- 論理システム。Junos SRX の `logical-systems` と同じく、1 台の arca-firewall の中に仮想ファイアウォールを作ります。`set logical-systems <name> ...` で、システムごとのセキュリティゾーン、ポリシー、アドレス帳、アプリケーション、NAT ルール、スクリーン、静的経路を、ルートシステムと同じステートメントで設定します。`edit logical-systems <name>` に入って接頭辞なしで同じコマンドを入力しても、同じ候補設定になります。インターフェースはルートシステムが定義し、`set logical-systems <name> interfaces <interface> unit <unit>` でユニットをシステムに渡します。ユニットはそのシステムのルーティングテーブルに入り、テーブルの ID は `logical-systems <name> table <id>` として表示されます。2 つのシステムで、同じ名前と同じ IP アドレスを使えます。パケットは、到着したシステムのゾーンにだけ転送します。経路やルールが別のシステムへ向かわせるパケットは、プラグインが破棄して数えます。論理システムは 32 個まで作れます。論理システムにないステートメントは、理由を示して拒否します。`host-inbound-traffic`、`inspect`、`scheduler-name`、`dns-name`、`next-table`、ルーティングプロトコル、VPN、QoS、DHCP などです。システム間を接続する機能はありません。この機能は Experimental です。このリリースの判定試験は、ラボ項目 `logical-systems` でこの機能を実行します。HA の 2 台構成は、2 つの VPP のプラグインと HA マネージャーで確認しました。デーモンが論理システムを含む設定を相手に同期する経路は実行していません（`NOT_RUN`）。保存した設定ファイルと管理 API でのフィールド名は `logical_systems`、`security_profiles`、`login` です。リリース 1.1.0 以前は、このファイルをエラーなく読み込み、すべてのオブジェクトをルートシステムのものとして扱います。ダウングレードの前に、論理システム、ログインクラス、セキュリティプロファイルを削除してください。このリリースのプラグインが必要です。更新後に VPP を再起動するまで、論理システムまたは `flow-session` の制限を含む commit は `unknown/invalid directive LSYS` で失敗し、稼働中の設定がそのまま動作し続けます。Junos SRX との差異を含め、[docs/logical-systems.ja.md](docs/logical-systems.ja.md) を参照してください。
 - `set system login class <class> logical-system <name>` と `set system login user <user> class <class>`。CLI ユーザーの OS アカウントを論理システムに結び付けます。このユーザーは `logical-systems <name>` の接頭辞なしで操作し、そのシステムだけを表示・変更できます。`configure` は専用の候補設定を開きます。`commit` はそのシステムの変更だけを適用し、ほかの部分を変える場合は拒否されます。ポリシー、ゾーン、スクリーン、NAT、アドレス帳、アプリケーション、セッションの show コマンドは、そのシステムだけを表示します。インターフェース、ルーティングテーブルの ID、`commit confirmed`、`rollback <n>`、`load override`、`configure exclusive`、そのほかのコマンドは `permission denied` で拒否します。ルートシステムのユーザーが設定ロックを持っている間、共有の候補設定に未コミットの変更がある間、ルートシステムの `commit confirmed` が確認待ちの間は、commit は理由を表示して待ちます。REST、gNMI、NETCONF、Web UI はこのユーザーを拒否し、gRPC の `Execute` は show コマンドだけを実行します。権限はこれまでどおり `system rbac` で決まります。`system login` に、パスワード、鍵、権限のステートメントはありません。
 - `set system security-profile <name>`。`zone`、`policy`、`nat-source-rule`、`nat-destination-rule`、`nat-static-rule`、`flow-session` のそれぞれに `maximum` と `reserved` を設定し、`logical-system <name>` または `root-logical-system` で結び付けます。設定の資源が上限を超える commit は拒否します。プラグインはシステムごとのセッションを数え、`flow-session maximum` に達したシステムの新しいセッションと、空きがほかのシステムの予約分だけのときの新しいセッションを破棄します。確立済みのセッションを上限で閉じることはありません。ワーカーが複数の場合、システムはワーカー数程度まで上限を超えることがあります。Junos のセキュリティプロファイルのほかの資源は拒否します。
 - `show system security-profile [<resource>|all-resource] [logical-system <name>|all]`。各システムの使用量、予約、上限と、上限での破棄、セッションテーブルが満杯か予約済みのための破棄、システム間での破棄の数を表示します。
@@ -711,7 +710,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
   - `show security policies`、`show security flow session`、`show system status` を追加しました。
   - `set flow timeout …` とセッション数の上限を追加しました。
 
-[Unreleased]: https://github.com/akam1o/arca-firewall/compare/v1.1.0...HEAD
+[1.2.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.2.0
 [1.1.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.1.0
 [1.0.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.0.0
 [0.50.0]: https://github.com/akam1o/arca-firewall/releases/tag/v0.50.0

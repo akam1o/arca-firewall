@@ -182,6 +182,36 @@ or Experimental. For Experimental features:
 - The release gate exercises one upgrade and one downgrade path per release;
   the feature matrix names the versions.
 
+## Changes in 1.2.0
+
+Release 1.2.0 adds logical systems as an Experimental feature. Experimental
+features are outside the rules above and may change in a patch release. The
+complete list is in the [changelog](../CHANGELOG.md), and what to check is in
+[operations](operations.md#upgrading-from-110).
+
+- Commands: `set system se` is an error, because it can mean `services` or
+  `security-profile`. 1.1.0 completed it to `services`. Type `set system ser`
+  or more. Abbreviations are for interactive input; use the full words in
+  scripts and in saved files.
+- VPP plugin: across a commit the plugin keeps the drop counters of the zones
+  that stay in the configuration, and the tokens of the rate limits and
+  screen thresholds whose values do not change. 1.1.0 reset them on every
+  commit.
+- The last argument `logical-system <name>` of the `show` commands, the
+  metrics `arca_firewall_logical_system_*` and `[logical-system <name>]` in
+  the audit log are additions. Without a logical system in the configuration
+  the existing output is unchanged.
+
+`config.json`, `state.json` and backups keep `schema_version` 1. The new
+fields are `logical_systems`, `security_profiles` and `login`. 1.1.0 does not
+know them: it loads the file without an error and treats every object as
+part of the root system. Before a downgrade, delete the logical systems,
+login classes and security profiles, or restore the backup taken before the
+upgrade. The gate of release 1.2.0 upgrades from the published 1.1.0 package
+and downgrades to it with a small lab configuration, which has no logical
+system; the items above were not exercised across the upgrade in the lab
+(`NOT_RUN`).
+
 ## Changes in 1.1.0
 
 Release 1.1.0 makes the CLI follow Junos SRX. The changes below go beyond

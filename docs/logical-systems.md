@@ -8,8 +8,9 @@ and static routes of its own, in a routing table of its own. Its users see
 and change that system only, and a security profile limits what it can use.
 The syntax follows `logical-systems` of Junos SRX.
 
-Logical systems are Experimental. They were added after release 1.1.0 and
-have not been through a release gate. What was run is listed under
+Logical systems are Experimental. They were added in release 1.2.0. The
+release gate runs them in the `logical-systems` lab entry, and parts of the
+verification are still open. What was run and what is open is listed under
 [Verification](#verification), and the support status is in the
 [feature support matrix](feature-matrix.md).
 
@@ -376,8 +377,8 @@ The root system has the label `root`.
 | `TestLogicalSystemCompletion` (`internal/cli`), `TestLogicalSystemXMLRoundTrip` (`internal/netconf`), the schema tests (`internal/schema`) | L1 | Completion inside and outside a logical system, the NETCONF XML of the root system, the shared schema |
 | `TestRenderVPPConfigLogicalSystems`, `TestParseVPPShowRulesLogicalSystems`, `TestScopeKeepsOneSystem` (`internal/dataplane`) | L2 | The lines written for the plugin, its counters, and the sessions and rules of one system |
 | `TestLogicalSystemUserSeesOneSystem`, `TestRootUserNamesTheSystemToShow`, `TestLogicalSystemUserEditsOneSystem`, `TestLogicalSystemCommitLeavesTheOtherSystems`, `TestLogicalSystemUserIsRefusedOutsideTheCLI`, `TestLogicalSystemBindingChange` (`internal/daemon`) | L2 | The commands of a bound user, the commit of one system, conflicts, locks, the refusal outside the CLI, and a changed binding, with a stand-in data plane |
-| `scripts/logical-systems-live.py`, run by `scripts/vpp-api-traffic.sh` with `VPP_TEST_LSYS=1`; in the release gate as `logical-systems` from the next release | L3, L4 | The plugin, the daemon and packets, in the [lab run](#lab-run) below |
-| `scripts/logical-systems-pair.py` and `TestVPPLogicalSystemDeltaLive` (`internal/dataplane`), run by `scripts/vpp-api-traffic.sh` with `VPP_TEST_PAIR=1 VPP_TEST_LSYS_PAIR=1`; in the release gate as part of `logical-systems` from the next release | L3, L4 | The plugins of two VPP instances, the HA managers and packets, in the [run on an HA pair](#run-on-an-ha-pair) below |
+| `scripts/logical-systems-live.py`, run by `scripts/vpp-api-traffic.sh` with `VPP_TEST_LSYS=1`; in the release gate as `logical-systems` from release 1.2.0 | L3, L4 | The plugin, the daemon and packets, in the [lab run](#lab-run) below |
+| `scripts/logical-systems-pair.py` and `TestVPPLogicalSystemDeltaLive` (`internal/dataplane`), run by `scripts/vpp-api-traffic.sh` with `VPP_TEST_PAIR=1 VPP_TEST_LSYS_PAIR=1`; in the release gate as part of `logical-systems` from release 1.2.0 | L3, L4 | The plugins of two VPP instances, the HA managers and packets, in the [run on an HA pair](#run-on-an-ha-pair) below |
 
 - The unit tests of the plugin-facing code use a stand-in data plane; the
   isolation, the limits and the counters are measured only in the lab run.

@@ -399,8 +399,8 @@ arca-fw> show configuration security policies | display set | match permit
 arca-fw> show version
 Hostname: fw1
 Product: arca-firewall
-arca-firewalld version: 1.1.0
-arcafwctl version: 1.1.0
+arca-firewalld version: 1.2.0
+arcafwctl version: 1.2.0
 Git commit: 0123456789ab
 Build: go1.26.0 linux/amd64
 VPP version: 26.10-release
@@ -902,7 +902,7 @@ commit complete
 論理システム
 
 - `logical-systems`、`system login class ... logical-system`、
-  `system security-profile` は、リリース 1.1.0 より後に追加した Experimental の
+  `system security-profile` は、リリース 1.2.0 で追加した Experimental の
   機能です。Junos との違いは
   [論理システム](logical-systems.ja.md#junos-srx-との違い)に記載しています。
 - `set system se` は、`services` と `security-profile` のどちらにも解釈できるので

@@ -60,7 +60,7 @@ arca-firewall のポリシーの `match` では、`source-address`、
 
 ## 論理システム
 
-論理システムは、リリース 1.1.0 より後に追加した Experimental の機能です。
+論理システムは、リリース 1.2.0 で追加した Experimental の機能です。
 [論理システム](logical-systems.ja.md)を参照してください。
 
 | 操作 | arca-firewall（`arcafwctl`） | Junos SRX | 補足 |

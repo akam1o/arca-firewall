@@ -394,8 +394,8 @@ arca-fw> show configuration security policies | display set | match permit
 arca-fw> show version
 Hostname: fw1
 Product: arca-firewall
-arca-firewalld version: 1.1.0
-arcafwctl version: 1.1.0
+arca-firewalld version: 1.2.0
+arcafwctl version: 1.2.0
 Git commit: 0123456789ab
 Build: go1.26.0 linux/amd64
 VPP version: 26.10-release
@@ -899,7 +899,7 @@ Operational commands:
 Logical systems:
 
 - `logical-systems`, `system login class ... logical-system` and
-  `system security-profile` were added after release 1.1.0 and are
+  `system security-profile` were added in release 1.2.0 and are
   Experimental. Their differences from Junos are listed in
   [logical systems](logical-systems.md#differences-from-junos-srx).
 - `set system se` is ambiguous between `services` and `security-profile`.

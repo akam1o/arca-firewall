@@ -61,7 +61,7 @@ Not every screen option that the CLI accepts is enforced; see
 
 ## Logical systems
 
-Logical systems were added after release 1.1.0 and are Experimental; see
+Logical systems were added in release 1.2.0 and are Experimental; see
 [logical systems](logical-systems.md).
 
 | Task | arca-firewall (`arcafwctl`) | Junos SRX | Notes |

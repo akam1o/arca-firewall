@@ -66,8 +66,8 @@ reported.
 | `ha` | Two VPP instances in one virtual machine with a witness: session synchronisation and a witness-driven handover of an IPv4 UDP source-NAT session, 0 workers. The handover has to complete within `ha.max_failover_ms`. |
 | `alarms` | Session, NAT-port and IPS-buffer usage alarms at warning and critical thresholds, and detection of a data plane that no longer matches the committed configuration. |
 | `junos-cli` | A private VPP instance with the packaged plugin and 2 workers, and the packaged `arca-firewalld`, driven through the CLI socket: the Junos-style commands added in release 1.1.0 (display and load of the curly-brace format, `show version`, `show configuration <path>`, `show security match-policies`, `configure private` and `configure exclusive`, edits while a `commit confirmed` is pending and its rollback), and `source-nat interface` with IPv4 UDP and TCP, including a changed, a removed and a missing interface address. |
-| `logical-systems` | Added after release 1.1.0; the gate has not run with it. A private VPP instance with the packaged plugin and 2 workers, and the packaged `arca-firewalld`, driven through the CLI socket: two logical systems with the same addresses and names next to the root system, single IPv4 and IPv6 UDP datagrams inside each system and none between systems, the commands and commits of users who are bound to different systems, the session maximum and reservation of security profiles, source NAT and a static route in one system, and the removal of a system. Then two VPP instances without workers as an HA pair: the synchronization of the sessions of a logical system (all sessions, deltas as text and through the Binary API, the HA managers), forwarding and the maximum after a switchover, and the drop counters of each node. |
-| `freeze` | The installed package and its systemd services: upgrade from the published package of an earlier release (0.50.0 for release 1.0.0, 1.0.0 for release 1.1.0), `arcafwctl restore`, CLI query load, daemon and VPP restart recovery, TCP runs with 0, 1 and 2 workers holding 200 connections, and downgrade. Restart recovery and the TCP runs have to meet the thresholds below. |
+| `logical-systems` | Added for release 1.2.0. A private VPP instance with the packaged plugin and 2 workers, and the packaged `arca-firewalld`, driven through the CLI socket: two logical systems with the same addresses and names next to the root system, single IPv4 and IPv6 UDP datagrams inside each system and none between systems, the commands and commits of users who are bound to different systems, the session maximum and reservation of security profiles, source NAT and a static route in one system, and the removal of a system. Then two VPP instances without workers as an HA pair: the synchronization of the sessions of a logical system (all sessions, deltas as text and through the Binary API, the HA managers), forwarding and the maximum after a switchover, and the drop counters of each node. |
+| `freeze` | The installed package and its systemd services: upgrade from the published package of an earlier release (0.50.0 for release 1.0.0, 1.0.0 for release 1.1.0, 1.1.0 for release 1.2.0), `arcafwctl restore`, CLI query load, daemon and VPP restart recovery, TCP runs with 0, 1 and 2 workers holding 200 connections, and downgrade. Restart recovery and the TCP runs have to meet the thresholds below. |
 | `trex-128000` | 128,000 packets per second of UDP from a separate generator VM through 4 workers: 640,000 packets with no loss, 8,192 sessions and 20 commits during traffic. |
 
 The thresholds are set in `scripts/release-gate.json`: at least 1,450 Mbps of
@@ -90,8 +90,8 @@ The gate of release 1.0.0 had 36 checks: compared with v0.50.0 it added the
 `writes` and `ipsec` entries for each Debian release, applied the thresholds
 above and required the raw lab logs (`lab-logs.tar.gz`). The `junos-cli` entry
 was added for release 1.1.0, so the gate has 38 checks from that release
-on. The `logical-systems` entry was added after release 1.1.0 and has not
-run in a gate. The code has also changed since v0.50.0; the
+on. The `logical-systems` entry was added for release 1.2.0, so the gate has
+40 checks from that release on. The code has also changed since v0.50.0; the
 [changelog](../CHANGELOG.md) lists the changes under 1.0.0.
 
 #### Gate run on commit `ffcb7d1`
@@ -214,6 +214,19 @@ document cites a gate entry on `d8abdc3`, that entry also passed on
   of the packages that ran in the lab. The check ran on macOS, not on a
   Debian host.
 
+#### Gate of release 1.2.0
+
+The gate of release 1.2.0 has 40 checks: the 38 of release 1.1.0 and the
+`logical-systems` entry on each of Debian 12 and Debian 13. `upgrade_from` is
+1.1.0, so `freeze` upgrades from the published 1.1.0 package and downgrades
+to it. The thresholds are unchanged. The tag workflow builds the packages
+again, requires lab evidence that was recorded for the tagged commit with
+packages of the same SHA-256, evaluates the `release` profile and publishes
+only when all 40 checks pass. The validation report, the lab evidence
+(`lab-evidence.json`) and the raw logs (`lab-logs.tar.gz`) of that run are
+attached to release 1.2.0. The results in the tables of this document are
+those of `d8abdc3` and `63c1882`.
+
 #### Lab run on commit `03b90c1`
 
 Before the gate run above, the lab entries except `trex-128000` were run on
@@ -286,10 +299,10 @@ as follows:
 | VPP plugin and daemon: `source-nat interface` | Go unit and model tests (L1, L2). The plugin was built against the VPP 26.10 headers and loaded into VPP, and one [lab run](nat.md#lab-run-of-source-nat-interface) on `d19b239` outside the gate sent IPv4 UDP and TCP through it on Debian 13, with 0 and with 2 workers (L3, L4). The plugin was measured before and after the change under the same conditions. The run lists what is `NOT_RUN`. The gate entry `junos-cli` ran the same script with the packaged daemon and plugin on Debian 12 and 13, with 2 workers, and passed on `63c1882`. |
 | gRPC-Go 1.83.2 in the gRPC and gNMI servers and in the Terraform provider | Go unit tests (L1). Not run with real processes (L3 `NOT_RUN`). |
 
-The changes made after release 1.1.0 are not in a release, and the gate has
-not run on them. The gate has 40 checks from the next release on: the 38 of
-release 1.1.0 and the `logical-systems` entry on each of Debian 12 and
-Debian 13. The changes were verified as follows:
+The changes made after release 1.1.0 are in release 1.2.0. For that release
+the tag workflow requires the gate, with the `logical-systems` entry, on the
+release commit; the result is in the lab evidence of the release. The runs
+recorded in this document are:
 
 | Area | Verification of the changes made after 1.1.0 |
 | --- | --- |
@@ -313,7 +326,7 @@ on the release commit of 1.0.0, `d8abdc3`, and on the release commit of
 | Address books and sets, DNS-name addresses, applications and sets, schedules, policy hit counters, `show security policy-match`, `show security match-policies` | Experimental | L2 | Unit and model tests in `internal/config` and `internal/daemon` | No gate traffic through policies that reference these objects. |
 | Policy regression tests and change impact analysis | Experimental | L2 | Unit tests | Evaluated against the Go policy model, not the data plane. |
 | Screens and DoS limits | Experimental | L2 | Unit and model tests | Enforced: the land check and the SYN-flood, UDP-flood and IP-sweep thresholds. The thresholds are rate limits per zone and per session-table shard, without per-source tracking, and `icmp ip-sweep threshold` limits new flows of every protocol; this differs from SRX. `commit` refuses every other screen option; a stored configuration that contains one still loads and `show security screen` marks it `(not enforced)`. No gate traffic. |
-| Logical systems: zones, policies, NAT, routing table, sessions, users and resource limits of each virtual firewall | Experimental | L4 | Unit and model tests; one [lab run](logical-systems.md#lab-run) on `546896a`, outside the gate, with 0, 1, 2 and 4 workers | Not in a release. The gate has not run with the `logical-systems` entry, and nothing was run on Debian 12. The lab run sends UDP only: TCP, ICMP, screens, and destination and static NAT in a logical system were not sent. An HA pair ran once, as two VPP instances without workers and with the configuration loaded into the plugins directly ([run](logical-systems.md#run-on-an-ha-pair)); the daemon synchronizing the configuration was not run. Systems are not connected to each other. A user of a logical system has the CLI only, and the login from the OS account was not run. With several workers a system can exceed its session maximum by about the number of workers. |
+| Logical systems: zones, policies, NAT, routing table, sessions, users and resource limits of each virtual firewall | Experimental | L4 | `logical-systems` from release 1.2.0; unit and model tests; one [lab run](logical-systems.md#lab-run) on `546896a`, outside the gate, with 0, 1, 2 and 4 workers | In the gate from release 1.2.0: IPv4 and IPv6 UDP through a private VPP instance with 2 workers, and the HA synchronization and a switchover between two VPP instances without workers. The tests send UDP only: TCP, ICMP, screens, and destination and static NAT in a logical system were not sent. An HA pair ran once, as two VPP instances without workers and with the configuration loaded into the plugins directly ([run](logical-systems.md#run-on-an-ha-pair)); the daemon synchronizing the configuration was not run. Systems are not connected to each other. A user of a logical system has the CLI only, and the login from the OS account was not run. With several workers a system can exceed its session maximum by about the number of workers. |
 
 ### Address translation
 
@@ -374,7 +387,7 @@ on the release commit of 1.0.0, `d8abdc3`, and on the release commit of
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
 | `arcafwctl` CLI: candidate editing, `commit`, `rollback`, `load`, `show` | Stable | L3 | `cli-consistency`, `freeze` (CLI query load with no failures), `trex-128000`, `junos-cli` from release 1.1.0 | `rollback rescue` is unit-tested only (L1/L2). The expiry of `commit confirmed` and the commands added in 1.1.0, among them `configure private` and the curly-brace `load`, are in the gate from release 1.1.0 (`junos-cli`) and passed on `63c1882`, through the CLI socket of the daemon and not through the `arcafwctl` binary. Before that, a unit test ran the real timer against a test data plane, and one [lab run](cli.md#lab-run-of-the-junos-style-commands) on `d19b239` ran them against the daemon and VPP. |
-| Backup and restore, package upgrade and downgrade, restart recovery | Stable | L4 | `freeze` | Upgrade is verified from one release per gate run: 0.48.0 on `ffcb7d1`, the published 0.50.0 package in the gate of release 1.0.0, the published 1.0.0 package in the gate of release 1.1.0. |
+| Backup and restore, package upgrade and downgrade, restart recovery | Stable | L4 | `freeze` | Upgrade is verified from one release per gate run: 0.48.0 on `ffcb7d1`, the published 0.50.0 package in the gate of release 1.0.0, the published 1.0.0 package in the gate of release 1.1.0, the published 1.1.0 package in the gate of release 1.2.0. |
 | Data plane health alarms and consistency check | Stable | L4 | `alarms`, `routed`, `freeze` | |
 | VPP Binary API of the plugin | Stable | L4 | `plugin-deb-install-api`, `routed`, `bridged`, `ha` | The socket has no authentication; access is controlled by the VPP API socket permissions. |
 | Prometheus metrics endpoint | Stable | L3 | `freeze` (endpoint reachable) | Individual metric values are not compared with traffic in the gate. No authentication. |

@@ -43,8 +43,8 @@ results are from the gate of release 1.1.0, run on the release commit
 ([state of the evidence](feature-matrix.md#state-of-the-evidence)). They
 include the transmit-path change described under [Tuning](#tuning). Each value
 is a single run, and the same values are in the `lab-evidence.json` attached
-to the release. The measurements of release 1.0.0 are in the
-`lab-evidence.json` attached to that release.
+to the release. The measurements of releases 1.0.0 and 1.2.0
+are in the `lab-evidence.json` attached to each release.
 
 ### TCP through the installed package
 

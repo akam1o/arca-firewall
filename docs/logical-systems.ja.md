@@ -9,8 +9,9 @@
 セキュリティプロファイルでシステムが使える資源を制限します。構文は Junos SRX の
 `logical-systems` に合わせています。
 
-論理システムは Experimental です。リリース 1.1.0 より後に追加した機能で、
-リリース判定試験をまだ通っていません。実行した試験は[検証](#検証)に、対応状況は
+論理システムは Experimental です。リリース 1.2.0 で追加しました。リリース判定
+試験はラボ項目 `logical-systems` でこの機能を実行しますが、検証が残る項目が
+あります。実行した試験と残る項目は[検証](#検証)に、対応状況は
 [機能対応表](feature-matrix.ja.md)に記載しています。
 
 ## 論理システムに属するもの
@@ -366,8 +367,8 @@ arca_firewall_logical_system_drops_total{logical_system="LS1",reason="isolation"
 | `TestLogicalSystemCompletion`（`internal/cli`）、`TestLogicalSystemXMLRoundTrip`（`internal/netconf`）、スキーマの試験（`internal/schema`） | L1 | 論理システムの内外での補完、ルートシステムの NETCONF XML、共通スキーマ |
 | `TestRenderVPPConfigLogicalSystems`、`TestParseVPPShowRulesLogicalSystems`、`TestScopeKeepsOneSystem`（`internal/dataplane`） | L2 | プラグイン向けに書き込む行、プラグインのカウンタ、1 つのシステムのセッションとルール |
 | `TestLogicalSystemUserSeesOneSystem`、`TestRootUserNamesTheSystemToShow`、`TestLogicalSystemUserEditsOneSystem`、`TestLogicalSystemCommitLeavesTheOtherSystems`、`TestLogicalSystemUserIsRefusedOutsideTheCLI`、`TestLogicalSystemBindingChange`（`internal/daemon`） | L2 | 結び付けたユーザーのコマンド、1 つのシステムの commit、競合、ロック、CLI 以外での拒否、結び付けの変更。データプレーンは代役です |
-| `scripts/logical-systems-live.py`。`scripts/vpp-api-traffic.sh` が `VPP_TEST_LSYS=1` で実行します。次のリリースから、リリース判定試験の `logical-systems` に含まれます | L3、L4 | プラグイン、デーモン、実パケット。下記の[ラボでの実行結果](#ラボでの実行結果)を参照してください |
-| `scripts/logical-systems-pair.py` と `TestVPPLogicalSystemDeltaLive`（`internal/dataplane`）。`scripts/vpp-api-traffic.sh` が `VPP_TEST_PAIR=1 VPP_TEST_LSYS_PAIR=1` で実行します。次のリリースから、リリース判定試験の `logical-systems` に含まれます | L3、L4 | 2 つの VPP のプラグイン、HA マネージャー、実パケット。下記の[HA の 2 台構成の実行結果](#ha-の-2-台構成の実行結果)を参照してください |
+| `scripts/logical-systems-live.py`。`scripts/vpp-api-traffic.sh` が `VPP_TEST_LSYS=1` で実行します。リリース 1.2.0 から、リリース判定試験の `logical-systems` に含まれます | L3、L4 | プラグイン、デーモン、実パケット。下記の[ラボでの実行結果](#ラボでの実行結果)を参照してください |
+| `scripts/logical-systems-pair.py` と `TestVPPLogicalSystemDeltaLive`（`internal/dataplane`）。`scripts/vpp-api-traffic.sh` が `VPP_TEST_PAIR=1 VPP_TEST_LSYS_PAIR=1` で実行します。リリース 1.2.0 から、リリース判定試験の `logical-systems` に含まれます | L3、L4 | 2 つの VPP のプラグイン、HA マネージャー、実パケット。下記の[HA の 2 台構成の実行結果](#ha-の-2-台構成の実行結果)を参照してください |
 
 - プラグインに関わる単体試験は、代役のデータプレーンを使います。分離、上限、
   カウンタを実際に測定しているのは、ラボでの実行だけです。
