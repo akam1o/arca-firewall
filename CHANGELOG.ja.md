@@ -18,6 +18,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 - `arcafwctl -c` は、`configure` が拒否されると後続のコマンドを実行しません。これまでは実行し、ロックのエラーで失敗していました。
 - `show configuration | display set` は、名前付きの NAT ルールと NAT ルールセットを評価順に出力します。これまではルールセットを先に出力していたため、この出力から読み込んだ設定は、以前の順序にかかわらず、ルールセットのルールを名前付きルールより先に評価していました。
 - リリース検証: `scripts/freeze-lab.py` は、更新と切り戻しの前後で、`show configuration` の表示ではなく `show configuration | display json` を照合します。`previous.conf` はこの形式で保存してください。
+- リリース検証: 判定試験に、Debian のリリースごとのラボ試験 `junos-cli` を追加しました。必須の件数は 36 件から 38 件になります。`scripts/release-lab.sh` が、パッケージのデーモンとプラグインをワーカー 2 個で動かし、`scripts/junos-cli-live.py` を実行します。このリリースで追加した Junos 形式のコマンドを CLI ソケット経由で、`source-nat interface` を実パケットで確認します。ラボには、ほかのスクリプトと一緒に `scripts/junos-cli-live.py` を配置してください。
 
 ### 追加
 

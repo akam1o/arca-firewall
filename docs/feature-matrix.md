@@ -65,6 +65,7 @@ reported.
 | `ipsec` | A private VPP instance with an IPv4 and an IPv6 IP-in-IP tunnel that have no SA. A datagram routed into the tunnel and a cleartext IP-in-IP packet from the address of the peer are forwarded when the plugin configuration lacks the tunnel endpoints and dropped when it has them. No IKEv2 negotiation. |
 | `ha` | Two VPP instances in one virtual machine with a witness: session synchronisation and a witness-driven handover of an IPv4 UDP source-NAT session, 0 workers. The handover has to complete within `ha.max_failover_ms`. |
 | `alarms` | Session, NAT-port and IPS-buffer usage alarms at warning and critical thresholds, and detection of a data plane that no longer matches the committed configuration. |
+| `junos-cli` | A private VPP instance with the packaged plugin and 2 workers, and the packaged `arca-firewalld`, driven through the CLI socket: the Junos-style commands added after release 1.0.0 (display and load of the curly-brace format, `show version`, `show configuration <path>`, `show security match-policies`, `configure private` and `configure exclusive`, edits while a `commit confirmed` is pending and its rollback), and `source-nat interface` with IPv4 UDP and TCP, including a changed, a removed and a missing interface address. |
 | `freeze` | The installed package and its systemd services: upgrade from the published package of an earlier release (0.50.0 for release 1.0.0), `arcafwctl restore`, CLI query load, daemon and VPP restart recovery, TCP runs with 0, 1 and 2 workers holding 200 connections, and downgrade. Restart recovery and the TCP runs have to meet the thresholds below. |
 | `trex-128000` | 128,000 packets per second of UDP from a separate generator VM through 4 workers: 640,000 packets with no loss, 8,192 sessions and 20 commits during traffic. |
 
@@ -81,12 +82,14 @@ performance claims for other hardware.
 
 The gate has run in full three times: on the v0.50.0 commit, where all 32
 checks it then had passed, and on commit `ffcb7d1` and on the release commit
-of 1.0.0, `d8abdc3`, where all 36 checks it has now passed. Where a row in the
+of 1.0.0, `d8abdc3`, where all 36 checks it had at release 1.0.0 passed. Where a row in the
 tables below cites a gate entry, that entry passed on `d8abdc3`.
 
-The gate now has 36 checks: it adds the `writes` and `ipsec` entries for each
-Debian release, applies the thresholds above and requires the raw lab logs
-(`lab-logs.tar.gz`). The code has also changed since v0.50.0; the
+The gate of release 1.0.0 had 36 checks: compared with v0.50.0 it added the
+`writes` and `ipsec` entries for each Debian release, applied the thresholds
+above and required the raw lab logs (`lab-logs.tar.gz`). The `junos-cli` entry
+was added after release 1.0.0, so the gate has 38 checks from the next release
+on. The code has also changed since v0.50.0; the
 [changelog](../CHANGELOG.md) lists the changes under 1.0.0.
 
 #### Gate run on commit `ffcb7d1`

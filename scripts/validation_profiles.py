@@ -15,7 +15,7 @@ DEVELOPMENT = """go-test go-vet gofmt-check git-diff-check shell-syntax
 cross-build-linux-amd64 terraform-provider-tests ansible-py-compile
 license-review sbom-generate cli-consistency""".split()
 SUITES = {"12": "bookworm", "13": "trixie"}
-LAB = ("routed", "bridged", "writes", "ips", "dhcp", "ipsec", "ha", "alarms", "freeze", "trex-128000")
+LAB = ("routed", "bridged", "writes", "ips", "dhcp", "ipsec", "ha", "alarms", "junos-cli", "freeze", "trex-128000")
 IPS = runpy.run_path(str(Path(__file__).with_name("check-ips-delivery.py")))["check"]
 SERVICES = "services=vpp=active arca-firewall-vpp-ifaces=active arca-firewalld=active *"
 STAMP = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
@@ -25,7 +25,22 @@ KEEP = ("--- PASS:", "CLI matches:", "sent=1 received=", "qos=[{", "IPS_RESULT "
         "No active resource alarms", "inconsistent errors=", "TCP workers=", "RESTORE v",
         "load: cli_pairs_ok=", "recovery: daemon_restart_ms=", "recovery: vpp_restart_ms=", "config_preserved=",
         "commits=", "commit_ns=", "host-edge", "RULE trust|untrust|filler1 ",
-        "PASS: all nine arca-fw show commands", "IPSEC_PLAIN ", "snat-full: ")
+        "PASS: all nine arca-fw show commands", "IPSEC_PLAIN ", "snat-full: ",
+        "DATAPATH workers=", "arca-firewalld version: ", "expected received=", "expected source=",
+        "rolled back ", "closed with nat-address-removed=", "dropped without an address=",
+        "PASS: Junos-style CLI", *(f"PASS {step}: " for step in ("1", "2", "3", "3b", "4", "5", "6", "7")))
+# UDP flows of junos-cli-live.py: step, datagrams sent, datagrams that arrive, their source address at the peer.
+JUNOS = (("4 before", 4, 4, "192.0.2.1"), ("4 pending, policy deny", 4, 0, ""), ("4 after the deadline", 4, 4, "192.0.2.1"),
+         ("5 udp", 16, 16, "192.0.2.1"), ("5 ipv6 is not translated", 4, 4, "2001:db8:1::2"),
+         ("6a the lowest address stays", 4, 4, "192.0.2.1"), ("6b same 5-tuples again", 16, 16, "192.0.2.9"),
+         ("6b new flows", 4, 4, "192.0.2.9"), ("6c new flows", 4, 4, "192.0.2.5"),
+         ("6c established flows keep their address", 16, 16, "192.0.2.9"),
+         ("6d route through host-edge2.7", 4, 4, "198.51.100.1"), ("6d route through host-edge2", 4, 4, "192.0.2.5"),
+         ("6d the route moved to host-edge2", 4, 4, "192.0.2.5"), ("6e link down", 4, 0, ""),
+         ("6e link up, same flows", 4, 4, "192.0.2.5"), ("6e link up, established flows", 16, 16, "192.0.2.9"),
+         ("7b no address and no route", 8, 0, ""), ("7c interface rule without an address", 8, 0, ""),
+         ("7c ipv6 still forwarded", 2, 2, "2001:db8:1::2"), ("7d control with source-nat address", 8, 8, "192.0.2.77"),
+         ("7e interface rule without an address", 8, 0, ""), ("7f address restored", 8, 8, "192.0.2.1"))
 
 
 def require(condition, message):
@@ -154,6 +169,24 @@ def measure(name, text, gate, osid, version):
         for level, n in (("WARNING", 52), ("CRITICAL", 64), ("clear", 0)):
             one(text, rf".*IPS_ALARM {level} buffers={n}/64 queue={n}/64")
         one(text, "IPS_BUFFER held=0 bytes=0 resumed=0 denied=0 expired=0 cleared=64 drops=0")
+    elif name == "junos-cli":
+        one(text, r"DATAPATH workers=2 shards=[1-9]\d*")
+        one(text, "arca-firewalld version: " + re.escape(version))
+        for step in ("1", "2", "3", "3b", "4", "5", "6", "7"):
+            one(text, rf"PASS {step}: .*")
+        for step, sent, received, source in JUNOS:
+            n, sources = f"received={received} replies={received}", re.escape(f"[{source and repr(source)}]")
+            one(text, rf"{re.escape(step)}: sent={sent} received={received} wire={received} replies={received} "
+                      rf"sources={sources} expected {n} sources={sources}")
+        one(text, r"5 tcp: tcp connections=4 established=4 sources=\['192\.0\.2\.1'\] expected source=192\.0\.2\.1")
+        require(55 <= int(one(text, r"4: rolled back (\d+) s after commit confirmed 1")) <= 90,
+                "commit confirmed 1 did not roll back after one minute")
+        before, closed = map(int, one(text, r"6b: sessions from 192\.0\.2\.1 before=(\d+) after=0 "
+                                            r"closed with nat-address-removed=(\d+)"))
+        require(20 <= before == closed, "the removed address kept sessions")
+        one(text, "7c: dropped without an address=8 NAT failures=8 expected 8 and 8")
+        one(text, r"PASS: Junos-style CLI \(1-4\) and source-nat interface \(5-7\) against the real daemon, "
+                  r"VPP and packets, workers=2")
     else:
         rate = int(name.split("-")[1])
         count = rate * 5

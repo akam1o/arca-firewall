@@ -12,7 +12,7 @@ import tempfile
 import unittest
 
 sys.dont_write_bytecode = True
-from validation_profiles import DEVELOPMENT, LAB, SUITES, collect, evaluate, expected_skips, load_gate, result  # noqa: E402
+from validation_profiles import DEVELOPMENT, JUNOS, LAB, SUITES, collect, evaluate, expected_skips, load_gate, result  # noqa: E402
 
 GATE = dict(revision=0, upgrade_from="1.1.0",
             tcp=dict(min_mbps={"0": 100, "1": 150, "2": 200}, max_drain_ms=50, min_cps=2000, max_p99_ms=10),
@@ -76,6 +76,17 @@ IPS_BUFFER held=0 bytes=0 resumed=0 denied=0 expired=0 cleared=64 drops=0"""
                 for f, m, p, v in itertools.product(("ipv4", "ipv6"), ("routed", "bridged"),
                                                      ("udp", "syn"), ("allow", "deny"))]
         return "\n".join(rows + ["IPS_BUFFER held=0 bytes=0 resumed=4 denied=4 expired=0 cleared=0 drops=0"] * 2)
+    if name == "junos-cli":
+        flows = [f"{step}: sent={sent} received={rx} wire={rx} replies={rx} sources={[source] if source else []} "
+                 f"expected received={rx} replies={rx} sources={[source] if source else []}" for step, sent, rx, source in JUNOS]
+        return "\n".join(["DATAPATH workers=2 shards=64", "arca-firewalld version: 1.2.3"] +
+                         [f"PASS {step}: done" for step in ("1", "2", "3", "3b", "4", "5", "6", "7")] + flows +
+                         ["5 tcp: tcp connections=4 established=4 sources=['192.0.2.1'] expected source=192.0.2.1",
+                          "4: rolled back 61 s after commit confirmed 1",
+                          "6b: sessions from 192.0.2.1 before=24 after=0 closed with nat-address-removed=24",
+                          "7c: dropped without an address=8 NAT failures=8 expected 8 and 8",
+                          "PASS: Junos-style CLI (1-4) and source-nat interface (5-7) against the real daemon, "
+                          "VPP and packets, workers=2"])
     rate = int(name.split("-")[1])
     n = rate * 5
     return ("target=8192 tx=8192 rx=8192 missing=0 elapsed=1 pps=8192 oerrors=0 ierrors=0\n"
@@ -215,6 +226,17 @@ class Profiles(unittest.TestCase):
         self.rejected("sent=4 received=3 drops=1", "sent=4 received=4 drops=0", only="writes")
         self.rejected("guarded ipv6 sent=1 leaked=0", "guarded ipv6 sent=1 leaked=1", only="ipsec")
         self.rejected("control ipv4 sent=1 leaked=1", "control ipv4 sent=1 leaked=0", only="ipsec")
+        for old, new in (("version: 1.2.3", "version: 1.2.2"), ("DATAPATH workers=2", "DATAPATH workers=0"),
+                         ("PASS 3b: done", ""), ("packets, workers=2", "packets, workers=0"),
+                         ("5 udp: sent=16 received=16 wire=16", "5 udp: sent=16 received=16 wire=15"),
+                         ("6b same 5-tuples again: sent=16 received=16 wire=16 replies=16 sources=['192.0.2.9']",
+                          "6b same 5-tuples again: sent=16 received=16 wire=16 replies=16 sources=['192.0.2.1']"),
+                         ("6e link down: sent=4 received=0 wire=0", "6e link down: sent=4 received=0 wire=4"),
+                         ("7c interface rule without an address: sent=8 received=0", "7c interface rule without an address: sent=8 received=1"),
+                         ("established=4", "established=3"), ("rolled back 61 s", "rolled back 12 s"),
+                         ("before=24 after=0", "before=24 after=1"), ("nat-address-removed=24", "nat-address-removed=23"),
+                         ("dropped without an address=8", "dropped without an address=7")):
+            self.rejected(old, new, only="junos-cli")
         self.assertTrue(self.passed("ci"))
 
     def test_identity(self):

@@ -13,7 +13,7 @@ whole decision before it signs anything.
 |---|---|---|
 | `development` (default) | 11 local checks | Always false |
 | `ci` | The 11 development results from the same commit, the race run and one package receipt per Debian release (15) | Always false |
-| `release` | The `ci` checks, the lab inventory and ten lab tests per Debian release (36) | True only when all 36 pass |
+| `release` | The `ci` checks, the lab inventory and eleven lab tests per Debian release (38) | True only when all 38 pass |
 
 Every required check must be `PASS`. `FAIL`, `SKIP`, `NOT RUN`, a missing
 result, a duplicate result and a result recorded as optional all block. The exit
@@ -138,7 +138,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
 ### Functional tests
 
 In a private staging directory on each VM place the three test binaries,
-`scripts/release-lab.sh`, `scripts/vpp-*`, an executable `./ethtool`, and the package and `SHA256SUMS` from the matching
+`scripts/release-lab.sh`, `scripts/vpp-*`, `scripts/junos-cli-live.py`, an executable `./ethtool`, and the package and `SHA256SUMS` from the matching
 `candidate-*` artifact. Strip the `dist/` prefix in the staged checksum file.
 Run `bash release-lab.sh "$SHA" "$(cat VERSION)"` and copy `logs/*.log` to
 `build/lab/12/` or `build/lab/13/`. Discard the logs of an interrupted run.
@@ -157,6 +157,7 @@ memory in `ha`.
 | `ipsec` | An IPv4 and an IPv6 tunnel without an SA, one packet in each direction: both forwarded in cleartext when the plugin does not know the tunnel endpoints, none forwarded and two drops counted when it does |
 | `ha` | Two VPP instances and a witness: fencing, 33 SNAT round trips after failover, failover time, synchronisation |
 | `alarms` | [Resource and consistency alarms](dataplane-health.md) raised and cleared at their thresholds |
+| `junos-cli` | The packaged daemon and plugin with two workers, driven through the CLI socket by `scripts/junos-cli-live.py`: `show version`, `show configuration <path>`, `show security match-policies`, the output of `show configuration` loaded back with `load override`, `load merge`, `configure private` with and without a conflict, `configure exclusive`, edits while `commit confirmed 1` is pending and its rollback after one minute; `source-nat interface` with IPv4 UDP and TCP: translation to the address of the output interface, a changed and a removed address, a second output interface, link down, and 16 datagrams that are dropped and counted while the interface has no address |
 
 ### TRex
 

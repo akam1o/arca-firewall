@@ -18,6 +18,7 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 - `arcafwctl -c` does not run the commands that follow a `configure` that was refused. It ran them, and they failed on the lock.
 - `show configuration | display set` lists the named NAT rules and the NAT rule-sets in evaluation order. It listed the rule-sets first, so a configuration that was loaded from the output evaluated the rule-set rules before the named rules, whatever the order had been.
 - Release validation: `scripts/freeze-lab.py` compares `show configuration | display json` across the upgrade and the downgrade instead of the text of `show configuration`. Save `previous.conf` in that format.
+- Release validation: the gate has a `junos-cli` lab entry for each Debian release, which makes 38 mandatory checks instead of 36. `scripts/release-lab.sh` runs `scripts/junos-cli-live.py` against the packaged daemon and plugin with two workers: the Junos-style commands of this release through the CLI socket, and `source-nat interface` with packets. Stage `scripts/junos-cli-live.py` in the lab with the other scripts.
 
 ### Added
 

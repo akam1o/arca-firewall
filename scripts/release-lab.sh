@@ -48,4 +48,9 @@ run routed traffic
 run bridged traffic VPP_TEST_BRIDGE=1
 run writes traffic VPP_TEST_WRITES=1
 run ips ips
+junos() {
+  sudo -n env ETHTOOL="$PWD/ethtool" VPP_TEST_WORKERS=2 VPP_TEST_JUNOS_CLI=1 \
+    bash vpp-api-traffic.sh ./arca_fw_plugin.so ./package/usr/bin/arca-firewalld
+}
+run junos-cli junos
 run ha traffic VPP_TEST_PAIR=1 VPP_TEST_WORKERS=0 VPP_TEST_HA=./ha.test VPP_TEST_WITNESS=./witness

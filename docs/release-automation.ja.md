@@ -22,11 +22,11 @@ make release-validation PROFILE=release  # reads build/evidence
 |---|---|---|
 | `development` | 11 | ローカルのチェックを実行します。`go-test`、`go-vet`、`gofmt-check`、`git-diff-check`、`shell-syntax`、`cross-build-linux-amd64`、`terraform-provider-tests`、`ansible-py-compile`、`license-review`、`sbom-generate`、`cli-consistency` です。2 つの Go 試験のチェックは、`scripts/go-test-report.py` が試験ごとに判定します。スキップされた試験は、`scripts/expected-skips.json` で宣言されていなければ不合格になります。5 つのラボ用スクリプト（`dhcp-ipv6-live-validation`、`qos-live-validation`、`suricata-live-validation`、`vpp-binary-api-validation`、`vpp-ips-live-validation`）は任意チェックとして実行します。結果は記録しますが、合否には影響しません。 |
 | `ci` | 15 | 自身では何も実行しません。証拠ディレクトリを読み、次のものを要求します。同じコミットと同じバージョンについて、変更のない作業ツリーで作成した `development` のレポート（`development-provenance`）。同じコミットでの `go test -race ./...` の実行を試験ごとに判定した結果（`go-race`）。Debian 12 と Debian 13 のそれぞれについて、そのコミットからビルドし、インストールして、スモークテストを通したパッケージ（`plugin-deb-install-api-debian12`、`plugin-deb-install-api-debian13`）。 |
-| `release` | 36 | `ci` に加えて、Debian 12 と Debian 13 の 2 つだけを項目として持つ `lab-evidence.json` と `lab-logs.tar.gz`（`lab-inventory`）と、Debian のリリースごとに 10 のラボ測定を要求します。 |
+| `release` | 38 | `ci` に加えて、Debian 12 と Debian 13 の 2 つだけを項目として持つ `lab-evidence.json` と `lab-logs.tar.gz`（`lab-inventory`）と、Debian のリリースごとに 11 のラボ測定を要求します。 |
 
 各チェックの結果は `PASS`、`FAIL`、`SKIP`、`NOT RUN` のいずれかです。必須チェックが 1 つでも `PASS` 以外であれば不合格となり、コマンドは 0 以外の終了コードで終了します。スクリプトは、レポートディレクトリに `validation-report.json`、`validation-report.xml`（JUnit）、`validation-report.md` を書き出します。JSON レポートの `checks_passed` は、実行したプロファイルの必須チェックがすべて合格した場合に `true` になります。`release_ready` は、そのプロファイルが `release` の場合にだけ `true` になります。
 
-10 のラボ測定は、CI がビルドしたパッケージを使って、Debian 12 の VM と Debian 13 の VM で実施します。測定を受け付けるのは、次の条件をすべて満たす場合だけです。コミット、バージョン、Debian のリリース、パッケージの SHA-256 が CI でビルドしたパッケージと一致する。生ログが `lab-logs.tar.gz` に入っており、判定が生ログから項目を導出し直した結果が添付の項目と一致する。ログに `SKIP`、`FAIL`、`NOT RUN` が含まれない。測定値が `scripts/release-gate.json` の閾値を満たす。
+11 のラボ測定は、CI がビルドしたパッケージを使って、Debian 12 の VM と Debian 13 の VM で実施します。測定を受け付けるのは、次の条件をすべて満たす場合だけです。コミット、バージョン、Debian のリリース、パッケージの SHA-256 が CI でビルドしたパッケージと一致する。生ログが `lab-logs.tar.gz` に入っており、判定が生ログから項目を導出し直した結果が添付の項目と一致する。ログに `SKIP`、`FAIL`、`NOT RUN` が含まれない。測定値が `scripts/release-gate.json` の閾値を満たす。
 
 | 項目 | 要求する内容 |
 |---|---|
@@ -37,6 +37,7 @@ make release-validation PROFILE=release  # reads build/evidence
 | `ipsec` | IPsec トンネルの中身が ESP なしでファイアウォールを通過しないことを、トンネルの端点が IPv4 の場合と IPv6 の場合で確認します。トンネルに SA はありません。プラグインの設定にトンネルの端点の組があるとき、トンネルへ経路で向けた UDP パケットはファイアウォールから出ず、対向のアドレスからの平文の IP-in-IP は配送されず、どちらも破棄として計上されます。端点の組がないときは同じ 2 パケットが転送されるため、この試験が流出を検出できることも分かります。IKEv2 の SA はネゴシエーションしません。 |
 | `ha` | 2 つの VPP インスタンスと witness を使います。セッション同期が両ノードで最新であることを確認します。アクティブノードの HA プロセスを停止した後、スタンバイが引き継ぐ前に送ったパケットは転送されません。その後、スタンバイが送信元 NAT の往復 33 回を転送し、旧ノードはそのどれも転送せず、引き継ぎは `ha.max_failover_ms`（7,000 ms）以内に完了します。 |
 | `alarms` | 警告と重大のしきい値でのリソースアラーム、その解除、整合性監査の不整合、IPS のバッファーとキューのアラームです。[データプレーンの状態確認](dataplane-health.ja.md)を参照してください。 |
+| `junos-cli` | パッケージの `arca-firewalld` とプラグインを、ワーカー 2 個の VPP インスタンスで動かし、CLI ソケット経由で操作します。`show version` が試験対象のバージョンを表示すること、`show configuration` の出力を読み込み直しても差分が出ないこと、2 つの `configure private` セッションが別々の変更をコミットでき、競合するコミットは拒否されること、`commit confirmed 1` の確認待ち中の編集がロールバックで破棄され、ロールバックがコミットの 55～90 秒後に起きることを確認します。`source-nat interface` では、UDP パケットと TCP 接続がすべて出力インターフェースのアドレスから届いて応答が返ること（アドレスの変更後と 2 つ目の出力インターフェースでも同じ）、削除したアドレスのセッションが閉じること、アドレスのないインターフェースからは 1 パケットも出ないこと（8 パケットを送り、破棄と NAT 失敗がそれぞれ 8 件）を確認します。IPv6 は変換せずに転送されます。 |
 | `freeze` | インストールしたパッケージと実際の systemd サービスを使います。設定を保ったままの `upgrade_from` のリリース（0.50.0）の公開パッケージからのアップグレードとダウングレード、そのリリースのバックアップの復元、並列に繰り返す CLI コマンドが 1 つも失敗しないこと、デーモンの再起動後と VPP の再起動後の復旧が `recovery.max_daemon_restart_ms` と `recovery.max_vpp_restart_ms` 以内であること、ワーカー 0、1、2 個での TCP 通信が `tcp.min_mbps`、`tcp.max_drain_ms`、`tcp.min_cps`、`tcp.max_p99_ms` を満たすことを確認します。 |
 | `trex-128000` | 別の VM から毎秒 128,000 パケットを 5 秒間送り、その間に 8,192 セッションと 20 回の commit を処理します。パケットが 1 つも失われず、送信レートが指定値の 95% 以上であることを確認します。 |
 
