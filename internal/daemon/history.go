@@ -138,10 +138,16 @@ func (e *Engine) revisionConfigLocked(n int) (config.Config, error) {
 	if n < 0 {
 		return config.Config{}, fmt.Errorf("invalid rollback revision %d", n)
 	}
+	// While a confirmed commit is pending, the configuration in operation is
+	// revision 0 and the last confirmed one, which the deadline returns to,
+	// is revision 1.
 	if n == 0 {
-		return e.Committed.Clone(), nil
+		return e.activeConfigLocked().Clone(), nil
 	}
 	idx := len(e.Revisions) - 1 - n
+	if e.Pending != nil {
+		idx++
+	}
 	if idx < 0 || idx >= len(e.Revisions) {
 		return config.Config{}, fmt.Errorf("rollback revision %d not available", n)
 	}
@@ -152,9 +158,22 @@ func (e *Engine) showCommitsLocked() (string, error) {
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "REVISION\tTIMESTAMP\tAUTHOR\tCOMMENT")
+	shift := 0
+	if e.Pending != nil {
+		shift = 1
+		remaining := time.Until(e.Pending.Deadline)
+		if remaining < 0 {
+			remaining = 0
+		}
+		stamp := "-"
+		if !e.Pending.AppliedAt.IsZero() {
+			stamp = e.Pending.AppliedAt.Format(time.RFC3339)
+		}
+		fmt.Fprintf(w, "0\t%s\t%s\tcommit confirmed, rollback to revision 1 in %s\n", stamp, e.Pending.Author, remaining.Round(time.Second))
+	}
 	for i := len(e.Revisions) - 1; i >= 0; i-- {
 		rev := e.Revisions[i]
-		rel := len(e.Revisions) - 1 - i
+		rel := len(e.Revisions) - 1 - i + shift
 		fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", rel, rev.Timestamp.Format(time.RFC3339), rev.Author, rev.Comment)
 	}
 	w.Flush()

@@ -362,7 +362,7 @@ arca-fw> show configuration security policies | display set | match permit
   current `[edit ...]` subtree. `show | display set` prints relative commands;
   applying them again at the same level changes nothing.
 - `show | compare` shows the difference between the candidate and the
-  committed configuration. `show | compare rollback <n>` compares with an
+  running configuration. `show | compare rollback <n>` compares with an
   earlier revision.
 - In configuration mode, `show security policies` shows the candidate policies
   with their `STATUS`; `run show security policies` shows the policies in
@@ -555,16 +555,16 @@ configuration.
   `commit comment <text>` stores a comment with the revision. `commit and-quit`
   leaves configuration mode only when the commit succeeded.
 - `commit confirmed [minutes]` applies the candidate and returns to the
-  previous configuration unless a plain `commit` follows in time. The default
-  is 10 minutes. The deadline survives a disconnect and a daemon restart. While
-  a confirmation is pending, `rollback` without a number cancels it at once,
-  and edits, `rollback <n>`, `restore` and another `commit confirmed` are
-  refused with `confirmed commit pending; confirm or roll back first`.
+  last confirmed configuration unless a `commit` follows in time. The default
+  is 10 minutes. The deadline survives a disconnect and a daemon restart.
+  `rollback` without a number cancels a pending confirmation at once. See
+  [Editing while a confirmation is pending](#editing-while-a-confirmation-is-pending).
 - `rollback 0`, or `rollback` alone when no confirmation is pending, discards
-  the uncommitted changes. `rollback <n>` loads revision `n` into the
-  candidate, and `rollback rescue` loads the rescue configuration. `rollback
-  load <n>` is the same as `rollback <n>`. None of them changes the running
-  configuration until `commit`.
+  the uncommitted changes: the candidate is the running configuration again.
+  `rollback <n>` loads revision `n` into the candidate, and `rollback rescue`
+  loads the rescue configuration. `rollback load <n>` is the same as
+  `rollback <n>`. None of them changes the running configuration until
+  `commit`.
 - `show system commit` lists the revisions; revision 0 is the running
   configuration.
 - If applying a commit fails, the daemon puts the previous configuration back.
@@ -600,6 +600,76 @@ block a commit.
 The rescue configuration (`request system configuration rescue save`,
 `rollback rescue`) is described in
 [operations](operations.md#rescue-configuration).
+
+### Editing while a confirmation is pending
+
+After `commit confirmed`, the candidate can be edited as before. The edits are
+in the candidate only and are not in operation until the next commit.
+
+- `commit` validates and applies the candidate, with the edits made since the
+  confirmed commit, and confirms it. Without an edit it confirms what is
+  running.
+- Another `commit confirmed [minutes]` applies the candidate and starts the
+  time again. The deadline still returns to the last confirmed configuration,
+  not to what the first `commit confirmed` applied.
+- When a commit fails in the check or in the apply, the running configuration
+  and the deadline stay as they are, and the candidate keeps the edits.
+- When the deadline passes, or `rollback` without a number cancels the
+  confirmation, the last confirmed configuration is put back and the candidate
+  becomes that configuration. The uncommitted edits are discarded and are not
+  applied.
+- `show | compare` lists the edits made since the confirmed commit, under the
+  heading `--- running, confirmation pending`. `show | compare rollback 1`
+  compares the candidate with the last confirmed configuration.
+- Revision 0 is the configuration that `commit confirmed` applied, and the
+  confirmed revisions are numbered from 1. `show system commit` shows revision
+  0 as `commit confirmed, rollback to revision 1 in <time>`. `rollback 0`
+  returns the candidate to the running configuration, and `rollback 1` loads
+  the last confirmed one.
+- `restore`, and writes through REST and gNMI, replace the committed
+  configuration without the candidate. They are refused with `confirmed commit
+  pending; confirm or roll back first`.
+
+```
+arca-fw# commit confirmed 5
+commit confirmed applied; will roll back in 5 minute(s) unless confirmed
+arca-fw# set security zones security-zone dmz
+arca-fw# show | compare
+--- running, confirmation pending
++++ candidate
+...
++        security-zone dmz;
+...
+arca-fw# commit
+commit complete
+```
+
+The states of a confirmed commit, and where the daemon keeps them:
+
+| State | Meaning | In `state.json` | Shown by |
+| --- | --- | --- | --- |
+| Last confirmed configuration | The result of the last `commit`. The deadline returns to it | `committed`, and `pending.previous` while a confirmation is pending | `rollback 1` and `show \| compare rollback 1` while a confirmation is pending |
+| Running configuration | The configuration in operation. While a confirmation is pending it is what `commit confirmed` applied | `pending.applied` while a confirmation is pending, otherwise `committed` | `show configuration` in operational mode |
+| Candidate | The configuration being edited. Not in operation | `candidate` | `show` in configuration mode |
+| Deadline | The time at which the last confirmed configuration is put back | `pending.deadline` | `Rollback deadline:` in `show system status` |
+| Configuration revision | A number that goes up by one with each confirmed commit; REST returns it as `revision`. It is not the relative number that `rollback <n>` takes. A confirmed commit does not change it until it is confirmed | `index` of the last entry in `revisions` | `Configuration revision:` in `show system status` |
+
+| Event | Running | Last confirmed | Candidate | Deadline | Revision |
+| --- | --- | --- | --- | --- | --- |
+| `commit confirmed` | Becomes the candidate | Unchanged | Unchanged | Set | Unchanged |
+| Edit, `load`, `rollback <n>` | Unchanged | Unchanged | Changes | Unchanged | Unchanged |
+| `commit` | Becomes the candidate | Becomes the candidate | Unchanged | Cleared | Next number |
+| `commit confirmed` again | Becomes the candidate | Unchanged | Unchanged | Set again | Unchanged |
+| A commit that fails | Unchanged | Unchanged | Unchanged | Unchanged | Unchanged |
+| Deadline, or `rollback` without a number | Last confirmed | Unchanged | Last confirmed | Cleared | Unchanged |
+| Daemon restart before the deadline | Applied again | Unchanged | As stored | Unchanged | Unchanged |
+| Daemon restart after the deadline | Last confirmed | Unchanged | Last confirmed | Cleared | Unchanged |
+
+The daemon writes `state.json` with a commit, a confirmed commit and a
+rollback, not with each edit. Edits made after that can be lost when the
+daemon restarts, with or without a pending confirmation. `show system status`
+prints `Candidate: uncommitted changes` when the candidate differs from the
+running configuration.
 
 ## Legacy shorthand
 
@@ -645,7 +715,11 @@ Commit and candidate:
 - `configure` always locks the configuration for the session, like Junos
   `configure exclusive`. There is no private candidate: `configure private`
   and `configure exclusive` are accepted and do the same as `configure`.
-- While a `commit confirmed` is pending, the candidate cannot be edited.
+- Only `commit` confirms a pending `commit confirmed`. On Junos `commit check`
+  confirms it too; here `commit check` validates the candidate and leaves the
+  confirmation and its deadline as they are.
+- When the deadline of a `commit confirmed` passes, the uncommitted edits in
+  the candidate are discarded with it.
 - `commit at` does not exist.
 - Inside an edit level, `load merge` and `load set` always read the text
   relative to that level. Junos reads it from the top level unless `relative`

@@ -78,9 +78,12 @@ policy tests stored in the configuration.
 
 `commit` applies the candidate and, on success, makes it the committed
 configuration. Variants are `commit confirmed [minutes]` (default 10), `commit
-comment <text>` and `commit and-quit`. After `commit confirmed` the previous
-configuration is restored automatically unless a plain `commit` follows in
-time; other edits are refused while the confirmation is pending.
+comment <text>` and `commit and-quit`. After `commit confirmed` the last confirmed
+configuration is restored automatically unless a `commit` follows in time.
+The candidate can be edited while the confirmation is pending; the edits are
+not applied before the next commit and are discarded when the time runs out.
+The states and their transitions are listed in
+[cli.md](cli.md#editing-while-a-confirmation-is-pending).
 
 ### How a commit reaches the data plane
 
@@ -129,7 +132,8 @@ configuration into the candidate; nothing changes until `commit`. See
 The daemon loads its state, installs the fail-closed plugin configuration, and
 then applies the committed configuration. If a confirmed commit was pending, it
 applies the pending configuration and resumes the timer, or restores the
-previous one if the timer expired while the daemon was stopped. If the apply
+last confirmed one if the timer expired while the daemon was stopped. Edits
+made to the candidate after the confirmed commit are not applied. If the apply
 fails, the fail-closed configuration stays active and the daemon exits with an
 error. `arca-firewalld.service` is tied to `vpp.service` with `PartOf=`, so
 restarting VPP restarts the daemon, which programs the new VPP process.

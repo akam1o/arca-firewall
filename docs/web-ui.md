@@ -136,10 +136,10 @@ Acquire the shared lock in **Configuration** and apply SRX-style `set` / `delete
 
 | Action | Expected result |
 | --- | --- |
-| Compare | Diff the candidate against the committed configuration. Redact secrets on the server. |
+| Compare | Diff the candidate against the committed configuration. While confirmation is pending, that is the last confirmed configuration, so the diff holds the temporarily applied change and the edits made since. Redact secrets on the server. |
 | Commit Check | Validate the candidate and report the affected path and reason on failure. Preserve the running configuration and any pending deadline. |
 | Commit Confirmed ▼ | Review the changes and timeout in minutes before temporary application. Show the deadline, countdown and confirmation action on every page. |
-| Commit | Normally apply the reviewed candidate. When confirmation is pending, explicitly label the action as confirming the temporarily applied change and confirm that change. |
+| Commit | Normally apply the reviewed candidate. When confirmation is pending, explicitly label the action as confirming the temporarily applied change; it applies the candidate with the edits made since and confirms it. |
 
 ```text
 Pending confirmation  04:32 left  ·  Automatic rollback at 14:35 UTC    [Compare] [Commit]

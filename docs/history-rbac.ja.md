@@ -23,8 +23,10 @@ load merge terminal
   コメント・確定済み設定を履歴として記録します。`commit comment <text>` でコメントを
   付与し、通常の `commit` は `commit` として記録されます。
 - `show system commit` は新しい順に表示します。リビジョン `0` が現在の確定済み設定、
-  `1` が直前のリビジョンです。
-- `rollback 0` は候補設定の未確定編集を破棄します（`rollback` と同じ）。
+  `1` が直前のリビジョンです。`commit confirmed` の確定待ちの間は、リビジョン `0` が
+  `commit confirmed` で反映した設定になり、確定済みのリビジョンは `1` から始まります。
+- `rollback 0` は候補設定の未確定編集を破棄します（`commit confirmed` の確定待ちで
+  なければ `rollback` と同じ）。
 - `rollback N` はリビジョン `N` を候補設定へ読み込みます。`show | compare`（現在の
   確定済み設定との差分）や `show | compare rollback N`（候補設定とリビジョン N の
   差分）で確認してから commit できます。

@@ -8,7 +8,7 @@ CLI, Web UI, NETCONF and gRPC share the candidate. NETCONF holds the engine mute
 
 1. Check `GET /api/v1/system` for the lock and pending confirmation. Review `show | compare` in the owning session. Disconnecting releases a CLI lock but preserves candidate changes.
 2. For ordinary edits, `commit` applies changes and `rollback 0` discards them. Avoid automatically discarding another operator's work.
-3. After `commit confirmed`, an authorized operator can confirm with `commit`, cancel with plain `rollback`, or let the timer roll back. Reads and `commit check` remain available. This implementation blocks candidate edits, `rollback 0`, revision loads, backup restore and repeated `commit confirmed` during that interval.
+3. After `commit confirmed`, an authorized operator can confirm with `commit`, cancel with plain `rollback`, or let the timer roll back. Reads and `commit check` remain available, and the candidate can be edited; the edits are not in operation until the next `commit`, which also confirms, and a repeated `commit confirmed` applies them and starts the time again. The timer and plain `rollback` discard the uncommitted edits. Backup restore, REST writes and gNMI `Set` are refused during that interval.
 4. Release the lock, fetch the current configuration and review the diff before retrying automation. Configuration checks include the CLI's inline IPS evaluator and PKI requirements.
 
 ```text

@@ -28,7 +28,7 @@ differences that were verified in the implementation are listed in
 | Run an operational command in configuration mode | `run show ...` | `run <command>` | |
 | Reorder, rename, deactivate | `insert ... before\|after ...`, `rename ... to ...`, `activate`, `deactivate` | `insert`, `rename`, `activate`, `deactivate` | Security policies only in arca-firewall |
 | Validate | `commit check`, `commit check detail` | `commit check` | `detail` adds the policy impact report and the regression tests |
-| Commit | `commit`, `commit comment <text>`, `commit confirmed [minutes]`, `commit and-quit` | `commit`, `commit comment <text>`, `commit confirmed [minutes]`, `commit and-quit` | Default confirmation time is 10 minutes in arca-firewall |
+| Commit | `commit`, `commit comment <text>`, `commit confirmed [minutes]`, `commit and-quit` | `commit`, `commit comment <text>`, `commit confirmed [minutes]`, `commit and-quit` | Default confirmation time is 10 minutes in arca-firewall. The candidate can be edited while a confirmation is pending, as on Junos. `commit check` does not confirm |
 | Load an earlier revision | `rollback <n>`, `rollback load <n>` | `rollback <n>` | Loads the candidate only; `commit` applies it |
 | Rescue configuration | `request system configuration rescue save`, `rollback rescue` | `request system configuration rescue save`, `rollback rescue` | See [operations](operations.md#rescue-configuration) |
 | Backup and restore | `arcafwctl backup <file>`, `arcafwctl restore <file>` | — | See [operations](operations.md#backup-and-restore) |

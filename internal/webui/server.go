@@ -1296,7 +1296,7 @@ func (s *Server) renderConfig(w http.ResponseWriter, r *http.Request, user strin
 <p class="muted">Candidate hash: <code>{{.Snapshot.CandidateHash}}</code></p>
 {{if .CanCommit}}
 {{if .Snapshot.Pending}}
-<p class="ok">Temporarily applied change pending confirmation. Committing will confirm this change.</p>
+<p class="ok">Temporarily applied change pending confirmation. Confirming applies the candidate as it is now, with the edits made since, and confirms it.</p>
 <form method="post" action="/configuration/commit" class="inline">
 <input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="confirm"><input type="hidden" name="expected_hash" value="{{.Snapshot.CandidateHash}}">
 <button type="submit">Confirm temporarily applied change</button>

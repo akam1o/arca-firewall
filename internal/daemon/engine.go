@@ -38,11 +38,19 @@ import (
 )
 
 // PendingCommit is a confirmed commit waiting for confirmation.
+//
+// Previous is the last confirmed configuration, which the deadline returns
+// to; it stays the same however often the confirmed commit is repeated.
+// Applied is the configuration in operation. The candidate can move on from
+// Applied while the confirmation is pending; nothing of it is in operation
+// until the next commit.
 type PendingCommit struct {
-	Deadline time.Time     `json:"deadline"`
-	Minutes  int           `json:"minutes"`
-	Previous config.Config `json:"previous"`
-	Applied  config.Config `json:"applied"`
+	Deadline  time.Time     `json:"deadline"`
+	Minutes   int           `json:"minutes"`
+	Previous  config.Config `json:"previous"`
+	Applied   config.Config `json:"applied"`
+	Author    string        `json:"author,omitempty"`
+	AppliedAt time.Time     `json:"applied_at,omitzero"`
 }
 
 type persistentState struct {
@@ -598,6 +606,26 @@ func (e *Engine) activeConfigLocked() config.Config {
 	return e.Committed
 }
 
+// compareCandidateLocked is show | compare: the candidate against the
+// configuration in operation. While a confirmed commit is pending that is
+// the applied configuration, so the output holds the later edits only.
+func (e *Engine) compareCandidateLocked() string {
+	diff := config.Diff(e.activeConfigLocked(), e.Candidate)
+	if diff == "" {
+		return "No changes."
+	}
+	if e.Pending != nil {
+		diff = strings.Replace(diff, "--- committed\n", "--- running, confirmation pending\n", 1)
+	}
+	return diff
+}
+
+// candidateChangedLocked reports whether the candidate holds changes that no
+// commit has put into operation.
+func (e *Engine) candidateChangedLocked() bool {
+	return config.Diff(e.activeConfigLocked(), e.Candidate) != ""
+}
+
 // applyWithRestore applies next. On failure it restores previous; if restore
 // fails too it installs the fail-closed forwarding rule and logs a critical
 // error.
@@ -654,6 +682,9 @@ func (e *Engine) schedulePendingLocked() {
 		defer e.mu.Unlock()
 		if e.Pending == nil || !e.Pending.Deadline.Equal(deadline) {
 			return
+		}
+		if e.candidateChangedLocked() {
+			e.Logger.Printf("confirmed commit deadline reached; discarding the uncommitted changes of the candidate")
 		}
 		e.Logger.Printf("confirmed commit deadline reached; rolling back to committed configuration")
 		if err := e.rollbackActiveLocked(); err != nil {
@@ -905,9 +936,6 @@ func (e *Engine) SetCandidate(owner string, cfg config.Config) error {
 	if err := e.checkLockLocked(owner); err != nil {
 		return err
 	}
-	if err := e.checkPendingEditLocked(); err != nil {
-		return err
-	}
 	return e.setCandidateLocked(cfg)
 }
 
@@ -920,9 +948,6 @@ func (e *Engine) EditCandidateAs(owner, author string, edit func(config.Config) 
 		return err
 	}
 	if err := e.checkLockLocked(owner); err != nil {
-		return err
-	}
-	if err := e.checkPendingEditLocked(); err != nil {
 		return err
 	}
 	cfg, err := edit(e.Candidate.Clone())
@@ -1026,10 +1051,7 @@ func (e *Engine) DiscardCandidate(owner string) error {
 	if err := e.checkLockLocked(owner); err != nil {
 		return err
 	}
-	if err := e.checkPendingEditLocked(); err != nil {
-		return err
-	}
-	e.Candidate = e.Committed.Clone()
+	e.Candidate = e.activeConfigLocked().Clone()
 	return nil
 }
 
@@ -1255,7 +1277,7 @@ func (e *Engine) RestoreForAuthor(owner, author, content string) (string, error)
 		e.appendAuditLocked(author, "restore", "error", err.Error())
 		return "", err
 	}
-	if err := e.checkPendingEditLocked(); err != nil {
+	if err := e.checkPendingDirectLocked(); err != nil {
 		return "", err
 	}
 	var bundle backupBundle
@@ -1709,9 +1731,6 @@ func (e *Engine) LoadForAuthorContext(owner, author, line, content string, ctx [
 		e.appendAuditLocked(author, "load", "error", err.Error())
 		return "", err
 	}
-	if err := e.checkPendingEditLocked(); err != nil {
-		return "", err
-	}
 	var next config.Config
 	switch action {
 	case "set", "merge":
@@ -1855,12 +1874,6 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 		}
 		e.appendAuditLocked(author, action, outcome, detail)
 	}()
-	switch action {
-	case "set", "delete", "activate", "deactivate", "insert", "rename":
-		if err := e.checkPendingEditLocked(); err != nil {
-			return "", err
-		}
-	}
 	switch tokens[0] {
 	case "help":
 		return helpText, nil
@@ -2429,18 +2442,10 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		return diff, nil
 	}
 	if len(tokens) >= 2 && tokens[1] == "|" && len(tokens) == 3 && tokens[2] == "compare" {
-		diff := config.Diff(e.Committed, e.Candidate)
-		if diff == "" {
-			return "No changes.", nil
-		}
-		return diff, nil
+		return e.compareCandidateLocked(), nil
 	}
 	if len(tokens) == 2 && tokens[1] == "compare" {
-		diff := config.Diff(e.Committed, e.Candidate)
-		if diff == "" {
-			return "No changes.", nil
-		}
-		return diff, nil
+		return e.compareCandidateLocked(), nil
 	}
 	if len(tokens) >= 4 && tokens[1] == "|" && tokens[2] == "display" && tokens[3] == "set" {
 		if mode == "configure" {
@@ -3756,8 +3761,15 @@ func (e *Engine) showStatusLocked() (string, error) {
 			remaining = 0
 		}
 		fmt.Fprintf(&b, "Configuration: confirmed commit pending (rollback in %s)\n", remaining.Round(time.Second))
+		fmt.Fprintf(&b, "Rollback deadline: %s\n", e.Pending.Deadline.Format(time.RFC3339))
 	} else {
 		b.WriteString("Configuration: committed\n")
+	}
+	fmt.Fprintf(&b, "Configuration revision: %d\n", e.currentRevisionLocked())
+	if e.candidateChangedLocked() {
+		b.WriteString("Candidate: uncommitted changes\n")
+	} else {
+		b.WriteString("Candidate: no uncommitted changes\n")
 	}
 	fmt.Fprintf(&b, "Forwarding stopped (fail-closed): %v\n", e.FailClosed)
 	if e.LastError != "" {
@@ -3841,7 +3853,11 @@ func (e *Engine) validateInlineEvaluatorLocked(cfg config.Config) error {
 	return nil
 }
 
-func (e *Engine) checkPendingEditLocked() error {
+// checkPendingDirectLocked refuses an operation that replaces the confirmed
+// configuration without going through the candidate while a confirmed commit
+// is pending: the deadline would return to a configuration that the operation
+// has replaced.
+func (e *Engine) checkPendingDirectLocked() error {
 	if e.Pending != nil {
 		return fmt.Errorf("configuration conflict: confirmed commit pending; confirm or roll back first")
 	}
@@ -3857,11 +3873,6 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		}
 		tokens = append([]string(nil), tokens...)
 		tokens[1] = sub
-		if sub == "confirmed" {
-			if err := e.checkPendingEditLocked(); err != nil {
-				return "", err
-			}
-		}
 		switch sub {
 		case "and-quit":
 			if len(tokens) != 2 {
@@ -3933,16 +3944,25 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		previousActive := e.activeConfigLocked()
 		next := e.Candidate.Clone()
 		e.resolveConfigDNS(&next, previousActive.DNSResolved)
+		// The deadline returns to the last confirmed configuration. A
+		// confirmed commit that follows another one keeps that target and
+		// starts the time again. When the apply fails, the earlier
+		// confirmation stays pending with its deadline.
 		rollbackTarget := e.Committed.Clone()
+		if e.Pending != nil {
+			rollbackTarget = e.Pending.Previous.Clone()
+		}
 		if err := e.applyWithRestore(next, previousActive); err != nil {
 			return "", err
 		}
 		now := time.Now()
 		e.Pending = &PendingCommit{
-			Deadline: now.Add(time.Duration(minutes) * e.confirmMinute()),
-			Minutes:  minutes,
-			Previous: rollbackTarget.Clone(),
-			Applied:  next.Clone(),
+			Deadline:  now.Add(time.Duration(minutes) * e.confirmMinute()),
+			Minutes:   minutes,
+			Previous:  rollbackTarget,
+			Applied:   next.Clone(),
+			Author:    e.normalizeAuthor(author, ""),
+			AppliedAt: e.now(),
 		}
 		e.Candidate = next.Clone()
 		e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
@@ -3992,11 +4012,6 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 }
 
 func (e *Engine) rollbackCommandLocked(tokens []string) (string, error) {
-	if len(tokens) > 1 {
-		if err := e.checkPendingEditLocked(); err != nil {
-			return "", err
-		}
-	}
 	if len(tokens) == 2 && strings.EqualFold(tokens[1], "rescue") {
 		return e.rescueRollbackLocked()
 	}
@@ -4009,8 +4024,7 @@ func (e *Engine) rollbackCommandLocked(tokens []string) (string, error) {
 			return "", fmt.Errorf("usage: rollback load <revision>")
 		}
 		if n == 0 {
-			e.Candidate = e.Committed.Clone()
-			return "candidate reset to committed configuration", nil
+			return e.resetCandidateLocked(), nil
 		}
 		target, err := e.revisionConfigLocked(n)
 		if err != nil {
@@ -4025,8 +4039,7 @@ func (e *Engine) rollbackCommandLocked(tokens []string) (string, error) {
 			return "", fmt.Errorf("usage: rollback [revision] | rollback load <revision>")
 		}
 		if n == 0 {
-			e.Candidate = e.Committed.Clone()
-			return "candidate reset to committed configuration", nil
+			return e.resetCandidateLocked(), nil
 		}
 		target, err := e.revisionConfigLocked(n)
 		if err != nil {
@@ -4041,15 +4054,24 @@ func (e *Engine) rollbackCommandLocked(tokens []string) (string, error) {
 		}
 		return "rollback complete", nil
 	}
-	e.Candidate = e.Committed.Clone()
-	return "candidate reset to committed configuration", nil
+	return e.resetCandidateLocked(), nil
+}
+
+// resetCandidateLocked discards the uncommitted changes: the candidate is
+// the configuration in operation again.
+func (e *Engine) resetCandidateLocked() string {
+	e.Candidate = e.activeConfigLocked().Clone()
+	if e.Pending != nil {
+		return "candidate reset to the running configuration; the confirmed commit is still pending"
+	}
+	return "candidate reset to committed configuration"
 }
 
 const helpText = `Commands:
   configure                         enter configuration mode
   edit <path> / up / top            navigate any configuration hierarchy (interactive)
   show                              show candidate (config mode) or active configuration
-  show | compare                    diff candidate against committed configuration
+  show | compare                    diff candidate against the running configuration
   show configuration | display set  render scoped candidate/active configuration as set commands
   show configuration <path> [| display set]  show one part: committed in operational mode, candidate below the edit level in configuration mode
   show ... | match|except <regex> | count  filter show output
@@ -4135,7 +4157,7 @@ const helpText = `Commands:
   show system configuration-drift  compare active intent with managed backends
   show security dataplane consistency  check VPP generation, indexes, NAT, IPS and HA
   show system alarms               active dataplane resource alarms
-  show | compare rollback <N>       diff candidate against revision N (0=committed, 1=previous)
+  show | compare rollback <N>       diff candidate against revision N (0=running, 1=previous)
   show system commit                list configuration revisions
   show system capabilities          check local feature dependencies
   show system audit [limit N]       list audit log entries

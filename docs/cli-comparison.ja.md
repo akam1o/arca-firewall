@@ -27,7 +27,7 @@ arca-firewall の列は、デーモンの設定エンジンで実行して確認
 | 設定モードからの運用コマンド | `run show ...` | `run <command>` | |
 | 並べ替え、名前の変更、無効化 | `insert ... before\|after ...`、`rename ... to ...`、`activate`、`deactivate` | `insert`、`rename`、`activate`、`deactivate` | arca-firewall ではセキュリティポリシーだけが対象です |
 | 検証 | `commit check`、`commit check detail` | `commit check` | `detail` を付けると、ポリシーへの影響の報告と回帰テストが加わります |
-| コミット | `commit`、`commit comment <text>`、`commit confirmed [minutes]`、`commit and-quit` | `commit`、`commit comment <text>`、`commit confirmed [minutes]`、`commit and-quit` | arca-firewall の確認待ち時間の既定値は 10 分です |
+| コミット | `commit`、`commit comment <text>`、`commit confirmed [minutes]`、`commit and-quit` | `commit`、`commit comment <text>`、`commit confirmed [minutes]`、`commit and-quit` | arca-firewall の確認待ち時間の既定値は 10 分です。Junos と同じく、確認待ちの間も候補設定を編集できます。`commit check` では確定しません |
 | 過去のリビジョンの読み込み | `rollback <n>`、`rollback load <n>` | `rollback <n>` | 候補設定に読み込むだけです。反映には `commit` が必要です |
 | レスキュー設定 | `request system configuration rescue save`、`rollback rescue` | `request system configuration rescue save`、`rollback rescue` | [運用](operations.ja.md#レスキュー設定)を参照してください |
 | バックアップと復元 | `arcafwctl backup <file>`、`arcafwctl restore <file>` | — | [運用](operations.ja.md#バックアップと復元)を参照してください |

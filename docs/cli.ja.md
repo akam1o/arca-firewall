@@ -368,7 +368,7 @@ arca-fw> show configuration security policies | display set | match permit
 - 設定モードの `show` と `show | display set` は、現在の `[edit ...]` 以下だけ
   を表示します。`show | display set` は相対指定のコマンドを出力するので、同じ
   階層で再入力しても設定は変わりません。
-- `show | compare` は、候補設定とコミット済み設定の差分を表示します。
+- `show | compare` は、候補設定と稼働中の設定の差分を表示します。
   `show | compare rollback <n>` は、過去のリビジョンと比較します。
 - 設定モードの `show security policies` は、候補設定のポリシーを `STATUS` 付き
   で表示します。稼働中のポリシーは `run show security policies` で確認します。
@@ -561,17 +561,15 @@ edit の階層の中で実行すると、どちらの形式でも、入力はそ
   `commit comment <text>` は、リビジョンにコメントを付けます。
   `commit and-quit` は、コミットが成功した場合に限り設定モードを終了します。
 - `commit confirmed [minutes]` は、候補設定を反映したうえで、制限時間内に
-  `commit` が実行されなければ元の設定に戻します。既定値は 10 分です。制限
-  時間は、接続の切断やデーモンの再起動をまたいで有効です。確認待ちの間に番号
-  なしの `rollback` を実行すると、その場で元の設定に戻ります。編集、
-  `rollback <n>`、`restore`、新たな `commit confirmed` は、
-  `confirmed commit pending; confirm or roll back first` というエラーで拒否
-  されます。
-- `rollback 0` は、未コミットの変更を破棄します。確認待ちでないときは、番号
-  なしの `rollback` も同じ動作です。`rollback <n>` はリビジョン `n` を、
-  `rollback rescue` はレスキュー設定を候補設定に読み込みます。
-  `rollback load <n>` は `rollback <n>` と同じです。いずれも、`commit` する
-  まで稼働中の設定は変わりません。
+  `commit` が実行されなければ、最後に確定した設定に戻します。既定値は 10 分
+  です。制限時間は、接続の切断やデーモンの再起動をまたいで有効です。確認待ち
+  の間に番号なしの `rollback` を実行すると、その場で元の設定に戻ります。
+  [確認待ちの間の編集](#確認待ちの間の編集)を参照してください。
+- `rollback 0` は、未コミットの変更を破棄します。候補設定は稼働中の設定と
+  同じ内容に戻ります。確認待ちでないときは、番号なしの `rollback` も同じ動作
+  です。`rollback <n>` はリビジョン `n` を、`rollback rescue` はレスキュー設定
+  を候補設定に読み込みます。`rollback load <n>` は `rollback <n>` と同じです。
+  いずれも、`commit` するまで稼働中の設定は変わりません。
 - `show system commit` は、リビジョンの一覧を表示します。リビジョン 0 が稼働中
   の設定です。
 - コミットの反映に失敗すると、デーモンは直前の設定に戻します。それにも失敗
@@ -607,6 +605,76 @@ arca-fw# commit check detail
 レスキュー設定（`request system configuration rescue save`、
 `rollback rescue`）は、[運用](operations.ja.md#レスキュー設定)で説明して
 います。
+
+### 確認待ちの間の編集
+
+`commit confirmed` の後も、候補設定はそれまでと同じように編集できます。編集は
+候補設定にだけ入り、次にコミットするまで稼働中の設定には反映されません。
+
+- `commit` は、`commit confirmed` の後の編集を含む候補設定を検証して反映し、
+  確定します。編集がなければ、稼働中の設定をそのまま確定します。
+- `commit confirmed [minutes]` をもう一度実行すると、候補設定を反映して制限
+  時間を計り直します。期限切れで戻る先は最後に確定した設定のままで、最初の
+  `commit confirmed` が反映した設定にはなりません。
+- コミットが検証または反映で失敗した場合、稼働中の設定と期限は変わらず、候補
+  設定の編集も残ります。
+- 期限が切れたとき、または番号なしの `rollback` で取り消したときは、最後に
+  確定した設定に戻り、候補設定もその設定になります。未コミットの編集は破棄
+  され、反映されません。
+- `show | compare` は、`commit confirmed` の後の編集だけを表示します。見出しは
+  `--- running, confirmation pending` です。`show | compare rollback 1` は、
+  候補設定を最後に確定した設定と比較します。
+- リビジョン 0 は `commit confirmed` が反映した設定で、確定済みのリビジョンの
+  番号は 1 から始まります。`show system commit` は、リビジョン 0 を
+  `commit confirmed, rollback to revision 1 in <time>` と表示します。
+  `rollback 0` は候補設定を稼働中の設定に戻し、`rollback 1` は最後に確定した
+  設定を読み込みます。
+- `restore` と、REST および gNMI からの書き込みは、候補設定を通さずにコミット
+  済みの設定を置き換えます。これらは
+  `confirmed commit pending; confirm or roll back first` というエラーで拒否
+  されます。
+
+```
+arca-fw# commit confirmed 5
+commit confirmed applied; will roll back in 5 minute(s) unless confirmed
+arca-fw# set security zones security-zone dmz
+arca-fw# show | compare
+--- running, confirmation pending
++++ candidate
+...
++        security-zone dmz;
+...
+arca-fw# commit
+commit complete
+```
+
+`commit confirmed` に関わる状態と、デーモンがそれを保持する場所は次のとおり
+です。
+
+| 状態 | 意味 | `state.json` での場所 | 確認方法 |
+| --- | --- | --- | --- |
+| 最後に確定した設定 | 最後の `commit` の結果。期限切れで戻る先です | `committed`。確認待ちの間は `pending.previous` にもあります | 確認待ちの間の `rollback 1` と `show \| compare rollback 1` |
+| 稼働中の設定 | 動作している設定。確認待ちの間は `commit confirmed` が反映した設定です | 確認待ちの間は `pending.applied`、それ以外は `committed` | 運用モードの `show configuration` |
+| 候補設定 | 編集中の設定。動作には反映されていません | `candidate` | 設定モードの `show` |
+| 期限 | 最後に確定した設定に戻す時刻 | `pending.deadline` | `show system status` の `Rollback deadline:` |
+| 設定のリビジョン | 確定したコミットのたびに 1 ずつ増える番号。REST は `revision` として返します。`rollback <n>` に指定する相対番号とは別のものです。`commit confirmed` では、確定するまで変わりません | `revisions` の最後の項目の `index` | `show system status` の `Configuration revision:` |
+
+| 事象 | 稼働中の設定 | 最後に確定した設定 | 候補設定 | 期限 | リビジョン |
+| --- | --- | --- | --- | --- | --- |
+| `commit confirmed` | 候補設定になる | 変わらない | 変わらない | 設定される | 変わらない |
+| 編集、`load`、`rollback <n>` | 変わらない | 変わらない | 変わる | 変わらない | 変わらない |
+| `commit` | 候補設定になる | 候補設定になる | 変わらない | 解除される | 次の番号になる |
+| 再度の `commit confirmed` | 候補設定になる | 変わらない | 変わらない | 設定し直される | 変わらない |
+| コミットの失敗 | 変わらない | 変わらない | 変わらない | 変わらない | 変わらない |
+| 期限切れ、または番号なしの `rollback` | 最後に確定した設定になる | 変わらない | 最後に確定した設定になる | 解除される | 変わらない |
+| 期限前のデーモンの再起動 | 同じ設定を反映し直す | 変わらない | 保存されていた内容になる | 変わらない | 変わらない |
+| 期限後のデーモンの再起動 | 最後に確定した設定になる | 変わらない | 最後に確定した設定になる | 解除される | 変わらない |
+
+デーモンが `state.json` を書き込むのは、コミット、`commit confirmed`、
+ロールバックのときで、編集のたびには書き込みません。その後の編集は、確認待ち
+かどうかにかかわらず、デーモンの再起動で失われることがあります。候補設定が
+稼働中の設定と異なるとき、`show system status` は
+`Candidate: uncommitted changes` と表示します。
 
 ## 従来の短縮構文
 
@@ -654,7 +722,11 @@ arca-fw# commit check detail
   で設定をロックします。セッション専用の候補設定はありません。
   `configure private` と `configure exclusive` は受け付けますが、動作は
   `configure` と同じです。
-- `commit confirmed` の確認待ちの間は、候補設定を編集できません。
+- 確認待ちの `commit confirmed` を確定できるのは `commit` だけです。Junos では
+  `commit check` でも確定しますが、arca-firewall の `commit check` は候補設定を
+  検証するだけで、確認待ちの状態と期限は変わりません。
+- `commit confirmed` の期限が切れると、候補設定にある未コミットの編集も破棄
+  されます。
 - `commit at` はありません。
 - edit の階層の中では、`load merge` と `load set` は常に入力をその階層からの
   相対指定として読み込みます。Junos は `relative` を指定しないかぎり最上位から

@@ -10,6 +10,8 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 
 - `show configuration`、設定モードの `show`、`show | compare` は、`set` 文と同じ階層の波括弧形式で表示します。各ステートメントは `| display set` の 1 行に対応し、同じ階層のステートメントは設定スキーマの順に並び、無効化したステートメントには `inactive:` が付きます。2 語以上の description は、全体を 1 つの値として引用符で囲みます。これまでの表示は、`application-sets` や `router-advertisements` のように `set` の階層にない名前でステートメントをまとめており、そのまま入力し直せませんでした。この表示を読み取るスクリプトは、`| display set` か `| display json` を使ってください。どちらも内容は変わっていません。
 - `[edit ...]` の中の `show` は、その階層より下だけを表示します。これまでは、囲んでいる階層も繰り返して表示していました。
+- `commit confirmed` の確認待ちの間も、候補設定を編集できます。`set`、`delete`、`load`、`rollback 0`、`rollback <n>`、`rollback rescue`、NETCONF の `<edit-config>` と `<discard-changes>`、Web UI での編集を受け付けます。これまでは `confirmed commit pending; confirm or roll back first` で拒否していました。編集は次にコミットするまで稼働中の設定に反映されません。`commit` は候補設定を反映して確定します。これまで拒否していた再度の `commit confirmed` は、候補設定を反映して制限時間を計り直します。期限切れで戻る先は、最後に確定した設定のままです。コミットが失敗した場合、確認待ちの状態と期限は変わりません。期限が切れたとき、または引数なしの `rollback` で取り消したときは、未コミットの編集も破棄します。`restore`、REST の書き込み、gNMI の `Set` は、確認待ちの間は引き続き拒否します。
+- `commit confirmed` の確認待ちの間、`show | compare` は候補設定を稼働中の設定と比較します。候補設定を編集するまでは `No changes.` と表示します。これまでは確認待ちの変更を表示していました。確認待ちの変更は `show | compare rollback 1` で確認できます。`rollback <n>`、`show | compare rollback <n>`、`show system commit` では、リビジョン 0 が反映済みの設定になり、確定済みのリビジョンの番号は 1 から始まります。`show system commit` は、確認待ちのコミットをリビジョン 0 として表示します。
 - リリース検証: `scripts/freeze-lab.py` は、更新と切り戻しの前後で、`show configuration` の表示ではなく `show configuration | display json` を照合します。`previous.conf` はこの形式で保存してください。
 
 ### 追加
@@ -23,6 +25,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 - 無効化したポリシーの `[edit ...]` の中で実行する `show` と、そのパスを指定した `show configuration` は、先頭にコメント `## inactive: <path>` を出力します。この印は 1 つ上の階層に付くため、これまでは表示されませんでした。
 - Junos の引数名でフローに一致するポリシーを調べる `show security match-policies from-zone <zone> to-zone <zone> source-ip <ip> destination-ip <ip> source-port <port> destination-port <port> protocol <protocol>` を追加しました。判定と表示は `show security policy-match` と同じで、`show security policy-match` は変わりません。プロトコルは `tcp`、`udp`、`icmp`、`icmp6` か、その番号で指定します。`source-port` は省略でき、結果には影響しません。`global`、`result-count`、`source-identity` には対応しておらず、指定するとエラーになります。
 - `show version` を追加しました。ホスト名、製品名、`arca-firewalld` のバージョン、コマンドを実行した `arcafwctl` のバージョン、デーモンをビルドしたコミットと Go のバージョン、動作中の VPP のバージョン、ファイアウォールプラグインのバージョンを表示します。VPP が応答しないときは VPP の 2 行が `unavailable` になります。`arcafwctl --version` は変わりません。
+- `show system status` は、最後に確定したコミットの番号を `Configuration revision:` に、未コミットの変更の有無を `Candidate: uncommitted changes` または `Candidate: no uncommitted changes` として表示します。`commit confirmed` の確認待ちの間は、自動で戻す時刻を `Rollback deadline:` に表示します。
 - ビルド: `make build` と `scripts/build-deb.sh` は、`scripts/build-commit.sh` が出力するコミットをバイナリに埋め込みます。環境変数 `COMMIT` で上書きできます。git の作業ツリーの外でビルドしたバイナリは、コミットを `unknown` と表示します。
 
 ### 修正

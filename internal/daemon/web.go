@@ -456,9 +456,6 @@ func (e *Engine) WebApply(owner, author, content string) (string, error) {
 		e.appendAuditLocked(author, "load merge", "error", err.Error())
 		return "", err
 	}
-	if err := e.checkPendingEditLocked(); err != nil {
-		return "", err
-	}
 	next := e.Candidate.Clone()
 	var restore *config.SecretRestorer
 	for _, line := range strings.Split(content, "\n") {

@@ -338,12 +338,17 @@ func runManagementMatrix(t *testing.T, socket, nc, gr, gn string, web, rest *mat
 	}
 	cli("admin", "set zone pending-zone", "", true)
 	cli("admin", "commit confirmed 2", "", true)
-	n(edit, "confirmed commit pending")
-	rpc("admin", "set zone blocked", false)
+	// The candidate can be edited while the confirmation is pending. REST and
+	// gNMI write the committed configuration directly and stay refused.
+	n(edit, "<ok")
+	rpc("admin", "set zone later-zone", true)
 	request(rest, "admin", "PUT", zonePath, "{}", 409)
 	gnSet("admin", "blocked", codes.Aborted)
+	if running := rpc("admin", show, true); !strings.Contains(running, "pending-zone") || strings.Contains(running, "later-zone") {
+		t.Fatal("an uncommitted edit is in the running configuration of a pending confirmation")
+	}
 	cli("admin", "commit", "", true)
-	if !strings.Contains(rpc("admin", show, true), "pending-zone") {
+	if running := rpc("admin", show, true); !strings.Contains(running, "pending-zone") || !strings.Contains(running, "later-zone") || strings.Contains(running, "blocked") {
 		t.Fatal("confirmation lost pending config")
 	}
 	t.Log("6 transports: RBAC, shared candidate, ordered policies, lock and pending conflicts")
@@ -425,7 +430,14 @@ func TestManagementPendingIntegrity(t *testing.T) {
 	mustMgmt(t, e.CommitConfirmedAs("cli", "admin", 2))
 	deadline, calls, rev := e.Pending.Deadline, dp.applyCalls, e.currentRevisionLocked()
 	cfg := e.Committed.Clone()
-	for _, kind := range []string{"full", "partial", "gnmi", "restore", "load", "web", "candidate", "discard", "renew", "rollback 0"} {
+	applied := e.Pending.Applied.Clone()
+	intact := func() bool {
+		return e.Pending != nil && e.Pending.Deadline == deadline && dp.applyCalls == calls && rev == e.currentRevisionLocked() &&
+			sameConfig(e.Committed, cfg) && sameConfig(e.Pending.Previous, cfg) && sameConfig(e.Pending.Applied, applied) && sameConfig(dp.applied, applied)
+	}
+	// A write that replaces the committed configuration without the candidate
+	// is refused while the confirmation is pending.
+	for _, kind := range []string{"full", "partial", "gnmi", "restore"} {
 		switch kind {
 		case "full":
 			_, err = e.RESTApply("admin", cfg, "")
@@ -435,25 +447,56 @@ func TestManagementPendingIntegrity(t *testing.T) {
 			_, _, _, err = e.GNMIApply("admin", nil, "")
 		case "restore":
 			_, err = e.RestoreForAuthor("cli", "admin", backup)
+		}
+		if err == nil || !strings.Contains(err.Error(), "conflict") || !intact() || !sameConfig(e.Candidate, applied) {
+			t.Fatalf("%s pending integrity: %v", kind, err)
+		}
+	}
+	// An edit of the candidate is accepted. It changes the candidate only:
+	// the data plane, the confirmed configuration, the restore target, the
+	// deadline and the revision stay as they are.
+	for _, step := range []struct {
+		kind string
+		zone string
+		want bool
+	}{
+		{"load", "loaded", true}, {"web", "web-edit", true}, {"set zone cli-edit", "cli-edit", true},
+		{"candidate", "loaded", false}, {"set zone again", "again", true}, {"discard", "again", false},
+		{"set zone more", "more", true}, {"rollback 0", "more", false}, {"rollback 1", "temporary", false},
+	} {
+		switch step.kind {
 		case "load":
-			_, err = e.LoadForAuthor("cli", "admin", "load set", "set zone x")
+			_, err = e.LoadForAuthor("cli", "admin", "load set", "set zone loaded")
 		case "web":
-			_, err = e.WebApply("web", "admin", "set zone x")
+			_, err = e.WebApply("web", "admin", "set zone web-edit")
 		case "candidate":
 			err = e.SetCandidate("nc", cfg)
 		case "discard":
 			err = e.DiscardCandidate("nc")
-		case "renew":
-			err = e.CommitConfirmedAs("cli", "admin", 5)
 		default:
-			_, err = e.ExecuteForAuthorContext("cli", "admin", kind, "configure", nil)
+			_, err = e.ExecuteForAuthorContext("cli", "admin", step.kind, "configure", nil)
 		}
-		if err == nil || !strings.Contains(err.Error(), "conflict") || e.Pending == nil || e.Pending.Deadline != deadline || dp.applyCalls != calls || rev != e.currentRevisionLocked() || !sameConfig(e.Committed, cfg) || !sameConfig(e.Candidate, e.Pending.Applied) {
-			t.Fatalf("%s pending integrity: %v", kind, err)
+		if err != nil || !intact() {
+			t.Fatalf("%s pending integrity: %v", step.kind, err)
+		}
+		if got := strings.Contains(e.Candidate.RenderSet(), "security-zone "+step.zone+"\n"); got != step.want {
+			t.Fatalf("%s: candidate holds zone %s = %v, want %v", step.kind, step.zone, got, step.want)
 		}
 	}
+	// rollback 1 left the confirmed configuration in the candidate. Another
+	// commit confirmed applies it and starts the time again; the restore
+	// target is the same.
+	mustMgmt(t, e.DiscardCandidate("nc"))
+	if !sameConfig(e.Candidate, applied) {
+		t.Fatal("discard did not return the candidate to the running configuration")
+	}
+	mustMgmt(t, e.CommitConfirmedAs("cli", "admin", 5))
+	if e.Pending == nil || !e.Pending.Deadline.After(deadline) || e.Pending.Minutes != 5 || dp.applyCalls != calls+1 || rev != e.currentRevisionLocked() ||
+		!sameConfig(e.Committed, cfg) || !sameConfig(e.Pending.Previous, cfg) || !sameConfig(dp.applied, applied) {
+		t.Fatal("renewed confirmed commit changed more than the deadline")
+	}
 	mustMgmt(t, e.CancelCommit("cli"))
-	if !sameConfig(e.Committed, cfg) || !sameConfig(dp.applied, cfg) {
+	if !sameConfig(e.Committed, cfg) || !sameConfig(dp.applied, cfg) || !sameConfig(e.Candidate, cfg) {
 		t.Fatal("rollback mismatch")
 	}
 }

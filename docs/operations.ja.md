@@ -20,11 +20,11 @@ sudo arcafwctl show system commit
 | コマンド | 確認する点 |
 | --- | --- |
 | `systemctl is-active …` | 3 つのユニットがすべて `active` であること |
-| `show system status` | `Configuration: committed`、または確認待ちの commit の残り時間。`Forwarding stopped (fail-closed): false` であること |
+| `show system status` | `Configuration: committed`、または確認待ちの commit の残り時間と `Rollback deadline:`。`Configuration revision:` は最後に確定した commit の番号で、`Candidate:` は未コミットの変更の有無を示します。`Forwarding stopped (fail-closed): false` であること |
 | `show system alarms` | リソースのアラームが出ていないか |
 | `show security dataplane consistency` | `(in-sync)` であること。プラグインが確定済みの設定で動作していることを示します |
 | `show system configuration-drift` | 確定済みの設定と、VPP、FRR、nftables に実際に反映されている内容との差分 |
-| `show system commit` | いつ、誰が、何を commit したか。リビジョン 0 が動作中の設定です |
+| `show system commit` | いつ、誰が、何を commit したか。リビジョン 0 が動作中の設定です。確認待ちの commit はリビジョン 0 として、残り時間とともに表示されます |
 
 `sudo arcafwctl show version` は、デーモン、`arcafwctl`、動作中の VPP、ファイアウォールプラグインのバージョンをまとめて表示します。更新の前後で、デーモンと `arcafwctl` が同じバージョンであることと、VPP の 2 行が `unavailable` でないことを確認できます。
 
@@ -258,7 +258,7 @@ sudo systemctl start arca-firewalld
 | `systemctl restart vpp` | セッションはすべて失われます。`arca-firewall-vpp-ifaces` が `vpp-ifaces.conf` からホストインターフェースを作り直し、デーモンも再起動して、新しい VPP プロセスに設定を反映します |
 | ホストの再起動 | 3 つのユニットを有効にしていれば、VPP の再起動と同じです |
 | デーモンの停止 | VPP は、最後の設定と既存のセッションのまま転送を続けます。CLI と管理 API は使えなくなり、HA のノードはリースを更新しなくなります |
-| 確認待ちの commit がある状態での再起動 | デーモンは確認待ちの設定を反映して残り時間の計測を続けます。停止中に期限が過ぎていた場合は、元の設定に戻します |
+| 確認待ちの commit がある状態での再起動 | デーモンは確認待ちの設定を反映して残り時間の計測を続けます。停止中に期限が過ぎていた場合は、最後に確定した設定に戻します。どちらの場合も、`commit confirmed` の後の編集は反映されません |
 
 起動時に確定済みの設定を反映できなかった場合、デーモンはエラーで終了し、プラグインは通過通信を破棄し続けます。systemd は 2 秒おきにデーモンを起動し直します。原因は `journalctl -u arca-firewalld` で確認できます。
 

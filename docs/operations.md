@@ -26,11 +26,11 @@ sudo arcafwctl show system commit
 | Command | What to look for |
 | --- | --- |
 | `systemctl is-active …` | All three units are `active` |
-| `show system status` | `Configuration: committed`, or the remaining time of a pending confirmed commit. `Forwarding stopped (fail-closed): false` |
+| `show system status` | `Configuration: committed`, or the remaining time and the `Rollback deadline:` of a pending confirmed commit. `Configuration revision:` is the number of the last confirmed commit, and `Candidate:` says whether there are uncommitted changes. `Forwarding stopped (fail-closed): false` |
 | `show system alarms` | Resource alarms, if any |
 | `show security dataplane consistency` | `(in-sync)`: the plugin runs the committed configuration |
 | `show system configuration-drift` | Differences between the committed configuration and what is programmed in VPP, FRR and nftables |
-| `show system commit` | Who committed what and when; revision 0 is the running configuration |
+| `show system commit` | Who committed what and when; revision 0 is the running configuration. A pending confirmed commit is revision 0, with the time that is left |
 
 `sudo arcafwctl show version` shows the versions of the daemon, `arcafwctl`, the running VPP and the firewall plugin together. Before and after an upgrade it shows whether the daemon and `arcafwctl` are of the same version and whether the two VPP lines are other than `unavailable`.
 
@@ -438,7 +438,7 @@ sudo systemctl start arca-firewalld
 | `systemctl restart vpp` | All sessions are lost. `arca-firewall-vpp-ifaces` recreates the host interfaces from `vpp-ifaces.conf`, and the daemon restarts and programs the new VPP process |
 | Host reboot | As for a VPP restart, provided the three units are enabled |
 | Daemon stopped | VPP keeps forwarding with the last configuration and the existing sessions. The CLI and the management APIs are unavailable, and an HA node stops renewing its lease |
-| Confirmed commit pending at restart | The daemon applies the pending configuration and continues the countdown, or returns to the previous configuration if the time ran out while it was stopped |
+| Confirmed commit pending at restart | The daemon applies the pending configuration and continues the countdown, or returns to the last confirmed configuration if the time ran out while it was stopped. Edits made after the confirmed commit are not applied in either case |
 
 If the committed configuration cannot be applied at startup, the daemon exits
 with an error and the plugin keeps dropping transit traffic. systemd restarts

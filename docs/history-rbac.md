@@ -26,7 +26,10 @@ load merge terminal
   uses `commit`.
 - `show system commit` lists revisions newest first: revision `0` is the
   current committed configuration, `1` is the previous revision, and so on.
-- `rollback 0` discards pending candidate edits (same as `rollback`).
+  While a `commit confirmed` waits for confirmation, revision `0` is the
+  configuration it applied and the committed revisions start at `1`.
+- `rollback 0` discards pending candidate edits (same as `rollback` when no
+  `commit confirmed` waits for confirmation).
 - `rollback N` loads revision `N` into the candidate; inspect it with
   `show | compare` (against current committed) or `show | compare rollback N`
   (candidate against revision `N`) before committing.

@@ -97,7 +97,7 @@ func (e *Engine) RESTValidate(author string, cfg config.Config) (restapi.Validat
 // Direct writes replace both datastores. They never own a candidate session.
 // Hold e.mu through the check, mutation and apply.
 func (e *Engine) checkDirectWriteLocked(author string) error {
-	err := e.checkPendingEditLocked()
+	err := e.checkPendingDirectLocked()
 	if err == nil {
 		switch {
 		case e.lockOwner != "":
