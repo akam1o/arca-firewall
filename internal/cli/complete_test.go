@@ -744,3 +744,22 @@ func TestLoadCompletion(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigureModeCompletion(t *testing.T) {
+	dyn := ParseDynamic("")
+	_, cands := Complete("configure ", nil, "operational", dyn)
+	for _, want := range []string{"private", "exclusive"} {
+		if !hasCandidate(cands, want) {
+			t.Errorf("Complete(configure) lacks %q: %v", want, texts(cands))
+		}
+	}
+	if _, cands = Complete("configure private ", nil, "operational", dyn); len(cands) != 0 {
+		t.Errorf("configure private takes no further word: %v", texts(cands))
+	}
+	if _, cands = Complete("u", nil, "configure", dyn); !hasCandidate(cands, "update") {
+		t.Errorf("configuration mode lacks update: %v", texts(cands))
+	}
+	if _, cands = Complete("u", nil, "operational", dyn); hasCandidate(cands, "update") {
+		t.Errorf("operational mode offers update: %v", texts(cands))
+	}
+}

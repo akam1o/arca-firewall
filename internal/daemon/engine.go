@@ -164,6 +164,20 @@ type Engine struct {
 
 	lockOwner string
 	lockSince time.Time
+	// exclusiveOwner is the session that holds the lock through configure
+	// exclusive: the uncommitted changes are discarded when it leaves.
+	exclusiveOwner string
+	// sessions holds the CLI connections that are open, and private the
+	// candidates of those in configure private.
+	sessions map[string]bool
+	private  map[string]*privateSession
+	// privateNow is the private session whose candidate stands in Candidate
+	// for the command being executed; sharedCandidate is the shared candidate
+	// meanwhile.
+	privateNow      *privateSession
+	sharedCandidate *config.Config
+	// applySeq counts the commits that put a configuration into operation.
+	applySeq uint64
 }
 
 // NewEngine loads persisted state and applies the active configuration. It
@@ -515,7 +529,11 @@ func (e *Engine) persistFilesLocked(writeConfig bool) error {
 			dhcpSnap = &snap
 		}
 	}
-	st := persistentState{Committed: e.Committed, Candidate: e.Candidate, Pending: e.Pending, Revisions: e.Revisions, AuditLog: e.AuditLog, AuditSeq: e.auditSeq, ThreatFeeds: feedCopy, DHCP: dhcpSnap}
+	candidate := e.Candidate
+	if e.sharedCandidate != nil {
+		candidate = *e.sharedCandidate
+	}
+	st := persistentState{Committed: e.Committed, Candidate: candidate, Pending: e.Pending, Revisions: e.Revisions, AuditLog: e.AuditLog, AuditSeq: e.auditSeq, ThreatFeeds: feedCopy, DHCP: dhcpSnap}
 	if err := os.MkdirAll(filepath.Dir(e.StatePath), 0750); err != nil {
 		return err
 	}
@@ -610,6 +628,9 @@ func (e *Engine) activeConfigLocked() config.Config {
 // configuration in operation. While a confirmed commit is pending that is
 // the applied configuration, so the output holds the later edits only.
 func (e *Engine) compareCandidateLocked() string {
+	if p := e.privateNow; p != nil {
+		return e.comparePrivateLocked(p)
+	}
 	diff := config.Diff(e.activeConfigLocked(), e.Candidate)
 	if diff == "" {
 		return "No changes."
@@ -623,6 +644,9 @@ func (e *Engine) compareCandidateLocked() string {
 // candidateChangedLocked reports whether the candidate holds changes that no
 // commit has put into operation.
 func (e *Engine) candidateChangedLocked() bool {
+	if p := e.privateNow; p != nil {
+		return config.Diff(p.Base, e.Candidate) != ""
+	}
 	return config.Diff(e.activeConfigLocked(), e.Candidate) != ""
 }
 
@@ -887,6 +911,9 @@ func (e *Engine) ReleaseLock(owner string) error {
 	}
 	e.lockOwner = ""
 	e.lockSince = time.Time{}
+	if e.exclusiveOwner == owner {
+		e.exclusiveOwner = ""
+	}
 	return nil
 }
 
@@ -912,6 +939,11 @@ func (e *Engine) acquireLockLocked(owner string) error {
 }
 
 func (e *Engine) checkLockLocked(owner string) error {
+	if e.privateNow != nil {
+		// The lock guards the shared candidate and the commit. A private
+		// candidate is edited without it.
+		return nil
+	}
 	if e.lockOwner != "" && e.lockOwner != owner {
 		return fmt.Errorf("configuration is locked by %s", e.lockOwner)
 	}
@@ -1724,6 +1756,9 @@ func (e *Engine) LoadForAuthorContext(owner, author, line, content string, ctx [
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if p := e.private[owner]; p != nil {
+		defer e.enterPrivateLocked(p)()
+	}
 	if err := e.checkLockLocked(owner); err != nil {
 		return "", err
 	}
@@ -1826,7 +1861,7 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 	}
 	cmd, err := resolveToken(tokens[0], "help", "configure", "exit", "show", "run",
 		"set", "delete", "activate", "deactivate", "insert", "rename", "commit",
-		"rollback", "backup", "capture", "support-bundle", "request")
+		"rollback", "update", "backup", "capture", "support-bundle", "request")
 	if err != nil {
 		return "", fmt.Errorf("unknown command %q (try 'help'): %v", tokens[0], err)
 	}
@@ -1846,7 +1881,7 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 	}
 	audit := false
 	switch action {
-	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "commit", "rollback", "capture", "support-bundle", "request":
+	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "commit", "rollback", "update", "capture", "support-bundle", "request":
 		audit = true
 	}
 	if err := e.authorizeLocked(author, action); err != nil {
@@ -1874,26 +1909,29 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 		}
 		e.appendAuditLocked(author, action, outcome, detail)
 	}()
+	if p := e.private[owner]; p != nil {
+		return e.privateDispatchLocked(p, owner, author, tokens, mode, ctx, reconcile)
+	}
+	return e.dispatchLocked(owner, author, tokens, mode, ctx, reconcile)
+}
+
+// dispatchLocked runs a command on the shared candidate.
+func (e *Engine) dispatchLocked(owner, author string, tokens []string, mode string, ctx []string, reconcile bool) (string, error) {
 	switch tokens[0] {
 	case "help":
 		return helpText, nil
 	case "configure":
-		if owner == "" {
-			return "", fmt.Errorf("configure requires a session")
-		}
-		if err := e.acquireLockLocked(owner); err != nil {
-			return "", err
-		}
-		return "Entering configuration mode", nil
+		return e.configureLocked(owner, author, tokens)
 	case "exit":
 		if mode == "configure" || e.lockOwner == owner {
-			if e.lockOwner == owner {
-				e.lockOwner = ""
-				e.lockSince = time.Time{}
+			if e.leaveConfigureLocked(owner) {
+				return discardWarning + "\nExiting configuration mode", nil
 			}
 			return "Exiting configuration mode", nil
 		}
 		return "", nil
+	case "update":
+		return "", fmt.Errorf("update is a command of configure private")
 	case "show":
 		return e.showPipelineLocked(tokens, mode, ctx)
 	case "run":
@@ -1977,9 +2015,8 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 		if err != nil {
 			return "", err
 		}
-		if andQuit && e.lockOwner == owner {
-			e.lockOwner = ""
-			e.lockSince = time.Time{}
+		if andQuit {
+			e.leaveConfigureLocked(owner)
 		}
 		return out, nil
 	case "rollback":
@@ -3680,11 +3717,26 @@ func (e *Engine) SetClient(owner string, info ClientInfo) {
 	e.clients[owner] = info
 }
 
-// EndSession releases what a CLI connection holds when it closes.
-func (e *Engine) EndSession(owner string) {
-	_ = e.ReleaseLock(owner)
+// BeginSession records a CLI connection. A private candidate belongs to a
+// connection and ends with it.
+func (e *Engine) BeginSession(owner string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.sessions == nil {
+		e.sessions = map[string]bool{}
+	}
+	e.sessions[owner] = true
+}
+
+// EndSession releases what a CLI connection holds when it closes: the
+// configuration lock, with the uncommitted changes of configure exclusive,
+// and the private candidate.
+func (e *Engine) EndSession(owner string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.leaveConfigureLocked(owner)
+	delete(e.private, owner)
+	delete(e.sessions, owner)
 	delete(e.clients, owner)
 }
 
@@ -3752,8 +3804,14 @@ func (e *Engine) showStatusLocked() (string, error) {
 		fmt.Fprintf(&b, "Version: %s\n", e.Version)
 	}
 	fmt.Fprintf(&b, "Configuration schema: %d\n", e.activeConfigLocked().SchemaVersion)
-	if e.lockOwner != "" {
+	switch {
+	case e.lockOwner != "" && e.lockOwner == e.exclusiveOwner:
+		fmt.Fprintf(&b, "Configuration lock: %s (exclusive)\n", e.lockOwner)
+	case e.lockOwner != "":
 		fmt.Fprintf(&b, "Configuration lock: %s\n", e.lockOwner)
+	}
+	if len(e.private) > 0 {
+		fmt.Fprintf(&b, "Private configuration sessions: %d\n", len(e.private))
 	}
 	if e.Pending != nil {
 		remaining := time.Until(e.Pending.Deadline)
@@ -3955,6 +4013,7 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		if err := e.applyWithRestore(next, previousActive); err != nil {
 			return "", err
 		}
+		e.applySeq++
 		now := time.Now()
 		e.Pending = &PendingCommit{
 			Deadline:  now.Add(time.Duration(minutes) * e.confirmMinute()),
@@ -3987,6 +4046,7 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 	if err := e.applyWithRestore(next, previousActive); err != nil {
 		return "", err
 	}
+	e.applySeq++
 	e.Committed = next.Clone()
 	e.externalIdentities = map[string]externalIdentity{}
 	e.Candidate = e.Committed.Clone()
@@ -4068,7 +4128,10 @@ func (e *Engine) resetCandidateLocked() string {
 }
 
 const helpText = `Commands:
-  configure                         enter configuration mode
+  configure                         enter configuration mode and take the configuration lock
+  configure exclusive               the same; uncommitted changes are discarded on exit
+  configure private                 edit a private candidate; commit merges it into the running configuration
+  update                            bring the private candidate up to date with later commits
   edit <path> / up / top            navigate any configuration hierarchy (interactive)
   show                              show candidate (config mode) or active configuration
   show | compare                    diff candidate against the running configuration

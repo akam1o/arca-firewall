@@ -15,7 +15,9 @@ arca-firewall の列は、デーモンの設定エンジンで実行して確認
 
 | 操作 | arca-firewall（`arcafwctl`） | Junos SRX | 備考 |
 | --- | --- | --- | --- |
-| 設定モードの開始と終了 | `configure`、`exit` | `configure`、`exit` | `configure` は常にそのセッションで設定をロックします |
+| 設定モードの開始と終了 | `configure`、`exit` | `configure`、`exit` | arca-firewall の `configure` は、そのセッションで設定をロックします |
+| ロックして編集し、終了時に未コミットの変更を破棄 | `configure exclusive` | `configure exclusive` | arca-firewall は確認の質問をせずに破棄します。その間、ほかのセッションは共有の候補設定を編集できません |
+| セッション専用の候補設定を編集 | `configure private`、`update` | `configure private`、`update` | コミット時にその後のコミットとマージし、競合は拒否します。競合した後、arca-firewall は `update` を実行するまで専用の候補設定を変えません |
 | 階層の移動 | `edit <path>`、`up`、`top` | `edit <path>`、`up`、`top` | |
 | 補完とヘルプ | Tab、`?`、一意に決まる省略形 | Tab または Space、`?`、一意に決まる省略形 | |
 | 候補設定の表示 | `show`、`show \| display set` | `show`、`show \| display set` | 現在の `[edit ...]` 以下が対象です |

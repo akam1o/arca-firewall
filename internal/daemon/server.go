@@ -101,6 +101,7 @@ func handleConn(conn net.Conn, engine *Engine) {
 	}
 	account := peerAccount(uid, known)
 	owner := fmt.Sprintf("cli-%d", cliSessionSeq.Add(1))
+	engine.BeginSession(owner)
 	defer engine.EndSession(owner)
 	dec := json.NewDecoder(conn)
 	enc := json.NewEncoder(conn)

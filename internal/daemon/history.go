@@ -100,7 +100,7 @@ func requiredRoleForAction(action string) string {
 	switch action {
 	case "show", "run", "help", "exit", "quit", "save":
 		return "read-only"
-	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "load", "rollback", "validate":
+	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "load", "rollback", "update", "validate":
 		return "operator"
 	case "commit", "restore", "backup", "request":
 		return "admin"

@@ -12,6 +12,10 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 - `[edit ...]` の中の `show` は、その階層より下だけを表示します。これまでは、囲んでいる階層も繰り返して表示していました。
 - `commit confirmed` の確認待ちの間も、候補設定を編集できます。`set`、`delete`、`load`、`rollback 0`、`rollback <n>`、`rollback rescue`、NETCONF の `<edit-config>` と `<discard-changes>`、Web UI での編集を受け付けます。これまでは `confirmed commit pending; confirm or roll back first` で拒否していました。編集は次にコミットするまで稼働中の設定に反映されません。`commit` は候補設定を反映して確定します。これまで拒否していた再度の `commit confirmed` は、候補設定を反映して制限時間を計り直します。期限切れで戻る先は、最後に確定した設定のままです。コミットが失敗した場合、確認待ちの状態と期限は変わりません。期限が切れたとき、または引数なしの `rollback` で取り消したときは、未コミットの編集も破棄します。`restore`、REST の書き込み、gNMI の `Set` は、確認待ちの間は引き続き拒否します。
 - `commit confirmed` の確認待ちの間、`show | compare` は候補設定を稼働中の設定と比較します。候補設定を編集するまでは `No changes.` と表示します。これまでは確認待ちの変更を表示していました。確認待ちの変更は `show | compare rollback 1` で確認できます。`rollback <n>`、`show | compare rollback <n>`、`show system commit` では、リビジョン 0 が反映済みの設定になり、確定済みのリビジョンの番号は 1 から始まります。`show system commit` は、確認待ちのコミットをリビジョン 0 として表示します。
+- `configure exclusive` は、Junos と同じく、セッションが設定モードを抜けるか切断したときに候補設定の未コミットの変更を破棄します。開始時と破棄のときに、そのことを表示します。これまでは `configure` と同じ動作で、変更は残っていました。`show system status` は、このロックを `Configuration lock: <owner> (exclusive)` と表示します。
+- `configure private` は、セッション専用の候補設定を編集します（「追加」を参照）。これまでは `configure` と同じ動作でした。gRPC の `Execute` 要求には候補設定を保持するセッションがないため、拒否するようになりました。
+- `configure` に `private` と `exclusive` 以外の語を付けた場合と、2 語以上を付けた場合は、エラーになります。これまでは `configure` の後ろの語を無視していました。
+- `arcafwctl -c` は、`configure` が拒否されると後続のコマンドを実行しません。これまでは実行し、ロックのエラーで失敗していました。
 - リリース検証: `scripts/freeze-lab.py` は、更新と切り戻しの前後で、`show configuration` の表示ではなく `show configuration | display json` を照合します。`previous.conf` はこの形式で保存してください。
 
 ### 追加
@@ -25,6 +29,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 - 無効化したポリシーの `[edit ...]` の中で実行する `show` と、そのパスを指定した `show configuration` は、先頭にコメント `## inactive: <path>` を出力します。この印は 1 つ上の階層に付くため、これまでは表示されませんでした。
 - Junos の引数名でフローに一致するポリシーを調べる `show security match-policies from-zone <zone> to-zone <zone> source-ip <ip> destination-ip <ip> source-port <port> destination-port <port> protocol <protocol>` を追加しました。判定と表示は `show security policy-match` と同じで、`show security policy-match` は変わりません。プロトコルは `tcp`、`udp`、`icmp`、`icmp6` か、その番号で指定します。`source-port` は省略でき、結果には影響しません。`global`、`result-count`、`source-identity` には対応しておらず、指定するとエラーになります。
 - `show version` を追加しました。ホスト名、製品名、`arca-firewalld` のバージョン、コマンドを実行した `arcafwctl` のバージョン、デーモンをビルドしたコミットと Go のバージョン、動作中の VPP のバージョン、ファイアウォールプラグインのバージョンを表示します。VPP が応答しないときは VPP の 2 行が `unavailable` になります。`arcafwctl --version` は変わりません。
+- Junos と同じ `configure private` を追加しました。セッションは専用の候補設定を編集します。専用の候補設定は稼働中の設定を出発点とし、ロックを取得せず、ほかのセッションや管理 API からは見えません。`show`、`show | compare`、`commit check`、`load`、`rollback` は専用の候補設定を対象にします。`commit` は、セッションの変更を稼働中の設定に文単位でマージするので、その後のコミットの変更は保持されます。マージ後の設定を検証して反映します。同じ文への変更、もう一方が削除した項目への変更、順序のある 1 つの一覧に対する両者の並べ替えや同じ位置への追加は、競合です。競合した箇所を示してコミットを拒否し、何も反映せず、専用の候補設定は残します。`update` は、専用の候補設定にその後のコミットを取り込み、競合する箇所ではセッションの変更を残して、その箇所を一覧で表示します。専用の候補設定は、`exit`、`commit and-quit`、接続の切断、デーモンの再起動で終わります。共有の候補設定に未コミットの変更がある間は、`configure private` と専用セッションからのコミットを拒否します。ほかのセッションが設定ロックを保持している間は、コミットを拒否します。NAT のルールセットが交互に並ぶ設定はマージできず、拒否します。`arcafwctl configure private` と `arcafwctl configure exclusive` は、そのモードでシェルを開始します。`show system status` は `Private configuration sessions:` を表示します。
 - `show system status` は、最後に確定したコミットの番号を `Configuration revision:` に、未コミットの変更の有無を `Candidate: uncommitted changes` または `Candidate: no uncommitted changes` として表示します。`commit confirmed` の確認待ちの間は、自動で戻す時刻を `Rollback deadline:` に表示します。
 - ビルド: `make build` と `scripts/build-deb.sh` は、`scripts/build-commit.sh` が出力するコミットをバイナリに埋め込みます。環境変数 `COMMIT` で上書きできます。git の作業ツリーの外でビルドしたバイナリは、コミットを `unknown` と表示します。
 

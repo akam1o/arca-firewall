@@ -20,7 +20,7 @@ sudo arcafwctl show system commit
 | コマンド | 確認する点 |
 | --- | --- |
 | `systemctl is-active …` | 3 つのユニットがすべて `active` であること |
-| `show system status` | `Configuration: committed`、または確認待ちの commit の残り時間と `Rollback deadline:`。`Configuration revision:` は最後に確定した commit の番号で、`Candidate:` は未コミットの変更の有無を示します。`Forwarding stopped (fail-closed): false` であること |
+| `show system status` | `Configuration: committed`、または確認待ちの commit の残り時間と `Rollback deadline:`。`Configuration revision:` は最後に確定した commit の番号で、`Candidate:` は共有の候補設定に未コミットの変更があるかどうかを示します。`Configuration lock:` はロックを保持しているセッションで、`configure exclusive` の場合は `(exclusive)` が付きます。`Private configuration sessions:` は `configure private` のセッション数です。どちらの行も、該当がなければ表示されません。`Forwarding stopped (fail-closed): false` であること |
 | `show system alarms` | リソースのアラームが出ていないか |
 | `show security dataplane consistency` | `(in-sync)` であること。プラグインが確定済みの設定で動作していることを示します |
 | `show system configuration-drift` | 確定済みの設定と、VPP、FRR、nftables に実際に反映されている内容との差分 |

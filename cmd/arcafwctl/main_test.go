@@ -327,3 +327,85 @@ func TestShellLoadAtAnEditLevel(t *testing.T) {
 		}
 	}
 }
+
+// configure private and configure exclusive reach the daemon as typed, and
+// the shell is in configuration mode after them.
+func TestShellConfigureModes(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "test.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var got []daemon.Request
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		dec := json.NewDecoder(conn)
+		enc := json.NewEncoder(conn)
+		for {
+			var req daemon.Request
+			if err := dec.Decode(&req); err != nil {
+				return
+			}
+			got = append(got, req)
+			resp := daemon.Response{OK: true}
+			if req.Line == "configure shared" {
+				resp = daemon.Response{OK: false, Error: "usage: configure [private|exclusive]"}
+			}
+			if err := enc.Encode(resp); err != nil {
+				return
+			}
+		}
+	}()
+	c := &client{socket: sock}
+	if err := c.connect(); err != nil {
+		t.Fatal(err)
+	}
+	s := newShell(c)
+	if ok, _ := s.runLine("configure shared"); ok || s.mode != "operational" {
+		t.Fatalf("a refused configure entered configuration mode: ok=%v mode=%s", ok, s.mode)
+	}
+	// In a command list, what follows a refused configure is not run: it
+	// would edit the shared candidate instead.
+	sent := len(got)
+	if s.runCommands("show system status; configure shared; set system host-name fw1; commit") {
+		t.Fatal("a command list with a refused configure succeeded")
+	}
+	if len(got) != sent+2 || got[len(got)-1].Line != "configure shared" {
+		t.Fatalf("commands ran after the refused configure: %+v", got[sent:])
+	}
+	if !s.runCommands("configure private; set system host-name fw1; commit and-quit") || s.mode != "operational" {
+		t.Fatalf("command list in a private session: mode=%s", s.mode)
+	}
+	if last := got[len(got)-1]; last.Line != "commit and-quit" || last.Mode != "configure" || len(got) != sent+5 {
+		t.Fatalf("command list sent %+v", got[sent:])
+	}
+	for _, line := range []string{"configure private", "configure exclusive"} {
+		if ok, _ := s.runLine(line); !ok || s.mode != "configure" {
+			t.Fatalf("%s: ok=%v mode=%s", line, ok, s.mode)
+		}
+		if last := got[len(got)-1]; last.Line != line || last.Mode != "operational" {
+			t.Fatalf("%s sent %+v", line, last)
+		}
+		if ok, _ := s.runLine("edit security zones"); !ok {
+			t.Fatal("edit failed")
+		}
+		if ok, _ := s.runLine("update"); !ok {
+			t.Fatal("update failed")
+		}
+		if last := got[len(got)-1]; last.Line != "update" || last.Mode != "configure" {
+			t.Fatalf("update sent %+v", last)
+		}
+		if ok, _ := s.runLine("exit"); !ok || s.mode != "operational" {
+			t.Fatalf("exit: ok=%v mode=%s", ok, s.mode)
+		}
+	}
+	c.close()
+	<-done
+}

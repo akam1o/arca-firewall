@@ -240,6 +240,7 @@ func configureCommands() []Candidate {
 		c("show", "show configuration or status"),
 		c("commit", "check or commit candidate configuration"),
 		c("rollback", "discard candidate changes"),
+		c("update", "bring a private candidate up to date with later commits"),
 		c("load", "load configuration from a file or the terminal"),
 		c("exit", "leave configuration mode"),
 		c("quit", "exit CLI"),
@@ -326,7 +327,12 @@ func completeTokens(tokens []string, mode string, dyn Dynamic) []Candidate {
 			return list(c("1", "previous revision"), c("2", "older revision"))
 		}
 		return nil
-	case "backup", "restore", "save", "help", "exit", "quit", "up", "top", "configure":
+	case "configure":
+		if len(tokens) == 1 {
+			return list(c("exclusive", "lock the configuration and discard uncommitted changes on exit"), c("private", "edit a private candidate that commit merges"))
+		}
+		return nil
+	case "backup", "restore", "save", "help", "exit", "quit", "up", "top", "update":
 		return nil
 	}
 	return nil

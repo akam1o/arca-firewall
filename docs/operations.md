@@ -26,7 +26,7 @@ sudo arcafwctl show system commit
 | Command | What to look for |
 | --- | --- |
 | `systemctl is-active …` | All three units are `active` |
-| `show system status` | `Configuration: committed`, or the remaining time and the `Rollback deadline:` of a pending confirmed commit. `Configuration revision:` is the number of the last confirmed commit, and `Candidate:` says whether there are uncommitted changes. `Forwarding stopped (fail-closed): false` |
+| `show system status` | `Configuration: committed`, or the remaining time and the `Rollback deadline:` of a pending confirmed commit. `Configuration revision:` is the number of the last confirmed commit, and `Candidate:` says whether the shared candidate has uncommitted changes. `Configuration lock:` names the session that holds the lock, with `(exclusive)` after `configure exclusive`, and `Private configuration sessions:` counts the sessions in `configure private`; both lines are absent when there is none. `Forwarding stopped (fail-closed): false` |
 | `show system alarms` | Resource alarms, if any |
 | `show security dataplane consistency` | `(in-sync)`: the plugin runs the committed configuration |
 | `show system configuration-drift` | Differences between the committed configuration and what is programmed in VPP, FRR and nftables |

@@ -1643,3 +1643,21 @@ func Split(tokens []string) (levels [][]string, statement []string, order []int,
 	}
 	return levels, append([]string(nil), tokens[used:]...), order, true
 }
+
+// NamedLevels reports, for each level Split returns for tokens, whether the
+// level is an entry the operator named, such as a zone or a policy, rather
+// than a fixed keyword.
+func NamedLevels(tokens []string) []bool {
+	res, err := walk(tokens, true, false)
+	if err != nil {
+		return nil
+	}
+	var named []bool
+	for _, seg := range res.Segments {
+		if seg.Leaf {
+			break
+		}
+		named = append(named, seg.Node != nil && (seg.Node.Kind == KindInstance || seg.Node.Kind == KindValue))
+	}
+	return named
+}

@@ -229,7 +229,7 @@ func (c *client) loadContent(action, content, mode string, ctx []string) bool {
 var shellCommands = []string{
 	"configure", "exit", "quit", "help", "backup", "restore", "load", "save",
 	"show", "run", "set", "delete", "activate", "deactivate", "insert", "rename",
-	"commit", "rollback", "request", "edit", "up", "top", "capture", "support-bundle",
+	"commit", "rollback", "update", "request", "edit", "up", "top", "capture", "support-bundle",
 }
 
 type shell struct {
@@ -389,7 +389,7 @@ func (s *shell) runLine(line string) (bool, bool) {
 	fields = strings.Fields(line)
 	switch fields[0] {
 	case "configure":
-		if !s.c.run("configure", s.mode) {
+		if !s.c.run(line, s.mode) {
 			return false, true
 		}
 		s.mode = "configure"
@@ -429,6 +429,28 @@ func (s *shell) runLine(line string) (bool, bool) {
 		return true, true
 	}
 	return s.c.runContext(line, s.mode, s.ctx), true
+}
+
+// runCommands runs the commands of -c, which semicolons separate, and
+// reports whether all of them succeeded. A command that fails does not stop
+// the ones after it, except configure: they were written for a mode that the
+// session is not in.
+func (s *shell) runCommands(command string) bool {
+	ok := true
+	for _, part := range strings.Split(command, ";") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if lineOK, _ := s.runLine(part); !lineOK {
+			ok = false
+			if cmd, err := cli.Resolve(strings.Fields(part)[0], shellCommands...); err == nil && cmd == "configure" {
+				fmt.Fprintln(os.Stderr, "error: configure failed; the remaining commands were not run")
+				break
+			}
+		}
+	}
+	return ok
 }
 
 func (s *shell) interactive() {
@@ -497,31 +519,21 @@ func main() {
 			os.Exit(1)
 		}
 		defer c.close()
-		s := newShell(c)
-		ok := true
-		for _, part := range strings.Split(*command, ";") {
-			part = strings.TrimSpace(part)
-			if part == "" {
-				continue
-			}
-			lineOK, _ := s.runLine(part)
-			if !lineOK {
-				ok = false
-			}
-		}
-		if !ok {
+		if !newShell(c).runCommands(*command) {
 			os.Exit(1)
 		}
 		return
 	}
-	if len(args) == 0 || (len(args) == 1 && args[0] == "configure") {
+	// configure, with private or exclusive, starts a shell in that mode.
+	configure := len(args) >= 1 && len(args) <= 2 && args[0] == "configure"
+	if len(args) == 0 || configure {
 		s := newShell(c)
-		if len(args) == 1 && args[0] == "configure" {
+		if configure {
 			if err := c.connect(); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
 			}
-			if ok, _ := s.runLine("configure"); !ok {
+			if ok, _ := s.runLine(strings.Join(args, " ")); !ok {
 				os.Exit(1)
 			}
 		}

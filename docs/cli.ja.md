@@ -23,14 +23,16 @@ sudo arcafwctl save /root/config.set
 ```
 
 - 引数を付けずに実行すると対話セッションが始まります。`arcafwctl configure` と
-  すると、設定モードで始まります。
+  すると、設定モードで始まります。`arcafwctl configure private` と
+  `arcafwctl configure exclusive` も同じです。
 - 引数を付けると、引数全体を 1 つのコマンドとして実行して終了します。コマンドに
   `|` が含まれる場合は、シェルにパイプとして解釈されないよう全体を引用符で
   囲みます。
 - `-c` は、セミコロンで区切った複数のコマンドを 1 つのセッションで実行します。
   途中のコマンドが失敗しても残りのコマンドは実行され、1 つでも失敗すると終了
   ステータスは 1 になります。スクリプトでは `commit` の前に `commit check` を
-  実行するか、手順ごとに結果を確認してください。
+  実行するか、手順ごとに結果を確認してください。例外は `configure` が拒否
+  された場合です。後続のコマンドは想定したモードで動かないため、実行しません。
 - `save <file>` は、稼働中の設定を set コマンド形式でファイルに書き出します。
   秘密情報はマスクされ、ファイルのモードは `0600` です。`save -` とすると標準
   出力に書き出します。設定モードでは候補設定が対象になります。`backup` と
@@ -42,7 +44,10 @@ sudo arcafwctl save /root/config.set
 ## 対話モード
 
 `arcafwctl` は運用モード（`arca-fw>`）で始まります。`configure` で設定モード
-（`arca-fw#`）に入り、階層を移動します。
+（`arca-fw#`）に入り、階層を移動します。`configure private` はセッション専用
+の候補設定で、`configure exclusive` は終了時に未コミットの変更を破棄する形で
+設定モードに入ります。[専用と排他の設定モード](#専用と排他の設定モード)を参照
+してください。
 
 ```
 arca-fw# edit security zones
@@ -549,7 +554,8 @@ edit の階層の中で実行すると、どちらの形式でも、入力はそ
 ## コミット、ロールバック、ロック
 
 すべての CLI セッションとほかの管理インターフェースは、1 つの候補設定を共有
-します。
+します。`configure private` で設定モードに入ったセッションは、そのセッション
+専用の候補設定を編集します。
 
 - `configure` は、そのセッションで設定ロックを取得します。ロックが保持されて
   いる間、別のセッションが `configure` を実行したり候補設定を編集したり
@@ -605,6 +611,107 @@ arca-fw# commit check detail
 レスキュー設定（`request system configuration rescue save`、
 `rollback rescue`）は、[運用](operations.ja.md#レスキュー設定)で説明して
 います。
+
+### 専用と排他の設定モード
+
+| コマンド | 候補設定 | 設定ロック | 終了時の未コミットの変更 |
+|---|---|---|---|
+| `configure` | 共有 | 取得する | 共有の候補設定に残る |
+| `configure exclusive` | 共有 | 取得する | 破棄される |
+| `configure private` | セッション専用 | 取得しない | 破棄される |
+
+`configure exclusive` は、`configure` と同じく設定をロックします。`exit` や
+接続の切断でセッションが終わると、共有の候補設定は稼働中の設定と同じ内容に
+戻ります。開始時に `warning: uncommitted changes will be discarded on exit`
+を表示し、変更を破棄して終了するときに
+`warning: discarding uncommitted changes` を表示します。`show system status`
+は、このロックを `Configuration lock: <owner> (exclusive)` と表示します。
+
+`configure private` は、稼働中の設定を出発点とする候補設定をそのセッションに
+用意します。
+
+- `set`、`delete`、`insert`、`rename`、`activate`、`deactivate`、`load`、
+  `show`、`show | compare`、`commit check` は、専用の候補設定を対象にします。
+  ほかのセッションや管理 API からは見えず、ほかの未コミットの変更も専用の
+  候補設定には現れません。
+- 共有の候補設定に未コミットの変更がある間、`configure private` は
+  `the shared candidate has uncommitted changes` というエラーで拒否されます。
+  専用セッションからのコミットも同じです。先に共有の候補設定をコミットするか
+  ロールバックしてください。
+- `commit` は、セッションの変更を稼働中の設定にマージし、マージ後の設定を検証
+  して反映します。稼働中の設定は、セッションが読み込んだ後にほかのコミットで
+  変わっていることがあります。ほかのコミットの変更は保持されます。両者の
+  変更が競合する場合は、競合した箇所を示してコミットを拒否します。何も反映
+  されず、専用の候補設定はそのまま残ります。
+- `update` は、専用の候補設定にその後のコミットを取り込みます。競合する箇所
+  ではセッションの変更を残し、その箇所を一覧で表示します。`show | compare` で
+  結果を確認してからコミットしてください。
+- `show | compare` は、セッションの変更を表示します。その後にほかのコミットが
+  あった場合は、先頭の行でそのことを示します。
+- `rollback` と `rollback 0` は、セッションの変更を破棄します。`rollback <n>`
+  と `rollback rescue` は、設定を専用の候補設定に読み込みます。専用セッション
+  の `rollback` は、確認待ちの `commit confirmed` を取り消しません。最後に
+  確定した設定に戻すには、`rollback 1` の後に `commit` を実行します。
+- `commit confirmed` は、ほかのモードと同じように使えます。専用セッションから
+  の `commit` は、確認待ちの設定を確定します。期限切れで最後に確定した設定に
+  戻った場合、それはその後のコミットとして扱われます。セッションには自分の
+  コミットより後の編集が残り、コミットした内容は入力し直す必要があります。
+- `exit`、`commit and-quit`、接続の切断で専用セッションは終わり、コミットして
+  いない変更は破棄されます。専用の候補設定はメモリーにだけ保持するため、
+  デーモンを再起動しても終わります。
+- 専用の候補設定の編集に、設定ロックは要りません。ほかのセッションが
+  `configure`、`configure exclusive`、管理インターフェースのいずれかでロック
+  を保持している間、専用セッションからのコミットは
+  `configuration is locked by <owner>` というエラーで拒否されます。専用の候補
+  設定は残るので、ロックが解放されてからもう一度コミットできます。
+- `show system status` は `Private configuration sessions: <n>` を表示します。
+  同時に使えるのは 32 セッションまでです。
+- 専用の候補設定は、CLI の接続に属します。`arcafwctl configure private` は
+  このモードでシェルを開始し、
+  `arcafwctl -c 'configure private; set ...; commit'` は 1 つの接続でコマンド
+  を実行します。gRPC の `Execute` 要求には候補設定を保持する接続がないため、
+  `configure private` は `configure private requires a CLI session` という
+  エラーで拒否されます。
+
+マージでは、セッションの開始時または最後の `update` の時点の設定、専用の候補
+設定、稼働中の設定の 3 つを文単位で比較します。
+
+| セッションの変更とほかのコミットの変更 | 結果 |
+|---|---|
+| 別々の文、または 2 つのゾーンのように別々の項目 | 両方を保持 |
+| 両者が同じ変更 | 1 つにまとめて保持 |
+| 同じ文に異なる値 | 競合 |
+| ゾーンやポリシーなどの項目を一方が削除し、もう一方が変更 | その項目で競合 |
+| 項目を一方が削除し、もう一方は変更なし | 削除 |
+| ゾーンの組のポリシーなど順序のある一覧で、一方が並べ替えまたは挿入を行い、もう一方は位置を変えずに項目を変更 | 両方を保持 |
+| 同じ一覧を両者が並べ替え | 競合 |
+| 順序のある一覧の同じ位置（末尾など）に両者が項目を追加 | 競合。`update` は、セッションの項目をコミット済みの項目の後ろに置きます |
+| 一方が一覧を並べ替え、もう一方が項目を追加し、両方を満たす位置がない | 競合 |
+| マージ後の設定が検証に通らない（ほかのコミットが削除したゾーンをポリシーが使う場合など） | 検証のエラーでコミットが失敗 |
+
+```
+arca-fw> configure private
+warning: uncommitted changes will be discarded on exit
+Entering configuration mode
+arca-fw# set system host-name fw-a
+arca-fw# set security zones security-zone dmz
+arca-fw# commit
+error: the private changes conflict with the configuration committed since:
+  system host-name: changed here and by another commit
+nothing was committed; use update to bring the private candidate up to date, review it and commit again
+arca-fw# update
+update complete; the private change was kept where another commit changed the same:
+  system host-name: changed here and by another commit
+arca-fw# commit
+commit complete
+```
+
+NAT のルールセットが交互に並ぶ設定、つまりあるルールセットのルールの間に別の
+ルールセットのルールがある設定は、文単位ではマージできません。文にはその
+順序が残らないためです。専用セッションからのコミットは
+`cannot be merged statement by statement` というエラーで拒否されます。この
+ような変更は `configure` または `configure exclusive` からコミットして
+ください。
 
 ### 確認待ちの間の編集
 
@@ -718,10 +825,26 @@ commit complete
 
 コミットと候補設定
 
-- `configure` は、Junos の `configure exclusive` と同じく、常にそのセッション
-  で設定をロックします。セッション専用の候補設定はありません。
-  `configure private` と `configure exclusive` は受け付けますが、動作は
-  `configure` と同じです。
+- `configure` は、そのセッションで設定をロックします。ロックが解放される
+  まで、ほかのセッションは共有の候補設定の編集もコミットもできません。Junos
+  の `configure` はロックを取得しません。終了時に未コミットの変更が共有の候補
+  設定に残る点は、Junos と同じです。
+- `configure exclusive` は、Junos のような確認の質問をせずに、終了時に
+  未コミットの変更を破棄します。保持している間、ほかのセッションは共有の候補
+  設定を編集できません。Junos では編集はでき、コミットができません。
+- `configure private` からのコミットで競合が見つかった場合、専用の候補設定は
+  そのまま残り、`update` で最新のコミットを取り込みます。Junos は、コミットを
+  拒否するときに専用の候補設定を更新します。
+- `update` は、その後のコミットと競合する箇所ではセッションの変更を残し、
+  その箇所を一覧で表示します。
+- 2 つの専用セッションが、順序のある一覧の同じ位置（1 つのゾーンの組の
+  ポリシーの末尾など）に項目を追加すると、競合になります。
+- `configure private` からのコミットは、どの編集階層でも実行できます。Junos
+  では最上位でだけ実行できます。
+- 専用セッションで番号なしの `rollback` を実行すると、セッションの変更を破棄
+  します。確認待ちの `commit confirmed` は取り消しません。
+- `configure private` には対話型の CLI 接続が必要で、それ以外では拒否
+  されます。
 - 確認待ちの `commit confirmed` を確定できるのは `commit` だけです。Junos では
   `commit check` でも確定しますが、arca-firewall の `commit check` は候補設定を
   検証するだけで、確認待ちの状態と期限は変わりません。

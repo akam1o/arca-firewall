@@ -63,9 +63,21 @@ gNMI, gRPC, REST, Web UI) edit the same candidate. Every edit is normalized and
 validated before it is accepted.
 
 One shared lock protects the candidate. NETCONF `<lock>`, the Web UI and the
-CLI command `configure` take it under an owner name; while it is held, edits
-and commits from other owners fail with `configuration is locked by <owner>`.
-A CLI session releases it when it leaves configuration mode or disconnects.
+CLI commands `configure` and `configure exclusive` take it under an owner
+name; while it is held, edits and commits from other owners fail with
+`configuration is locked by <owner>`. A CLI session releases it when it leaves
+configuration mode or disconnects, and after `configure exclusive` the
+candidate returns to the running configuration at that point.
+
+A CLI session in `configure private` edits a candidate of its own, which the
+daemon holds in memory for the connection and does not store. Its commit
+merges the changes of the session into the running configuration statement by
+statement, with the configuration the session started from as the common
+base, and then goes through the same validation and apply as any commit. A
+conflict refuses the commit before anything is applied. The lock and
+uncommitted changes in the shared candidate stop a private commit; they do
+not stop private edits. See
+[Private and exclusive configuration mode](cli.md#private-and-exclusive-configuration-mode).
 
 ### Validation and commit
 

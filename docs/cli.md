@@ -24,13 +24,16 @@ sudo arcafwctl save /root/config.set
 ```
 
 - Without arguments, `arcafwctl` opens an interactive session. `arcafwctl
-  configure` opens it in configuration mode.
+  configure` opens it in configuration mode, and so do `arcafwctl configure
+  private` and `arcafwctl configure exclusive`.
 - With arguments, it joins them into one command, runs it and exits. Quote the
   command when it contains a `|`, otherwise the shell interprets the pipe.
 - `-c` runs several commands, separated by semicolons, in one session. It does
   not stop at the first error: the remaining commands still run, and the exit
   status is 1 if any command failed. In a script, run `commit check` before
-  `commit`, or check each step separately.
+  `commit`, or check each step separately. The exception is a `configure`
+  that is refused: the commands after it are not run, because they would not
+  be in the mode they were written for.
 - `save <file>` writes the configuration in operation as set commands with
   secrets masked, in a file with mode `0600`. `save -` writes to standard
   output. In configuration mode it saves the candidate instead. `backup` and
@@ -42,7 +45,10 @@ sudo arcafwctl save /root/config.set
 ## Interactive mode
 
 `arcafwctl` starts in operational mode (`arca-fw>`). Enter configuration mode
-with `configure` (`arca-fw#`) and move through the hierarchy:
+with `configure` (`arca-fw#`) and move through the hierarchy. `configure
+private` and `configure exclusive` enter it with a candidate of the session
+or with changes that are discarded on exit; see
+[Private and exclusive configuration mode](#private-and-exclusive-configuration-mode).
 
 ```
 arca-fw# edit security zones
@@ -543,7 +549,8 @@ values.
 ## Commit, rollback and locks
 
 All CLI sessions and the other management interfaces share one candidate
-configuration.
+configuration. A session that entered `configure private` edits a candidate
+of its own instead.
 
 - `configure` takes the configuration lock for the session. While it is held,
   another session that enters `configure` or edits the candidate gets
@@ -600,6 +607,109 @@ block a commit.
 The rescue configuration (`request system configuration rescue save`,
 `rollback rescue`) is described in
 [operations](operations.md#rescue-configuration).
+
+### Private and exclusive configuration mode
+
+| Command | Candidate | Configuration lock | Uncommitted changes on exit |
+|---|---|---|---|
+| `configure` | Shared | Taken | Stay in the shared candidate |
+| `configure exclusive` | Shared | Taken | Discarded |
+| `configure private` | Of the session | Not taken | Discarded |
+
+`configure exclusive` locks the configuration as `configure` does. When the
+session ends with `exit` or a disconnect, the shared candidate is the running
+configuration again. Entering prints `warning: uncommitted changes will be
+discarded on exit`, and an exit that discards changes prints `warning:
+discarding uncommitted changes`. `show system status` shows the lock as
+`Configuration lock: <owner> (exclusive)`.
+
+`configure private` gives the session a candidate that starts as the running
+configuration:
+
+- `set`, `delete`, `insert`, `rename`, `activate`, `deactivate`, `load`,
+  `show`, `show | compare` and `commit check` work on the private candidate.
+  Other sessions and the management APIs do not see it, and it does not show
+  their uncommitted changes.
+- `configure private` is refused while the shared candidate has uncommitted
+  changes, with `the shared candidate has uncommitted changes`. So is a
+  commit from a private session. Commit the shared candidate or roll it back
+  first.
+- `commit` merges the changes of the session into the running configuration,
+  which other commits can have changed since the session read it, checks the
+  merged configuration and applies it. The commits of others are kept. When
+  the two sets of changes conflict, the commit is refused with the place of
+  each conflict; nothing is applied and the private candidate stays as it is.
+- `update` brings the private candidate up to date with the commits made
+  since. Where it conflicts with them, the change of the session is kept and
+  the place is listed. Review the result with `show | compare` and commit.
+- `show | compare` shows the changes of the session. When other commits were
+  made since, the first line says so.
+- `rollback` and `rollback 0` discard the changes of the session. `rollback
+  <n>` and `rollback rescue` load a configuration into the private candidate.
+  `rollback` does not cancel a pending `commit confirmed` from a private
+  session; to return to the last confirmed configuration, run `rollback 1`
+  and `commit`.
+- `commit confirmed` works as in the other modes, and a `commit` from a
+  private session confirms a pending confirmation. When the deadline puts the
+  last confirmed configuration back, that counts as a commit made since: the
+  session keeps the edits it made after its own commit, and what it committed
+  has to be entered again.
+- `exit`, `commit and-quit` and a disconnect end the private session and
+  discard what was not committed. Private candidates are kept in memory only,
+  so a restart of the daemon ends them too.
+- Editing a private candidate does not need the configuration lock. A commit
+  from a private session is refused with `configuration is locked by <owner>`
+  while another session holds it through `configure`, `configure exclusive`
+  or a management interface. The private candidate is kept, and the commit
+  can be repeated once the lock is released.
+- `show system status` prints `Private configuration sessions: <n>`. There
+  can be 32 at a time.
+- A private candidate belongs to a CLI connection. `arcafwctl configure
+  private` starts the shell in that mode, and
+  `arcafwctl -c 'configure private; set ...; commit'` runs its commands on one
+  connection. The gRPC `Execute` request has no connection to keep the
+  candidate for: `configure private` is refused there with `configure private
+  requires a CLI session`.
+
+The merge compares three configurations statement by statement: the one the
+session started from or last updated to, the private candidate, and the
+running configuration.
+
+| Changes of the session and of another commit | Result |
+|---|---|
+| Different statements, or different entries such as two zones | Both are kept |
+| The same change on both sides | Kept once |
+| The same statement set to different values | Conflict |
+| One side deletes an entry such as a zone or a policy, the other changes it | Conflict at the entry |
+| One side deletes an entry, the other leaves it unchanged | Deleted |
+| One side reorders or inserts into an ordered list, such as the policies of a zone pair; the other changes entries without moving them | Both are kept |
+| Both sides reorder the same list | Conflict |
+| Both sides add an entry at the same position of an ordered list, for example at its end | Conflict. `update` places the entries of the session after the committed ones |
+| One side reorders a list where the other adds an entry, and no position fits both | Conflict |
+| The merged configuration fails the commit check, for example a policy that uses a zone the other commit deleted | The commit fails with the error of the check |
+
+```
+arca-fw> configure private
+warning: uncommitted changes will be discarded on exit
+Entering configuration mode
+arca-fw# set system host-name fw-a
+arca-fw# set security zones security-zone dmz
+arca-fw# commit
+error: the private changes conflict with the configuration committed since:
+  system host-name: changed here and by another commit
+nothing was committed; use update to bring the private candidate up to date, review it and commit again
+arca-fw# update
+update complete; the private change was kept where another commit changed the same:
+  system host-name: changed here and by another commit
+arca-fw# commit
+commit complete
+```
+
+A configuration whose NAT rule sets are interleaved, with a rule of one set
+between the rules of another, cannot be merged statement by statement,
+because the statements do not keep that order. A commit from a private
+session is refused with `cannot be merged statement by statement`. Commit
+such a change from `configure` or `configure exclusive`.
 
 ### Editing while a confirmation is pending
 
@@ -712,9 +822,26 @@ Configuration:
 
 Commit and candidate:
 
-- `configure` always locks the configuration for the session, like Junos
-  `configure exclusive`. There is no private candidate: `configure private`
-  and `configure exclusive` are accepted and do the same as `configure`.
+- `configure` locks the configuration for the session: another session
+  cannot edit the shared candidate or commit until the lock is released. On
+  Junos, `configure` takes no lock. The uncommitted changes stay in the shared
+  candidate on exit, as on Junos.
+- `configure exclusive` discards the uncommitted changes on exit without the
+  question that Junos asks. While it is held, other sessions cannot edit the
+  shared candidate at all; on Junos they can edit and cannot commit.
+- When a commit from `configure private` finds a conflict, the private
+  candidate is left as it is and `update` brings it up to date. Junos updates
+  the private candidate as it refuses the commit.
+- `update` keeps the change of the session where it conflicts with a commit
+  made since, and lists those places.
+- Two private sessions that add an entry at the same position of an ordered
+  list, such as the end of the policies of one zone pair, conflict.
+- A commit from `configure private` is accepted at any edit level. Junos
+  accepts it at the top level only.
+- `rollback` without a number in a private session discards the changes of
+  the session and does not cancel a pending `commit confirmed`.
+- `configure private` needs an interactive CLI connection and is refused
+  elsewhere.
 - Only `commit` confirms a pending `commit confirmed`. On Junos `commit check`
   confirms it too; here `commit check` validates the candidate and leaves the
   confirmation and its deadline as they are.

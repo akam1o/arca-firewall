@@ -16,7 +16,9 @@ differences that were verified in the implementation are listed in
 
 | Task | arca-firewall (`arcafwctl`) | Junos SRX | Notes |
 | --- | --- | --- | --- |
-| Enter and leave configuration mode | `configure`, `exit` | `configure`, `exit` | `configure` always locks the configuration for the session |
+| Enter and leave configuration mode | `configure`, `exit` | `configure`, `exit` | arca-firewall `configure` locks the configuration for the session |
+| Edit with a lock and discard uncommitted changes on exit | `configure exclusive` | `configure exclusive` | arca-firewall does not ask before it discards, and other sessions cannot edit the shared candidate meanwhile |
+| Edit a candidate of the session | `configure private`, `update` | `configure private`, `update` | Commit merges with the commits made since and refuses a conflict. After a conflict, arca-firewall leaves the private candidate as it is until `update` |
 | Move through the hierarchy | `edit <path>`, `up`, `top` | `edit <path>`, `up`, `top` | |
 | Completion and help | Tab, `?`, unambiguous abbreviations | Tab or Space, `?`, unambiguous abbreviations | |
 | Show the candidate | `show`, `show \| display set` | `show`, `show \| display set` | Scoped to the current `[edit ...]` level |
