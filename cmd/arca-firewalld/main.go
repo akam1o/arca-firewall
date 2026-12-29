@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/akam1o/arca-firewall/internal/daemon"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
@@ -38,9 +39,24 @@ func main() {
 	}
 	logger.Printf("listening on %s", *socketPath)
 
+	stopMonitor := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				engine.CheckNATFailures()
+			case <-stopMonitor:
+				return
+			}
+		}
+	}()
+
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
+	close(stopMonitor)
 	logger.Printf("shutting down")
 	ln.Close()
 	_ = os.Remove(*socketPath)

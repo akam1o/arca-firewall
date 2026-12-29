@@ -36,19 +36,20 @@ type persistentState struct {
 
 // Engine owns all configuration state.
 type Engine struct {
-	mu            sync.Mutex
-	ConfigPath    string
-	StatePath     string
-	HookDir       string
-	DP            dataplane.DataPlane
-	Logger        *log.Logger
-	Committed     config.Config
-	Candidate     config.Config
-	Pending       *PendingCommit
-	FailClosed    bool
-	LastError     string
-	timer         *time.Timer
-	timerDeadline time.Time
+	mu              sync.Mutex
+	ConfigPath      string
+	StatePath       string
+	HookDir         string
+	DP              dataplane.DataPlane
+	Logger          *log.Logger
+	Committed       config.Config
+	Candidate       config.Config
+	Pending         *PendingCommit
+	FailClosed      bool
+	LastError       string
+	timer           *time.Timer
+	timerDeadline   time.Time
+	lastNATFailures uint64
 }
 
 // NewEngine loads persisted state and applies the active configuration. It
@@ -108,7 +109,25 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 			e.clearFailClosedLocked()
 		}
 	}
+	if st, err := e.DP.ConntrackStats(); err == nil {
+		e.lastNATFailures = st.TranslationFailures()
+	}
 	return e, nil
+}
+
+// CheckNATFailures logs newly observed kernel NAT translation failures.
+func (e *Engine) CheckNATFailures() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st, err := e.DP.ConntrackStats()
+	if err != nil {
+		return
+	}
+	cur := st.TranslationFailures()
+	if cur > e.lastNATFailures {
+		e.Logger.Printf("NAT translation failure: %d new failure(s) (conntrack insert_failed=%d)", cur-e.lastNATFailures, cur)
+	}
+	e.lastNATFailures = cur
 }
 
 func (e *Engine) load() error {
@@ -380,6 +399,9 @@ func (e *Engine) showLocked(tokens []string, mode string) (string, error) {
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "policy-match" {
 		return e.showPolicyMatchLocked(tokens[3:], mode)
 	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "nat" {
+		return e.showNATLocked()
+	}
 	if len(tokens) >= 4 && tokens[1] == "security" && tokens[2] == "flow" && tokens[3] == "session" {
 		return e.showSessionsLocked()
 	}
@@ -434,20 +456,27 @@ func (e *Engine) showSessionsLocked() (string, error) {
 	}
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "SOURCE\tDESTINATION\tPROTOCOL\tRULE\tEXPIRES\tREASON")
+	fmt.Fprintln(w, "SOURCE\tDESTINATION\tTRANSLATED SOURCE\tTRANSLATED DESTINATION\tPROTOCOL\tRULE\tEXPIRES\tREASON")
 	for _, s := range sessions {
-		src := s.Src
-		if s.SrcPort != "" {
-			src += ":" + s.SrcPort
-		}
-		dst := s.Dst
-		if s.DstPort != "" {
-			dst += ":" + s.DstPort
-		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%ds\t%s\n", src, dst, s.Protocol, s.Rule, s.Expires, sessionReason(cfg, s))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%ds\t%s\n",
+			formatEndpoint(s.Src, s.SrcPort),
+			formatEndpoint(s.Dst, s.DstPort),
+			formatEndpoint(s.TransSrc, s.TransSrcPort),
+			formatEndpoint(s.TransDst, s.TransDstPort),
+			s.Protocol, s.Rule, s.Expires, sessionReason(cfg, s))
 	}
 	w.Flush()
 	return b.String(), nil
+}
+
+func formatEndpoint(ip, port string) string {
+	if ip == "" {
+		return "-"
+	}
+	if port != "" {
+		return ip + ":" + port
+	}
+	return ip
 }
 
 func sessionReason(cfg config.Config, s dataplane.Session) string {
@@ -455,19 +484,50 @@ func sessionReason(cfg config.Config, s dataplane.Session) string {
 	if !ok {
 		return "rule no longer present"
 	}
+	dst := s.Dst
+	dstPort := s.DstPort
+	if s.TransDst != "" && (s.TransDst != s.Dst || s.TransDstPort != s.DstPort) {
+		dst = s.TransDst
+		dstPort = s.TransDstPort
+	}
 	port := 0
-	if s.DstPort != "" {
-		port, _ = strconv.Atoi(s.DstPort)
+	if dstPort != "" {
+		port, _ = strconv.Atoi(dstPort)
 	}
 	q := config.FlowQuery{
 		FromZone:        p.FromZone,
 		ToZone:          p.ToZone,
 		Protocol:        s.Protocol,
 		Source:          s.Src,
-		Destination:     s.Dst,
+		Destination:     dst,
 		DestinationPort: port,
 	}
 	return cfg.MatchFlow(q).Summary()
+}
+
+func (e *Engine) showNATLocked() (string, error) {
+	cfg := e.activeConfigLocked()
+	counters, err := e.DP.Counters()
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "NAT RULE\tTYPE\tZONES\tMATCH\tTRANSLATION\tATTEMPTS")
+	for _, n := range cfg.NATRules {
+		zones := n.FromZone + "->" + n.ToZone
+		if n.Kind == "static" {
+			zones = n.ExternalZone + "<->" + n.InternalZone
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\n",
+			n.Name, n.Kind, zones, cfg.NATMatchText(n), config.NATTranslationText(n),
+			counters[dataplane.NATCommentPrefix+n.Name])
+	}
+	w.Flush()
+	if st, err := e.DP.ConntrackStats(); err == nil {
+		fmt.Fprintf(&b, "NAT translation failures: %d (conntrack insert_failed)\n", st.TranslationFailures())
+	}
+	return b.String(), nil
 }
 
 func (e *Engine) showPolicyMatchLocked(args []string, mode string) (string, error) {
@@ -635,6 +695,7 @@ func (e *Engine) showStatusLocked() (string, error) {
 	}
 	if st, err := e.DP.ConntrackStats(); err == nil {
 		fmt.Fprintf(&b, "Conntrack sessions: %d/%d (insert_failed=%d drop=%d early_drop=%d)\n", st.Count, st.Max, st.InsertFailed, st.Drop, st.EarlyDrop)
+		fmt.Fprintf(&b, "NAT translation failures: %d\n", st.TranslationFailures())
 	}
 	return b.String(), nil
 }
@@ -736,6 +797,13 @@ const helpText = `Commands:
       [destination-address <cidr> | destination-address-book <name>]
       then <permit|deny>
   delete policy <from> <to> <name>
+  set nat snat <name> from-zone <zone> to-zone <zone> [match ...]
+      translate source <ip> [port-range <start>-<end>]
+  set nat dnat <name> from-zone <zone> to-zone <zone> [match ...]
+      translate destination <ip> [translate-port <port>]
+  set nat static <name> internal-zone <zone> external-zone <zone>
+      internal-address <ip> external-address <ip>
+  delete nat <name>
   set flow session-limit <n>
   set flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
   commit check                      validate candidate without applying
@@ -745,7 +813,8 @@ const helpText = `Commands:
   show security policies            rule hit counters and default/session-limit drops
   show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp>
       source <ip> destination <ip> [destination-port <port>]
-  show security flow session        active sessions with endpoints, rule, expiry and reason
+  show security flow session        active sessions with original/translated endpoints, rule, expiry and reason
+  show security nat                 NAT rules, translation attempts and failures
   show security address-book        configured address books
   show security applications        configured applications and application sets
   show system status                daemon and conntrack status
