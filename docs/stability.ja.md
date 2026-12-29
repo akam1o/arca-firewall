@@ -2,7 +2,8 @@
 
 [English](stability.md) | 日本語
 
-v0.6 の単体構成の安定性検証結果と既知の制約を記録します。対応環境と CLI・設定の
+v0.6 の単体構成の安定性検証結果と既知の制約を記録します。v0.8 の IPsec VPN 検証は
+[ipsec.ja.md](ipsec.ja.md) を参照してください。対応環境と CLI・設定の
 互換性方針は [compatibility.ja.md](compatibility.ja.md) を参照してください。
 
 ## 検証環境

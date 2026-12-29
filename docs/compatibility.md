@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.7)
+## Supported platforms (v0.8)
 
 | Component | Supported |
 | --- | --- |
@@ -18,6 +18,7 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 ## Package and install policy
 
 - `scripts/build-deb.sh` / `make deb` builds `arca-firewall_<version>_amd64.deb`.
+- The package depends on `vpp-crypto-engines` for IPsec crypto handlers.
 - The package installs `/usr/bin/arca-firewalld`, `/usr/bin/arcafwctl`,
   `/usr/bin/arcafw-witness`, the VPP plugin, the systemd units
   (`arca-firewalld.service`, `arca-firewall-vpp-ifaces.service`,
@@ -56,10 +57,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 - Commands documented in `README.md` and `arcafwctl help` are the stable CLI
   surface for v0.x: `configure`, `show`, `show | compare`, `set`/`delete`,
   `commit check`, `commit`, `commit confirmed <minutes>`, `rollback`, `backup`,
-  `restore`, `show security policies`, `show security policy-match`,
-  `show security flow session`, `show security nat`, `show security
-  address-book`, `show security applications`, `show system status`,
-  `show system events`. `show system status` includes HA role/lease information
+  `restore`, `set ipsec profile`, `delete ipsec profile`, `show security
+  policies`, `show security policy-match`, `show security flow session`,
+  `show security nat`, `show security ipsec`, `show security ipsec sa`,
+  `show security address-book`, `show security applications`,
+  `show system status`, `show system events`. `show system status` includes HA role/lease information
   when HA is enabled.
 - New commands and optional output columns may be added in minor releases.
   Human-readable table formatting is not intended as a machine-readable API;
@@ -77,8 +79,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   preemption, and no VRRP/shared-MAC support. Management-plane filtering is
   node-local, so both nodes need the `tcp/9443` management permit rule. See
   [ha.md](ha.md) for HA limitations.
-- IPsec VPN, NETCONF and Suricata integration are not part of v0.7 (planned for
-  v0.8-v0.10).
+- IPsec is IPv4 site-to-site IKEv2 with PSK and fixed transforms; IPv6 IPsec,
+  certificate authentication, NAT-T and multiple traffic selectors per profile
+  are not supported. ESP transit is bypassed by the plugin. See
+  [ipsec.md](ipsec.md).
+- NETCONF and Suricata integration are planned for v0.9-v0.10.
 - VPP data interfaces and addresses are configured by
   `arca-firewall-vpp-ifaces.service` from `/etc/arca-firewall/vpp-ifaces.conf`
   (or externally); if VPP restarts, the setup unit recreates them and the

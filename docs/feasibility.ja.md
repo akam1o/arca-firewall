@@ -51,6 +51,15 @@ VPP グラフ内で直接処理します。
 専用の Linux nftables テーブル（`arca_fw_local`）と conntrack mark で適用します。
 転送・NAT 通信は Linux を経由しません。
 
+## IPsec
+
+v0.8 では VPP の IKEv2／IPsec プラグインを使用した IPv4 サイト間 VPN を実装します。
+デーモンはプロファイルごとに IPIP トンネルを作成して `arca_fw` プラグインのゾーンへ
+割り当て、PSK と固定の AES-CBC-256／HMAC-SHA2-256-128 変換方式で IKEv2 を設定し、
+リモート側トラフィックセレクタをトンネル経由でルーティングします。VPP の暗号
+ハンドラには `vpp-crypto-engines` が必要です。設定と制約は `docs/ipsec.ja.md` を
+参照してください。
+
 ## 制約
 
 - IPv6 の NAT/NAPT は未対応です（NAT ルールは IPv4 のみ）。
@@ -62,5 +71,6 @@ VPP グラフ内で直接処理します。
 - ポリシー変更はプラグイン設定全体を再読み込みします。変更のない許可ルールの
   セッションは維持し、削除ルールのセッションは削除します。
 - 管理プレーンのフィルタリングは Linux の nftables と conntrack を使用します。
-- IPv6 NAT/NAPT、NAT64、IPsec は未対応です。Witness リースとセッション同期を備えた
-  アクティブ／スタンバイ HA は v0.7 で実装しました（`docs/ha.ja.md` 参照）。
+- IPv6 NAT/NAPT、NAT64、IPv6 IPsec は未対応です。Witness リースとセッション同期を備えた
+  アクティブ／スタンバイ HA は v0.7、IPv4 サイト間 IKEv2 IPsec は v0.8 で実装しました
+  （`docs/ha.ja.md`、`docs/ipsec.ja.md` 参照）。

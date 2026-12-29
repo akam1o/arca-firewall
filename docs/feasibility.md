@@ -57,6 +57,15 @@ The management NIC stays on Linux (not owned by VPP). Policies with
 nftables table (`arca_fw_local`) and conntrack marks. Transit and NAT traffic
 does not pass through Linux.
 
+## IPsec
+
+v0.8 uses the VPP IKEv2 and IPsec plugins for IPv4 site-to-site VPN profiles.
+The daemon creates an IPIP tunnel per profile, maps it to a zone in the
+`arca_fw` plugin, configures IKEv2 with PSK and fixed AES-CBC-256 /
+HMAC-SHA2-256-128 transforms, and routes the remote traffic selector through
+the tunnel. `vpp-crypto-engines` is required for VPP crypto handlers. See
+`docs/ipsec.md` for configuration and limitations.
+
 ## Limitations
 
 - IPv6 NAT/NAPT is not implemented; NAT rules are IPv4 only.
@@ -69,5 +78,6 @@ does not pass through Linux.
 - Policy changes reload the complete plugin configuration; existing sessions
   are preserved for unchanged permit rules and removed for deleted rules.
 - Management plane filtering uses Linux nftables/conntrack.
-- No NAT64, IPv6 NAT/NAPT, or IPsec yet. Active/standby HA with witness leasing
-  and session synchronization is implemented in v0.7 (see `docs/ha.md`).
+- No NAT64, IPv6 NAT/NAPT, or IPv6 IPsec yet. Active/standby HA is implemented
+  in v0.7 (`docs/ha.md`) and IPv4 site-to-site IKEv2 IPsec in v0.8
+  (`docs/ipsec.md`).

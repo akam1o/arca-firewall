@@ -65,6 +65,17 @@ implementation structure.
   firewall host (for example a replacement/second host), persisting it across
   restarts.
 
+### Site-to-site IPsec VPN (v0.8)
+
+- IPv4 IKEv2 site-to-site VPN profiles with pre-shared keys applied through
+  the VPP IKEv2/IPsec plugins.
+- Each profile creates a zone-assigned tunnel interface (`ipsec-<name>`) and
+  routes the remote traffic selector through it; zone policies still apply to
+  the protected traffic.
+- `arcafwctl show security ipsec` / `show security ipsec sa` display profiles
+  and IKEv2 SA status; see [docs/ipsec.md](docs/ipsec.md) for configuration,
+  transforms, VPP requirements and limitations.
+
 ### Active/standby HA (v0.7)
 
 - Two-node active/standby HA with a witness lease service (`arcafw-witness`) for
@@ -94,6 +105,7 @@ Requirements:
 
 - Go 1.27 toolchain for the control plane binaries.
 - VPP 26.10 and `vpp-dev` (headers and CMake plugin support) for the VPP plugin.
+- `vpp-crypto-engines` at runtime for IPsec (declared as a package dependency).
 - Linux `nftables` and `conntrack` for the management plane.
 
 ```sh
@@ -106,7 +118,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.7.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.8.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -115,8 +127,9 @@ sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
 `arca-firewall-vpp-ifaces.service` recreates the configured VPP host interfaces and
 addresses after VPP starts or restarts. Supported platforms, upgrade/downgrade
 and compatibility policies are in [docs/compatibility.md](docs/compatibility.md);
-standalone stability results are in [docs/stability.md](docs/stability.md), and
-active/standby HA deployment and verification are in [docs/ha.md](docs/ha.md).
+standalone stability results are in [docs/stability.md](docs/stability.md),
+active/standby HA deployment and verification are in [docs/ha.md](docs/ha.md),
+and IPsec VPN configuration is in [docs/ipsec.md](docs/ipsec.md).
 
 Install the plugin into VPP's plugin directory (for example
 `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`) and restart VPP.
@@ -158,6 +171,7 @@ sudo arcafwctl 'show | compare'
 sudo arcafwctl show security policies
 sudo arcafwctl show security flow session
 sudo arcafwctl show security nat
+sudo arcafwctl show security ipsec
 sudo arcafwctl show security address-book
 sudo arcafwctl show security applications
 sudo arcafwctl show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
@@ -208,13 +222,16 @@ arca-fw# show security nat
 ## Limitations
 
 - IPv6 NAT/NAPT is not implemented (NAT rules are IPv4 only).
+- IPsec is IPv4 site-to-site IKEv2 with PSK and fixed transforms; IPv6 IPsec,
+  certificate authentication, NAT-T and multiple traffic-selector pairs per
+  profile are not implemented. See [docs/ipsec.md](docs/ipsec.md).
 - HA is active/standby for two nodes with a required witness service; there is
   no preemption, and a witness outage stops forwarding on both nodes by design
   (see [docs/ha.md](docs/ha.md)).
-- VPP data interface creation and IP addressing are configured on VPP (for
-  example via host interfaces and VPP startup scripts); the daemon manages zone
-  assignment, policy, NAT and session state. If VPP restarts, interfaces must
-  be recreated and the daemon reapplied.
+- VPP data interfaces and addresses are configured by
+  `arca-firewall-vpp-ifaces.service` from `/etc/arca-firewall/vpp-ifaces.conf`
+  (or externally); if VPP restarts, the setup unit recreates them and the
+  daemon reapplies the configuration via systemd ordering.
 - The `arca_fw_plugin` processes IPv4 and IPv6 packets on the VPP main thread (no
   worker threading in the plugin yet).
 - The metrics endpoint listens on loopback by default; pass

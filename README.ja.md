@@ -54,6 +54,17 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - `arcafwctl restore <file>` はバックアップを検証して原子的に適用し、再起動後も
   維持します（別ホストへの復元にも利用可能）。
 
+### サイト間 IPsec VPN（v0.8）
+
+- VPP の IKEv2／IPsec プラグインを使用する、事前共有鍵認証の IPv4 IKEv2
+  サイト間 VPN プロファイル。
+- プロファイルごとにゾーン割り当て済みのトンネルインターフェース
+  （`ipsec-<name>`）を作成し、リモート側トラフィックセレクタをそこへルーティング。
+  保護対象通信にも通常のゾーンポリシーを適用。
+- `arcafwctl show security ipsec` / `show security ipsec sa` でプロファイルと
+  IKEv2 SA の状態を表示。設定、変換方式、VPP 要件、制約は
+  [docs/ipsec.ja.md](docs/ipsec.ja.md) を参照。
+
 ### アクティブ／スタンバイ HA（v0.7）
 
 - Witness リースサービス（`arcafw-witness`）によるスプリットブレイン防止と
@@ -81,6 +92,7 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 
 - コントロールプレーン用 Go 1.27 ツールチェーン
 - VPP 26.10 と `vpp-dev`（ヘッダと CMake プラグインサポート）
+- IPsec 用の実行時パッケージ `vpp-crypto-engines`（Debian パッケージの依存関係に含む）
 - 管理プレーン用 Linux `nftables` と `conntrack`
 
 ```sh
@@ -93,7 +105,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.7.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.8.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -103,7 +115,8 @@ sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
 インターフェースとアドレスを再作成します。対応環境・更新／切り戻し・互換性方針は
 [docs/compatibility.ja.md](docs/compatibility.ja.md)、単体構成の安定性検証結果は
 [docs/stability.ja.md](docs/stability.ja.md)、アクティブ／スタンバイ HA の導入と検証は
-[docs/ha.ja.md](docs/ha.ja.md) を参照してください。
+[docs/ha.ja.md](docs/ha.ja.md)、IPsec VPN の設定は [docs/ipsec.ja.md](docs/ipsec.ja.md)
+を参照してください。
 
 プラグインを VPP のプラグインディレクトリ（例:
 `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`）へインストールし、VPP を
@@ -143,6 +156,7 @@ sudo arcafwctl 'show | compare'
 sudo arcafwctl show security policies
 sudo arcafwctl show security flow session
 sudo arcafwctl show security nat
+sudo arcafwctl show security ipsec
 sudo arcafwctl show security address-book
 sudo arcafwctl show security applications
 sudo arcafwctl show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
@@ -193,6 +207,9 @@ arca-fw# show security nat
 ## 制約
 
 - IPv6 の NAT/NAPT は未対応です（NAT ルールは IPv4 のみ）。
+- IPsec は IPv4 サイト間 IKEv2 の事前共有鍵認証・固定変換方式のみです。IPv6 IPsec、
+  証明書認証、NAT-T、1 プロファイル複数トラフィックセレクタは未対応です
+  （[docs/ipsec.ja.md](docs/ipsec.ja.md) 参照）。
 - HA は Witness 必須の 2 ノードアクティブ／スタンバイ構成です。プリエンプションは
   なく、Witness 障害時は設計上両ノードとも転送を停止します
   （[docs/ha.ja.md](docs/ha.ja.md) 参照）。

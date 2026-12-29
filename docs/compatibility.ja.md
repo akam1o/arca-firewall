@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.7）
+## 対応環境（v0.8）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -18,6 +18,7 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 ## パッケージとインストール方針
 
 - `scripts/build-deb.sh` / `make deb` で `arca-firewall_<version>_amd64.deb` を生成します。
+- パッケージは IPsec 暗号ハンドラ用に `vpp-crypto-engines` へ依存します。
 - パッケージは `/usr/bin/arca-firewalld`、`/usr/bin/arcafwctl`、
   `/usr/bin/arcafw-witness`、VPP プラグイン、systemd ユニット
   （`arca-firewalld.service`、`arca-firewall-vpp-ifaces.service`、
@@ -51,10 +52,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 
 - `README.md` と `arcafwctl help` に記載したコマンドを v0.x の安定 CLI とします:
   `configure`、`show`、`show | compare`、`set`/`delete`、`commit check`、`commit`、
-  `commit confirmed <分>`、`rollback`、`backup`、`restore`、`show security policies`、
-  `show security policy-match`、`show security flow session`、`show security nat`、
-  `show security address-book`、`show security applications`、`show system status`、
-  `show system events`。HA 有効時の `show system status` は HA ロールとリース情報を
+  `commit confirmed <分>`、`rollback`、`backup`、`restore`、`set ipsec profile`、
+  `delete ipsec profile`、`show security policies`、`show security policy-match`、
+  `show security flow session`、`show security nat`、`show security ipsec`、
+  `show security ipsec sa`、`show security address-book`、`show security applications`、
+  `show system status`、`show system events`。HA 有効時の `show system status` は HA ロールとリース情報を
   含みます。
 - マイナーリリースではコマンドや出力列の追加があります。人間向けの表形式は機械可読
   API ではないため、単発コマンドの安定したフィールドを使うか、メトリクスには
@@ -70,7 +72,10 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   VRRP・共通 MAC 対応はありません。管理プレーンのフィルタはノードローカルのため、
   両ノードに `tcp/9443` の管理許可ルールが必要です。HA の制約は
   [ha.ja.md](ha.ja.md) を参照してください。
-- IPsec VPN、NETCONF、Suricata 連携は v0.7 の対象外です（v0.8〜v0.10 で計画）。
+- IPsec は IPv4 サイト間 IKEv2 の事前共有鍵認証・固定変換方式のみです。IPv6 IPsec、
+  証明書認証、NAT-T、1 プロファイル複数トラフィックセレクタは未対応です。プラグインは
+  通過する ESP をバイパスします（[ipsec.ja.md](ipsec.ja.md) 参照）。
+- NETCONF、Suricata 連携は v0.9〜v0.10 で計画しています。
 - VPP のデータインターフェースとアドレスは
   `/etc/arca-firewall/vpp-ifaces.conf` から `arca-firewall-vpp-ifaces.service` が設定
   します（または外部で設定）。VPP 再起動時は systemd の順序でインターフェースを再作成し、
