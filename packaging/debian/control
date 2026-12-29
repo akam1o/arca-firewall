@@ -1,5 +1,5 @@
 Package: arca-firewall
-Version: 0.11.0
+Version: 0.12.0
 Section: net
 Priority: optional
 Architecture: amd64
@@ -12,6 +12,6 @@ Description: VPP-based zone stateful IPv4/IPv6 firewall with IPv4 NAT
  configuration backup/restore, active/standby HA with witness leasing,
  configuration/session synchronization, IPv4 IKEv2 IPsec VPN, NETCONF over
  SSH with shared configuration locks, Suricata EVE JSON alert integration with
- optional automatic source blocking, and management access source restrictions.
- Transit traffic uses the arca_fw VPP plugin; the management plane uses Linux
- nftables/conntrack.
+ optional automatic source blocking, management access source restrictions, and
+ VPP multi-worker packet processing. Transit traffic uses the arca_fw VPP
+ plugin; the management plane uses Linux nftables/conntrack.

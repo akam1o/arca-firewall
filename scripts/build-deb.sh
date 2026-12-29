@@ -10,7 +10,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${1:-${VERSION:-0.11.0}}"
+VERSION="${1:-${VERSION:-0.12.0}}"
 DIST_DIR="${DIST_DIR:-$ROOT/dist}"
 PLUGIN_SO="${PLUGIN_SO:-}"
 GO="${GO:-go}"
@@ -59,13 +59,13 @@ install -m644 "$ROOT/packaging/debian/netconf.env.example" "$STAGE/usr/share/doc
 install -m644 "$ROOT/configs/example.json" "$STAGE/usr/share/doc/arca-firewall/config.example.json"
 install -m644 "$ROOT/packaging/debian/config.json" "$STAGE/etc/arca-firewall/config.json"
 cat > "$STAGE/etc/arca-firewall/vpp-ifaces.conf" <<'EOF'
-# <linux-ifname> <vpp-ifname> <address/prefix> [<address/prefix> ...]
+# <linux-ifname> <vpp-ifname> [mac <mac>] [rx-queues <n>] <address/prefix> [<address/prefix> ...]
 # ens19 host-ens19 192.0.2.1/24 2001:db8:1::1/64
 # ens20 host-ens20 198.51.100.1/24 2001:db8:2::1/64
 EOF
 install -m644 "$ROOT/README.md" "$STAGE/usr/share/doc/arca-firewall/README.md"
 cat > "$STAGE/usr/share/doc/arca-firewall/vpp-ifaces.conf.example" <<'EOF'
-# <linux-ifname> <vpp-ifname> <address/prefix> [<address/prefix> ...]
+# <linux-ifname> <vpp-ifname> [mac <mac>] [rx-queues <n>] <address/prefix> [<address/prefix> ...]
 # ens19 host-ens19 192.0.2.1/24 2001:db8:1::1/64
 # ens20 host-ens20 198.51.100.1/24 2001:db8:2::1/64
 EOF
