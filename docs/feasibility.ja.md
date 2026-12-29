@@ -66,6 +66,12 @@ v0.9 では CLI と同じ候補／確定済みワークフローと検証・コ�
 NETCONF over SSH で設定操作を提供します。XML スキーマは独自
 （`urn:arca-firewall:config:1.0`）です。詳細は `docs/netconf.ja.md` を参照してください。
 
+## 管理制御と ESP 制御
+
+v0.11 では nftables と NETCONF サーバで適用する管理送信元許可リスト、ローカル
+IPsec 端点バイパス付きの通過 ESP ゾーンポリシー、CLI／NETCONF 共有候補ロックを
+追加しました。詳細は `docs/management.ja.md` を参照してください。
+
 ## Suricata
 
 v0.10 ではデーモンが Suricata EVE JSON アラートを追尾し、アラート送信元アドレスを

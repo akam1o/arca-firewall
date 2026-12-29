@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.10)
+## Supported platforms (v0.11)
 
 | Component | Supported |
 | --- | --- |
@@ -67,7 +67,8 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   surface for v0.x: `configure`, `show`, `show | compare`, `set`/`delete`,
   `commit check`, `commit`, `commit confirmed <minutes>`, `rollback`, `backup`,
   `restore`, `set ipsec profile`, `delete ipsec profile`,
-  `set suricata`, `delete suricata`, `show security policies`,
+  `set suricata`, `delete suricata`, `set management allowed-source`,
+  `delete management`, `show security policies`,
   `show security policy-match`, `show security flow session`, `show security nat`,
   `show security ipsec`, `show security ipsec sa`, `show security suricata`,
   `show security address-book`, `show security applications`,
@@ -91,12 +92,17 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   [ha.md](ha.md) for HA limitations.
 - IPsec is IPv4 site-to-site IKEv2 with PSK and fixed transforms; IPv6 IPsec,
   certificate authentication, NAT-T and multiple traffic selectors per profile
-  are not supported. ESP transit is bypassed by the plugin. See
-  [ipsec.md](ipsec.md).
-- NETCONF is implemented in v0.9 with a custom XML schema
-  (`urn:arca-firewall:config:1.0`), full candidate replacement in
-  `edit-config`, and without lock/unlock, startup datastore or subtree
-  filtering. See [netconf.md](netconf.md).
+  are not supported. Transit ESP is filtered by zone policy (`protocol esp`);
+  only local IPsec endpoint pairs bypass transit policy. See
+  [ipsec.md](ipsec.md) and [management.md](management.md).
+- NETCONF uses a custom XML schema (`urn:arca-firewall:config:1.0`), full
+  candidate replacement in `edit-config`, and does not implement startup
+  datastore or subtree filtering. Candidate `<lock>`/`<unlock>` is shared with
+  the CLI and released on disconnect (v0.11). See [netconf.md](netconf.md).
+- Management source allowlists (`management.allowed_sources`) apply to new
+  management connections in nftables and the NETCONF server; configuration locks
+  are in-memory per daemon and not HA-synchronized. See
+  [management.md](management.md).
 - Suricata integration is EVE JSON tailing (IDS/log-driven) with optional
   in-memory source-IP blocking in the VPP plugin; it does not embed Suricata or
   mirror traffic, blocks are not persisted/HA-synced, and all alert/drop events

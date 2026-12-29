@@ -93,6 +93,23 @@ arca-firewalld
   設定検証を行い、コミットと同じ失敗時復元動作で原子的に適用し、永続化して
   確定待ちコミットを解除します。
 
+## 管理制御・ESP フィルタ・ロック（v0.11）
+
+- 任意の `management.allowed_sources` は `inet arca_fw_local` の nftables
+  インターバルセットと新規管理接続の破棄ルールとして描画され、NETCONF SSH サーバでも
+  SSH ハンドシェイク前に検査されます。
+- `arca_fw` プラグインは設定された IPsec プロファイルから `IPSEC_LOCAL <local>
+  <remote>` ディレクティブを受け取ります。ローカル IPsec ESP ペアは転送ポリシーを
+  バイパスし、通過 ESP（IP プロトコル 50）はゾーンポリシーで評価され、
+  `protocol esp` で一致指定できます。セッションはプロトコル `esp` として記録されます。
+- 候補設定は共有ロック（`Engine.AcquireLock` / `ReleaseLock`）を持ち、CLI 接続
+  （`cli-<id>`、`configure` で取得し `exit` または切断で解放）と NETCONF セッション
+  （`netconf-<sid>`、`<lock>` で取得し `<unlock>` または切断で解放）で共有されます。
+  変更操作はロックを検査し、ロックエラー／`lock-denied` を返します。
+- デーモンのリモートサブネット IPsec ルートはトンネルインターフェースを指し、
+  トンネル停止時は破棄（`dpo-drop`）になるため、保護対象通信が平文へフォールバック
+  しません。
+
 ## Suricata 連携（v0.10）
 
 - `internal/suricata` が設定された Suricata EVE JSON ファイルを追尾し、
@@ -120,8 +137,8 @@ arca-firewalld
   ロールバック経路を使用、`discard-changes` は候補を戻し、`cancel-commit` は確定待ち
   コミットをロールバックします。
 - 設定は名前空間 `urn:arca-firewall:config:1.0` の XML として表現します。
-  `edit-config` は候補全体を置換し、lock/unlock、startup データストア、サブツリー
-  フィルタは未実装です。
+  `edit-config` は候補全体を置換し、startup データストア、サブツリーフィルタは
+  未実装です。候補の `<lock>`/`<unlock>` は CLI の設定ロックと共有されます（v0.11）。
 
 ## IPsec（v0.8）
 

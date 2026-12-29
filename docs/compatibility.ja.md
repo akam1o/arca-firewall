@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.10）
+## 対応環境（v0.11）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -60,7 +60,8 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 - `README.md` と `arcafwctl help` に記載したコマンドを v0.x の安定 CLI とします:
   `configure`、`show`、`show | compare`、`set`/`delete`、`commit check`、`commit`、
   `commit confirmed <分>`、`rollback`、`backup`、`restore`、`set ipsec profile`、
-  `delete ipsec profile`、`set suricata`、`delete suricata`、`show security policies`、
+  `delete ipsec profile`、`set suricata`、`delete suricata`、
+  `set management allowed-source`、`delete management`、`show security policies`、
   `show security policy-match`、`show security flow session`、`show security nat`、
   `show security ipsec`、`show security ipsec sa`、`show security suricata`、
   `show security address-book`、`show security applications`、`show system status`、
@@ -81,12 +82,16 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   両ノードに `tcp/9443` の管理許可ルールが必要です。HA の制約は
   [ha.ja.md](ha.ja.md) を参照してください。
 - IPsec は IPv4 サイト間 IKEv2 の事前共有鍵認証・固定変換方式のみです。IPv6 IPsec、
-  証明書認証、NAT-T、1 プロファイル複数トラフィックセレクタは未対応です。プラグインは
-  通過する ESP をバイパスします（[ipsec.ja.md](ipsec.ja.md) 参照）。
-- NETCONF は v0.9 で実装しましたが、独自 XML スキーマ
-  （`urn:arca-firewall:config:1.0`）、`edit-config` は候補全体の置換、lock/unlock・
-  startup データストア・サブツリーフィルタは未対応です（[netconf.ja.md](netconf.ja.md)
-  参照）。
+  証明書認証、NAT-T、1 プロファイル複数トラフィックセレクタは未対応です。通過 ESP は
+  ゾーンポリシー（`protocol esp`）で評価され、ローカル IPsec 端点ペアのみバイパス
+  します（[ipsec.ja.md](ipsec.ja.md)、[management.ja.md](management.ja.md) 参照）。
+- NETCONF は独自 XML スキーマ（`urn:arca-firewall:config:1.0`）、`edit-config` は
+  候補全体の置換で、startup データストア・サブツリーフィルタは未対応です。候補の
+  `<lock>`/`<unlock>` は CLI と共有され、切断時に解放されます（v0.11、
+  [netconf.ja.md](netconf.ja.md) 参照）。
+- 管理許可リスト（`management.allowed_sources`）は nftables と NETCONF サーバで
+  新規管理接続に適用されます。設定ロックはデーモンごとのメモリ上で HA 同期されません
+  （[management.ja.md](management.ja.md) 参照）。
 - Suricata 連携は EVE JSON 追尾（IDS／ログ駆動）と VPP プラグインのメモリ上の
   送信元 IP ブロックです。Suricata 本体の同梱や通信ミラー、ブロックの永続化・HA 同期、
   イベントの重要度別フィルタはありません（[suricata.ja.md](suricata.ja.md) 参照）。

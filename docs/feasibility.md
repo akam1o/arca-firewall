@@ -72,6 +72,12 @@ v0.9 exposes configuration operations over NETCONF over SSH using the same
 candidate/running workflow and validation/commit engine as the CLI. The XML
 schema is custom (`urn:arca-firewall:config:1.0`); see `docs/netconf.md`.
 
+## Management and ESP controls
+
+v0.11 adds management source allowlists enforced by nftables and the NETCONF
+server, zone-policy filtering for transit ESP with local IPsec endpoint bypass,
+and a shared CLI/NETCONF candidate lock. See `docs/management.md`.
+
 ## Suricata
 
 v0.10 tails Suricata EVE JSON alerts in the daemon and can push alert source

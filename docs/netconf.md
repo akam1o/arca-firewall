@@ -65,15 +65,31 @@ Advertised capabilities include:
 | `<commit><confirmed/><confirm-timeout>N</confirm-timeout></commit>` | Confirmed commit with rollback timeout (default 5 minutes) |
 | `<discard-changes/>` | Resets the candidate to the running configuration |
 | `<cancel-commit/>` | Cancels a pending confirmed commit by rolling back |
+| `<lock><target><candidate/></target></lock>` | Acquires the shared candidate configuration lock (v0.11) |
+| `<unlock><target><candidate/></target></unlock>` | Releases the shared lock if held by this session |
 | `<close-session/>` | Returns `<ok/>` and closes the session |
 
 Unsupported operations return an `<rpc-error>` with
 `operation-not-supported`; validation failures return `invalid-value` or
-`operation-failed` with the validation message.
+`operation-failed` with the validation message. Lock conflicts return
+`lock-denied`.
 
 `edit-config` replaces the whole candidate configuration; partial subtree merge
-is not implemented. `lock`/`unlock`, `<startup>`, subtree filtering and
-`<copy-config>` are not implemented in v0.9.
+is not implemented. `<startup>`, subtree filtering and `<copy-config>` are not
+implemented.
+
+### Shared configuration lock (v0.11)
+
+- The candidate configuration has one lock shared with `arcafwctl`.
+- CLI interactive `configure` acquires the lock for that connection; `exit` or
+  connection close releases it.
+- NETCONF `<lock>` acquires it for the session; `<unlock>`, close-session or
+  disconnect releases it.
+- While locked by another session, mutating CLI/NETCONF operations are rejected
+  (`lock-denied` for NETCONF); read-only `get`, `get-config`, `validate` remain
+  available.
+- `management.allowed_sources` (v0.11) is also enforced by the NETCONF SSH
+  server before the SSH handshake. See [management.md](management.md).
 
 ## Configuration XML
 
@@ -151,8 +167,8 @@ Paramiko clients:
   YANG module and standard YANG datastore semantics are not provided.
 - `edit-config` replaces the complete candidate; merge/delete subtree operations
   are not implemented.
-- No lock/unlock, startup datastore, copy-config, kill-session or subtree
-  filtering.
+- No startup datastore, copy-config, kill-session or subtree filtering. Locks
+  are in-memory per daemon and not synchronized across HA nodes.
 - Authentication is SSH public key and/or a single shared password from
   configuration; there is no per-user authorization or NETCONF ACL.
 - The default listener is loopback only; exposing it on the management network

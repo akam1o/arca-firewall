@@ -108,9 +108,9 @@ firewall VMs, a trust host and a remote LAN host:
 - Transforms are fixed in v0.8 (no per-profile algorithm selection).
 - NAT traversal is not explicitly configured; deploy the WAN endpoints with
   direct IPv4 reachability between the firewall nodes.
-- The plugin bypasses IP protocol 50 (ESP) in transit policy so locally
-  encrypted/decrypted traffic works; transit ESP passthrough is therefore not
-  filtered by zone policy.
+- Local IPsec ESP endpoint pairs bypass transit policy, but transit ESP is now
+  filtered by zone policy (`protocol esp`). See [management.md](management.md)
+  for ESP filtering and tunnel-failure verification.
 - IPsec SAs are not synchronized by HA. Configuration profiles are synced to
   the standby; after failover IKEv2 re-negotiates the SA with the peer.
 - Only one traffic-selector subnet pair per profile is supported.

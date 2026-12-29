@@ -105,6 +105,24 @@ touching the data plane.
   atomically with the same restore-on-failure behavior as commit, persists it,
   and clears any pending confirmed commit.
 
+## Management controls, ESP filtering and locks (v0.11)
+
+- Optional `management.allowed_sources` is rendered as nftables interval sets and
+  drop rules for new management connections in `inet arca_fw_local`, and is
+  checked by the NETCONF SSH server before the SSH handshake.
+- The `arca_fw` plugin accepts `IPSEC_LOCAL <local> <remote>` directives from
+  configured IPsec profiles. Local IPsec ESP pairs bypass transit policy, while
+  transit ESP (IP protocol 50) is evaluated by zone policy and can be matched
+  with `protocol esp`; sessions record protocol `esp`.
+- The candidate configuration has a shared lock (`Engine.AcquireLock` /
+  `ReleaseLock`) used by CLI connections (`cli-<id>`, acquired on `configure`,
+  released on `exit` or disconnect) and NETCONF sessions (`netconf-<sid>`,
+  acquired by `<lock>`, released by `<unlock>` or disconnect). Mutating
+  operations check the lock and return a lock error / `lock-denied`.
+- The daemon remote-subnet IPsec route points at the tunnel interface; when the
+  tunnel is down the route resolves to drop (`dpo-drop`) so protected traffic
+  does not fall back to cleartext.
+
 ## Suricata integration (v0.10)
 
 - `internal/suricata` tails the configured Suricata EVE JSON file, parses
@@ -134,7 +152,8 @@ touching the data plane.
   pending confirmed commit.
 - Configuration is serialized as XML in namespace
   `urn:arca-firewall:config:1.0`. `edit-config` replaces the whole candidate;
-  lock/unlock, startup datastore and subtree filtering are not implemented.
+  startup datastore and subtree filtering are not implemented. Candidate
+  `<lock>`/`<unlock>` shares the CLI configuration lock (v0.11).
 
 ## IPsec (v0.8)
 

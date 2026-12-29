@@ -65,14 +65,28 @@ SSH サブシステム `netconf` 開始後、サーバとクライアントは R
 | `<commit><confirmed/><confirm-timeout>N</confirm-timeout></commit>` | ロールバック期限付き確定コミット（既定 5 分） |
 | `<discard-changes/>` | 候補を running に戻す |
 | `<cancel-commit/>` | 確定待ちコミットをロールバックして取消 |
+| `<lock><target><candidate/></target></lock>` | 共有候補設定ロックを取得（v0.11） |
+| `<unlock><target><candidate/></target></unlock>` | このセッションが保持する共有ロックを解放 |
 | `<close-session/>` | `<ok/>` を返してセッションを閉じる |
 
 未対応操作は `operation-not-supported` の `<rpc-error>`、検証失敗は
-`invalid-value` または `operation-failed` と検証メッセージを返します。
+`invalid-value` または `operation-failed` と検証メッセージを返します。ロック競合は
+`lock-denied` を返します。
 
 `edit-config` は候補設定全体を置換します。部分的なサブツリーマージは未実装です。
-`lock`/`unlock`、`<startup>`、サブツリーフィルタ、`<copy-config>` は v0.9 では
-未対応です。
+`<startup>`、サブツリーフィルタ、`<copy-config>` は未対応です。
+
+### 共有設定ロック（v0.11）
+
+- 候補設定は `arcafwctl` と共有する 1 つのロックを持ちます。
+- CLI の対話 `configure` はその接続のためにロックを取得し、`exit` または接続終了で
+  解放します。
+- NETCONF の `<lock>` はセッションのために取得し、`<unlock>`、close-session、
+  切断で解放します。
+- 他セッションがロック中の変更操作は拒否されます（NETCONF は `lock-denied`）。
+  読み取り専用の `get`、`get-config`、`validate` は利用可能です。
+- `management.allowed_sources`（v0.11）は NETCONF SSH サーバでも SSH ハンドシェイク
+  前に適用されます。[management.ja.md](management.ja.md) を参照してください。
 
 ## 設定 XML
 
@@ -148,8 +162,8 @@ Debian 13 amd64、v0.9.0 パッケージ、VPP 26.10、OpenSSH／Paramiko クラ
 - NETCONF は `urn:arca-firewall:config:1.0` の独自 XML スキーマを使用します。
   完全な YANG モジュールや標準 YANG データストアの意味論は提供しません。
 - `edit-config` は候補設定全体を置換します。サブツリーのマージ／削除操作は未対応です。
-- `lock`/`unlock`、startup データストア、copy-config、kill-session、サブツリー
-  フィルタは未対応です。
+- startup データストア、copy-config、kill-session、サブツリーフィルタは未対応です。
+  ロックはデーモンごとのメモリ上のみで HA 同期されません。
 - 認証は SSH 公開鍵および／または設定された単一の共有パスワードです。ユーザー単位の
   認可や NETCONF ACL はありません。
 - 既定の待ち受けはループバックのみです。管理ネットワークへ公開するには

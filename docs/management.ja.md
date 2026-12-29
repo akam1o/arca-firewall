@@ -1,0 +1,103 @@
+# 管理制御、ESP フィルタ、共有ロック（v0.11）
+
+[English](management.md) | 日本語
+
+v0.11 では、管理アクセスの送信元制限、通過 ESP へのゾーンポリシー適用、
+`arcafwctl` と NETCONF 間の共有設定ロックを追加しました。
+
+## 管理アクセスの送信元制限
+
+任意の管理許可リストで、新規の管理接続（SSH、NETCONF、その他の
+`to-zone local` サービス）を送信元アドレスで制限できます:
+
+```
+arca-fw# set management allowed-source 192.0.2.0/24
+arca-fw# set management allowed-source 2001:db8:10::/48
+arca-fw# commit
+```
+
+`delete management allowed-source <cidr>` で 1 件削除、`delete management` で
+許可リスト全体を削除します。許可リスト未設定時は通常の `to-zone local` ポリシー
+のみで管理アクセスを制御します。
+
+許可リストは次の 2 か所で適用されます:
+
+1. Linux nftables 管理テーブル `inet arca_fw_local` が、`mgmt_allowed_v4` /
+   `mgmt_allowed_v6` に含まれない送信元の新規入力接続を破棄します
+   （`arca-mgmt-source-drop` カウンタ）。ループバックおよび確立済み／関連の
+   管理セッションは影響を受けません。
+2. NETCONF over SSH サーバは SSH ハンドシェイク前に許可外の送信元接続を拒否します。
+
+コミットで既存の確立済み管理セッションは切断されません。許可外送信元からの新規接続が
+破棄されます。管理接続自身が許可外になる可能性がある変更は `commit confirmed` を
+使用してください。
+
+設定は JSON（`management.allowed_sources`）、NETCONF XML
+（`<management><allowed-source>...</allowed-source></management>`）、CLI で利用
+できます。
+
+## 通過 ESP フィルタとローカル IPsec
+
+ゾーンポリシーで `protocol esp`（IP プロトコル 50）を指定できるようになりました:
+
+```
+arca-fw# set policy trust untrust allow-esp match protocol esp then permit
+arca-fw# commit
+```
+
+- ゾーン間を通過する ESP パケットは通常の先頭一致ゾーンポリシーで評価され、
+  セッション（プロトコル `esp`）として記録されます。一致しない ESP はデフォルト
+  破棄ポリシーで拒否されます。
+- ローカル IPsec は維持されます。デーモンは設定された各 IPsec プロファイルの
+  `local-address` / `remote-address` の組をプラグインへ渡し（`IPSEC_LOCAL`）、
+  ローカル組に一致する ESP はローカル終端／カプセル化された IPsec として扱い、
+  内側パケットが既にゾーンポリシーで評価済みのため転送ポリシーをバイパスします。
+- ESP は NAT ルールでは未対応です（NAT に `protocol esp` を指定すると検証で拒否）。
+- リモート側トラフィックセレクタのルートは IPsec トンネルインターフェースを指します。
+  トンネル／SA 停止時はルートが破棄（`dpo-drop`）になり、平文経路へフォールバック
+  しないため、保護対象通信が平文で外部へ漏れません。
+
+## 共有設定ロック
+
+候補設定は CLI と NETCONF で 1 つのロックを共有します:
+
+- `arcafwctl` の対話 `configure` はその接続のためにロックを取得し、`exit` で解放、
+  接続終了／EOF でも自動解放します。
+- NETCONF の `<lock><target><candidate/></target></lock>` はその NETCONF セッション
+  のためにロックを取得し、`<unlock>` で解放、セッション終了／切断でも自動解放します。
+- 他のセッションがロックを保持している間、CLI の `set`/`delete`/`commit`/`rollback`/
+  `restore` と NETCONF の `edit-config`/`commit`/confirmed commit/
+  `discard-changes`/`cancel-commit`/`lock` はロックエラーで拒否されます
+  （NETCONF では `lock-denied`）。
+- 読み取り操作（`show`、`get-config`、`get`、`validate`、backup）はロック中も
+  利用できます。
+- `arcafwctl show system status` に現在のロック所有者を表示します。
+
+## 検証結果（v0.11）
+
+Debian 13 amd64、VPP 26.10、v0.11.0 パッケージで確認しました。
+
+- 通過 ESP: trust から untrust への生の ESP パケットはデフォルトポリシーで破棄
+  （デフォルト転送破棄が増加）。`protocol esp` 許可ポリシー追加後はルールに一致し、
+  `esp` セッションとして表示。
+- ローカル IPsec: ファイアウォール VM 2 台のサイト間 IKEv2 トンネルで、ESP 許可
+  ポリシーがある状態でも HTTPS が継続（ローカル ESP は `IPSEC_LOCAL` に一致し転送
+  ポリシーをバイパス）。
+- トンネル停止: IKE SA を削除するとトンネルインターフェースがダウンし、リモート
+  サブネットのルートが `dpo-drop` に。HTTPS は失敗し、WAN とリモート LAN のキャプチャ
+  に平文 HTTPS パケットはなく、IKE 再開始後に通信が復旧。
+- 管理制限: `allowed-source 192.0.2.10/32` 設定時、別ホストからの新規 SSH 接続は
+  タイムアウトし、許可送信元の接続は維持。許可外送信元（許可リストにないループバック
+  を含む）からの NETCONF は SSH バナー前に拒否。制限削除でアクセス復旧。
+- 共有ロック: CLI `configure` 中は NETCONF の `lock`/`edit-config` が `lock-denied`。
+  CLI 切断後に NETCONF がロック取得。NETCONF ロック中は CLI 編集が拒否され、
+  NETCONF セッションを unlock せず閉じるとロックが解放され CLI 編集が成功。
+
+## 既知の制約
+
+- 管理許可リストはノードローカルの送信元 IP 許可リストであり、ユーザー単位認可や
+  レート制限はありません。
+- 管理制限は新規接続に適用され、既存の conntrack 管理セッションは期限まで維持されます。
+- 設定ロックはデーモンごとのメモリ上のみで、HA ノード間では同期しません。
+- ESP フィルタはプロトコル・アドレス・ゾーンのみを対象とし、ESP の深い検査や SPI を
+  考慮したポリシーはありません。

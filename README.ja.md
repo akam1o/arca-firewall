@@ -54,6 +54,16 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - `arcafwctl restore <file>` はバックアップを検証して原子的に適用し、再起動後も
   維持します（別ホストへの復元にも利用可能）。
 
+### 管理制御・ESP フィルタ・共有ロック（v0.11）
+
+- `set management allowed-source <cidr>` で Linux nftables 管理プレーンと NETCONF
+  SSH サーバの新規管理接続を送信元制限。
+- ゾーンポリシーで通過 ESP に `protocol esp` を指定可能。ローカル IPsec はローカル
+  端点ペアにより維持され、トンネル停止時は保護対象通信を破棄して平文流出を防止。
+- `arcafwctl configure` と NETCONF `<lock>`/`<unlock>` で候補設定ロックを共有し、
+  切断時に自動解放。
+- 設定、検証結果、制約は [docs/management.ja.md](docs/management.ja.md) を参照。
+
 ### Suricata EVE JSON 連携（v0.10）
 
 - Suricata EVE JSON アラートを追尾（`suricata` 設定セクション）してログ出力し、
@@ -121,7 +131,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.10.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.11.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -133,7 +143,8 @@ sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
 [docs/stability.ja.md](docs/stability.ja.md)、アクティブ／スタンバイ HA の導入と検証は
 [docs/ha.ja.md](docs/ha.ja.md)、IPsec VPN の設定は [docs/ipsec.ja.md](docs/ipsec.ja.md)、
 NETCONF over SSH は [docs/netconf.ja.md](docs/netconf.ja.md)、Suricata 連携は
-[docs/suricata.ja.md](docs/suricata.ja.md) を参照してください。
+[docs/suricata.ja.md](docs/suricata.ja.md)、v0.11 の管理・ESP・ロック制御は
+[docs/management.ja.md](docs/management.ja.md) を参照してください。
 
 プラグインを VPP のプラグインディレクトリ（例:
 `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`）へインストールし、VPP を

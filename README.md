@@ -65,6 +65,18 @@ implementation structure.
   firewall host (for example a replacement/second host), persisting it across
   restarts.
 
+### Management controls, ESP filtering and shared locks (v0.11)
+
+- `set management allowed-source <cidr>` restricts new management connections
+  in the Linux nftables management plane and in the NETCONF SSH server.
+- Zone policies can match `protocol esp` for transit ESP while local IPsec
+  traffic remains protected via local IPsec endpoint pairs; tunnel failure
+  routes drop protected traffic instead of leaking cleartext.
+- Shared candidate configuration lock across `arcafwctl configure` and NETCONF
+  `<lock>`/`<unlock>`, automatically released on disconnect.
+- See [docs/management.md](docs/management.md) for configuration, verification
+  and limitations.
+
 ### Suricata EVE JSON integration (v0.10)
 
 - Tails Suricata EVE JSON alerts (`suricata` configuration section), logs them
@@ -138,7 +150,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.10.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.11.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -150,8 +162,9 @@ and compatibility policies are in [docs/compatibility.md](docs/compatibility.md)
 standalone stability results are in [docs/stability.md](docs/stability.md),
 active/standby HA deployment and verification are in [docs/ha.md](docs/ha.md),
 IPsec VPN configuration is in [docs/ipsec.md](docs/ipsec.md), NETCONF over SSH
-is in [docs/netconf.md](docs/netconf.md), and Suricata integration is in
-[docs/suricata.md](docs/suricata.md).
+is in [docs/netconf.md](docs/netconf.md), Suricata integration is in
+[docs/suricata.md](docs/suricata.md), and v0.11 management/ESP/lock controls are
+in [docs/management.md](docs/management.md).
 
 Install the plugin into VPP's plugin directory (for example
 `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`) and restart VPP.
