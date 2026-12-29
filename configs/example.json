@@ -1,5 +1,31 @@
 {
   "hostname": "arca-fw",
+  "address_books": {
+    "corp-nets": [
+      "192.0.2.0/24"
+    ],
+    "server-net": [
+      "198.51.100.10/32"
+    ]
+  },
+  "applications": {
+    "https": {
+      "protocol": "tcp",
+      "destination_port": 443
+    },
+    "http": {
+      "protocol": "tcp",
+      "destination_port": 80
+    }
+  },
+  "application_sets": {
+    "web": {
+      "members": [
+        "http",
+        "https"
+      ]
+    }
+  },
   "zones": [
     "mgmt",
     "trust",
@@ -20,11 +46,12 @@
       "action": "permit"
     },
     {
-      "name": "allow-https",
+      "name": "allow-web",
       "from_zone": "trust",
       "to_zone": "untrust",
-      "protocol": "tcp",
-      "destination_port": 443,
+      "application": "web",
+      "source_address_book": "corp-nets",
+      "destination_address_book": "server-net",
       "action": "permit"
     }
   ],
