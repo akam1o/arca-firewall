@@ -1,41 +1,55 @@
 {
   "hostname": "arca-fw",
   "address_books": {
-    "corp-nets": [
-      "192.0.2.0/24"
-    ],
-    "server-net": [
-      "198.51.100.10/32"
-    ]
+    "corp-nets": ["192.0.2.0/24"],
+    "server-net": ["198.51.100.10/32"]
   },
   "applications": {
-    "https": {
-      "protocol": "tcp",
-      "destination_port": 443
-    },
-    "http": {
-      "protocol": "tcp",
-      "destination_port": 80
-    }
+    "https": {"protocol": "tcp", "destination_port": 443},
+    "http": {"protocol": "tcp", "destination_port": 80}
   },
   "application_sets": {
-    "web": {
-      "members": [
-        "http",
-        "https"
-      ]
-    }
+    "web": {"members": ["http", "https"]}
   },
-  "zones": [
-    "mgmt",
-    "trust",
-    "untrust"
-  ],
+  "zones": ["mgmt", "trust", "untrust"],
   "interfaces": {
     "eth0": "mgmt",
     "host-eth1": "trust",
     "host-eth2": "untrust"
   },
+  "nat_rules": [
+    {
+      "name": "snat-udp",
+      "kind": "snat",
+      "from_zone": "trust",
+      "to_zone": "untrust",
+      "protocol": "udp",
+      "destination_port": 5000,
+      "source_address": "192.0.2.10/32",
+      "translate_source": "198.51.100.1",
+      "port_range_start": 40000,
+      "port_range_end": 40001
+    },
+    {
+      "name": "dnat-web",
+      "kind": "dnat",
+      "from_zone": "untrust",
+      "to_zone": "trust",
+      "protocol": "tcp",
+      "destination_port": 8080,
+      "destination_address": "192.0.2.10/32",
+      "translate_destination": "192.0.2.20",
+      "translate_port": 80
+    },
+    {
+      "name": "static-1",
+      "kind": "static",
+      "internal_zone": "trust",
+      "external_zone": "untrust",
+      "internal_address": "192.0.2.30",
+      "external_address": "198.51.100.30"
+    }
+  ],
   "policies": [
     {
       "name": "allow-ssh",
@@ -52,6 +66,22 @@
       "application": "web",
       "source_address_book": "corp-nets",
       "destination_address_book": "server-net",
+      "action": "permit"
+    },
+    {
+      "name": "allow-udp",
+      "from_zone": "trust",
+      "to_zone": "untrust",
+      "protocol": "udp",
+      "destination_port": 5000,
+      "action": "permit"
+    },
+    {
+      "name": "allow-web-in",
+      "from_zone": "untrust",
+      "to_zone": "trust",
+      "protocol": "tcp",
+      "destination_port": 80,
       "action": "permit"
     }
   ],
