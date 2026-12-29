@@ -202,6 +202,9 @@ func RenderVPPConfig(cfg config.Config) string {
 	for _, p := range cfg.IPsecProfiles {
 		fmt.Fprintf(&b, "IFACE %s %s\n", p.TunnelInterface(), p.Zone)
 	}
+	for _, p := range cfg.IPsecProfiles {
+		fmt.Fprintf(&b, "IPSEC_LOCAL %s %s\n", p.LocalAddress, p.RemoteAddress)
+	}
 
 	for _, p := range cfg.Policies {
 		if p.ToZone == config.LocalZone {
