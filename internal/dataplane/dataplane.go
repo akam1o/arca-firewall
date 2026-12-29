@@ -1,0 +1,79 @@
+// Package dataplane applies arca-firewall policy to the VPP arca-fw plugin
+// (transit forwarding and NAT) and to the Linux management plane.
+package dataplane
+
+import (
+	"time"
+
+	"github.com/akam1o/arca-firewall/internal/config"
+)
+
+const (
+	RuleCommentPrefix  = "arca-rule:"
+	DenyCommentPrefix  = "arca-deny:"
+	NATCommentPrefix   = "arca-nat:"
+	DefaultDropComment = "arca-default-drop"
+	InputDropComment   = "arca-input-default-drop"
+
+	LocalManagementTable = "arca_fw_local"
+
+	// LocalOutMark marks conntrack entries for connections originated by the
+	// firewall management plane so their replies are accepted without a rule.
+	LocalOutMark uint32 = 0x1
+)
+
+// DataPlane is the interface used by the daemon.
+type DataPlane interface {
+	Apply(cfg, previous config.Config) error
+	InstallFailClosed() error
+	ClearFailClosed() error
+	Counters() (map[string]uint64, error)
+	Sessions(cfg config.Config) ([]Session, error)
+	ConntrackStats() (ConntrackStats, error)
+}
+
+// ConntrackStats reports session table usage and translation failures.
+type ConntrackStats struct {
+	Count        int
+	Max          int
+	InsertFailed uint64
+	Drop         uint64
+	EarlyDrop    uint64
+}
+
+// TableFullDrops returns the recorded drops caused by an untrackable new flow.
+func (s ConntrackStats) TableFullDrops() uint64 {
+	if s.Drop > s.InsertFailed {
+		return s.Drop - s.InsertFailed
+	}
+	return 0
+}
+
+// TranslationFailures returns the recorded NAT translation failures.
+func (s ConntrackStats) TranslationFailures() uint64 {
+	return s.InsertFailed
+}
+
+// Session is one active session matched to an active policy.
+type Session struct {
+	Protocol     string
+	Src          string
+	SrcPort      string
+	Dst          string
+	DstPort      string
+	TransSrc     string
+	TransSrcPort string
+	TransDst     string
+	TransDstPort string
+	Mark         uint32
+	Rule         string
+	Expires      int
+}
+
+// FormatSessionExpiry is a helper for tests and session formatting.
+func FormatSessionExpiry(seconds int) string {
+	if seconds < 0 {
+		seconds = 0
+	}
+	return (time.Duration(seconds) * time.Second).String()
+}

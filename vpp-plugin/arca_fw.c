@@ -1,0 +1,1384 @@
+/*
+ * arca-firewall VPP plugin
+ *
+ * Stateful IPv4 zone-pair firewall and NAT (SNAT, DNAT, static NAT) for VPP.
+ * Control plane loads a generated text configuration with the CLI command
+ * "arca-fw load <path>" and reads counters/sessions with "arca-fw show ...".
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <arpa/inet.h>
+
+#include <vlib/vlib.h>
+#include <vnet/vnet.h>
+#include <vnet/plugin/plugin.h>
+#include <vnet/interface.h>
+#include <vnet/feature/feature.h>
+#include <vnet/ip/ip4_packet.h>
+#include <vnet/ip/ip4_inlines.h>
+#include <vnet/ip/ip_packet.h>
+#include <vnet/udp/udp.h>
+#include <vnet/tcp/tcp.h>
+#include <vpp/app/version.h>
+#include <vppinfra/bihash_16_8.h>
+#include <vppinfra/bihash_template.h>
+#include <vppinfra/bihash_template.c>
+
+VLIB_PLUGIN_REGISTER () = {
+  .version = VPP_BUILD_VER,
+  .description = "arca-firewall stateful firewall and NAT",
+};
+
+#define ARCA_MAX_ZONES 64
+#define ARCA_MAX_ZONE_NAME 48
+#define ARCA_MAX_RULES 4096
+#define ARCA_MAX_NAT 256
+#define ARCA_MAX_CIDRS 128
+#define ARCA_MAX_SESSIONS 100000
+#define ARCA_MAX_IFACES 1024
+
+#define ARCA_KEY_RULE 128
+#define ARCA_KEY_NAT 64
+
+typedef struct {
+  u32 network; /* host byte order */
+  u8 prefix;
+} arca_cidr_t;
+
+typedef struct {
+  int any;
+  int none;
+  int count;
+  arca_cidr_t list[ARCA_MAX_CIDRS];
+} arca_cidr_set_t;
+
+typedef struct {
+  char key[ARCA_KEY_RULE];
+  u8 from_zone;
+  u8 to_zone;
+  u8 action; /* 1 permit, 0 deny */
+  u8 proto;  /* 6 tcp, 17 udp, 1 icmp, 0 any */
+  u16 dport; /* 0 any */
+  arca_cidr_set_t src;
+  arca_cidr_set_t dst;
+  u64 hits;
+} arca_rule_t;
+
+enum {
+  ARCA_NAT_SNAT = 1,
+  ARCA_NAT_DNAT = 2,
+  ARCA_NAT_STATIC = 3,
+};
+
+typedef struct {
+  char name[ARCA_KEY_NAT];
+  u8 kind;
+  u8 from_zone;
+  u8 to_zone;
+  u8 proto;
+  u16 dport;
+  arca_cidr_set_t src;
+  arca_cidr_set_t dst;
+  u32 translate_ip;
+  u16 port_start;
+  u16 port_end;
+  u16 translate_port;
+  u32 internal_ip;
+  u32 external_ip;
+  u8 internal_zone;
+  u8 external_zone;
+  u64 attempts;
+} arca_nat_t;
+
+typedef struct {
+  u8 used;
+  u8 proto;
+  u8 from_zone;
+  u8 to_zone;
+  u8 nat_flags;
+  u8 seen_reply;
+  u8 pending;
+  u16 nat_rule;
+  u32 o_src, o_dst, t_src, t_dst;
+  u16 o_sport, o_dport, t_sport, t_dport;
+  u64 last_seen;
+  u32 timeout;
+  char rule_key[ARCA_KEY_RULE];
+  char nat_name[ARCA_KEY_NAT];
+} arca_session_t;
+
+typedef struct {
+  vlib_main_t *vm;
+  u32 zone_by_iface[ARCA_MAX_IFACES];
+  char zone_names[ARCA_MAX_ZONES][ARCA_MAX_ZONE_NAME];
+  int n_zones;
+
+  arca_rule_t rules[ARCA_MAX_RULES];
+  int n_rules;
+  arca_nat_t nat[ARCA_MAX_NAT];
+  int n_nat;
+
+  u32 session_limit;
+  u32 timeout_tcp_established;
+  u32 timeout_tcp_unreplied;
+  u32 timeout_udp;
+  u32 timeout_icmp;
+
+  arca_session_t *sessions;
+  int sessions_inited;
+  int *free_list;
+  int free_top;
+  int active_sessions;
+  int next_scan;
+
+  clib_bihash_16_8_t session_hash;
+  int hash_inited;
+
+  u64 default_drops;
+  u64 session_limit_drops;
+  u64 nat_failures;
+} arca_fw_main_t;
+
+static arca_fw_main_t fw_main;
+
+typedef struct {
+  u32 src, dst;
+  u16 sport, dport;
+  u8 proto;
+  u8 pad[3];
+} arca_key_t;
+
+static u32
+arca_now (void)
+{
+  return (u32) clib_time_now (&fw_main.vm->clib_time);
+}
+
+static u32
+ip_to_host (u32 net)
+{
+  return ntohl (net);
+}
+
+static u32
+host_to_net (u32 host)
+{
+  return htonl (host);
+}
+
+static u16
+checksum16 (const void *data, int len, u32 initial)
+{
+  const u16 *p = data;
+  u32 sum = initial;
+  while (len > 1) {
+    sum += *p++;
+    len -= 2;
+  }
+  if (len == 1)
+    sum += *(const u8 *) p;
+  while (sum >> 16)
+    sum = (sum & 0xffff) + (sum >> 16);
+  return (u16) (~sum);
+}
+
+static u16
+l4_checksum (ip4_header_t *ip4, void *l4, int l4_len, u8 proto)
+{
+  u32 sum = 0;
+  sum += (ip4->src_address.as_u32 >> 16) & 0xffff;
+  sum += ip4->src_address.as_u32 & 0xffff;
+  sum += (ip4->dst_address.as_u32 >> 16) & 0xffff;
+  sum += ip4->dst_address.as_u32 & 0xffff;
+  sum += proto;
+  sum += (u16) l4_len;
+  u16 csum = checksum16 (l4, l4_len, sum);
+  return htons (csum);
+}
+
+static int
+cidr_contains (const arca_cidr_t *c, u32 ip)
+{
+  u32 mask = c->prefix == 0 ? 0 : (0xffffffffu << (32 - c->prefix));
+  return (ip & mask) == (c->network & mask);
+}
+
+static int
+cidr_set_contains (const arca_cidr_set_t *s, u32 ip)
+{
+  if (s->none)
+    return 0;
+  if (s->any)
+    return 1;
+  for (int i = 0; i < s->count; i++)
+    if (cidr_contains (&s->list[i], ip))
+      return 1;
+  return 0;
+}
+
+static int
+parse_cidr (const char *s, arca_cidr_t *out)
+{
+  char buf[64];
+  snprintf (buf, sizeof (buf), "%s", s);
+  char *slash = strchr (buf, '/');
+  int prefix = 32;
+  if (slash) {
+    *slash = 0;
+    prefix = atoi (slash + 1);
+    if (prefix < 0 || prefix > 32)
+      return -1;
+  }
+  struct in_addr in;
+  if (inet_pton (AF_INET, buf, &in) != 1)
+    return -1;
+  out->network = ntohl (in.s_addr);
+  out->prefix = (u8) prefix;
+  return 0;
+}
+
+static int
+parse_cidr_csv (const char *csv, arca_cidr_set_t *set)
+{
+  memset (set, 0, sizeof (*set));
+  if (strcmp (csv, "any") == 0 || strcmp (csv, "-") == 0) {
+    set->any = 1;
+    return 0;
+  }
+  if (strcmp (csv, "none") == 0) {
+    set->none = 1;
+    return 0;
+  }
+  char buf[2048];
+  snprintf (buf, sizeof (buf), "%s", csv);
+  char *save = NULL;
+  for (char *tok = strtok_r (buf, ",", &save); tok; tok = strtok_r (NULL, ",", &save)) {
+    if (set->count >= ARCA_MAX_CIDRS)
+      return -1;
+    if (parse_cidr (tok, &set->list[set->count]) != 0)
+      return -1;
+    set->count++;
+  }
+  if (set->count == 0)
+    set->any = 1;
+  return 0;
+}
+
+static int
+parse_proto (const char *s)
+{
+  if (strcmp (s, "any") == 0 || strcmp (s, "0") == 0)
+    return 0;
+  if (strcmp (s, "icmp") == 0 || strcmp (s, "1") == 0)
+    return 1;
+  if (strcmp (s, "tcp") == 0 || strcmp (s, "6") == 0)
+    return 6;
+  if (strcmp (s, "udp") == 0 || strcmp (s, "17") == 0)
+    return 17;
+  return -1;
+}
+
+static const char *
+proto_name (u8 proto)
+{
+  switch (proto) {
+  case 1: return "icmp";
+  case 6: return "tcp";
+  case 17: return "udp";
+  default: return "any";
+  }
+}
+
+static int
+zone_id (arca_fw_main_t *cfg, const char *name)
+{
+  for (int i = 0; i < cfg->n_zones; i++)
+    if (strcmp (cfg->zone_names[i], name) == 0)
+      return i + 1;
+  if (cfg->n_zones >= ARCA_MAX_ZONES)
+    return -1;
+  snprintf (cfg->zone_names[cfg->n_zones], ARCA_MAX_ZONE_NAME, "%s", name);
+  cfg->n_zones++;
+  return cfg->n_zones;
+}
+
+static int
+iface_sw_if_index (const char *name, u32 *out)
+{
+  unformat_input_t in;
+  unformat_init_string (&in, name, strlen (name));
+  u32 idx = ~0;
+  int ok = unformat (&in, "%U", unformat_vnet_sw_interface, vnet_get_main (), &idx);
+  unformat_free (&in);
+  if (!ok || idx == ~0)
+    return -1;
+  *out = idx;
+  return 0;
+}
+
+static void
+make_key (u32 src, u32 dst, u16 sport, u16 dport, u8 proto, arca_key_t *k)
+{
+  memset (k, 0, sizeof (*k));
+  k->src = src;
+  k->dst = dst;
+  k->sport = sport;
+  k->dport = dport;
+  k->proto = proto;
+}
+
+static void
+key_to_kv (const arca_key_t *k, clib_bihash_kv_16_8_t *kv)
+{
+  memset (kv, 0, sizeof (*kv));
+  memcpy (kv->key, k, sizeof (*k));
+}
+
+static int
+hash_lookup (const arca_key_t *k, u64 *value)
+{
+  if (!fw_main.hash_inited)
+    return 0;
+  clib_bihash_kv_16_8_t kv;
+  key_to_kv (k, &kv);
+  if (clib_bihash_search_16_8 (&fw_main.session_hash, &kv, &kv) == 0) {
+    *value = kv.value;
+    return 1;
+  }
+  return 0;
+}
+
+static void
+hash_add (const arca_key_t *k, u64 value)
+{
+  if (!fw_main.hash_inited)
+    return;
+  clib_bihash_kv_16_8_t kv;
+  key_to_kv (k, &kv);
+  kv.value = value;
+  clib_bihash_add_del_16_8 (&fw_main.session_hash, &kv, 1);
+}
+
+static void
+hash_del (const arca_key_t *k)
+{
+  if (!fw_main.hash_inited)
+    return;
+  clib_bihash_kv_16_8_t kv;
+  key_to_kv (k, &kv);
+  kv.value = 0;
+  clib_bihash_add_del_16_8 (&fw_main.session_hash, &kv, 0);
+}
+
+static u32
+fw_session_timeout (u8 proto, u8 seen_reply)
+{
+  switch (proto) {
+  case 6:
+    return seen_reply ? fw_main.timeout_tcp_established : fw_main.timeout_tcp_unreplied;
+  case 17:
+    return fw_main.timeout_udp;
+  case 1:
+    return fw_main.timeout_icmp;
+  default:
+    return fw_main.timeout_udp;
+  }
+}
+
+static void
+fw_session_add_keys (int idx, arca_session_t *s)
+{
+  u64 val = (u64) idx + 1;
+  arca_key_t k;
+  make_key (s->o_src, s->o_dst, s->o_sport, s->o_dport, s->proto, &k);
+  hash_add (&k, val);
+  make_key (s->t_src, s->t_dst, s->t_sport, s->t_dport, s->proto, &k);
+  hash_add (&k, val);
+  make_key (s->o_dst, s->o_src, s->o_dport, s->o_sport, s->proto, &k);
+  hash_add (&k, val);
+  make_key (s->t_dst, s->t_src, s->t_dport, s->t_sport, s->proto, &k);
+  hash_add (&k, val);
+}
+
+static void
+fw_session_del_keys (arca_session_t *s)
+{
+  arca_key_t k;
+  make_key (s->o_src, s->o_dst, s->o_sport, s->o_dport, s->proto, &k);
+  hash_del (&k);
+  make_key (s->t_src, s->t_dst, s->t_sport, s->t_dport, s->proto, &k);
+  hash_del (&k);
+  make_key (s->o_dst, s->o_src, s->o_dport, s->o_sport, s->proto, &k);
+  hash_del (&k);
+  make_key (s->t_dst, s->t_src, s->t_dport, s->t_sport, s->proto, &k);
+  hash_del (&k);
+}
+
+static void
+fw_session_free (int idx)
+{
+  arca_session_t *s = &fw_main.sessions[idx];
+  if (!s->used)
+    return;
+  fw_session_del_keys (s);
+  s->used = 0;
+  fw_main.active_sessions--;
+  if (fw_main.free_top < ARCA_MAX_SESSIONS)
+    fw_main.free_list[fw_main.free_top++] = idx;
+}
+
+static int
+fw_session_expired (arca_session_t *s, u32 now)
+{
+  return (u32) (now - s->last_seen) >= s->timeout;
+}
+
+static void
+fw_sessions_cleanup (u32 now)
+{
+  for (int i = 0; i < ARCA_MAX_SESSIONS; i++) {
+    if (fw_main.sessions[i].used && fw_session_expired (&fw_main.sessions[i], now))
+      fw_session_free (i);
+  }
+}
+
+static int
+fw_session_alloc (void)
+{
+  if (fw_main.free_top == 0) {
+    fw_sessions_cleanup (arca_now ());
+    if (fw_main.free_top == 0)
+      return -1;
+  }
+  return fw_main.free_list[--fw_main.free_top];
+}
+
+static int
+port_in_use (u32 src_ip, u16 sport, u8 proto, int exclude)
+{
+  for (int i = 0; i < ARCA_MAX_SESSIONS; i++) {
+    arca_session_t *s = &fw_main.sessions[i];
+    if (!s->used || i == exclude)
+      continue;
+    if (fw_session_expired (s, arca_now ()))
+      continue;
+    if (s->proto == proto && s->t_src == src_ip && s->t_sport == sport)
+      return 1;
+  }
+  return 0;
+}
+
+static int
+alloc_snat_port (u32 src_ip, u8 proto, u16 start, u16 end)
+{
+  for (u32 p = start; p <= end; p++) {
+    if (!port_in_use (src_ip, (u16) p, proto, -1))
+      return (int) p;
+  }
+  return -1;
+}
+
+static int
+match_app (u8 rule_proto, u16 rule_dport, u8 proto, u16 dport)
+{
+  if (rule_proto != 0 && rule_proto != proto)
+    return 0;
+  if ((proto == 6 || proto == 17) && rule_dport != 0 && rule_dport != dport)
+    return 0;
+  return 1;
+}
+
+static int
+rule_matches (arca_rule_t *r, u8 from_zone, u8 to_zone, u8 proto, u16 dport,
+              u32 src, u32 dst)
+{
+  if (r->from_zone != from_zone || r->to_zone != to_zone)
+    return 0;
+  if (!match_app (r->proto, r->dport, proto, dport))
+    return 0;
+  if (!cidr_set_contains (&r->src, src))
+    return 0;
+  if (!cidr_set_contains (&r->dst, dst))
+    return 0;
+  return 1;
+}
+
+static int
+find_permit_rule (const char *key)
+{
+  for (int i = 0; i < fw_main.n_rules; i++) {
+    if (fw_main.rules[i].action && strcmp (fw_main.rules[i].key, key) == 0)
+      return i;
+  }
+  return -1;
+}
+
+static int
+find_nat_by_name (const char *name)
+{
+  for (int i = 0; i < fw_main.n_nat; i++)
+    if (strcmp (fw_main.nat[i].name, name) == 0)
+      return i;
+  return -1;
+}
+
+static void
+prune_sessions_for_config (void)
+{
+  for (int i = 0; i < ARCA_MAX_SESSIONS; i++) {
+    arca_session_t *s = &fw_main.sessions[i];
+    if (!s->used)
+      continue;
+    if (find_permit_rule (s->rule_key) < 0) {
+      fw_session_free (i);
+      continue;
+    }
+    if (s->nat_name[0] && find_nat_by_name (s->nat_name) < 0)
+      fw_session_free (i);
+  }
+}
+
+static void
+clear_all_sessions (void)
+{
+  for (int i = 0; i < ARCA_MAX_SESSIONS; i++)
+    if (fw_main.sessions[i].used)
+      fw_session_free (i);
+}
+
+static int
+load_config_file (const char *path, char *err, int err_len)
+{
+  FILE *f = fopen (path, "r");
+  if (!f) {
+    snprintf (err, err_len, "open %s failed", path);
+    return -1;
+  }
+
+  arca_fw_main_t *next = clib_mem_alloc (sizeof (*next));
+  memset (next, 0, sizeof (*next));
+  next->vm = fw_main.vm;
+  next->session_limit = 100000;
+  next->timeout_tcp_established = 3600;
+  next->timeout_tcp_unreplied = 30;
+  next->timeout_udp = 30;
+  next->timeout_icmp = 30;
+
+  char line[8192];
+  int lineno = 0;
+  int rc = 0;
+  while (fgets (line, sizeof (line), f)) {
+    lineno++;
+    char *p = line;
+    while (*p == ' ' || *p == '\t')
+      p++;
+    if (*p == '\n' || *p == '\r' || *p == 0 || *p == '#')
+      continue;
+    size_t len = strlen (p);
+    while (len > 0 && (p[len - 1] == '\n' || p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t'))
+      p[--len] = 0;
+
+    char *toks[32];
+    int nt = 0;
+    char *save = NULL;
+    for (char *t = strtok_r (p, " \t", &save); t && nt < 32; t = strtok_r (NULL, " \t", &save))
+      toks[nt++] = t;
+    if (nt == 0)
+      continue;
+
+    if (strcmp (toks[0], "FLOW") == 0 && nt == 6) {
+      next->session_limit = (u32) strtoul (toks[1], NULL, 10);
+      next->timeout_tcp_established = (u32) strtoul (toks[2], NULL, 10);
+      next->timeout_tcp_unreplied = (u32) strtoul (toks[3], NULL, 10);
+      next->timeout_udp = (u32) strtoul (toks[4], NULL, 10);
+      next->timeout_icmp = (u32) strtoul (toks[5], NULL, 10);
+    } else if (strcmp (toks[0], "IFACE") == 0 && nt == 3) {
+      u32 idx;
+      if (iface_sw_if_index (toks[1], &idx) != 0) {
+        snprintf (err, err_len, "line %d: interface %s not found", lineno, toks[1]);
+        rc = -1;
+        break;
+      }
+      int z = zone_id (next, toks[2]);
+      if (z <= 0 || idx >= ARCA_MAX_IFACES) {
+        snprintf (err, err_len, "line %d: invalid zone/interface", lineno);
+        rc = -1;
+        break;
+      }
+      next->zone_by_iface[idx] = (u32) z;
+    } else if (strcmp (toks[0], "RULE") == 0 && nt == 9) {
+      if (next->n_rules >= ARCA_MAX_RULES) {
+        snprintf (err, err_len, "line %d: too many rules", lineno);
+        rc = -1;
+        break;
+      }
+      arca_rule_t *r = &next->rules[next->n_rules++];
+      memset (r, 0, sizeof (*r));
+      snprintf (r->key, sizeof (r->key), "%s", toks[3]);
+      int fz = zone_id (next, toks[1]);
+      int tz = zone_id (next, toks[2]);
+      if (fz <= 0 || tz <= 0 || strcmp (toks[3], "any") == 0) {
+        snprintf (err, err_len, "line %d: invalid rule", lineno);
+        rc = -1;
+        break;
+      }
+      r->from_zone = (u8) fz;
+      r->to_zone = (u8) tz;
+      r->action = strcmp (toks[4], "permit") == 0 ? 1 : 0;
+      int proto = parse_proto (toks[5]);
+      if (proto < 0) {
+        snprintf (err, err_len, "line %d: invalid proto", lineno);
+        rc = -1;
+        break;
+      }
+      r->proto = (u8) proto;
+      r->dport = (u16) strtoul (toks[6], NULL, 10);
+      if (parse_cidr_csv (toks[7], &r->src) != 0 || parse_cidr_csv (toks[8], &r->dst) != 0) {
+        snprintf (err, err_len, "line %d: invalid cidr", lineno);
+        rc = -1;
+        break;
+      }
+    } else if (strcmp (toks[0], "SNAT") == 0 && nt == 11) {
+      if (next->n_nat >= ARCA_MAX_NAT) {
+        snprintf (err, err_len, "line %d: too many nat rules", lineno);
+        rc = -1;
+        break;
+      }
+      arca_nat_t *n = &next->nat[next->n_nat++];
+      memset (n, 0, sizeof (*n));
+      n->kind = ARCA_NAT_SNAT;
+      snprintf (n->name, sizeof (n->name), "%s", toks[1]);
+      int fz = zone_id (next, toks[2]), tz = zone_id (next, toks[3]);
+      int proto = parse_proto (toks[4]);
+      if (fz <= 0 || tz <= 0 || proto < 0) {
+        snprintf (err, err_len, "line %d: invalid snat", lineno);
+        rc = -1;
+        break;
+      }
+      n->from_zone = (u8) fz;
+      n->to_zone = (u8) tz;
+      n->proto = (u8) proto;
+      n->dport = (u16) strtoul (toks[5], NULL, 10);
+      if (parse_cidr_csv (toks[6], &n->src) != 0 || parse_cidr_csv (toks[7], &n->dst) != 0) {
+        snprintf (err, err_len, "line %d: invalid snat cidr", lineno);
+        rc = -1;
+        break;
+      }
+      struct in_addr in;
+      if (inet_pton (AF_INET, toks[8], &in) != 1) {
+        snprintf (err, err_len, "line %d: invalid snat address", lineno);
+        rc = -1;
+        break;
+      }
+      n->translate_ip = ntohl (in.s_addr);
+      n->port_start = (u16) strtoul (toks[9], NULL, 10);
+      n->port_end = (u16) strtoul (toks[10], NULL, 10);
+    } else if (strcmp (toks[0], "DNAT") == 0 && nt == 10) {
+      if (next->n_nat >= ARCA_MAX_NAT) {
+        snprintf (err, err_len, "line %d: too many nat rules", lineno);
+        rc = -1;
+        break;
+      }
+      arca_nat_t *n = &next->nat[next->n_nat++];
+      memset (n, 0, sizeof (*n));
+      n->kind = ARCA_NAT_DNAT;
+      snprintf (n->name, sizeof (n->name), "%s", toks[1]);
+      int fz = zone_id (next, toks[2]), tz = zone_id (next, toks[3]);
+      int proto = parse_proto (toks[4]);
+      if (fz <= 0 || tz <= 0 || proto < 0) {
+        snprintf (err, err_len, "line %d: invalid dnat", lineno);
+        rc = -1;
+        break;
+      }
+      n->from_zone = (u8) fz;
+      n->to_zone = (u8) tz;
+      n->proto = (u8) proto;
+      n->dport = (u16) strtoul (toks[5], NULL, 10);
+      if (parse_cidr_csv (toks[6], &n->src) != 0 || parse_cidr_csv (toks[7], &n->dst) != 0) {
+        snprintf (err, err_len, "line %d: invalid dnat cidr", lineno);
+        rc = -1;
+        break;
+      }
+      struct in_addr in;
+      if (inet_pton (AF_INET, toks[8], &in) != 1) {
+        snprintf (err, err_len, "line %d: invalid dnat address", lineno);
+        rc = -1;
+        break;
+      }
+      n->translate_ip = ntohl (in.s_addr);
+      n->translate_port = (u16) strtoul (toks[9], NULL, 10);
+    } else if (strcmp (toks[0], "STATIC") == 0 && nt == 6) {
+      if (next->n_nat >= ARCA_MAX_NAT) {
+        snprintf (err, err_len, "line %d: too many nat rules", lineno);
+        rc = -1;
+        break;
+      }
+      arca_nat_t *n = &next->nat[next->n_nat++];
+      memset (n, 0, sizeof (*n));
+      n->kind = ARCA_NAT_STATIC;
+      snprintf (n->name, sizeof (n->name), "%s", toks[1]);
+      int iz = zone_id (next, toks[2]), ez = zone_id (next, toks[3]);
+      struct in_addr in1, in2;
+      if (iz <= 0 || ez <= 0 || inet_pton (AF_INET, toks[4], &in1) != 1 || inet_pton (AF_INET, toks[5], &in2) != 1) {
+        snprintf (err, err_len, "line %d: invalid static nat", lineno);
+        rc = -1;
+        break;
+      }
+      n->internal_zone = (u8) iz;
+      n->external_zone = (u8) ez;
+      n->internal_ip = ntohl (in1.s_addr);
+      n->external_ip = ntohl (in2.s_addr);
+    } else {
+      snprintf (err, err_len, "line %d: unknown/invalid directive %s", lineno, toks[0]);
+      rc = -1;
+      break;
+    }
+  }
+  fclose (f);
+  if (rc != 0) {
+    clib_mem_free (next);
+    return -1;
+  }
+
+  /* Preserve unrelated sessions across reload. */
+  fw_main.n_zones = next->n_zones;
+  memcpy (fw_main.zone_names, next->zone_names, sizeof (fw_main.zone_names));
+  memcpy (fw_main.zone_by_iface, next->zone_by_iface, sizeof (fw_main.zone_by_iface));
+  memcpy (fw_main.rules, next->rules, sizeof (fw_main.rules));
+  fw_main.n_rules = next->n_rules;
+  memcpy (fw_main.nat, next->nat, sizeof (fw_main.nat));
+  fw_main.n_nat = next->n_nat;
+  fw_main.session_limit = next->session_limit;
+  fw_main.timeout_tcp_established = next->timeout_tcp_established;
+  fw_main.timeout_tcp_unreplied = next->timeout_tcp_unreplied;
+  fw_main.timeout_udp = next->timeout_udp;
+  fw_main.timeout_icmp = next->timeout_icmp;
+  clib_mem_free (next);
+
+  prune_sessions_for_config ();
+
+  /* Enable feature arcs on all current interfaces (including unassigned ones,
+     so traffic from unassigned interfaces is denied). */
+  vnet_main_t *vnm = vnet_get_main ();
+  vnet_sw_interface_t *sw;
+  pool_foreach (sw, vnm->interface_main.sw_interfaces) {
+    if (sw->type != VNET_SW_INTERFACE_TYPE_HARDWARE &&
+        sw->type != VNET_SW_INTERFACE_TYPE_SUB &&
+        sw->type != VNET_SW_INTERFACE_TYPE_PIPE)
+      continue;
+    vnet_feature_enable_disable ("ip4-unicast", "arca-fw-prerouting", sw->sw_if_index, 0, 0, 0);
+    vnet_feature_enable_disable ("ip4-unicast", "arca-fw-prerouting", sw->sw_if_index, 1, 0, 0);
+    vnet_feature_enable_disable ("ip4-output", "arca-fw-postrouting", sw->sw_if_index, 0, 0, 0);
+    vnet_feature_enable_disable ("ip4-output", "arca-fw-postrouting", sw->sw_if_index, 1, 0, 0);
+  }
+  return 0;
+}
+
+/* ---------------- packet processing ---------------- */
+
+static char *arca_fw_error_strings[] = {
+  "arca-firewall denied packet",
+};
+
+static int
+parse_packet (vlib_buffer_t *b, int l3_off, ip4_header_t **ip4p, u8 *proto, u32 *src, u32 *dst,
+              u16 *sport, u16 *dport, int *has_ports)
+{
+  ip4_header_t *ip4 = (ip4_header_t *) (vlib_buffer_get_current (b) + l3_off);
+  *ip4p = ip4;
+  *proto = ip4->protocol;
+  *src = ntohl (ip4->src_address.as_u32);
+  *dst = ntohl (ip4->dst_address.as_u32);
+  *sport = 0;
+  *dport = 0;
+  *has_ports = 0;
+  int l4_off = ip4_header_bytes (ip4);
+  u16 total = ntohs (ip4->length);
+  if (total < l4_off)
+    return -1;
+  int l4_len = total - l4_off;
+  u8 *l4 = (u8 *) ip4 + l4_off;
+  if (*proto == 6 && l4_len >= sizeof (tcp_header_t)) {
+    tcp_header_t *tcp = (tcp_header_t *) l4;
+    *sport = ntohs (tcp->src_port);
+    *dport = ntohs (tcp->dst_port);
+    *has_ports = 1;
+  } else if (*proto == 17 && l4_len >= sizeof (udp_header_t)) {
+    udp_header_t *udp = (udp_header_t *) l4;
+    *sport = ntohs (udp->src_port);
+    *dport = ntohs (udp->dst_port);
+    *has_ports = 1;
+  } else if (*proto == 1 && l4_len >= 8) {
+    u16 id = ((u16) l4[4] << 8) | l4[5];
+    *sport = id;
+    *dport = id;
+    *has_ports = 1;
+  }
+  return 0;
+}
+
+static void
+rewrite_packet (vlib_buffer_t *b, int l3_off, ip4_header_t *ip4, u8 proto, u32 new_src, u32 new_dst,
+                u16 new_sport, u16 new_dport)
+{
+  u32 old_src = ntohl (ip4->src_address.as_u32);
+  u32 old_dst = ntohl (ip4->dst_address.as_u32);
+  int l4_off = ip4_header_bytes (ip4);
+  u16 total = ntohs (ip4->length);
+  int l4_len = total - l4_off;
+  u8 *l4 = (u8 *) ip4 + l4_off;
+  int ports_changed = 0;
+  if (proto == 6 && l4_len >= sizeof (tcp_header_t)) {
+    tcp_header_t *tcp = (tcp_header_t *) l4;
+    if (ntohs (tcp->src_port) != new_sport) { tcp->src_port = htons (new_sport); ports_changed = 1; }
+    if (ntohs (tcp->dst_port) != new_dport) { tcp->dst_port = htons (new_dport); ports_changed = 1; }
+  } else if (proto == 17 && l4_len >= sizeof (udp_header_t)) {
+    udp_header_t *udp = (udp_header_t *) l4;
+    if (ntohs (udp->src_port) != new_sport) { udp->src_port = htons (new_sport); ports_changed = 1; }
+    if (ntohs (udp->dst_port) != new_dport) { udp->dst_port = htons (new_dport); ports_changed = 1; }
+  }
+  if (new_src != old_src)
+    ip4->src_address.as_u32 = host_to_net (new_src);
+  if (new_dst != old_dst)
+    ip4->dst_address.as_u32 = host_to_net (new_dst);
+  if (new_src != old_src || new_dst != old_dst || ports_changed) {
+    ip4->checksum = ip4_header_checksum (ip4);
+    if ((proto == 6 && l4_len >= sizeof (tcp_header_t)) ||
+        (proto == 17 && l4_len >= sizeof (udp_header_t))) {
+      u16 csum = l4_checksum (ip4, l4, l4_len, proto);
+      if (proto == 6)
+        ((tcp_header_t *) l4)->checksum = csum;
+      else
+        ((udp_header_t *) l4)->checksum = csum;
+    }
+  }
+}
+
+static int
+nat_match_rule (arca_nat_t *n, u8 from_zone, u8 to_zone, u8 proto, u16 dport,
+                u32 src, u32 dst)
+{
+  if (n->from_zone != from_zone || n->to_zone != to_zone)
+    return 0;
+  if (!match_app (n->proto, n->dport, proto, dport))
+    return 0;
+  if (!cidr_set_contains (&n->src, src))
+    return 0;
+  if (!cidr_set_contains (&n->dst, dst))
+    return 0;
+  return 1;
+}
+
+/* Returns index of matched DNAT rule (0-based) or -1. */
+static int
+apply_dnat_rules (u8 from_zone, u8 proto, u32 src, u32 dst, u16 dport,
+                  u32 *new_dst, u16 *new_dport)
+{
+  for (int i = 0; i < fw_main.n_nat; i++) {
+    arca_nat_t *n = &fw_main.nat[i];
+    if (n->kind == ARCA_NAT_DNAT) {
+      if (n->from_zone != from_zone || !match_app (n->proto, n->dport, proto, dport) ||
+          !cidr_set_contains (&n->src, src) || !cidr_set_contains (&n->dst, dst))
+        continue;
+      *new_dst = n->translate_ip;
+      *new_dport = n->translate_port ? n->translate_port : dport;
+      n->attempts++;
+      return i;
+    } else if (n->kind == ARCA_NAT_STATIC) {
+      if (from_zone != n->external_zone || dst != n->external_ip)
+        continue;
+      *new_dst = n->internal_ip;
+      *new_dport = dport;
+      n->attempts++;
+      return i;
+    }
+  }
+  return -1;
+}
+
+static int
+apply_snat_rules (u8 from_zone, u8 to_zone, u8 proto, u32 o_src, u32 o_dst,
+                  u16 o_sport, u16 o_dport, u32 *new_src, u16 *new_sport,
+                  u8 *nat_flags, char *nat_name, int nat_name_len)
+{
+  *new_src = o_src;
+  *new_sport = o_sport;
+  *nat_flags = 0;
+  for (int i = 0; i < fw_main.n_nat; i++) {
+    arca_nat_t *n = &fw_main.nat[i];
+    if (n->kind == ARCA_NAT_SNAT) {
+      if (!nat_match_rule (n, from_zone, to_zone, proto, o_dport, o_src, o_dst))
+        continue;
+      n->attempts++;
+      *new_src = n->translate_ip;
+      *nat_flags |= 1;
+      snprintf (nat_name, nat_name_len, "%s", n->name);
+      if (n->port_start && (proto == 6 || proto == 17)) {
+        int p = alloc_snat_port (n->translate_ip, proto, n->port_start, n->port_end);
+        if (p < 0) {
+          fw_main.nat_failures++;
+          return -1;
+        }
+        *new_sport = (u16) p;
+      }
+      return 0;
+    } else if (n->kind == ARCA_NAT_STATIC) {
+      if (from_zone != n->internal_zone || to_zone != n->external_zone || o_src != n->internal_ip)
+        continue;
+      n->attempts++;
+      *new_src = n->external_ip;
+      *nat_flags |= 1;
+      snprintf (nat_name, nat_name_len, "%s", n->name);
+      return 0;
+    }
+  }
+  return 0;
+}
+
+static uword
+arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
+{
+  u32 n = frame->n_vectors;
+  u32 *from = vlib_frame_vector_args (frame);
+  u16 *nexts = clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
+  u32 now = arca_now ();
+
+  for (u32 i = 0; i < n; i++) {
+    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+    vnet_feature_next_u16 (&nexts[i], b);
+    ip4_header_t *ip4;
+    u8 proto;
+    u32 src, dst;
+    u16 sport, dport;
+    int has_ports;
+    if (parse_packet (b, 0, &ip4, &proto, &src, &dst, &sport, &dport, &has_ports) != 0) {
+      nexts[i] = 0;
+      continue;
+    }
+    arca_key_t k;
+    make_key (src, dst, sport, dport, proto, &k);
+    u64 val = 0;
+    int found = hash_lookup (&k, &val);
+    int sidx = -1;
+    arca_session_t *s = NULL;
+    if (found && val > 0 && val <= ARCA_MAX_SESSIONS) {
+      sidx = (int) val - 1;
+      s = &fw_main.sessions[sidx];
+      if (!s->used || fw_session_expired (s, now)) {
+        if (s->used)
+          fw_session_free (sidx);
+        s = NULL;
+        sidx = -1;
+      }
+    }
+    if (s) {
+      int forward = 0;
+      if (s->pending)
+        forward = 1;
+      if (src == s->o_src && dst == s->o_dst && sport == s->o_sport && dport == s->o_dport)
+        forward = 1;
+      else if (src == s->t_src && dst == s->t_dst && sport == s->t_sport && dport == s->t_dport)
+        forward = 1;
+      if (forward) {
+        rewrite_packet (b, 0, ip4, proto, s->t_src, s->t_dst, s->t_sport, s->t_dport);
+      } else {
+        rewrite_packet (b, 0, ip4, proto, s->o_dst, s->o_src, s->o_dport, s->o_sport);
+        s->seen_reply = 1;
+      }
+      s->last_seen = now;
+      s->timeout = fw_session_timeout (s->proto, s->seen_reply);
+      continue;
+    }
+
+    /* New flow: destination NAT / static inbound before route lookup. */
+    u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
+    u8 from_zone = rx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[rx] : 0;
+    if (from_zone && has_ports) {
+      u32 new_dst = dst;
+      u16 new_dport = dport;
+      int nat = apply_dnat_rules (from_zone, proto, src, dst, dport, &new_dst, &new_dport);
+      if (nat >= 0) {
+        if (fw_main.active_sessions >= (int) fw_main.session_limit) {
+          fw_sessions_cleanup (now);
+          if (fw_main.active_sessions >= (int) fw_main.session_limit) {
+            fw_main.session_limit_drops++;
+            nexts[i] = 0;
+            continue;
+          }
+        }
+        int idx = fw_session_alloc ();
+        if (idx < 0) {
+          fw_main.session_limit_drops++;
+          nexts[i] = 0;
+          continue;
+        }
+        arca_session_t *ns = &fw_main.sessions[idx];
+        memset (ns, 0, sizeof (*ns));
+        ns->used = 1;
+        ns->pending = 1;
+        ns->proto = proto;
+        ns->o_src = src;
+        ns->o_dst = dst;
+        ns->o_sport = sport;
+        ns->o_dport = dport;
+        ns->t_src = src;
+        ns->t_dst = new_dst;
+        ns->t_sport = sport;
+        ns->t_dport = new_dport;
+        ns->last_seen = now;
+        ns->timeout = fw_session_timeout (proto, 0);
+        snprintf (ns->nat_name, sizeof (ns->nat_name), "%s", fw_main.nat[nat].name);
+        fw_main.active_sessions++;
+        fw_session_add_keys (idx, ns);
+        rewrite_packet (b, 0, ip4, proto, src, new_dst, sport, new_dport);
+      }
+    }
+  }
+  vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
+  clib_mem_free (nexts);
+  return n;
+}
+
+VLIB_NODE_FN (arca_fw_prerouting_node) (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
+{
+  return arca_fw_prerouting_fn (vm, node, frame);
+}
+
+static uword
+arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
+{
+  u32 n = frame->n_vectors;
+  u32 *from = vlib_frame_vector_args (frame);
+  u16 *nexts = clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
+  u32 now = arca_now ();
+
+  for (u32 i = 0; i < n; i++) {
+    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+    vnet_feature_next_u16 (&nexts[i], b);
+    u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
+    u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
+    if (rx == ~0u || rx == 0 || rx >= ARCA_MAX_IFACES) {
+      continue; /* locally originated traffic */
+    }
+    ip4_header_t *ip4;
+    u8 proto;
+    u32 cur_src, cur_dst;
+    u16 cur_sport, cur_dport;
+    int has_ports;
+    int l3_off = vnet_buffer (b)->ip.save_rewrite_length;
+    if (parse_packet (b, l3_off, &ip4, &proto, &cur_src, &cur_dst, &cur_sport, &cur_dport, &has_ports) != 0) {
+      nexts[i] = 0;
+      continue;
+    }
+    u8 from_zone = rx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[rx] : 0;
+    u8 to_zone = tx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[tx] : 0;
+    arca_key_t k;
+    make_key (cur_src, cur_dst, cur_sport, cur_dport, proto, &k);
+    u64 val = 0;
+    int found = hash_lookup (&k, &val);
+    int sidx = -1;
+    arca_session_t *s = NULL;
+    if (found && val > 0 && val <= ARCA_MAX_SESSIONS) {
+      sidx = (int) val - 1;
+      s = &fw_main.sessions[sidx];
+      if (!s->used || fw_session_expired (s, now)) {
+        if (s->used)
+          fw_session_free (sidx);
+        s = NULL;
+        sidx = -1;
+      }
+    }
+    if (s && !s->pending) {
+      continue; /* established session already translated in prerouting */
+    }
+
+    if (!from_zone || !to_zone) {
+      if (s)
+        fw_session_free (sidx);
+      fw_main.default_drops++;
+      nexts[i] = 0;
+      continue;
+    }
+
+    u32 p_src, p_dst;
+    u16 p_sport, p_dport;
+    if (s) {
+      /* Pending DNAT flow: policy sees original source and translated dest. */
+      p_src = s->o_src;
+      p_sport = s->o_sport;
+      p_dst = s->t_dst;
+      p_dport = s->t_dport;
+    } else {
+      p_src = cur_src;
+      p_sport = cur_sport;
+      p_dst = cur_dst;
+      p_dport = cur_dport;
+    }
+    int matched = -1;
+    for (int r = 0; r < fw_main.n_rules; r++) {
+      if (rule_matches (&fw_main.rules[r], from_zone, to_zone, proto, p_dport, p_src, p_dst)) {
+        matched = r;
+        break;
+      }
+    }
+    if (matched < 0) {
+      if (s)
+        fw_session_free (sidx);
+      fw_main.default_drops++;
+      nexts[i] = 0;
+      continue;
+    }
+    arca_rule_t *rule = &fw_main.rules[matched];
+    rule->hits++;
+    if (!rule->action) {
+      if (s)
+        fw_session_free (sidx);
+      nexts[i] = 0;
+      continue;
+    }
+
+    if (!s && fw_main.active_sessions >= (int) fw_main.session_limit) {
+      fw_sessions_cleanup (now);
+      if (fw_main.active_sessions >= (int) fw_main.session_limit) {
+        fw_main.session_limit_drops++;
+        nexts[i] = 0;
+        continue;
+      }
+    }
+
+    u32 o_src, o_dst;
+    u16 o_sport, o_dport;
+    u32 t_dst;
+    u16 t_dport;
+    if (s) {
+      o_src = s->o_src;
+      o_dst = s->o_dst;
+      o_sport = s->o_sport;
+      o_dport = s->o_dport;
+      t_dst = s->t_dst;
+      t_dport = s->t_dport;
+    } else {
+      o_src = cur_src;
+      o_dst = cur_dst;
+      o_sport = cur_sport;
+      o_dport = cur_dport;
+      t_dst = cur_dst;
+      t_dport = cur_dport;
+    }
+    u32 t_src = o_src;
+    u16 t_sport = o_sport;
+    u8 nat_flags = 0;
+    char nat_name[ARCA_KEY_NAT] = {0};
+    if (s && s->nat_name[0])
+      snprintf (nat_name, sizeof (nat_name), "%s", s->nat_name);
+    if (apply_snat_rules (from_zone, to_zone, proto, o_src, o_dst,
+                          o_sport, o_dport, &t_src, &t_sport,
+                          &nat_flags, nat_name, sizeof (nat_name)) != 0) {
+      if (s)
+        fw_session_free (sidx);
+      nexts[i] = 0;
+      continue;
+    }
+
+    if (s) {
+      fw_session_del_keys (s);
+      s->pending = 0;
+      s->from_zone = from_zone;
+      s->to_zone = to_zone;
+      s->nat_flags = nat_flags;
+      s->t_src = t_src;
+      s->t_sport = t_sport;
+      s->last_seen = now;
+      s->timeout = fw_session_timeout (proto, 0);
+      snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
+      if (nat_name[0])
+        snprintf (s->nat_name, sizeof (s->nat_name), "%s", nat_name);
+      fw_session_add_keys (sidx, s);
+    } else {
+      int idx = fw_session_alloc ();
+      if (idx < 0) {
+        fw_main.session_limit_drops++;
+        nexts[i] = 0;
+        continue;
+      }
+      s = &fw_main.sessions[idx];
+      sidx = idx;
+      memset (s, 0, sizeof (*s));
+      s->used = 1;
+      s->proto = proto;
+      s->from_zone = from_zone;
+      s->to_zone = to_zone;
+      s->nat_flags = nat_flags;
+      s->o_src = o_src;
+      s->o_dst = o_dst;
+      s->o_sport = o_sport;
+      s->o_dport = o_dport;
+      s->t_src = t_src;
+      s->t_dst = t_dst;
+      s->t_sport = t_sport;
+      s->t_dport = t_dport;
+      s->last_seen = now;
+      s->timeout = fw_session_timeout (proto, 0);
+      snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
+      if (nat_name[0])
+        snprintf (s->nat_name, sizeof (s->nat_name), "%s", nat_name);
+      fw_main.active_sessions++;
+      fw_session_add_keys (sidx, s);
+    }
+    rewrite_packet (b, l3_off, ip4, proto, t_src, t_dst, t_sport, t_dport);
+  }
+  vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
+  clib_mem_free (nexts);
+  return n;
+}
+
+VLIB_NODE_FN (arca_fw_postrouting_node) (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
+{
+  return arca_fw_postrouting_fn (vm, node, frame);
+}
+
+
+
+VLIB_REGISTER_NODE (arca_fw_prerouting_node) = {
+  .name = "arca-fw-prerouting",
+  .vector_size = sizeof (u32),
+  .type = VLIB_NODE_TYPE_INTERNAL,
+  .n_errors = ARRAY_LEN (arca_fw_error_strings),
+  .error_strings = arca_fw_error_strings,
+  .n_next_nodes = 1,
+  .next_nodes = {
+    [0] = "error-drop",
+  },
+};
+
+VNET_FEATURE_INIT (arca_fw_prerouting_feature, static) = {
+  .arc_name = "ip4-unicast",
+  .node_name = "arca-fw-prerouting",
+  .runs_before = VNET_FEATURES ("ip4-flow-classify"),
+};
+
+VLIB_REGISTER_NODE (arca_fw_postrouting_node) = {
+  .name = "arca-fw-postrouting",
+  .vector_size = sizeof (u32),
+  .type = VLIB_NODE_TYPE_INTERNAL,
+  .n_errors = ARRAY_LEN (arca_fw_error_strings),
+  .error_strings = arca_fw_error_strings,
+  .n_next_nodes = 1,
+  .next_nodes = {
+    [0] = "error-drop",
+  },
+};
+
+VNET_FEATURE_INIT (arca_fw_postrouting_feature, static) = {
+  .arc_name = "ip4-output",
+  .node_name = "arca-fw-postrouting",
+  .runs_before = VNET_FEATURES ("ip4-dvr-reinject", "interface-output"),
+};
+
+/* ---------------- CLI ---------------- */
+
+static void
+show_rules (vlib_main_t *vm)
+{
+  for (int i = 0; i < fw_main.n_rules; i++)
+    vlib_cli_output (vm, "RULE %s %llu", fw_main.rules[i].key, fw_main.rules[i].hits);
+  for (int i = 0; i < fw_main.n_nat; i++)
+    vlib_cli_output (vm, "NAT %s %llu", fw_main.nat[i].name, fw_main.nat[i].attempts);
+  vlib_cli_output (vm, "STATS %llu %llu %llu %d %u", fw_main.default_drops,
+                   fw_main.session_limit_drops, fw_main.nat_failures,
+                   fw_main.active_sessions, fw_main.session_limit);
+}
+
+static void
+show_sessions (vlib_main_t *vm)
+{
+  u32 now = arca_now ();
+  for (int i = 0; i < ARCA_MAX_SESSIONS; i++) {
+    arca_session_t *s = &fw_main.sessions[i];
+    if (!s->used)
+      continue;
+    if (fw_session_expired (s, now))
+      continue;
+    u32 rem = s->timeout - (u32) (now - s->last_seen);
+    char os[64], od[64], ts[64], td[64];
+    if (s->proto == 6 || s->proto == 17) {
+      snprintf (os, sizeof (os), "%s:%u", inet_ntoa ((struct in_addr){ htonl (s->o_src) }), s->o_sport);
+      snprintf (od, sizeof (od), "%s:%u", inet_ntoa ((struct in_addr){ htonl (s->o_dst) }), s->o_dport);
+      snprintf (ts, sizeof (ts), "%s:%u", inet_ntoa ((struct in_addr){ htonl (s->t_src) }), s->t_sport);
+      snprintf (td, sizeof (td), "%s:%u", inet_ntoa ((struct in_addr){ htonl (s->t_dst) }), s->t_dport);
+    } else {
+      snprintf (os, sizeof (os), "%s", inet_ntoa ((struct in_addr){ htonl (s->o_src) }));
+      snprintf (od, sizeof (od), "%s", inet_ntoa ((struct in_addr){ htonl (s->o_dst) }));
+      snprintf (ts, sizeof (ts), "%s", inet_ntoa ((struct in_addr){ htonl (s->t_src) }));
+      snprintf (td, sizeof (td), "%s", inet_ntoa ((struct in_addr){ htonl (s->t_dst) }));
+    }
+    vlib_cli_output (vm, "SESSION %s %s %s %s %s %s %u", proto_name (s->proto),
+                     os, od, ts, td, s->rule_key, rem);
+  }
+  vlib_cli_output (vm, "END");
+}
+
+static clib_error_t *
+arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  char *path = 0;
+  if (unformat (input, "load %s", &path)) {
+    char err[256] = {0};
+    if (load_config_file (path, err, sizeof (err)) != 0) {
+      vlib_cli_output (vm, "ERR %s", err);
+    } else {
+      vlib_cli_output (vm, "OK");
+    }
+    return 0;
+  }
+  if (unformat (input, "show rules")) {
+    show_rules (vm);
+    return 0;
+  }
+  if (unformat (input, "show sessions")) {
+    show_sessions (vm);
+    return 0;
+  }
+  if (unformat (input, "clear sessions")) {
+    clear_all_sessions ();
+    vlib_cli_output (vm, "OK");
+    return 0;
+  }
+  if (unformat (input, "ping")) {
+    vlib_cli_output (vm, "PONG");
+    return 0;
+  }
+  return clib_error_return (0, "usage: arca-fw load <file> | show rules | show sessions | clear sessions | ping");
+}
+
+VLIB_CLI_COMMAND (arca_fw_cli_command, static) = {
+  .path = "arca-fw",
+  .short_help = "arca-firewall control (load, show rules/sessions, clear sessions)",
+  .function = arca_fw_cli,
+};
+
+static clib_error_t *
+arca_fw_init (vlib_main_t *vm)
+{
+  memset (&fw_main, 0, sizeof (fw_main));
+  fw_main.vm = vm;
+  fw_main.session_limit = 100000;
+  fw_main.timeout_tcp_established = 3600;
+  fw_main.timeout_tcp_unreplied = 30;
+  fw_main.timeout_udp = 30;
+  fw_main.timeout_icmp = 30;
+  fw_main.sessions = clib_mem_alloc (sizeof (arca_session_t) * ARCA_MAX_SESSIONS);
+  memset (fw_main.sessions, 0, sizeof (arca_session_t) * ARCA_MAX_SESSIONS);
+  fw_main.free_list = clib_mem_alloc (sizeof (int) * ARCA_MAX_SESSIONS);
+  fw_main.free_top = 0;
+  for (int i = 0; i < ARCA_MAX_SESSIONS; i++)
+    fw_main.free_list[fw_main.free_top++] = ARCA_MAX_SESSIONS - 1 - i;
+  clib_bihash_init_16_8 (&fw_main.session_hash, "arca-fw-sessions", 65536, 64 << 20);
+  fw_main.hash_inited = 1;
+  return 0;
+}
+
+VLIB_INIT_FUNCTION (arca_fw_init);
