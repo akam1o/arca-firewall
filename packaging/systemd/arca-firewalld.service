@@ -1,0 +1,17 @@
+[Unit]
+Description=arca-firewall daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/arca-firewalld --socket /run/arca-firewall/arcafw.sock --config /etc/arca-firewall/config.json --state /var/lib/arca-firewall/state.json --hooks-dir /run/arca-firewall
+RuntimeDirectory=arca-firewall
+RuntimeDirectoryMode=0750
+ConfigurationDirectory=arca-firewall
+StateDirectory=arca-firewall
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

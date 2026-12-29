@@ -1,0 +1,27 @@
+GO ?= go
+BIN_DIR ?= bin
+VPP_BUILD_DIR ?= build/vpp-plugin
+VERSION ?= 0.1.0
+
+.PHONY: build vpp-plugin test fmt vet clean
+
+build:
+	mkdir -p $(BIN_DIR)
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN_DIR)/arca-firewalld ./cmd/arca-firewalld
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN_DIR)/arcafwctl ./cmd/arcafwctl
+
+vpp-plugin:
+	cmake -S vpp-plugin -B $(VPP_BUILD_DIR) -DCMAKE_BUILD_TYPE=Release
+	cmake --build $(VPP_BUILD_DIR) -j
+
+test:
+	$(GO) test ./...
+
+fmt:
+	$(GO) fmt ./...
+
+vet:
+	$(GO) vet ./...
+
+clean:
+	rm -rf $(BIN_DIR) $(VPP_BUILD_DIR)
