@@ -14,17 +14,20 @@ import (
 	"github.com/akam1o/arca-firewall/internal/config"
 )
 
-// VPPDataPlane applies transit policies through the VPP arca-fw plugin and
-// management (to-zone local) policies through the Linux nftables plane.
+// VPPDataPlane applies transit policies and NAT through the VPP arca-fw
+// plugin, and management (to-zone local) policies through the Linux nftables
+// management plane.
 type VPPDataPlane struct {
 	VppctlPath           string
 	NftPath              string
 	ConntrackPath        string
 	ConfigPath           string
 	FailClosedConfigPath string
-	Runner               func(name string, args ...string) ([]byte, error)
+	// Runner is replaceable in tests. If nil, commands are executed directly.
+	Runner func(name string, args ...string) ([]byte, error)
 }
 
+// NewVPPDataPlane returns the production VPP + Linux management data plane.
 func NewVPPDataPlane() *VPPDataPlane {
 	return &VPPDataPlane{
 		VppctlPath:           "vppctl",
@@ -60,7 +63,8 @@ func (d *VPPDataPlane) loadVPPConfig(path, text string) error {
 	if err != nil {
 		return err
 	}
-	if trimmed := strings.TrimSpace(string(out)); trimmed != "OK" {
+	trimmed := strings.TrimSpace(string(out))
+	if trimmed != "OK" {
 		return fmt.Errorf("vpp arca-fw load failed: %s", trimmed)
 	}
 	return nil
@@ -94,6 +98,7 @@ func (d *VPPDataPlane) applyLocal(cfg, previous config.Config) error {
 	return nil
 }
 
+// Apply loads the VPP plugin configuration and management-plane rules.
 func (d *VPPDataPlane) Apply(cfg, previous config.Config) error {
 	if err := d.loadVPPConfig(d.ConfigPath, RenderVPPConfig(cfg)); err != nil {
 		return err
@@ -101,6 +106,8 @@ func (d *VPPDataPlane) Apply(cfg, previous config.Config) error {
 	return d.applyLocal(cfg, previous)
 }
 
+// InstallFailClosed clears all VPP forwarding policy so transit traffic is
+// denied until the committed configuration is restored.
 func (d *VPPDataPlane) InstallFailClosed() error {
 	text := fmt.Sprintf("FLOW %d %d %d %d %d\n",
 		config.DefaultSessionLimit, config.DefaultTCPEstablished, config.DefaultTCPUnreplied,
@@ -108,7 +115,10 @@ func (d *VPPDataPlane) InstallFailClosed() error {
 	return d.loadVPPConfig(d.FailClosedConfigPath, text)
 }
 
-func (d *VPPDataPlane) ClearFailClosed() error { return nil }
+// ClearFailClosed is a no-op; the next Apply installs the real policy.
+func (d *VPPDataPlane) ClearFailClosed() error {
+	return nil
+}
 
 func localPermitMarks(cfg config.Config) map[uint32]config.Policy {
 	out := map[uint32]config.Policy{}
@@ -131,6 +141,20 @@ func vppZones(cfg config.Config) map[string]bool {
 	return zones
 }
 
+func cidrCSV(addr, book string, books map[string][]string) string {
+	if addr != "" {
+		return addr
+	}
+	if book != "" {
+		entries := books[book]
+		if len(entries) == 0 {
+			return "none"
+		}
+		return strings.Join(entries, ",")
+	}
+	return "any"
+}
+
 // RenderVPPConfig renders the configuration consumed by the VPP arca-fw plugin.
 func RenderVPPConfig(cfg config.Config) string {
 	var b strings.Builder
@@ -151,21 +175,24 @@ func RenderVPPConfig(cfg config.Config) string {
 		}
 		fmt.Fprintf(&b, "IFACE %s %s\n", iface, zone)
 	}
+
 	for _, p := range cfg.Policies {
 		if p.ToZone == config.LocalZone {
 			continue
 		}
-		src := p.SourceAddress
-		if src == "" {
-			src = "any"
+		apps := cfg.UniquePolicyAppMatches(p)
+		src := cidrCSV(p.SourceAddress, p.SourceAddressBook, cfg.AddressBooks)
+		dst := cidrCSV(p.DestinationAddress, p.DestinationAddressBook, cfg.AddressBooks)
+		for _, app := range apps {
+			proto := app.Protocol
+			if proto == "" {
+				proto = "any"
+			}
+			fmt.Fprintf(&b, "RULE %s %s %s %s %s %d %s %s\n",
+				p.FromZone, p.ToZone, p.CommentKey(), p.Action, proto, app.DestinationPort, src, dst)
 		}
-		dst := p.DestinationAddress
-		if dst == "" {
-			dst = "any"
-		}
-		fmt.Fprintf(&b, "RULE %s %s %s %s %s %d %s %s\n",
-			p.FromZone, p.ToZone, p.CommentKey(), p.Action, p.Protocol, p.DestinationPort, src, dst)
 	}
+
 	return b.String()
 }
 
@@ -225,6 +252,8 @@ func parseVPPShowRules(output string) (map[string]uint64, vppStats, bool) {
 	return result, st, haveStats
 }
 
+// Counters merges VPP plugin rule/NAT/stat counters with Linux management
+// plane nftables counters.
 func (d *VPPDataPlane) Counters() (map[string]uint64, error) {
 	out, err := d.run(d.VppctlPath, "arca-fw", "show", "rules")
 	if err != nil {
@@ -241,6 +270,7 @@ func (d *VPPDataPlane) Counters() (map[string]uint64, error) {
 	return result, nil
 }
 
+// ConntrackStats returns VPP session table usage and NAT failure counters.
 func (d *VPPDataPlane) ConntrackStats() (ConntrackStats, error) {
 	out, err := d.run(d.VppctlPath, "arca-fw", "show", "rules")
 	if err != nil {
@@ -259,6 +289,7 @@ func (d *VPPDataPlane) ConntrackStats() (ConntrackStats, error) {
 	}, nil
 }
 
+// Sessions returns VPP plugin sessions plus Linux management-plane sessions.
 func (d *VPPDataPlane) Sessions(cfg config.Config) ([]Session, error) {
 	out, err := d.run(d.VppctlPath, "arca-fw", "show", "sessions")
 	if err != nil {
@@ -308,10 +339,17 @@ func parseVPPSessions(output string) []Session {
 			srcPort, dstPort, transSrcPort, transDstPort = "", "", "", ""
 		}
 		sessions = append(sessions, Session{
-			Protocol: proto, Src: src, SrcPort: srcPort, Dst: dst, DstPort: dstPort,
-			TransSrc: transSrc, TransSrcPort: transSrcPort,
-			TransDst: transDst, TransDstPort: transDstPort,
-			Rule: strings.ReplaceAll(fields[6], "|", "/"), Expires: expires,
+			Protocol:     proto,
+			Src:          src,
+			SrcPort:      srcPort,
+			Dst:          dst,
+			DstPort:      dstPort,
+			TransSrc:     transSrc,
+			TransSrcPort: transSrcPort,
+			TransDst:     transDst,
+			TransDstPort: transDstPort,
+			Rule:         strings.ReplaceAll(fields[6], "|", "/"),
+			Expires:      expires,
 		})
 	}
 	return sessions
@@ -330,19 +368,44 @@ func parseLocalConntrack(output string, permit map[uint32]config.Policy) []Sessi
 		if err != nil {
 			continue
 		}
-		var src, dst, sport, dport string
+		var src, dst, sport, dport, replySrc, replyDst, replySport, replyDport string
+		var srcN, dstN, sportN, dportN int
 		var mark uint32
 		haveMark := false
 		for _, f := range fields[3:] {
 			switch {
-			case strings.HasPrefix(f, "src=") && src == "":
-				src = strings.TrimPrefix(f, "src=")
-			case strings.HasPrefix(f, "dst=") && dst == "":
-				dst = strings.TrimPrefix(f, "dst=")
-			case strings.HasPrefix(f, "sport=") && sport == "":
-				sport = strings.TrimPrefix(f, "sport=")
-			case strings.HasPrefix(f, "dport=") && dport == "":
-				dport = strings.TrimPrefix(f, "dport=")
+			case strings.HasPrefix(f, "src="):
+				v := strings.TrimPrefix(f, "src=")
+				if srcN == 0 {
+					src = v
+				} else if srcN == 1 {
+					replySrc = v
+				}
+				srcN++
+			case strings.HasPrefix(f, "dst="):
+				v := strings.TrimPrefix(f, "dst=")
+				if dstN == 0 {
+					dst = v
+				} else if dstN == 1 {
+					replyDst = v
+				}
+				dstN++
+			case strings.HasPrefix(f, "sport="):
+				v := strings.TrimPrefix(f, "sport=")
+				if sportN == 0 {
+					sport = v
+				} else if sportN == 1 {
+					replySport = v
+				}
+				sportN++
+			case strings.HasPrefix(f, "dport="):
+				v := strings.TrimPrefix(f, "dport=")
+				if dportN == 0 {
+					dport = v
+				} else if dportN == 1 {
+					replyDport = v
+				}
+				dportN++
 			case strings.HasPrefix(f, "mark="):
 				v, err := strconv.ParseUint(strings.TrimPrefix(f, "mark="), 10, 32)
 				if err == nil {
@@ -358,9 +421,18 @@ func parseLocalConntrack(output string, permit map[uint32]config.Policy) []Sessi
 		if !ok {
 			continue
 		}
+		transSrc, transSrcPort := src, sport
+		if replyDst != "" && (replyDst != src || replyDport != sport) {
+			transSrc, transSrcPort = replyDst, replyDport
+		}
+		transDst, transDstPort := dst, dport
+		if replySrc != "" && (replySrc != dst || replySport != dport) {
+			transDst, transDstPort = replySrc, replySport
+		}
 		sessions = append(sessions, Session{
 			Protocol: proto, Src: src, SrcPort: sport, Dst: dst, DstPort: dport,
-			TransSrc: src, TransSrcPort: sport, TransDst: dst, TransDstPort: dport,
+			TransSrc: transSrc, TransSrcPort: transSrcPort,
+			TransDst: transDst, TransDstPort: transDstPort,
 			Mark: mark, Rule: p.Key(), Expires: expires,
 		})
 	}

@@ -29,7 +29,8 @@ func sampleConfig(t *testing.T) config.Config {
 }
 
 func TestRenderVPPConfig(t *testing.T) {
-	out := RenderVPPConfig(sampleConfig(t))
+	c := sampleConfig(t)
+	out := RenderVPPConfig(c)
 	for _, want := range []string{
 		"FLOW 100000 3600 30 30 30",
 		"IFACE host-eth1 trust",
@@ -40,44 +41,145 @@ func TestRenderVPPConfig(t *testing.T) {
 			t.Errorf("vpp config missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "IFACE eth0") || strings.Contains(out, "allow-ssh") {
-		t.Errorf("management plane data must not be sent to VPP:\n%s", out)
+	if strings.Contains(out, "IFACE eth0") {
+		t.Errorf("management interface must not be sent to VPP:\n%s", out)
+	}
+	if strings.Contains(out, "mgmt|local|allow-ssh") {
+		t.Errorf("to-zone local policy must not be sent to VPP:\n%s", out)
+	}
+}
+
+func TestRenderVPPConfigAddressBookAppSet(t *testing.T) {
+	c := sampleConfig(t)
+	for _, args := range [][]string{
+		{"address-book", "corp-nets", "address", "192.0.2.0/24"},
+		{"address-book", "corp-nets", "address", "192.0.2.10"},
+		{"address-book", "server-net", "address", "198.51.100.10"},
+		{"application", "https", "protocol", "tcp", "destination-port", "443"},
+		{"application", "http", "protocol", "tcp", "destination-port", "80"},
+		{"application-set", "web", "application", "https"},
+		{"application-set", "web", "application", "http"},
+		{"policy", "trust", "untrust", "allow-web", "match", "application-set", "web", "source-address-book", "corp-nets", "destination-address-book", "server-net", "then", "permit"},
+	} {
+		if err := c.Set(args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	out := RenderVPPConfig(c)
+	for _, want := range []string{
+		"RULE trust untrust trust|untrust|allow-web permit tcp 443 192.0.2.0/24,192.0.2.10/32 198.51.100.10/32",
+		"RULE trust untrust trust|untrust|allow-web permit tcp 80 192.0.2.0/24,192.0.2.10/32 198.51.100.10/32",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("vpp config missing %q: %s", want, out)
+		}
 	}
 }
 
 func TestParseVPPShowRulesAndSessions(t *testing.T) {
-	output := "RULE trust|untrust|allow-https 7\nSTATS 4 5 0 2 100000\n"
+	output := `RULE trust|untrust|allow-https 7
+RULE trust|untrust|deny-http 2
+NAT snat-udp 3
+STATS 4 5 6 2 100000
+`
 	counters, st, ok := parseVPPShowRules(output)
-	if !ok || counters[RuleCommentPrefix+"trust|untrust|allow-https"] != 7 || counters[DenyCommentPrefix+"trust|untrust|allow-https"] != 7 {
+	if !ok {
+		t.Fatal("missing stats")
+	}
+	if counters[RuleCommentPrefix+"trust|untrust|allow-https"] != 7 || counters[DenyCommentPrefix+"trust|untrust|allow-https"] != 7 {
+		t.Fatalf("unexpected rule counters: %#v", counters)
+	}
+	if counters[NATCommentPrefix+"snat-udp"] != 3 || counters[DefaultDropComment] != 4 {
 		t.Fatalf("unexpected counters: %#v", counters)
 	}
-	if st.DefaultDrops != 4 || st.SessionLimitDrops != 5 || st.ActiveSessions != 2 || st.SessionLimit != 100000 {
+	if st.DefaultDrops != 4 || st.SessionLimitDrops != 5 || st.NATFailures != 6 || st.ActiveSessions != 2 || st.SessionLimit != 100000 {
 		t.Fatalf("unexpected stats: %+v", st)
 	}
-	sessions := parseVPPSessions("SESSION tcp 192.0.2.10:40000 198.51.100.10:443 192.0.2.10:40000 198.51.100.10:443 trust|untrust|allow-https 60\nEND\n")
-	if len(sessions) != 1 || sessions[0].Rule != "trust/untrust/allow-https" || sessions[0].DstPort != "443" || sessions[0].Expires != 60 {
-		t.Fatalf("unexpected sessions: %+v", sessions)
+	stats := ConntrackStats{Count: st.ActiveSessions, Max: st.SessionLimit, InsertFailed: st.NATFailures, Drop: st.SessionLimitDrops + st.NATFailures}
+	if stats.TableFullDrops() != 5 || stats.TranslationFailures() != 6 {
+		t.Fatalf("unexpected derived stats: full=%d nat=%d", stats.TableFullDrops(), stats.TranslationFailures())
+	}
+
+	sessions := parseVPPSessions(`SESSION udp 192.0.2.10:40001 198.51.100.10:5000 198.51.100.1:40000 198.51.100.10:5000 trust|untrust|allow-udp 60
+SESSION tcp 198.51.100.10:50000 192.0.2.10:8080 198.51.100.10:50000 192.0.2.20:80 untrust|trust|allow-web-in 3599
+SESSION icmp 192.0.2.10 198.51.100.10 192.0.2.10 198.51.100.10 trust|untrust|allow-icmp 29
+END
+`)
+	if len(sessions) != 3 {
+		t.Fatalf("want 3 sessions, got %d", len(sessions))
+	}
+	s := sessions[0]
+	if s.Protocol != "udp" || s.Src != "192.0.2.10" || s.SrcPort != "40001" || s.Dst != "198.51.100.10" ||
+		s.TransSrc != "198.51.100.1" || s.TransSrcPort != "40000" || s.Rule != "trust/untrust/allow-udp" || s.Expires != 60 {
+		t.Fatalf("unexpected session: %+v", s)
+	}
+	if sessions[2].SrcPort != "" || sessions[2].TransDstPort != "" {
+		t.Fatalf("ICMP session should not have ports: %+v", sessions[2])
 	}
 }
 
 func TestLocalManagementRulesetAndCounters(t *testing.T) {
-	out := RenderLocalRuleset(sampleConfig(t))
+	c := sampleConfig(t)
+	out := RenderLocalRuleset(c)
 	for _, want := range []string{
 		"table inet arca_fw_local",
 		`set zone_mgmt { type ifname; elements = { "eth0" } }`,
 		"iifname @zone_mgmt meta l4proto tcp th dport 22 ct state new counter ct mark set",
 		`comment "arca-rule:mgmt|local|allow-ssh"`,
+		"policy drop;",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("local ruleset missing %q:\n%s", want, out)
 		}
 	}
 	if strings.Contains(out, "allow-https") {
-		t.Errorf("transit policy must not be in local ruleset:\n%s", out)
+		t.Errorf("transit policy must not be in local management ruleset:\n%s", out)
 	}
-	raw := `{"nftables":[{"rule":{"comment":"arca-input-default-drop","expr":[{"counter":{"packets":2}}]}}]}`
+	raw := `{"nftables":[{"rule":{"comment":"arca-rule:mgmt|local|allow-ssh","expr":[{"counter":{"packets":7}}]}},{"rule":{"comment":"arca-input-default-drop","expr":[{"counter":{"packets":2}}]}}]}`
 	got, err := ParseCounters([]byte(raw))
-	if err != nil || got["arca-input-default-drop"] != 2 {
-		t.Fatalf("unexpected counters: %#v %v", got, err)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if got["arca-rule:mgmt|local|allow-ssh"] != 7 || got["arca-input-default-drop"] != 2 {
+		t.Fatalf("unexpected counters: %#v", got)
+	}
+	entries := canonicalCIDRs([]string{"192.0.2.0/24", "192.0.2.10"})
+	if len(entries) != 1 || entries[0] != "192.0.2.0/24" {
+		t.Fatalf("unexpected canonical CIDRs: %v", entries)
+	}
+}
+
+func TestParseLocalConntrack(t *testing.T) {
+	c := sampleConfig(t)
+	permit := localPermitMarks(c)
+	var mark uint32
+	for m := range permit {
+		mark = m
+	}
+	line := "tcp 6 42 ESTABLISHED src=192.0.2.5 dst=192.0.2.1 sport=40000 dport=22 src=192.0.2.1 dst=192.0.2.5 sport=22 dport=40000 [ASSURED] mark=" + itoa(mark) + " use=1\n"
+	got := parseLocalConntrack(line, permit)
+	if len(got) != 1 {
+		t.Fatalf("want 1 session, got %d", len(got))
+	}
+	if got[0].Rule != "mgmt/local/allow-ssh" || got[0].DstPort != "22" || got[0].Expires != 42 {
+		t.Fatalf("unexpected session: %+v", got[0])
+	}
+}
+
+func itoa(v uint32) string {
+	if v == 0 {
+		return "0"
+	}
+	var b [10]byte
+	i := len(b)
+	for v > 0 {
+		i--
+		b[i] = byte('0' + v%10)
+		v /= 10
+	}
+	return string(b[i:])
 }

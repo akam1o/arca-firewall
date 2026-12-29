@@ -1,8 +1,12 @@
 package dataplane
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
+	"math/bits"
+	"net"
 	"sort"
 	"strings"
 
@@ -10,8 +14,8 @@ import (
 )
 
 // RenderLocalRuleset renders the Linux nftables ruleset for management access
-// to the firewall itself (to-zone local policies). Transit forwarding is
-// handled by the VPP arca-fw plugin.
+// to the firewall itself (to-zone local policies). Transit forwarding and NAT
+// are handled by the VPP arca-fw plugin.
 func RenderLocalRuleset(cfg config.Config) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "table inet %s\n", LocalManagementTable)
@@ -33,6 +37,20 @@ func RenderLocalRuleset(cfg config.Config) string {
 		fmt.Fprintf(&b, "  set allowed_marks { type mark; elements = { %s } }\n", strings.Join(parts, ", "))
 	} else {
 		b.WriteString("  set allowed_marks { type mark; }\n")
+	}
+
+	bookNames := make([]string, 0, len(cfg.AddressBooks))
+	for name := range cfg.AddressBooks {
+		bookNames = append(bookNames, name)
+	}
+	sort.Strings(bookNames)
+	for _, name := range bookNames {
+		entries := canonicalCIDRs(cfg.AddressBooks[name])
+		if len(entries) == 0 {
+			fmt.Fprintf(&b, "  set %s { type ipv4_addr; flags interval; }\n", addressBookSetName(name))
+			continue
+		}
+		fmt.Fprintf(&b, "  set %s { type ipv4_addr; flags interval; elements = { %s } }\n", addressBookSetName(name), strings.Join(entries, ", "))
 	}
 
 	zoneIfaces := cfg.ZoneInterfaces()
@@ -74,11 +92,14 @@ func RenderLocalRuleset(cfg config.Config) string {
 		if p.ToZone != config.LocalZone {
 			continue
 		}
-		cond := fmt.Sprintf("meta nfproto ipv4 iifname @zone_%s", p.FromZone) + matchCondition(p)
-		if p.Action == "permit" {
-			fmt.Fprintf(&b, "    %s ct state new counter ct mark set 0x%x accept comment %q\n", cond, p.Mark(), RuleCommentPrefix+p.CommentKey())
-		} else {
-			fmt.Fprintf(&b, "    %s ct state new counter drop comment %q\n", cond, DenyCommentPrefix+p.CommentKey())
+		base := fmt.Sprintf("meta nfproto ipv4 iifname @zone_%s", p.FromZone)
+		for _, app := range cfg.UniquePolicyAppMatches(p) {
+			cond := base + matchConditionFields(p.SourceAddress, p.SourceAddressBook, p.DestinationAddress, p.DestinationAddressBook, app)
+			if p.Action == "permit" {
+				fmt.Fprintf(&b, "    %s ct state new counter ct mark set 0x%x accept comment %q\n", cond, p.Mark(), RuleCommentPrefix+p.CommentKey())
+			} else {
+				fmt.Fprintf(&b, "    %s ct state new counter drop comment %q\n", cond, DenyCommentPrefix+p.CommentKey())
+			}
 		}
 	}
 	fmt.Fprintf(&b, "    counter drop comment %q\n", InputDropComment)
@@ -87,25 +108,107 @@ func RenderLocalRuleset(cfg config.Config) string {
 	return b.String()
 }
 
-func matchCondition(p config.Policy) string {
+func matchCondition(p config.Policy, app config.AppMatch) string {
+	return matchConditionFields(p.SourceAddress, p.SourceAddressBook, p.DestinationAddress, p.DestinationAddressBook, app)
+}
+
+func matchConditionFields(sourceAddress, sourceBook, destinationAddress, destinationBook string, app config.AppMatch) string {
 	var b strings.Builder
-	switch p.Protocol {
+	switch app.Protocol {
 	case "tcp", "udp":
-		if p.DestinationPort != 0 {
-			fmt.Fprintf(&b, " meta l4proto %s th dport %d", p.Protocol, p.DestinationPort)
+		if app.DestinationPort != 0 {
+			fmt.Fprintf(&b, " meta l4proto %s th dport %d", app.Protocol, app.DestinationPort)
 		} else {
-			fmt.Fprintf(&b, " meta l4proto %s", p.Protocol)
+			fmt.Fprintf(&b, " meta l4proto %s", app.Protocol)
 		}
 	case "icmp":
 		b.WriteString(" meta l4proto icmp")
+	case "any":
 	}
-	if p.SourceAddress != "" {
-		fmt.Fprintf(&b, " ip saddr %s", p.SourceAddress)
+	if sourceAddress != "" {
+		fmt.Fprintf(&b, " ip saddr %s", sourceAddress)
+	} else if sourceBook != "" {
+		fmt.Fprintf(&b, " ip saddr @%s", addressBookSetName(sourceBook))
 	}
-	if p.DestinationAddress != "" {
-		fmt.Fprintf(&b, " ip daddr %s", p.DestinationAddress)
+	if destinationAddress != "" {
+		fmt.Fprintf(&b, " ip daddr %s", destinationAddress)
+	} else if destinationBook != "" {
+		fmt.Fprintf(&b, " ip daddr @%s", addressBookSetName(destinationBook))
 	}
 	return b.String()
+}
+
+func addressBookSetName(name string) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(name))
+	return fmt.Sprintf("addrbook_%x", h.Sum32())
+}
+
+// canonicalCIDRs merges overlapping or adjacent IPv4 address-book entries into
+// non-overlapping CIDR intervals accepted by an nftables interval set.
+func canonicalCIDRs(entries []string) []string {
+	type interval struct{ start, end uint64 }
+	intervals := make([]interval, 0, len(entries))
+	for _, entry := range entries {
+		ip, network, err := net.ParseCIDR(entry)
+		if err != nil {
+			if single := net.ParseIP(entry); single != nil && single.To4() != nil {
+				v := binary.BigEndian.Uint32(single.To4())
+				intervals = append(intervals, interval{uint64(v), uint64(v)})
+			}
+			continue
+		}
+		v4 := ip.To4()
+		if v4 == nil {
+			continue
+		}
+		ones, total := network.Mask.Size()
+		if total != 32 {
+			continue
+		}
+		base := binary.BigEndian.Uint32(network.IP.To4())
+		size := uint64(1) << uint(32-ones)
+		intervals = append(intervals, interval{uint64(base), uint64(base) + size - 1})
+	}
+	if len(intervals) == 0 {
+		return nil
+	}
+	sort.Slice(intervals, func(i, j int) bool {
+		if intervals[i].start == intervals[j].start {
+			return intervals[i].end < intervals[j].end
+		}
+		return intervals[i].start < intervals[j].start
+	})
+	merged := []interval{intervals[0]}
+	for _, iv := range intervals[1:] {
+		last := &merged[len(merged)-1]
+		if iv.start <= last.end+1 {
+			if iv.end > last.end {
+				last.end = iv.end
+			}
+		} else {
+			merged = append(merged, iv)
+		}
+	}
+	var out []string
+	for _, iv := range merged {
+		start, end := iv.start, iv.end
+		for start <= end {
+			remaining := end - start + 1
+			block := uint64(1) << (bits.Len64(remaining) - 1)
+			if start != 0 {
+				align := uint64(1) << bits.TrailingZeros64(start)
+				if align < block {
+					block = align
+				}
+			}
+			prefix := 32 - (bits.Len64(block) - 1)
+			v := uint32(start)
+			out = append(out, fmt.Sprintf("%s/%d", net.IPv4(byte(v>>24), byte(v>>16), byte(v>>8), byte(v)).String(), prefix))
+			start += block
+		}
+	}
+	return out
 }
 
 // ParseCounters parses `nft -j list table` output.
