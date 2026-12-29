@@ -14,22 +14,50 @@ import (
 
 type client struct {
 	socket string
+	conn   net.Conn
+	dec    *json.Decoder
+	enc    *json.Encoder
+}
+
+func (c *client) connect() error {
+	if c.conn != nil {
+		return nil
+	}
+	conn, err := net.Dial("unix", c.socket)
+	if err != nil {
+		return fmt.Errorf("connect to arca-firewalld: %w", err)
+	}
+	c.conn = conn
+	c.dec = json.NewDecoder(conn)
+	c.enc = json.NewEncoder(conn)
+	return nil
+}
+
+func (c *client) close() {
+	if c.conn != nil {
+		_ = c.conn.Close()
+		c.conn = nil
+		c.dec = nil
+		c.enc = nil
+	}
 }
 
 func (c *client) execRequest(req daemon.Request) (daemon.Response, error) {
-	conn, err := net.Dial("unix", c.socket)
-	if err != nil {
-		return daemon.Response{}, fmt.Errorf("connect to arca-firewalld: %w", err)
+	if c.conn != nil {
+		if err := c.enc.Encode(req); err != nil {
+			return daemon.Response{}, err
+		}
+		var resp daemon.Response
+		if err := c.dec.Decode(&resp); err != nil {
+			return daemon.Response{}, err
+		}
+		return resp, nil
 	}
-	defer conn.Close()
-	if err := json.NewEncoder(conn).Encode(req); err != nil {
+	if err := c.connect(); err != nil {
 		return daemon.Response{}, err
 	}
-	var resp daemon.Response
-	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
-		return daemon.Response{}, err
-	}
-	return resp, nil
+	defer c.close()
+	return c.execRequest(req)
 }
 
 func (c *client) exec(line, mode string) (daemon.Response, error) {
@@ -119,6 +147,11 @@ func (c *client) runLine(line, mode string) bool {
 }
 
 func (c *client) interactive() {
+	if err := c.connect(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
+	defer c.close()
 	mode := "operational"
 	in := bufio.NewScanner(os.Stdin)
 	for {
@@ -138,8 +171,8 @@ func (c *client) interactive() {
 		switch line {
 		case "exit":
 			if mode == "configure" {
+				c.run("exit", "configure")
 				mode = "operational"
-				fmt.Println("Exiting configuration mode")
 			} else {
 				return
 			}
@@ -147,8 +180,9 @@ func (c *client) interactive() {
 		case "quit":
 			return
 		case "configure":
-			mode = "configure"
-			fmt.Println("Entering configuration mode")
+			if c.run("configure", "operational") {
+				mode = "configure"
+			}
 			continue
 		}
 		c.runLine(line, mode)
@@ -170,6 +204,11 @@ func main() {
 	args := flag.Args()
 
 	if *command != "" {
+		if err := c.connect(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		defer c.close()
 		ok := true
 		for _, part := range strings.Split(*command, ";") {
 			part = strings.TrimSpace(part)

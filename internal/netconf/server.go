@@ -29,12 +29,15 @@ const BaseNamespace = "urn:ietf:params:xml:ns:netconf:base:1.0"
 // Engine is the daemon interface used by the NETCONF server.
 type Engine interface {
 	GetDatastore(name string) (config.Config, error)
-	SetCandidate(cfg config.Config) error
+	SetCandidate(owner string, cfg config.Config) error
 	ValidateCandidate() error
-	Commit() error
-	CommitConfirmed(minutes int) error
-	DiscardCandidate() error
-	CancelCommit() error
+	Commit(owner string) error
+	CommitConfirmed(owner string, minutes int) error
+	DiscardCandidate(owner string) error
+	CancelCommit(owner string) error
+	AcquireLock(owner string) error
+	ReleaseLock(owner string) error
+	AllowedManagementSources() []string
 }
 
 // Config configures the NETCONF over SSH server.
@@ -157,7 +160,36 @@ func (s *Server) authorizedKey(key ssh.PublicKey) bool {
 	return false
 }
 
+func sourceAllowed(addr net.Addr, allowed []string) bool {
+	if len(allowed) == 0 {
+		return true
+	}
+	tcp, ok := addr.(*net.TCPAddr)
+	if !ok {
+		return false
+	}
+	ip := tcp.IP
+	for _, entry := range allowed {
+		if !strings.Contains(entry, "/") {
+			if parsed := net.ParseIP(entry); parsed != nil && parsed.Equal(ip) {
+				return true
+			}
+			continue
+		}
+		_, network, err := net.ParseCIDR(entry)
+		if err == nil && network.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) handleConn(conn net.Conn) {
+	if !sourceAllowed(conn.RemoteAddr(), s.engine.AllowedManagementSources()) {
+		s.logger.Printf("netconf connection from %s rejected by management allowed-sources", conn.RemoteAddr())
+		_ = conn.Close()
+		return
+	}
 	sshCfg := &ssh.ServerConfig{
 		ServerVersion: "SSH-2.0-arca-firewall",
 		PublicKeyCallback: func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
@@ -239,6 +271,8 @@ func (s *Server) serveNETCONF(ch ssh.Channel, user string) {
 	reader := bufio.NewReader(ch)
 	writer := bufio.NewWriter(ch)
 	sid := s.sessions.Add(1)
+	owner := fmt.Sprintf("netconf-%d", sid)
+	defer func() { _ = s.engine.ReleaseLock(owner) }()
 	hello := strings.Replace(serverHello, "</capabilities>", fmt.Sprintf("</capabilities>\n  <session-id>%d</session-id>", sid), 1)
 	if err := writeMessage(writer, hello); err != nil {
 		return
@@ -258,7 +292,7 @@ func (s *Server) serveNETCONF(ch ssh.Channel, user string) {
 		if err != nil {
 			return
 		}
-		reply, closeSession := s.handleRPC(msg)
+		reply, closeSession := s.handleRPC(owner, msg)
 		if reply != "" {
 			if err := writeMessage(writer, reply); err != nil {
 				return
@@ -369,6 +403,10 @@ type rpcCommit struct {
 	ConfirmTimeout *int       `xml:"confirm-timeout"`
 }
 
+type rpcLock struct {
+	Target rpcDatastore `xml:"target"`
+}
+
 type rpcMessage struct {
 	XMLName        xml.Name       `xml:"rpc"`
 	MessageID      string         `xml:"message-id,attr"`
@@ -379,6 +417,8 @@ type rpcMessage struct {
 	Commit         *rpcCommit     `xml:"commit"`
 	DiscardChanges []struct{}     `xml:"discard-changes"`
 	CancelCommit   []struct{}     `xml:"cancel-commit"`
+	Lock           *rpcLock       `xml:"lock"`
+	Unlock         *rpcLock       `xml:"unlock"`
 	CloseSession   []struct{}     `xml:"close-session"`
 }
 
@@ -395,6 +435,13 @@ func rpcOK(id string) string {
 func rpcError(id, typ, tag, msg string) string {
 	return fmt.Sprintf(`<rpc-reply xmlns="%s" message-id="%s"><rpc-error><error-type>%s</error-type><error-tag>%s</error-tag><error-severity>error</error-severity><error-message>%s</error-message></rpc-error></rpc-reply>`,
 		BaseNamespace, xmlEscape(id), xmlEscape(typ), xmlEscape(tag), xmlEscape(msg))
+}
+
+func rpcOpError(id string, err error) string {
+	if strings.Contains(err.Error(), "locked by") {
+		return rpcError(id, "protocol", "lock-denied", err.Error())
+	}
+	return rpcError(id, "application", "operation-failed", err.Error())
 }
 
 func marshalConfigXML(c config.Config) (string, error) {
@@ -417,7 +464,7 @@ func rpcData(id string, c config.Config) (string, error) {
 	return fmt.Sprintf(`<rpc-reply xmlns="%s" message-id="%s"><data>%s</data></rpc-reply>`, BaseNamespace, xmlEscape(id), cfgXML), nil
 }
 
-func (s *Server) handleRPC(msg string) (string, bool) {
+func (s *Server) handleRPC(owner, msg string) (string, bool) {
 	var req rpcMessage
 	if err := xml.Unmarshal([]byte(msg), &req); err != nil {
 		return rpcError("", "rpc", "malformed-message", err.Error()), false
@@ -464,7 +511,10 @@ func (s *Server) handleRPC(msg string) (string, bool) {
 			return rpcError(id, "protocol", "missing-element", "edit-config requires config element"), false
 		}
 		cfg := ConfigFromXML(*req.EditConfig.Config)
-		if err := s.engine.SetCandidate(cfg); err != nil {
+		if err := s.engine.SetCandidate(owner, cfg); err != nil {
+			if strings.Contains(err.Error(), "locked by") {
+				return rpcError(id, "protocol", "lock-denied", err.Error()), false
+			}
 			return rpcError(id, "application", "invalid-value", err.Error()), false
 		}
 		return rpcOK(id), false
@@ -489,23 +539,49 @@ func (s *Server) handleRPC(msg string) (string, bool) {
 			if req.Commit.ConfirmTimeout != nil {
 				minutes = *req.Commit.ConfirmTimeout
 			}
-			if err := s.engine.CommitConfirmed(minutes); err != nil {
-				return rpcError(id, "application", "operation-failed", err.Error()), false
+			if err := s.engine.CommitConfirmed(owner, minutes); err != nil {
+				return rpcOpError(id, err), false
 			}
-		} else if err := s.engine.Commit(); err != nil {
-			return rpcError(id, "application", "operation-failed", err.Error()), false
+		} else if err := s.engine.Commit(owner); err != nil {
+			return rpcOpError(id, err), false
 		}
 		return rpcOK(id), false
 	}
 	if len(req.DiscardChanges) > 0 {
-		if err := s.engine.DiscardCandidate(); err != nil {
-			return rpcError(id, "application", "operation-failed", err.Error()), false
+		if err := s.engine.DiscardCandidate(owner); err != nil {
+			return rpcOpError(id, err), false
 		}
 		return rpcOK(id), false
 	}
 	if len(req.CancelCommit) > 0 {
-		if err := s.engine.CancelCommit(); err != nil {
-			return rpcError(id, "application", "operation-failed", err.Error()), false
+		if err := s.engine.CancelCommit(owner); err != nil {
+			return rpcOpError(id, err), false
+		}
+		return rpcOK(id), false
+	}
+	if req.Lock != nil {
+		name, err := req.Lock.Target.name()
+		if err != nil {
+			return rpcError(id, "protocol", "bad-element", err.Error()), false
+		}
+		if name != "candidate" {
+			return rpcError(id, "protocol", "operation-not-supported", "lock target must be candidate"), false
+		}
+		if err := s.engine.AcquireLock(owner); err != nil {
+			return rpcError(id, "protocol", "lock-denied", err.Error()), false
+		}
+		return rpcOK(id), false
+	}
+	if req.Unlock != nil {
+		name, err := req.Unlock.Target.name()
+		if err != nil {
+			return rpcError(id, "protocol", "bad-element", err.Error()), false
+		}
+		if name != "candidate" {
+			return rpcError(id, "protocol", "operation-not-supported", "unlock target must be candidate"), false
+		}
+		if err := s.engine.ReleaseLock(owner); err != nil {
+			return rpcError(id, "protocol", "operation-failed", err.Error()), false
 		}
 		return rpcOK(id), false
 	}

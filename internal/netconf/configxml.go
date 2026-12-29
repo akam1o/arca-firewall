@@ -21,7 +21,12 @@ type XMLConfig struct {
 	IPsecProfiles XMLIPsecProfiles   `xml:"ipsec-profiles"`
 	Policies      XMLPolicies        `xml:"policies"`
 	Suricata      XMLSuricata        `xml:"suricata"`
+	Management    *XMLManagement     `xml:"management,omitempty"`
 	Flow          XMLFlow            `xml:"flow"`
+}
+
+type XMLManagement struct {
+	AllowedSources []string `xml:"allowed-source"`
 }
 
 type XMLSuricata struct {
@@ -155,6 +160,9 @@ func ConfigToXML(c config.Config) XMLConfig {
 			ICMPTimeout:    c.Flow.ICMPTimeout,
 		},
 	}
+	if c.Management != nil && len(c.Management.AllowedSources) > 0 {
+		x.Management = &XMLManagement{AllowedSources: append([]string(nil), c.Management.AllowedSources...)}
+	}
 	x.Zones.Zone = append([]string(nil), c.Zones...)
 	sort.Strings(x.Zones.Zone)
 
@@ -286,6 +294,9 @@ func ConfigFromXML(x XMLConfig) config.Config {
 	c.Suricata = config.SuricataConfig{
 		Enabled: x.Suricata.Enabled, EveLog: x.Suricata.EveLog,
 		BlockAlerts: x.Suricata.BlockAlerts, BlockTimeout: x.Suricata.BlockTimeout,
+	}
+	if x.Management != nil && len(x.Management.AllowedSources) > 0 {
+		c.Management = &config.ManagementConfig{AllowedSources: append([]string(nil), x.Management.AllowedSources...)}
 	}
 	c.Flow = config.Flow{
 		SessionLimit:   x.Flow.SessionLimit,

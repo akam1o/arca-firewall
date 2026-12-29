@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 )
 
 // Request is one command sent by arcafwctl.
@@ -48,8 +49,12 @@ func Serve(socketPath string, engine *Engine) (net.Listener, error) {
 	return ln, nil
 }
 
+var cliSessionSeq atomic.Uint64
+
 func handleConn(conn net.Conn, engine *Engine) {
 	defer conn.Close()
+	owner := fmt.Sprintf("cli-%d", cliSessionSeq.Add(1))
+	defer func() { _ = engine.ReleaseLock(owner) }()
 	dec := json.NewDecoder(conn)
 	enc := json.NewEncoder(conn)
 	for {
@@ -60,9 +65,9 @@ func handleConn(conn net.Conn, engine *Engine) {
 		var out string
 		var err error
 		if req.Line == "restore" {
-			out, err = engine.Restore(req.Content)
+			out, err = engine.RestoreFor(owner, req.Content)
 		} else {
-			out, err = engine.Execute(req.Line, req.Mode)
+			out, err = engine.ExecuteFor(owner, req.Line, req.Mode)
 		}
 		resp := Response{OK: err == nil, Output: out}
 		if err != nil {

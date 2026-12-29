@@ -418,7 +418,7 @@ func TestEngineDatastoreMethods(t *testing.T) {
 	dp := &fakeDP{}
 	e, _ := newTestEngine(t, dp)
 	setBasic(t, e)
-	if err := e.Commit(); err != nil {
+	if err := e.Commit(""); err != nil {
 		t.Fatal(err)
 	}
 	running, err := e.GetDatastore("running")
@@ -430,25 +430,25 @@ func TestEngineDatastoreMethods(t *testing.T) {
 		t.Fatal(err)
 	}
 	cand.Hostname = "changed"
-	if err := e.SetCandidate(cand); err != nil {
+	if err := e.SetCandidate("", cand); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.ValidateCandidate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.CommitConfirmed(5); err != nil {
+	if err := e.CommitConfirmed("", 5); err != nil {
 		t.Fatal(err)
 	}
 	if e.Pending == nil {
 		t.Fatal("pending commit not set")
 	}
-	if err := e.CancelCommit(); err != nil {
+	if err := e.CancelCommit(""); err != nil {
 		t.Fatal(err)
 	}
 	if e.Pending != nil || e.Committed.Hostname == "changed" {
 		t.Fatalf("cancel commit did not roll back: pending=%v hostname=%q", e.Pending, e.Committed.Hostname)
 	}
-	if err := e.DiscardCandidate(); err != nil {
+	if err := e.DiscardCandidate(""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -525,5 +525,40 @@ func TestLegacyBackupChecksumWithoutSuricata(t *testing.T) {
 	}
 	if e.Committed.Hostname != "legacy" {
 		t.Fatalf("hostname=%q", e.Committed.Hostname)
+	}
+}
+
+func TestSharedConfigurationLock(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	if _, err := e.ExecuteFor("cli-1", "configure", "operational"); err != nil {
+		t.Fatal(err)
+	}
+	if e.LockHolder() != "cli-1" {
+		t.Fatalf("lock holder = %q", e.LockHolder())
+	}
+	if _, err := e.ExecuteFor("cli-2", "set zone trust", "configure"); err == nil || !strings.Contains(err.Error(), "locked by cli-1") {
+		t.Fatalf("expected lock error, got %v", err)
+	}
+	if err := e.AcquireLock("netconf-1"); err == nil {
+		t.Fatal("expected netconf lock acquisition to fail")
+	}
+	if _, err := e.ExecuteFor("cli-1", "exit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if e.LockHolder() != "" {
+		t.Fatalf("lock not released: %q", e.LockHolder())
+	}
+	if err := e.AcquireLock("netconf-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ExecuteFor("cli-2", "set zone trust", "configure"); err == nil {
+		t.Fatal("CLI edit should fail while NETCONF holds lock")
+	}
+	if err := e.ReleaseLock("netconf-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ExecuteFor("cli-2", "set zone trust", "configure"); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,8 @@ type fakeEngine struct {
 	pending     bool
 	previous    config.Config
 	commitCalls int
+	lockOwner   string
+	allowed     []string
 }
 
 func newFakeEngine(c config.Config) *fakeEngine {
@@ -42,9 +45,12 @@ func (f *fakeEngine) GetDatastore(name string) (config.Config, error) {
 	}
 	return config.Config{}, fmt.Errorf("unknown datastore")
 }
-func (f *fakeEngine) SetCandidate(c config.Config) error {
+func (f *fakeEngine) SetCandidate(owner string, c config.Config) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lockOwner != "" && f.lockOwner != owner {
+		return fmt.Errorf("configuration is locked by %s", f.lockOwner)
+	}
 	c.EnsureDefaults()
 	c.Normalize()
 	if err := c.Validate(); err != nil {
@@ -58,9 +64,12 @@ func (f *fakeEngine) ValidateCandidate() error {
 	defer f.mu.Unlock()
 	return f.candidate.Validate()
 }
-func (f *fakeEngine) Commit() error {
+func (f *fakeEngine) Commit(owner string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lockOwner != "" && f.lockOwner != owner {
+		return fmt.Errorf("configuration is locked by %s", f.lockOwner)
+	}
 	if err := f.candidate.Validate(); err != nil {
 		return err
 	}
@@ -69,9 +78,12 @@ func (f *fakeEngine) Commit() error {
 	f.pending = false
 	return nil
 }
-func (f *fakeEngine) CommitConfirmed(minutes int) error {
+func (f *fakeEngine) CommitConfirmed(owner string, minutes int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lockOwner != "" && f.lockOwner != owner {
+		return fmt.Errorf("configuration is locked by %s", f.lockOwner)
+	}
 	if minutes <= 0 {
 		return fmt.Errorf("bad timeout")
 	}
@@ -83,15 +95,21 @@ func (f *fakeEngine) CommitConfirmed(minutes int) error {
 	f.pending = true
 	return nil
 }
-func (f *fakeEngine) DiscardCandidate() error {
+func (f *fakeEngine) DiscardCandidate(owner string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lockOwner != "" && f.lockOwner != owner {
+		return fmt.Errorf("configuration is locked by %s", f.lockOwner)
+	}
 	f.candidate = f.running.Clone()
 	return nil
 }
-func (f *fakeEngine) CancelCommit() error {
+func (f *fakeEngine) CancelCommit(owner string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lockOwner != "" && f.lockOwner != owner {
+		return fmt.Errorf("configuration is locked by %s", f.lockOwner)
+	}
 	if !f.pending {
 		return fmt.Errorf("no pending confirmed commit")
 	}
@@ -99,6 +117,32 @@ func (f *fakeEngine) CancelCommit() error {
 	f.candidate = f.running.Clone()
 	f.pending = false
 	return nil
+}
+func (f *fakeEngine) AcquireLock(owner string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.lockOwner != "" && f.lockOwner != owner {
+		return fmt.Errorf("configuration is locked by %s", f.lockOwner)
+	}
+	f.lockOwner = owner
+	return nil
+}
+func (f *fakeEngine) ReleaseLock(owner string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.lockOwner == "" {
+		return fmt.Errorf("configuration is not locked")
+	}
+	if f.lockOwner != owner {
+		return fmt.Errorf("configuration is locked by %s", f.lockOwner)
+	}
+	f.lockOwner = ""
+	return nil
+}
+func (f *fakeEngine) AllowedManagementSources() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.allowed...)
 }
 
 func testConfig() config.Config {
@@ -116,6 +160,7 @@ func testConfig() config.Config {
 	c.NATRules = []config.NATRule{{Name: "snat1", Kind: "snat", FromZone: "trust", ToZone: "untrust", Protocol: "udp", DestinationPort: 5000, TranslateSource: "198.51.100.1"}}
 	c.IPsecProfiles = []config.IPsecProfile{{Name: "site_b", Zone: "untrust", Interface: "host-eth2", LocalAddress: "192.0.2.1", RemoteAddress: "198.51.100.2", LocalTrafficSelector: "192.0.2.0/24", RemoteTrafficSelector: "10.20.0.0/24", PreSharedKey: "test-psk-12345", Initiator: true}}
 	c.Suricata = config.SuricataConfig{Enabled: true, EveLog: "/var/log/suricata/test.json", BlockAlerts: true, BlockTimeout: 60}
+	c.Management = &config.ManagementConfig{AllowedSources: []string{"192.0.2.0/24", "2001:db8::/32"}}
 	c.Flow = config.DefaultFlow()
 	c.Normalize()
 	return c
@@ -291,10 +336,47 @@ func TestServerSSHAndRPCs(t *testing.T) {
 		t.Fatalf("get failed: %s", reply)
 	}
 
-	reply = rpc("10", `<close-session/>`)
+	// lock/unlock and lock conflict
+	reply = rpc("10", `<lock><target><candidate/></target></lock>`)
+	if !strings.Contains(reply, "<ok/>") {
+		t.Fatalf("lock failed: %s", reply)
+	}
+	reply = rpc("11", `<unlock><target><candidate/></target></unlock>`)
+	if !strings.Contains(reply, "<ok/>") {
+		t.Fatalf("unlock failed: %s", reply)
+	}
+	eng.mu.Lock()
+	eng.lockOwner = "cli-1"
+	eng.mu.Unlock()
+	reply = rpc("12", `<lock><target><candidate/></target></lock>`)
+	if !strings.Contains(reply, "<rpc-error>") || !strings.Contains(reply, "lock-denied") {
+		t.Fatalf("expected lock-denied: %s", reply)
+	}
+	reply = rpc("13", `<edit-config><target><candidate/></target>`+cfgXML+`</edit-config>`)
+	if !strings.Contains(reply, "lock-denied") {
+		t.Fatalf("expected edit-config lock-denied: %s", reply)
+	}
+	eng.mu.Lock()
+	eng.lockOwner = ""
+	eng.mu.Unlock()
+
+	reply = rpc("14", `<close-session/>`)
 	if !strings.Contains(reply, "<ok/>") {
 		t.Fatalf("close-session failed: %s", reply)
 	}
 	_, _ = io.Copy(io.Discard, reader)
 	_ = sess.Wait()
+}
+
+func TestSourceAllowed(t *testing.T) {
+	addr := &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 1234}
+	if !sourceAllowed(addr, nil) {
+		t.Fatal("empty allowlist should allow all")
+	}
+	if !sourceAllowed(addr, []string{"192.0.2.0/24"}) {
+		t.Fatal("matching CIDR should allow")
+	}
+	if sourceAllowed(addr, []string{"198.51.100.0/24", "2001:db8::/32"}) {
+		t.Fatal("non-matching allowlist should reject")
+	}
 }

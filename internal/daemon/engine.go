@@ -61,6 +61,9 @@ type Engine struct {
 	SuricataAlertCounts map[string]uint64
 	SuricataBlocked     map[string]time.Time
 	SuricataBlocksTotal uint64
+
+	lockOwner string
+	lockSince time.Time
 }
 
 // NewEngine loads persisted state and applies the active configuration. It
@@ -450,10 +453,84 @@ func (e *Engine) GetDatastore(name string) (config.Config, error) {
 	}
 }
 
-// SetCandidate replaces the candidate configuration after validation.
-func (e *Engine) SetCandidate(cfg config.Config) error {
+// AcquireLock takes the shared configuration lock for owner.
+func (e *Engine) AcquireLock(owner string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if owner == "" {
+		return fmt.Errorf("lock owner is required")
+	}
+	if e.lockOwner != "" && e.lockOwner != owner {
+		return fmt.Errorf("configuration is locked by %s", e.lockOwner)
+	}
+	if e.lockOwner == "" {
+		e.lockOwner = owner
+		e.lockSince = time.Now()
+	}
+	return nil
+}
+
+// ReleaseLock releases the shared configuration lock held by owner.
+func (e *Engine) ReleaseLock(owner string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.lockOwner == "" {
+		return fmt.Errorf("configuration is not locked")
+	}
+	if e.lockOwner != owner {
+		return fmt.Errorf("configuration is locked by %s", e.lockOwner)
+	}
+	e.lockOwner = ""
+	e.lockSince = time.Time{}
+	return nil
+}
+
+// LockHolder returns the current configuration lock owner (empty if unlocked).
+func (e *Engine) LockHolder() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.lockOwner
+}
+
+func (e *Engine) acquireLockLocked(owner string) error {
+	if owner == "" {
+		return fmt.Errorf("lock owner is required")
+	}
+	if e.lockOwner != "" && e.lockOwner != owner {
+		return fmt.Errorf("configuration is locked by %s", e.lockOwner)
+	}
+	if e.lockOwner == "" {
+		e.lockOwner = owner
+		e.lockSince = time.Now()
+	}
+	return nil
+}
+
+func (e *Engine) checkLockLocked(owner string) error {
+	if e.lockOwner != "" && e.lockOwner != owner {
+		return fmt.Errorf("configuration is locked by %s", e.lockOwner)
+	}
+	return nil
+}
+
+// AllowedManagementSources returns configured management source restrictions.
+func (e *Engine) AllowedManagementSources() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	cfg := e.activeConfigLocked()
+	if cfg.Management == nil {
+		return nil
+	}
+	return append([]string(nil), cfg.Management.AllowedSources...)
+}
+
+// SetCandidate replaces the candidate configuration after validation.
+func (e *Engine) SetCandidate(owner string, cfg config.Config) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.checkLockLocked(owner); err != nil {
+		return err
+	}
 	cfg.EnsureDefaults()
 	cfg.Normalize()
 	if err := cfg.Validate(); err != nil {
@@ -471,36 +548,48 @@ func (e *Engine) ValidateCandidate() error {
 }
 
 // Commit applies and commits the candidate configuration.
-func (e *Engine) Commit() error {
+func (e *Engine) Commit(owner string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.checkLockLocked(owner); err != nil {
+		return err
+	}
 	_, err := e.commitLocked([]string{"commit"})
 	return err
 }
 
 // CommitConfirmed applies the candidate configuration with a rollback deadline.
-func (e *Engine) CommitConfirmed(minutes int) error {
+func (e *Engine) CommitConfirmed(owner string, minutes int) error {
 	if minutes <= 0 || minutes > 1440 {
 		return fmt.Errorf("confirm-timeout must be 1..1440 minutes")
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.checkLockLocked(owner); err != nil {
+		return err
+	}
 	_, err := e.commitLocked([]string{"commit", "confirmed", strconv.Itoa(minutes)})
 	return err
 }
 
 // DiscardCandidate resets the candidate configuration to the running config.
-func (e *Engine) DiscardCandidate() error {
+func (e *Engine) DiscardCandidate(owner string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.checkLockLocked(owner); err != nil {
+		return err
+	}
 	e.Candidate = e.Committed.Clone()
 	return nil
 }
 
 // CancelCommit cancels a pending confirmed commit by rolling back.
-func (e *Engine) CancelCommit() error {
+func (e *Engine) CancelCommit(owner string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.checkLockLocked(owner); err != nil {
+		return err
+	}
 	if e.Pending == nil {
 		return fmt.Errorf("no pending confirmed commit")
 	}
@@ -636,8 +725,16 @@ func (e *Engine) Backup() (string, error) {
 
 // Restore validates and atomically applies a configuration backup bundle.
 func (e *Engine) Restore(content string) (string, error) {
+	return e.RestoreFor("", content)
+}
+
+// RestoreFor is Restore with a configuration lock owner.
+func (e *Engine) RestoreFor(owner, content string) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.checkLockLocked(owner); err != nil {
+		return "", err
+	}
 	var bundle backupBundle
 	if err := json.Unmarshal([]byte(content), &bundle); err != nil {
 		return "", fmt.Errorf("parse backup: %w", err)
@@ -789,6 +886,12 @@ func (e *Engine) Metrics() (string, error) {
 
 // Execute runs one CLI command and returns its output.
 func (e *Engine) Execute(line, mode string) (string, error) {
+	return e.ExecuteFor("", line, mode)
+}
+
+// ExecuteFor runs one CLI command for a connection session owner, enforcing
+// the shared configuration lock.
+func (e *Engine) ExecuteFor(owner, line, mode string) (string, error) {
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return "", nil
@@ -802,10 +905,28 @@ func (e *Engine) Execute(line, mode string) (string, error) {
 	case "help":
 		return helpText, nil
 	case "configure":
+		if owner == "" {
+			return "", fmt.Errorf("configure requires a session")
+		}
+		if err := e.acquireLockLocked(owner); err != nil {
+			return "", err
+		}
 		return "Entering configuration mode", nil
+	case "exit":
+		if mode == "configure" || e.lockOwner == owner {
+			if e.lockOwner == owner {
+				e.lockOwner = ""
+				e.lockSince = time.Time{}
+			}
+			return "Exiting configuration mode", nil
+		}
+		return "", nil
 	case "show":
 		return e.showLocked(tokens, mode)
 	case "set":
+		if err := e.checkLockLocked(owner); err != nil {
+			return "", err
+		}
 		if len(tokens) < 2 {
 			return "", fmt.Errorf("incomplete set command")
 		}
@@ -814,6 +935,9 @@ func (e *Engine) Execute(line, mode string) (string, error) {
 		}
 		return "", nil
 	case "delete":
+		if err := e.checkLockLocked(owner); err != nil {
+			return "", err
+		}
 		if len(tokens) < 2 {
 			return "", fmt.Errorf("incomplete delete command")
 		}
@@ -822,8 +946,14 @@ func (e *Engine) Execute(line, mode string) (string, error) {
 		}
 		return "", nil
 	case "commit":
+		if err := e.checkLockLocked(owner); err != nil {
+			return "", err
+		}
 		return e.commitLocked(tokens)
 	case "rollback":
+		if err := e.checkLockLocked(owner); err != nil {
+			return "", err
+		}
 		return e.rollbackCommandLocked()
 	case "backup":
 		return e.backupLocked()
@@ -1241,6 +1371,9 @@ func (e *Engine) showStatusLocked() (string, error) {
 		fmt.Fprintf(&b, "Version: %s\n", e.Version)
 	}
 	fmt.Fprintf(&b, "Configuration schema: %d\n", e.activeConfigLocked().SchemaVersion)
+	if e.lockOwner != "" {
+		fmt.Fprintf(&b, "Configuration lock: %s\n", e.lockOwner)
+	}
 	if e.Pending != nil {
 		remaining := time.Until(e.Pending.Deadline)
 		if remaining < 0 {
