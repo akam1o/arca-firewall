@@ -257,3 +257,21 @@ func TestMarkStable(t *testing.T) {
 		t.Fatal("different policies should have different marks")
 	}
 }
+
+func TestSchemaVersionCompatibility(t *testing.T) {
+	legacy := []byte(`{"hostname":"fw","zones":["trust","untrust"],"interfaces":{"eth1":"trust","eth2":"untrust"},"policies":[{"name":"allow-https","from_zone":"trust","to_zone":"untrust","protocol":"tcp","destination_port":443,"action":"permit"}],"flow":{"session_limit":1000,"tcp_established":60,"tcp_unreplied":10,"udp_timeout":10,"icmp_timeout":10}}`)
+	c, err := Parse(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SchemaVersion != 1 {
+		t.Fatalf("legacy config should default to schema 1, got %d", c.SchemaVersion)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("legacy config validation: %v", err)
+	}
+	c.SchemaVersion = 2
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "schema_version") {
+		t.Fatalf("expected schema_version rejection, got %v", err)
+	}
+}

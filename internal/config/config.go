@@ -26,6 +26,7 @@ const (
 // Config is the complete firewall configuration. Policies are evaluated in
 // first-match order within each from-zone/to-zone pair.
 type Config struct {
+	SchemaVersion   int                       `json:"schema_version,omitempty"`
 	Hostname        string                    `json:"hostname,omitempty"`
 	AddressBooks    map[string][]string       `json:"address_books,omitempty"`
 	Applications    map[string]Application    `json:"applications,omitempty"`
@@ -99,6 +100,7 @@ type Policy struct {
 // NewDefault returns an empty configuration with default flow settings.
 func NewDefault() Config {
 	return Config{
+		SchemaVersion:   1,
 		AddressBooks:    map[string][]string{},
 		Applications:    map[string]Application{},
 		ApplicationSets: map[string]ApplicationSet{},
@@ -120,6 +122,9 @@ func DefaultFlow() Flow {
 
 // EnsureDefaults fills zero-valued flow settings with defaults and initializes maps.
 func (c *Config) EnsureDefaults() {
+	if c.SchemaVersion == 0 {
+		c.SchemaVersion = 1
+	}
 	d := DefaultFlow()
 	if c.Flow.SessionLimit == 0 {
 		c.Flow.SessionLimit = d.SessionLimit
@@ -202,6 +207,9 @@ var (
 
 // Validate checks configuration consistency and returns a descriptive error.
 func (c Config) Validate() error {
+	if c.SchemaVersion != 0 && c.SchemaVersion != 1 {
+		return fmt.Errorf("unsupported configuration schema_version %d (want 1)", c.SchemaVersion)
+	}
 	if c.Hostname != "" && !identRe.MatchString(c.Hostname) {
 		return fmt.Errorf("invalid hostname %q", c.Hostname)
 	}
