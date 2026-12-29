@@ -1,0 +1,79 @@
+# Supported platforms and compatibility policy
+
+English | [日本語](compatibility.ja.md)
+
+## Supported platforms (v0.6)
+
+| Component | Supported |
+| --- | --- |
+| Linux distribution | Debian 12 (bookworm) / Debian 13 (trixie), amd64 |
+| VPP | FD.io VPP 26.10 (the plugin is built against the matching VPP development headers) |
+| Kernel modules/tools | `nftables` and `conntrack` for the Linux management plane; `iproute2` |
+| Go build toolchain | Go 1.27 (for building binaries) |
+
+The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
+`arca_fw_plugin.so`. The Debian package declares a dependency on VPP
+`>= 26.10, < 26.11`. Rebuild the plugin when changing the VPP version.
+
+## Package and install policy
+
+- `scripts/build-deb.sh` / `make deb` builds `arca-firewall_<version>_amd64.deb`.
+- The package installs `/usr/bin/arca-firewalld`, `/usr/bin/arcafwctl`, the VPP
+  plugin, the systemd units (`arca-firewalld.service`,
+  `arca-firewall-vpp-ifaces.service`) and the VPP interface setup script.
+- `/etc/arca-firewall/config.json` and `/etc/arca-firewall/vpp-ifaces.conf` are
+  conffiles; upgrades and downgrades preserve them.
+- Runtime state is kept in `/var/lib/arca-firewall/state.json` and is preserved
+  across upgrades, downgrades and restarts. Removing the package keeps
+  configuration/state; `apt purge` removes `/etc/arca-firewall` and
+  `/var/lib/arca-firewall`.
+- After upgrading/downgrading the VPP plugin, restart VPP (and the daemon, which
+  follows via `PartOf=vpp.service`) so the matching plugin binary is loaded.
+- Upgrades/downgrades within v0.x are supported when the older/newer version
+  understands the configuration `schema_version` (currently 1). Back up with
+  `arcafwctl backup` before major changes.
+
+## Configuration compatibility
+
+- Configuration is JSON with `schema_version` (defaults to 1 when absent, so
+  v0.1-v0.5 configurations load unchanged).
+- New optional fields in v0.x are additive; missing fields receive defaults
+  (for example `flow` defaults, empty address books/application sets/NAT rules).
+- Unknown `schema_version` values are rejected at validation/commit time before
+  changing the data plane.
+- Validation rejects undefined references (zones, address books, applications,
+  application-set members) and invalid NAT/protocol parameters before apply.
+- Configuration backups use `format: arca-firewall-backup`, `version: 1`, and a
+  SHA-256 checksum of the normalized configuration. Restore verifies the format,
+  version, checksum and validation before applying.
+
+## CLI compatibility
+
+- Commands documented in `README.md` and `arcafwctl help` are the stable CLI
+  surface for v0.x: `configure`, `show`, `show | compare`, `set`/`delete`,
+  `commit check`, `commit`, `commit confirmed <minutes>`, `rollback`, `backup`,
+  `restore`, `show security policies`, `show security policy-match`,
+  `show security flow session`, `show security nat`, `show security
+  address-book`, `show security applications`, `show system status`,
+  `show system events`.
+- New commands and optional output columns may be added in minor releases.
+  Human-readable table formatting is not intended as a machine-readable API;
+  use single-command queries and parse stable fields, or use the Prometheus
+  endpoint for metrics.
+- Exit status is non-zero on command errors.
+- Interactive prompts and `help` text are informational and may change.
+
+## Known limitations
+
+- IPv6 NAT/NAPT is not implemented; NAT rules are IPv4 only.
+- The VPP plugin processes packets on the VPP main thread (no worker threading
+  yet).
+- No HA/session sync, IPsec VPN, NETCONF or Suricata integration yet (planned
+  for v0.7-v0.10).
+- VPP data interfaces and addresses are configured by
+  `arca-firewall-vpp-ifaces.service` from `/etc/arca-firewall/vpp-ifaces.conf`
+  (or externally); if VPP restarts, the setup unit recreates them and the
+  daemon reapplies the configuration via systemd ordering.
+- Management plane (`to-zone local`) filtering uses Linux nftables/conntrack;
+  transit/NAT traffic bypasses Linux.
+- Prometheus metrics listen on loopback by default and have no authentication.

@@ -89,7 +89,22 @@ Requirements:
 make test
 make build          # bin/arca-firewalld and bin/arcafwctl (linux/amd64)
 make vpp-plugin     # build/vpp-plugin/vpp_plugins/arca_fw_plugin.so (on a host with VPP dev headers)
+make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP dev headers and dpkg-deb)
 ```
+
+On Debian 12/13 amd64 with VPP 26.10:
+
+```sh
+sudo dpkg -i dist/arca-firewall_0.6.0_amd64.deb
+sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
+sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
+sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
+```
+
+`arca-firewall-vpp-ifaces.service` recreates the configured VPP host interfaces and
+addresses after VPP starts or restarts. Supported platforms, upgrade/downgrade
+and compatibility policies are in [docs/compatibility.md](docs/compatibility.md);
+standalone stability results are in [docs/stability.md](docs/stability.md).
 
 Install the plugin into VPP's plugin directory (for example
 `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`) and restart VPP.

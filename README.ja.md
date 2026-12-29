@@ -76,7 +76,22 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 make test
 make build          # bin/arca-firewalld と bin/arcafwctl（linux/amd64）
 make vpp-plugin     # build/vpp-plugin/vpp_plugins/arca_fw_plugin.so
+make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッダと dpkg-deb が必要）
 ```
+
+Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
+
+```sh
+sudo dpkg -i dist/arca-firewall_0.6.0_amd64.deb
+sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
+sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
+sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
+```
+
+`arca-firewall-vpp-ifaces.service` は VPP の起動・再起動後に設定済みの VPP ホスト
+インターフェースとアドレスを再作成します。対応環境・更新／切り戻し・互換性方針は
+[docs/compatibility.ja.md](docs/compatibility.ja.md)、単体構成の安定性検証結果は
+[docs/stability.ja.md](docs/stability.ja.md) を参照してください。
 
 プラグインを VPP のプラグインディレクトリ（例:
 `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`）へインストールし、VPP を

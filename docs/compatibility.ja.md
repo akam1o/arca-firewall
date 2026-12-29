@@ -1,0 +1,73 @@
+# 対応環境と互換性方針
+
+[English](compatibility.md) | 日本語
+
+## 対応環境（v0.6）
+
+| コンポーネント | 対応 |
+| --- | --- |
+| Linux ディストリビューション | Debian 12 (bookworm) / Debian 13 (trixie)、amd64 |
+| VPP | FD.io VPP 26.10（プラグインは一致する VPP 開発ヘッダでビルド） |
+| カーネル機能・ツール | 管理プレーン用 `nftables` / `conntrack`、`iproute2` |
+| Go ビルド環境 | Go 1.27（バイナリのビルド用） |
+
+VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した VPP 26.10 パッケージに
+依存します。Debian パッケージは `vpp (>= 26.10), vpp (<< 26.11)` を依存関係として
+宣言します。VPP のバージョンを変更する場合はプラグインを再ビルドしてください。
+
+## パッケージとインストール方針
+
+- `scripts/build-deb.sh` / `make deb` で `arca-firewall_<version>_amd64.deb` を生成します。
+- パッケージは `/usr/bin/arca-firewalld`、`/usr/bin/arcafwctl`、VPP プラグイン、
+  systemd ユニット（`arca-firewalld.service`、`arca-firewall-vpp-ifaces.service`）、
+  VPP インターフェース設定スクリプトをインストールします。
+- `/etc/arca-firewall/config.json` と `/etc/arca-firewall/vpp-ifaces.conf` は conffile
+  として扱われ、更新・切り戻しでも保持されます。
+- 実行時状態は `/var/lib/arca-firewall/state.json` に保存され、更新・切り戻し・再起動を
+  またいで保持されます。パッケージ削除では設定・状態を残し、`apt purge` で
+  `/etc/arca-firewall` と `/var/lib/arca-firewall` を削除します。
+- VPP プラグインの更新・切り戻し後は VPP を再起動してください（デーモンは
+  `PartOf=vpp.service` により追従して再起動します）。
+- v0.x 内の更新・切り戻しは、設定の `schema_version`（現在 1）を相互に解釈できる
+  場合にサポートします。大きな変更前は `arcafwctl backup` でバックアップしてください。
+
+## 設定の互換性
+
+- 設定は `schema_version` 付きの JSON です（省略時は 1 として扱うため、v0.1〜v0.5 の
+  設定をそのまま読み込めます）。
+- v0.x の新規フィールドは追加方式とし、未指定フィールドには既定値を適用します
+  （`flow` の既定値、空のアドレス帳・アプリケーションセット・NAT ルールなど）。
+- 未対応の `schema_version` は検証・コミット時にデータプレーンへ触れる前に拒否します。
+- 未定義参照（ゾーン、アドレス帳、アプリケーション、アプリケーションセットメンバー）や
+  不正な NAT・プロトコルパラメータも適用前に拒否します。
+- 設定バックアップは `format: arca-firewall-backup`、`version: 1`、正規化設定の
+  SHA-256 チェックサムを持ちます。復元時は形式・バージョン・チェックサム・検証を
+  確認してから適用します。
+
+## CLI の互換性
+
+- `README.md` と `arcafwctl help` に記載したコマンドを v0.x の安定 CLI とします:
+  `configure`、`show`、`show | compare`、`set`/`delete`、`commit check`、`commit`、
+  `commit confirmed <分>`、`rollback`、`backup`、`restore`、`show security policies`、
+  `show security policy-match`、`show security flow session`、`show security nat`、
+  `show security address-book`、`show security applications`、`show system status`、
+  `show system events`。
+- マイナーリリースではコマンドや出力列の追加があります。人間向けの表形式は機械可読
+  API ではないため、単発コマンドの安定したフィールドを使うか、メトリクスには
+  Prometheus エンドポイントを使用してください。
+- コマンドエラー時は非ゼロで終了します。
+- 対話プロンプトと `help` の文言は変更される場合があります。
+
+## 既知の制約
+
+- IPv6 の NAT/NAPT は未対応です（NAT ルールは IPv4 のみ）。
+- VPP プラグインは VPP メインスレッドで処理します（ワーカースレッド未対応）。
+- HA・セッション同期、IPsec VPN、NETCONF、Suricata 連携は未対応です（v0.7〜v0.10 で
+  計画）。
+- VPP のデータインターフェースとアドレスは
+  `/etc/arca-firewall/vpp-ifaces.conf` から `arca-firewall-vpp-ifaces.service` が設定
+  します（または外部で設定）。VPP 再起動時は systemd の順序でインターフェースを再作成し、
+  デーモンが設定を再適用します。
+- 管理プレーン（`to-zone local`）は Linux の nftables と conntrack で適用します。
+  転送・NAT 通信は Linux を経由しません。
+- Prometheus メトリクスは既定でループバック待ち受けで、認証はありません。
