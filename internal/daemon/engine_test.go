@@ -187,6 +187,105 @@ func TestApplyFailureRestoresPrevious(t *testing.T) {
 	}
 }
 
+func TestV02ReferencesPolicyMatchAndDiagnostics(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	setBasic(t, e)
+	for _, cmd := range []string{
+		"set address-book corp-nets address 192.0.2.0/24",
+		"set address-book server-net address 198.51.100.10",
+		"set application https protocol tcp destination-port 443",
+		"set application http protocol tcp destination-port 80",
+		"set application-set web application https",
+		"set application-set web application http",
+		"delete policy trust untrust allow-https",
+		"set policy trust untrust deny-http match application http then deny",
+		"set policy trust untrust allow-web match application-set web source-address-book corp-nets destination-address-book server-net then permit",
+		"set policy trust untrust allow-web-fallback match application https source-address 192.0.2.0/24 destination-address 198.51.100.0/24 then permit",
+	} {
+		if _, err := e.Execute(cmd, "configure"); err != nil {
+			t.Fatalf("%s: %v", cmd, err)
+		}
+	}
+	if out, err := e.Execute("commit check", "configure"); err != nil {
+		t.Fatalf("commit check: %v", err)
+	} else if !strings.Contains(out, "succeeds") {
+		t.Fatalf("unexpected commit check output: %s", out)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := e.Execute("show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Action: permit",
+		"Applied rule: trust/untrust/allow-web",
+		"2 rules matched",
+		"application-set web",
+		"* 2. trust/untrust/allow-web",
+		"  3. trust/untrust/allow-web-fallback",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("policy-match missing %q:\n%s", want, out)
+		}
+	}
+
+	out, err = e.Execute("show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 80", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Action: deny") || !strings.Contains(out, "Applied rule: trust/untrust/deny-http") {
+		t.Fatalf("unexpected HTTP policy-match:\n%s", out)
+	}
+
+	dp.sessions = []dataplane.Session{{
+		Protocol: "tcp", Src: "192.0.2.10", SrcPort: "40000",
+		Dst: "198.51.100.10", DstPort: "443", Rule: "trust/untrust/allow-web", Expires: 120,
+	}}
+	out, err = e.Execute("show security flow session", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "REASON") || !strings.Contains(out, "first-match (2 rules matched") {
+		t.Fatalf("session reason missing:\n%s", out)
+	}
+
+	// Undefined references must be rejected before apply.
+	_, err = e.Execute("set policy trust untrust bad-app match application missing-app then permit", "configure")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit check", "configure"); err == nil || !strings.Contains(err.Error(), "undefined application") {
+		t.Fatalf("expected undefined application error, got %v", err)
+	}
+	if _, err := e.Execute("commit", "configure"); err == nil || !strings.Contains(err.Error(), "undefined application") {
+		t.Fatalf("expected commit rejection, got %v", err)
+	}
+	if _, err := e.Execute("rollback", "configure"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := e.Execute("delete address-book corp-nets", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit check", "configure"); err == nil || !strings.Contains(err.Error(), "undefined address-book") {
+		t.Fatalf("expected undefined address-book error, got %v", err)
+	}
+	if _, err := e.Execute("rollback", "configure"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := e.Execute("delete application https", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit check", "configure"); err == nil || !strings.Contains(err.Error(), "undefined application") {
+		t.Fatalf("expected undefined application-set member error, got %v", err)
+	}
+}
+
 func TestRestoreFailureStopsForwarding(t *testing.T) {
 	dp := &fakeDP{}
 	e, dir := newTestEngine(t, dp)

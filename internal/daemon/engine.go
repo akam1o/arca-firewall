@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -375,8 +377,17 @@ func (e *Engine) showLocked(tokens []string, mode string) (string, error) {
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "policies" {
 		return e.showPoliciesLocked()
 	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "policy-match" {
+		return e.showPolicyMatchLocked(tokens[3:], mode)
+	}
 	if len(tokens) >= 4 && tokens[1] == "security" && tokens[2] == "flow" && tokens[3] == "session" {
 		return e.showSessionsLocked()
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "address-book" {
+		return e.showAddressBooksLocked()
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && (tokens[2] == "applications" || tokens[2] == "application-sets") {
+		return e.showApplicationsLocked()
 	}
 	if len(tokens) >= 2 && tokens[1] == "system" {
 		return e.showStatusLocked()
@@ -394,16 +405,7 @@ func (e *Engine) showPoliciesLocked() (string, error) {
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "POLICY\tFROM\tTO\tMATCH\tACTION\tHITS")
 	for _, p := range cfg.Policies {
-		match := p.Protocol
-		if p.DestinationPort != 0 {
-			match += fmt.Sprintf("/%d", p.DestinationPort)
-		}
-		if p.SourceAddress != "" {
-			match += " src " + p.SourceAddress
-		}
-		if p.DestinationAddress != "" {
-			match += " dst " + p.DestinationAddress
-		}
+		match := cfg.PolicyMatchText(p)
 		prefix := dataplane.RuleCommentPrefix
 		if p.Action == "deny" {
 			prefix = dataplane.DenyCommentPrefix
@@ -432,7 +434,7 @@ func (e *Engine) showSessionsLocked() (string, error) {
 	}
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "SOURCE\tDESTINATION\tPROTOCOL\tRULE\tEXPIRES")
+	fmt.Fprintln(w, "SOURCE\tDESTINATION\tPROTOCOL\tRULE\tEXPIRES\tREASON")
 	for _, s := range sessions {
 		src := s.Src
 		if s.SrcPort != "" {
@@ -442,7 +444,170 @@ func (e *Engine) showSessionsLocked() (string, error) {
 		if s.DstPort != "" {
 			dst += ":" + s.DstPort
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%ds\n", src, dst, s.Protocol, s.Rule, s.Expires)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%ds\t%s\n", src, dst, s.Protocol, s.Rule, s.Expires, sessionReason(cfg, s))
+	}
+	w.Flush()
+	return b.String(), nil
+}
+
+func sessionReason(cfg config.Config, s dataplane.Session) string {
+	p, ok := cfg.FindPolicy(s.Rule)
+	if !ok {
+		return "rule no longer present"
+	}
+	port := 0
+	if s.DstPort != "" {
+		port, _ = strconv.Atoi(s.DstPort)
+	}
+	q := config.FlowQuery{
+		FromZone:        p.FromZone,
+		ToZone:          p.ToZone,
+		Protocol:        s.Protocol,
+		Source:          s.Src,
+		Destination:     s.Dst,
+		DestinationPort: port,
+	}
+	return cfg.MatchFlow(q).Summary()
+}
+
+func (e *Engine) showPolicyMatchLocked(args []string, mode string) (string, error) {
+	cfg := e.activeConfigLocked()
+	if mode == "configure" {
+		cfg = e.Candidate
+	}
+	q, err := parseFlowQuery(args)
+	if err != nil {
+		return "", err
+	}
+	zones := map[string]bool{}
+	for _, z := range cfg.Zones {
+		zones[z] = true
+	}
+	if !zones[q.FromZone] {
+		return "", fmt.Errorf("undefined from-zone %q", q.FromZone)
+	}
+	if q.ToZone != config.LocalZone && !zones[q.ToZone] {
+		return "", fmt.Errorf("undefined to-zone %q", q.ToZone)
+	}
+	res := cfg.MatchFlow(q)
+	return config.RenderMatchResult(q, res), nil
+}
+
+func parseFlowQuery(args []string) (config.FlowQuery, error) {
+	q := config.FlowQuery{}
+	for i := 0; i < len(args); i += 2 {
+		if i+1 >= len(args) {
+			return q, fmt.Errorf("missing value for %q", args[i])
+		}
+		key, val := args[i], args[i+1]
+		switch key {
+		case "from-zone", "from":
+			q.FromZone = val
+		case "to-zone", "to":
+			q.ToZone = val
+		case "protocol", "proto":
+			q.Protocol = val
+		case "source", "source-address":
+			q.Source = val
+		case "destination", "destination-address":
+			q.Destination = val
+		case "destination-port", "port":
+			n, err := strconv.Atoi(val)
+			if err != nil {
+				return q, fmt.Errorf("destination-port must be an integer")
+			}
+			q.DestinationPort = n
+		default:
+			return q, fmt.Errorf("unknown policy-match keyword %q", key)
+		}
+	}
+	if q.FromZone == "" || q.ToZone == "" || q.Protocol == "" || q.Source == "" || q.Destination == "" {
+		return q, fmt.Errorf("usage: show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp> source <ip> destination <ip> [destination-port <port>]")
+	}
+	ip := net.ParseIP(q.Source)
+	if ip == nil || ip.To4() == nil {
+		return q, fmt.Errorf("invalid IPv4 source %q", q.Source)
+	}
+	ip = net.ParseIP(q.Destination)
+	if ip == nil || ip.To4() == nil {
+		return q, fmt.Errorf("invalid IPv4 destination %q", q.Destination)
+	}
+	switch q.Protocol {
+	case "tcp", "udp":
+		if q.DestinationPort < 1 || q.DestinationPort > 65535 {
+			return q, fmt.Errorf("destination-port 1..65535 is required for %s", q.Protocol)
+		}
+	case "icmp":
+		if q.DestinationPort != 0 {
+			return q, fmt.Errorf("destination-port is not valid for icmp")
+		}
+	default:
+		return q, fmt.Errorf("unsupported protocol %q (want tcp, udp or icmp)", q.Protocol)
+	}
+	return q, nil
+}
+
+func (e *Engine) showAddressBooksLocked() (string, error) {
+	cfg := e.activeConfigLocked()
+	names := make([]string, 0, len(cfg.AddressBooks))
+	for name := range cfg.AddressBooks {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "ADDRESS-BOOK\tENTRY")
+	for _, name := range names {
+		entries := append([]string(nil), cfg.AddressBooks[name]...)
+		sort.Strings(entries)
+		if len(entries) == 0 {
+			fmt.Fprintf(w, "%s\t(none)\n", name)
+			continue
+		}
+		for _, entry := range entries {
+			fmt.Fprintf(w, "%s\t%s\n", name, entry)
+		}
+	}
+	w.Flush()
+	return b.String(), nil
+}
+
+func (e *Engine) showApplicationsLocked() (string, error) {
+	cfg := e.activeConfigLocked()
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "APPLICATION\tPROTOCOL\tPORT")
+	names := make([]string, 0, len(cfg.Applications))
+	for name := range cfg.Applications {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		app := cfg.Applications[name]
+		port := "-"
+		if app.DestinationPort != 0 {
+			port = strconv.Itoa(app.DestinationPort)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", name, app.Protocol, port)
+	}
+	w.Flush()
+	fmt.Fprintln(&b, "APPLICATION-SET\tAPPLICATION")
+	setNames := make([]string, 0, len(cfg.ApplicationSets))
+	for name := range cfg.ApplicationSets {
+		setNames = append(setNames, name)
+	}
+	sort.Strings(setNames)
+	w = tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	for _, name := range setNames {
+		members := append([]string(nil), cfg.ApplicationSets[name].Members...)
+		sort.Strings(members)
+		if len(members) == 0 {
+			fmt.Fprintf(w, "%s\t(none)\n", name)
+			continue
+		}
+		for _, member := range members {
+			fmt.Fprintf(w, "%s\t%s\n", name, member)
+		}
 	}
 	w.Flush()
 	return b.String(), nil
@@ -558,8 +723,17 @@ const helpText = `Commands:
   delete zone <zone>
   set interface <iface> zone <zone>
   delete interface <iface>
-  set policy <from> <to> <name> match protocol <tcp|udp|icmp|any>
-      [destination-port <port>] [source-address <cidr>] [destination-address <cidr>]
+  set address-book <name> address <ip-or-cidr>
+  delete address-book <name> [address <ip-or-cidr>]
+  set application <name> protocol <tcp|udp|icmp|any> [destination-port <port>]
+  delete application <name>
+  set application-set <name> application <application-name>
+  delete application-set <name> [application <application-name>]
+  set policy <from> <to> <name> match
+      (application <name> | application-set <name> |
+       protocol <tcp|udp|icmp|any> [destination-port <port>])
+      [source-address <cidr> | source-address-book <name>]
+      [destination-address <cidr> | destination-address-book <name>]
       then <permit|deny>
   delete policy <from> <to> <name>
   set flow session-limit <n>
@@ -569,7 +743,11 @@ const helpText = `Commands:
   commit confirmed <minutes>        apply candidate, roll back unless confirmed in time
   rollback                          discard candidate changes (or cancel a pending commit)
   show security policies            rule hit counters and default/session-limit drops
-  show security flow session        active sessions with endpoints, rule and expiry
+  show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp>
+      source <ip> destination <ip> [destination-port <port>]
+  show security flow session        active sessions with endpoints, rule, expiry and reason
+  show security address-book        configured address books
+  show security applications        configured applications and application sets
   show system status                daemon and conntrack status
   exit / quit                       leave configuration mode or quit
 `
