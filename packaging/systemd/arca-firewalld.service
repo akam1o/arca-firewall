@@ -6,6 +6,7 @@ PartOf=vpp.service
 
 [Service]
 Type=simple
+EnvironmentFile=-/etc/arca-firewall/ha.env
 ExecStart=/usr/bin/arca-firewalld --socket /run/arca-firewall/arcafw.sock --config /etc/arca-firewall/config.json --state /var/lib/arca-firewall/state.json --hooks-dir /run/arca-firewall --metrics-addr 127.0.0.1:9101
 RuntimeDirectory=arca-firewall
 RuntimeDirectoryMode=0750

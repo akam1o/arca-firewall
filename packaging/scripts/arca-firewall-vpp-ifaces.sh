@@ -11,6 +11,17 @@ set -eu
 CONF=${ARCA_FW_IFACES_CONF:-/etc/arca-firewall/vpp-ifaces.conf}
 VPPCTL=${VPPCTL:-vppctl}
 
+# In HA mode the daemon controls interface promotion/demotion via the witness
+# lease. Create the host interfaces in the down state so the daemon can load
+# policy, but do not bring them up or assign addresses here.
+HA_MODE=0
+if [ -r /etc/arca-firewall/ha.env ]; then
+  . /etc/arca-firewall/ha.env
+fi
+if [ "${ARCA_HA_ENABLED:-0}" = "1" ]; then
+  HA_MODE=1
+fi
+
 [ -r "$CONF" ] || exit 0
 command -v "$VPPCTL" >/dev/null 2>&1 || exit 0
 
@@ -33,6 +44,11 @@ while IFS= read -r line; do
   linux_if=$1
   vpp_if=$2
   shift 2
+  if [ "$HA_MODE" = "1" ]; then
+    "$VPPCTL" create host-interface name "$linux_if" >/dev/null 2>&1 || true
+    "$VPPCTL" set interface state "$vpp_if" down >/dev/null 2>&1 || true
+    continue
+  fi
   ip link set "$linux_if" up 2>/dev/null || true
   "$VPPCTL" create host-interface name "$linux_if" >/dev/null 2>&1 || true
   "$VPPCTL" set interface state "$vpp_if" up >/dev/null 2>&1 || true

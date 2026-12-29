@@ -10,7 +10,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${1:-${VERSION:-0.6.0}}"
+VERSION="${1:-${VERSION:-0.7.0}}"
 DIST_DIR="${DIST_DIR:-$ROOT/dist}"
 PLUGIN_SO="${PLUGIN_SO:-}"
 GO="${GO:-go}"
@@ -47,10 +47,14 @@ mkdir -p "$STAGE/DEBIAN" \
 
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GO" build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$STAGE/usr/bin/arca-firewalld" "$ROOT/cmd/arca-firewalld"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GO" build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$STAGE/usr/bin/arcafwctl" "$ROOT/cmd/arcafwctl"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GO" build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$STAGE/usr/bin/arcafw-witness" "$ROOT/cmd/arcafw-witness"
 install -m755 "$PLUGIN_SO" "$STAGE/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so"
 install -m755 "$ROOT/packaging/scripts/arca-firewall-vpp-ifaces.sh" "$STAGE/usr/lib/arca-firewall/vpp-ifaces.sh"
 install -m644 "$ROOT/packaging/systemd/arca-firewalld.service" "$STAGE/usr/lib/systemd/system/arca-firewalld.service"
 install -m644 "$ROOT/packaging/systemd/arca-firewall-vpp-ifaces.service" "$STAGE/usr/lib/systemd/system/arca-firewall-vpp-ifaces.service"
+install -m644 "$ROOT/packaging/systemd/arcafw-witness.service" "$STAGE/usr/lib/systemd/system/arcafw-witness.service"
+install -m644 "$ROOT/packaging/debian/ha.env.example" "$STAGE/usr/share/doc/arca-firewall/ha.env.example"
+install -m644 "$ROOT/packaging/debian/witness.env.example" "$STAGE/usr/share/doc/arca-firewall/witness.env.example"
 install -m644 "$ROOT/configs/example.json" "$STAGE/usr/share/doc/arca-firewall/config.example.json"
 install -m644 "$ROOT/packaging/debian/config.json" "$STAGE/etc/arca-firewall/config.json"
 cat > "$STAGE/etc/arca-firewall/vpp-ifaces.conf" <<'EOF'

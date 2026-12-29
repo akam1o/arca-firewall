@@ -1,0 +1,14 @@
+[Unit]
+Description=arca-firewall HA witness lease service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/arca-firewall/witness.env
+ExecStart=/usr/bin/arcafw-witness --listen 0.0.0.0:9500 --ttl 5s
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
