@@ -54,6 +54,14 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - `arcafwctl restore <file>` はバックアップを検証して原子的に適用し、再起動後も
   維持します（別ホストへの復元にも利用可能）。
 
+### VPP マルチワーカー対応（v0.12）
+
+- VPP ワーカースレッド下で `arca_fw` プラグイン状態を保護。セッション、NAT ポート
+  割り当て、カウンタ、イベント、ブロックリスト、設定リロードを共有スピンロックで保護。
+- `vpp-ifaces.conf` の `rx-queues <n>`（HA インターフェース設定でも対応）で
+  ホストインターフェース RX キューを VPP ワーカーへ分散。
+- ワーカー数別のラボ測定結果は [docs/performance.ja.md](docs/performance.ja.md) を参照。
+
 ### 管理制御・ESP フィルタ・共有ロック（v0.11）
 
 - `set management allowed-source <cidr>` で Linux nftables 管理プレーンと NETCONF
@@ -131,7 +139,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.11.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.12.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -144,7 +152,8 @@ sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
 [docs/ha.ja.md](docs/ha.ja.md)、IPsec VPN の設定は [docs/ipsec.ja.md](docs/ipsec.ja.md)、
 NETCONF over SSH は [docs/netconf.ja.md](docs/netconf.ja.md)、Suricata 連携は
 [docs/suricata.ja.md](docs/suricata.ja.md)、v0.11 の管理・ESP・ロック制御は
-[docs/management.ja.md](docs/management.ja.md) を参照してください。
+[docs/management.ja.md](docs/management.ja.md)、マルチワーカー性能測定結果は
+[docs/performance.ja.md](docs/performance.ja.md) を参照してください。
 
 プラグインを VPP のプラグインディレクトリ（例:
 `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`）へインストールし、VPP を
@@ -245,7 +254,9 @@ arca-fw# show security nat
 - VPP のデータインターフェース作成と IP アドレス設定は VPP 側で行います。
   デーモンはゾーン割り当て、ポリシー、NAT、セッションを管理します。VPP を再起動した
   場合はインターフェースの再作成とデーモンの再適用が必要です。
-- `arca_fw_plugin` は VPP のメインスレッドで処理します（ワーカースレッド対応は未実装）。
+- `arca_fw_plugin` は VPP ワーカースレッドに対応していますが、現在はセッション／NAT／
+  状態更新に単一の共有スピンロックを使用します。測定結果と制約は
+  [docs/performance.ja.md](docs/performance.ja.md) を参照してください。
 - メトリクスエンドポイントは既定でループバックに待ち受けます。Prometheus から参照する
   場合は `--metrics-addr 0.0.0.0:9101` などを指定してください。認証はありません。
 - 管理プレーン（`to-zone local`）は Linux の nftables と conntrack で適用します。

@@ -4,21 +4,20 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.11.0
+## Status at v0.12.0
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
 - Transit ESP is filtered by zone policy (`protocol esp`) while local IPsec ESP is preserved, management source allowlists are enforced, and the CLI and NETCONF share a configuration lock with release on disconnect (v0.11).
-- The VPP plugin runs on the main thread (v0.12). HA synchronizes the entire session table on each heartbeat (v0.17).
+- The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes the entire session table on each heartbeat (v0.17).
 - Suricata EVE JSON alerts can trigger temporary source IP blocks after detection. Inline IPS to block the triggering packet is planned for v0.21.
 
-## Proposed milestones from v0.12
+## Proposed milestones from v0.13
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.12 | VPP multi-worker support, parallel session and NAT processing | Use the same session and NAT mapping in both directions without concurrent allocation conflicts. Publish throughput, connections per second, concurrent sessions and p99 latency by worker count. |
 | v0.13 | Address sets, FQDNs, schedules, policy diagnostics | Reflect DNS and schedule changes in decisions and distinguish shadowed rules from unused rules. |
 | v0.14 | VLANs, LACP, VRFs | Apply zones per VLAN, isolate sessions across VRFs with overlapping addresses and maintain traffic after a member link fails. |
 | v0.15 | DoS protection, rate limits, source spoofing protection | Set per-zone thresholds, count excess and spoofed packets dropped and preserve unaffected established flows. |

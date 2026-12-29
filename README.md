@@ -65,6 +65,16 @@ implementation structure.
   firewall host (for example a replacement/second host), persisting it across
   restarts.
 
+### VPP multi-worker support (v0.12)
+
+- Thread-safe `arca_fw` plugin state under VPP worker threads, with a shared
+  spinlock protecting sessions, NAT port allocation, counters, events,
+  blocklist and reloads.
+- `rx-queues <n>` in `vpp-ifaces.conf` (also HA interface setup) distributes
+  host-interface RX queues across VPP workers.
+- Lab measurements by worker count are published in
+  [docs/performance.md](docs/performance.md).
+
 ### Management controls, ESP filtering and shared locks (v0.11)
 
 - `set management allowed-source <cidr>` restricts new management connections
@@ -150,7 +160,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.11.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.12.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -164,7 +174,8 @@ active/standby HA deployment and verification are in [docs/ha.md](docs/ha.md),
 IPsec VPN configuration is in [docs/ipsec.md](docs/ipsec.md), NETCONF over SSH
 is in [docs/netconf.md](docs/netconf.md), Suricata integration is in
 [docs/suricata.md](docs/suricata.md), and v0.11 management/ESP/lock controls are
-in [docs/management.md](docs/management.md).
+in [docs/management.md](docs/management.md), and multi-worker performance
+measurements are in [docs/performance.md](docs/performance.md).
 
 Install the plugin into VPP's plugin directory (for example
 `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`) and restart VPP.
@@ -268,8 +279,9 @@ arca-fw# show security nat
   `arca-firewall-vpp-ifaces.service` from `/etc/arca-firewall/vpp-ifaces.conf`
   (or externally); if VPP restarts, the setup unit recreates them and the
   daemon reapplies the configuration via systemd ordering.
-- The `arca_fw_plugin` processes IPv4 and IPv6 packets on the VPP main thread (no
-  worker threading in the plugin yet).
+- The `arca_fw_plugin` supports VPP worker threads, but currently uses a single
+  shared spinlock for session/NAT/state updates; see
+  [docs/performance.md](docs/performance.md) for measurements and limits.
 - The metrics endpoint listens on loopback by default; pass
   `--metrics-addr 0.0.0.0:9101` (or the desired address) to expose it to a
   Prometheus server. There is no authentication on the metrics endpoint.

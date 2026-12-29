@@ -105,6 +105,18 @@ touching the data plane.
   atomically with the same restore-on-failure behavior as commit, persists it,
   and clears any pending confirmed commit.
 
+## Multi-worker VPP support (v0.12)
+
+- The `arca_fw` plugin protects all mutable state (sessions, bihash, NAT port
+  allocation, counters, events, blocklist, IPsec endpoint pairs, lease and
+  config reload) with a global spinlock (`fw_main.lock`). Packet nodes and CLI
+  operations acquire the same lock; packet parsing/rewriting/enqueueing stay in
+  the calling worker context.
+- Time is read from the current VPP thread (`vlib_time_now(vlib_get_main())`).
+- `vpp-ifaces.conf` supports optional `rx-queues <n>` (setup script and HA
+  interface controller) so host-interface RX queues can be distributed across
+  VPP workers. Lab measurements by worker count are in `docs/performance.md`.
+
 ## Management controls, ESP filtering and locks (v0.11)
 
 - Optional `management.allowed_sources` is rendered as nftables interval sets and

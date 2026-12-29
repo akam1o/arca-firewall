@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.11)
+## Supported platforms (v0.12)
 
 | Component | Supported |
 | --- | --- |
@@ -84,8 +84,9 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 ## Known limitations
 
 - IPv6 NAT/NAPT is not implemented; NAT rules are IPv4 only.
-- The VPP plugin processes packets on the VPP main thread (no worker threading
-  yet).
+- The VPP plugin supports VPP worker threads; a shared spinlock protects
+  session/NAT/state updates, so per-worker sharded tables and lock-free scaling
+  are not implemented yet. See [performance.md](performance.md).
 - HA is active/standby for two nodes with a required witness service, no
   preemption, and no VRRP/shared-MAC support. Management-plane filtering is
   node-local, so both nodes need the `tcp/9443` management permit rule. See
@@ -110,9 +111,10 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 - VPP data interfaces and addresses are configured by
   `arca-firewall-vpp-ifaces.service` from `/etc/arca-firewall/vpp-ifaces.conf`
   (or externally); if VPP restarts, the setup unit recreates them and the
-  daemon reapplies the configuration via systemd ordering. In HA mode the
-  interfaces are created down and promotion/demotion is controlled by the HA
-  manager.
+  daemon reapplies the configuration via systemd ordering. The optional
+  `rx-queues <n>` field configures multiple host-interface RX queues for VPP
+  workers. In HA mode the interfaces are created down and promotion/demotion is
+  controlled by the HA manager.
 - Management plane (`to-zone local`) filtering uses Linux nftables/conntrack;
   transit/NAT traffic bypasses Linux.
 - Prometheus metrics listen on loopback by default and have no authentication.

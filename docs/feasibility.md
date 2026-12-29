@@ -87,8 +87,9 @@ integration is log-driven rather than inline IPS; see `docs/suricata.md`.
 ## Limitations
 
 - IPv6 NAT/NAPT is not implemented; NAT rules are IPv4 only.
-- `arca_fw_plugin` currently processes packets on the VPP main thread; worker
-  multithreading and lock-free per-worker session tables are future work.
+- `arca_fw_plugin` supports VPP worker threads with a shared spinlock for
+  session/NAT/state updates (v0.12); lock-free per-worker session tables are
+  future work. See `docs/performance.md`.
 - VPP data interface creation and IP addressing are managed by the packaging
   setup service / HA manager (VPP host interfaces from
   `/etc/arca-firewall/vpp-ifaces.conf`). If VPP restarts, the setup service and
