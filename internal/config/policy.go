@@ -305,6 +305,8 @@ func appMatchesFlow(app AppMatch, q FlowQuery) bool {
 		return q.Protocol == "icmp"
 	case "icmpv6":
 		return q.Protocol == "icmpv6"
+	case "esp":
+		return q.Protocol == "esp"
 	case "tcp", "udp":
 		if q.Protocol != app.Protocol {
 			return false

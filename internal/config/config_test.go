@@ -378,3 +378,47 @@ func TestSuricataConfig(t *testing.T) {
 		t.Fatalf("delete suricata did not reset defaults: %+v", c.Suricata)
 	}
 }
+
+func TestManagementAndESPConfig(t *testing.T) {
+	c := NewDefault()
+	if err := c.Set([]string{"management", "allowed-source", "192.0.2.10"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Set([]string{"management", "allowed-source", "2001:db8::/32"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Set([]string{"policy", "trust", "untrust", "allow-esp", "match", "protocol", "esp", "then", "permit"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Set([]string{"zone", "trust"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Set([]string{"zone", "untrust"}); err != nil {
+		t.Fatal(err)
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if c.Management == nil || len(c.Management.AllowedSources) != 2 || c.Management.AllowedSources[0] != "192.0.2.10/32" {
+		t.Fatalf("management sources: %+v", c.Management)
+	}
+	if !strings.Contains(c.Render(), "allowed-source 192.0.2.10/32;") {
+		t.Fatalf("render missing management section:\n%s", c.Render())
+	}
+	// ESP is not valid for NAT.
+	bad := c.Clone()
+	bad.NATRules = []NATRule{{Name: "n", Kind: "snat", FromZone: "trust", ToZone: "untrust", Protocol: "esp", TranslateSource: "198.51.100.1"}}
+	if err := bad.Validate(); err == nil {
+		t.Fatal("ESP NAT should be rejected")
+	}
+	if err := c.Delete([]string{"management", "allowed-source", "192.0.2.10/32"}); err != nil {
+		t.Fatal(err)
+	}
+	if c.Management == nil || len(c.Management.AllowedSources) != 1 {
+		t.Fatalf("delete management source failed: %+v", c.Management)
+	}
+	if err := c.Delete([]string{"management"}); err != nil || c.Management != nil {
+		t.Fatalf("delete management failed: %+v %v", c.Management, err)
+	}
+}

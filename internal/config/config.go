@@ -37,6 +37,7 @@ type Config struct {
 	NATRules        []NATRule                 `json:"nat_rules,omitempty"`
 	IPsecProfiles   []IPsecProfile            `json:"ipsec_profiles,omitempty"`
 	Suricata        SuricataConfig            `json:"suricata"`
+	Management      *ManagementConfig         `json:"management,omitempty"`
 	Policies        []Policy                  `json:"policies,omitempty"`
 	Flow            Flow                      `json:"flow"`
 }
@@ -101,6 +102,11 @@ type SuricataConfig struct {
 // DefaultSuricata returns the default Suricata integration settings.
 func DefaultSuricata() SuricataConfig {
 	return SuricataConfig{EveLog: "/var/log/suricata/eve.json", BlockTimeout: 300}
+}
+
+// ManagementConfig holds management-plane access restrictions.
+type ManagementConfig struct {
+	AllowedSources []string `json:"allowed_sources,omitempty"`
 }
 
 // Application defines a reusable protocol and destination port match.
@@ -211,6 +217,9 @@ func (c Config) Clone() Config {
 	out.Policies = append([]Policy(nil), c.Policies...)
 	out.NATRules = append([]NATRule(nil), c.NATRules...)
 	out.IPsecProfiles = append([]IPsecProfile(nil), c.IPsecProfiles...)
+	if c.Management != nil {
+		out.Management = &ManagementConfig{AllowedSources: append([]string(nil), c.Management.AllowedSources...)}
+	}
 	out.Interfaces = make(map[string]string, len(c.Interfaces))
 	for k, v := range c.Interfaces {
 		out.Interfaces[k] = v
@@ -357,6 +366,9 @@ func (c Config) Validate() error {
 			for _, app := range c.NATAppMatches(n) {
 				if app.Protocol == "icmpv6" {
 					return fmt.Errorf("%s: IPv6 protocols are not supported by IPv4 NAT", where)
+				}
+				if app.Protocol == "esp" {
+					return fmt.Errorf("%s: ESP is not supported by NAT", where)
 				}
 			}
 			if n.Kind == "snat" {
@@ -553,6 +565,13 @@ func (c Config) Validate() error {
 			seenMarks[m] = p.Key()
 		}
 	}
+	if c.Management != nil {
+		for _, src := range c.Management.AllowedSources {
+			if err := validateCIDR(src); err != nil {
+				return fmt.Errorf("management allowed-source: %v", err)
+			}
+		}
+	}
 	if c.Suricata.Enabled && strings.TrimSpace(c.Suricata.EveLog) == "" {
 		return fmt.Errorf("suricata eve-log must be set when suricata is enabled")
 	}
@@ -670,7 +689,7 @@ func validateProtocolPort(where, protocol string, port int) error {
 		if port < 1 || port > 65535 {
 			return fmt.Errorf("%s: destination-port must be 1..65535 for %s", where, protocol)
 		}
-	case "icmp", "icmpv6":
+	case "icmp", "icmpv6", "esp":
 		if port != 0 {
 			return fmt.Errorf("%s: destination-port is not valid for %s", where, protocol)
 		}
@@ -679,7 +698,7 @@ func validateProtocolPort(where, protocol string, port int) error {
 			return fmt.Errorf("%s: destination-port requires tcp or udp", where)
 		}
 	default:
-		return fmt.Errorf("%s: unsupported protocol %q (want tcp, udp, icmp or any)", where, protocol)
+		return fmt.Errorf("%s: unsupported protocol %q (want tcp, udp, icmp, icmpv6, esp or any)", where, protocol)
 	}
 	return nil
 }
@@ -763,6 +782,26 @@ func (c *Config) Normalize() {
 		}
 		sort.Strings(out)
 		c.ApplicationSets[name] = ApplicationSet{Members: out}
+	}
+	if c.Management != nil {
+		seen := map[string]bool{}
+		out := make([]string, 0, len(c.Management.AllowedSources))
+		for _, src := range c.Management.AllowedSources {
+			norm := normalizeCIDR(src)
+			if validateCIDR(norm) != nil {
+				norm = src
+			}
+			if !seen[norm] {
+				seen[norm] = true
+				out = append(out, norm)
+			}
+		}
+		sort.Strings(out)
+		if len(out) == 0 {
+			c.Management = nil
+		} else {
+			c.Management.AllowedSources = out
+		}
 	}
 	sort.Slice(c.IPsecProfiles, func(i, j int) bool { return c.IPsecProfiles[i].Name < c.IPsecProfiles[j].Name })
 	seen := map[string]bool{}
@@ -972,6 +1011,8 @@ func (c *Config) Set(args []string) error {
 		return c.setIPsec(args[1:])
 	case "suricata":
 		return c.setSuricata(args[1:])
+	case "management":
+		return c.setManagement(args[1:])
 	case "policy":
 		return c.setPolicy(args[1:])
 	case "nat":
@@ -979,6 +1020,27 @@ func (c *Config) Set(args []string) error {
 	default:
 		return fmt.Errorf("unknown set target %q", args[0])
 	}
+}
+
+func (c *Config) setManagement(args []string) error {
+	if len(args) != 2 || args[0] != "allowed-source" {
+		return fmt.Errorf("usage: set management allowed-source <ip-or-cidr>")
+	}
+	if validateCIDR(args[1]) != nil {
+		return fmt.Errorf("invalid management allowed-source %q", args[1])
+	}
+	if c.Management == nil {
+		c.Management = &ManagementConfig{}
+	}
+	entry := normalizeCIDR(args[1])
+	for _, existing := range c.Management.AllowedSources {
+		if normalizeCIDR(existing) == entry {
+			return nil
+		}
+	}
+	c.Management.AllowedSources = append(c.Management.AllowedSources, entry)
+	sort.Strings(c.Management.AllowedSources)
+	return nil
 }
 
 func parseOnOff(s string) (bool, error) {
@@ -1403,6 +1465,33 @@ func (c *Config) Delete(args []string) error {
 			return fmt.Errorf("nat rule %q not found", args[2])
 		}
 		return fmt.Errorf("usage: delete nat <name>")
+	case "management":
+		if len(args) == 1 {
+			c.Management = nil
+			return nil
+		}
+		if len(args) != 3 || args[1] != "allowed-source" {
+			return fmt.Errorf("usage: delete management [allowed-source <ip-or-cidr>]")
+		}
+		if c.Management == nil {
+			return nil
+		}
+		target := normalizeCIDR(args[2])
+		if validateCIDR(target) != nil {
+			target = args[2]
+		}
+		out := c.Management.AllowedSources[:0]
+		for _, e := range c.Management.AllowedSources {
+			if normalizeCIDR(e) != target {
+				out = append(out, e)
+			}
+		}
+		if len(out) == 0 {
+			c.Management = nil
+		} else {
+			c.Management.AllowedSources = out
+		}
+		return nil
 	case "suricata":
 		if len(args) == 1 {
 			c.Suricata = DefaultSuricata()
@@ -1464,7 +1553,15 @@ func (c Config) Render() string {
 	if c.Hostname != "" {
 		fmt.Fprintf(&b, "    hostname %s;\n", c.Hostname)
 	}
-	b.WriteString("}\nsecurity {\n    address-book {\n")
+	b.WriteString("}\n")
+	if c.Management != nil && len(c.Management.AllowedSources) > 0 {
+		b.WriteString("management {\n")
+		for _, src := range c.Management.AllowedSources {
+			fmt.Fprintf(&b, "    allowed-source %s;\n", src)
+		}
+		b.WriteString("}\n")
+	}
+	b.WriteString("security {\n    address-book {\n")
 	bookNames := make([]string, 0, len(c.AddressBooks))
 	for name := range c.AddressBooks {
 		bookNames = append(bookNames, name)
