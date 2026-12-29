@@ -117,7 +117,7 @@ func (d *VPPDataPlane) interfaceIndexByName(name string) (int, bool) {
 	sc := bufio.NewScanner(strings.NewReader(out))
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
-		if len(fields) >= 2 && fields[0] == name {
+		if len(fields) >= 3 && fields[0] == name && (fields[2] == "up" || fields[2] == "down") {
 			idx, err := strconv.Atoi(fields[1])
 			if err == nil {
 				return idx, true
@@ -135,7 +135,7 @@ func (d *VPPDataPlane) interfaceNameByIndex(idx int) (string, bool) {
 	sc := bufio.NewScanner(strings.NewReader(out))
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
-		if len(fields) >= 2 {
+		if len(fields) >= 3 && (fields[2] == "up" || fields[2] == "down") {
 			n, err := strconv.Atoi(fields[1])
 			if err == nil && n == idx {
 				return fields[0], true
