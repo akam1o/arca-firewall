@@ -16,6 +16,8 @@ arca-firewalld
     ├── committed configuration /etc/arca-firewall/config.json
     └── data plane
           ├── VPP arca_fw_plugin (VPP 26.10)
+          │     ├── ip4-unicast prerouting: sessions + DNAT/static inbound
+          │     └── ip4-output postrouting: policy, sessions, SNAT/static outbound
           └── Linux management plane (nftables table inet arca_fw_local)
 ```
 
@@ -28,7 +30,9 @@ arca-firewalld
 - Zones are named groups of interfaces. The reserved `local` zone represents
   the firewall itself and is used only as a policy destination.
 - `interfaces` maps an interface to one zone. Interfaces used by transit
+  policies/NAT are VPP interface names (for example `host-eth1`); management
   interfaces (for example `eth0`) remain Linux interfaces.
+- `nat_rules` defines SNAT, DNAT and static NAT rules.
 - `policies` is an ordered list; within a source/destination zone pair the first
   matching rule wins. Transit rules apply to VPP interfaces; `to-zone local`
   rules apply to the Linux management plane.
@@ -36,17 +40,28 @@ arca-firewalld
 
 Validation runs on `commit` and `commit check`: undefined zone, address-book,
 application and application-set references, invalid protocols/ports/addresses,
+NAT parameters, duplicate policies and invalid limits are rejected before
 touching the data plane.
 
 ## VPP plugin mapping
 
+- The daemon renders a text configuration (`FLOW`, `IFACE`, `RULE`, `SNAT`,
+  `DNAT`, `STATIC`) and loads it atomically with `vppctl arca-fw load <file>`.
 - `arca-fw-prerouting` on `ip4-unicast` looks up active sessions by 5-tuple.
+  Established forward packets get forward NAT; reverse packets get reverse NAT.
+  New flows matching DNAT/static-inbound rules get destination translation and
   a pending session before route lookup.
 - `arca-fw-postrouting` on `ip4-output` evaluates first-match zone-pair policy
+  for new flows (original source, post-DNAT destination/port), creates sessions,
+  applies SNAT/static-outbound translation and rewrites source/port/checksums.
+- SNAT port ranges allocate unique translated source ports per protocol/source
   IP; when exhausted, the new flow is dropped, existing sessions are untouched
   and the translation failure counter is incremented.
+- `vppctl arca-fw show rules` returns rule hits, NAT attempts and global stats
+  (default drops, session limit drops, NAT failures, active sessions, limit).
 - `vppctl arca-fw show sessions` returns active sessions with original and
   translated endpoints, protocol, applied rule and remaining expiry.
+- Reloading configuration preserves sessions whose permit rule and NAT rule
   still exist and removes sessions for deleted rules.
 
 ## Management plane and recovery
@@ -65,6 +80,7 @@ touching the data plane.
 - If an apply fails, the previous configuration is restored. If restoration also
   fails, the fail-closed configuration stays active and a critical error is
   recorded and logged.
+- The daemon monitors NAT failure counters and logs new translation failures.
 
 ## Test hooks
 

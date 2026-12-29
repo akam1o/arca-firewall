@@ -2,7 +2,8 @@
 
 [English](README.md) | [日本語](README.ja.md)
 
-**arca-firewall** is a VPP-based zone stateful IPv4 firewall for Linux. `arca-firewalld` manages persistent configuration,
+**arca-firewall** is VPP-based zone stateful IPv4 firewall with SNAT, DNAT and
+static NAT for Linux. `arca-firewalld` manages persistent configuration,
 candidate/commit workflow and automatic rollback, while `arcafwctl` provides
 interactive and single-command CLI.
 
@@ -47,6 +48,18 @@ implementation structure.
   first-match decision and number of matching rules.
 - Undefined references are rejected by `commit check` and `commit` before the
   data plane is changed.
+
+### IPv4 NAT
+
+- SNAT with optional source port range (`translate source <ip> [port-range a-b]`).
+- DNAT with destination address and optional port translation
+  (`translate destination <ip> [translate-port <port>]`).
+- Static 1:1 NAT between internal and external zones/addresses.
+- Session display shows original source/destination and translated
+  source/destination addresses and ports in the same row.
+- When a SNAT port range is exhausted, existing flows continue to work, new
+  translations are rejected and the translation failure count is recorded
+  (`show security nat` and daemon journal).
 
 ## Build
 
@@ -101,6 +114,7 @@ Single-command use:
 sudo arcafwctl 'show | compare'
 sudo arcafwctl show security policies
 sudo arcafwctl show security flow session
+sudo arcafwctl show security nat
 sudo arcafwctl show security address-book
 sudo arcafwctl show security applications
 sudo arcafwctl show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
@@ -121,17 +135,28 @@ arca-fw# set application-set web application http
 arca-fw# set policy trust untrust allow-web match application-set web source-address-book corp-nets destination-address-book server-net then permit
 ```
 
+### NAT
+
+```
+arca-fw# set nat snat snat-udp from-zone trust to-zone untrust protocol udp destination-port 5000 source-address 192.0.2.10 translate source 198.51.100.1 port-range 40000-40001
+arca-fw# set nat dnat dnat-web from-zone untrust to-zone trust protocol tcp destination-port 8080 destination-address 192.0.2.10 translate destination 192.0.2.20 translate-port 80
+arca-fw# set nat static static-1 internal-zone trust external-zone untrust internal-address 192.0.2.30 external-address 198.51.100.30
+arca-fw# commit check
+arca-fw# commit
+arca-fw# show security nat
+```
+
 ## Limitations
 
 - IPv4 only.
 - Single standalone node (no HA/session sync yet).
 - VPP data interface creation and IP addressing are configured on VPP (for
   example via host interfaces and VPP startup scripts); the daemon manages zone
-  assignment, policy and session state. If VPP restarts, interfaces must
+  assignment, policy, NAT and session state. If VPP restarts, interfaces must
   be recreated and the daemon reapplied.
 - The `arca_fw_plugin` processes packets on the VPP main thread (no worker
   threading in the plugin yet).
 - Management plane policies (`to-zone local`) are enforced on Linux with
-  nftables and conntrack; transit traffic bypasses Linux.
+  nftables and conntrack; transit/NAT traffic bypasses Linux.
 - Policy changes reload the complete VPP plugin configuration atomically rather
   than incrementally updating rules.

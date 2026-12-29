@@ -17,6 +17,8 @@ The transit data plane is therefore based on FD.io VPP 26.10.
 - Removing a permit rule invalidates its existing sessions while preserving
   unrelated sessions.
 - Configurable session table limit that rejects and counts untrackable flows.
+- IPv4 SNAT, DNAT and static NAT, with session-level visibility of original and
+  translated addresses/ports and recorded translation failures when a SNAT port
   range is exhausted.
 
 ## Why a custom VPP plugin
@@ -25,16 +27,21 @@ VPP's built-in ACL plugin provides stateless ACLs and per-interface stateful
 reflection. Its stateful reflection is scoped per interface/lookup context, so it
 does not directly express cross-interface zone-pair stateful policy with
 independent session invalidation, session listing with applied rule/expiry, and
+integrated NAT translation tracking required by the v0.1-v0.3 acceptance tests.
 
 `arca_fw_plugin` is a small VPP plugin that implements the stateful firewall and
+NAT requirements directly in the VPP graph:
 
 - `arca-fw-prerouting` on the `ip4-unicast` feature arc (before route lookup)
+  handles session lookup and destination NAT / static inbound translation.
 - `arca-fw-postrouting` on the `ip4-output` feature arc (after route lookup,
   where both input and output interfaces are known) enforces first-match
+  zone-pair policies, creates sessions, applies SNAT/static outbound
   translation, and records counters and translation failures.
 - Sessions are stored in a VPP bihash keyed by the forward/reverse 5-tuples and
   expose original and translated endpoints, protocol, applied rule, expiry and
   timeout.
+- Counters, NAT attempts/failures, and sessions are retrieved through CLI
   commands (`arca-fw show rules`, `arca-fw show sessions`) consumed by the Go
   daemon. Configuration is loaded atomically with `arca-fw load <file>`.
 
@@ -42,6 +49,7 @@ independent session invalidation, session listing with applied rule/expiry, and
 
 The management NIC stays on Linux (not owned by VPP). Policies with
 `to-zone local` (for example management SSH) are enforced by a dedicated Linux
+nftables table (`arca_fw_local`) and conntrack marks. Transit and NAT traffic
 does not pass through Linux.
 
 ## Limitations
@@ -55,3 +63,4 @@ does not pass through Linux.
 - Policy changes reload the complete plugin configuration; existing sessions
   are preserved for unchanged permit rules and removed for deleted rules.
 - Management plane filtering uses Linux nftables/conntrack.
+- No NAT64, IPv6, HA/session sync, or IPsec yet.

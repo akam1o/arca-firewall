@@ -3,8 +3,8 @@
 English | [日本語](README.ja.md)
 
 **arca-firewall** は VPP ベースのゾーン単位ステートフル IPv4 ファイアウォールです。
-`arca-firewalld` が設定の永続化・候補設定とコミット・自動復旧を、`arcafwctl` が
-対話形式と単発コマンドを提供します。
+SNAT、DNAT、静的 NAT に対応し、`arca-firewalld` が設定の永続化・候補設定とコミット・
+自動復旧を、`arcafwctl` が対話形式と単発コマンドを提供します。
 
 転送データプレーンは VPP 26.10 の `arca_fw_plugin` プラグインです。管理インターフェースは
 Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレーンで適用します。
@@ -38,6 +38,16 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   全一致ルールを表示。
 - `show security flow session` に `REASON` 列を追加。
 - 未定義参照は `commit check` / `commit` で適用前に拒否。
+
+### IPv4 NAT
+
+- 送信元ポート範囲を指定できる SNAT（`translate source <ip> [port-range a-b]`）。
+- 宛先アドレスとポート変換に対応した DNAT
+  （`translate destination <ip> [translate-port <port>]`）。
+- 内部ゾーンと外部ゾーンのアドレス間の 1:1 静的 NAT。
+- セッション表示で変換前後の送信元・宛先アドレスとポートを同じ行に表示。
+- SNAT ポート範囲が枯渇しても既存通信を維持し、新規変換を拒否して変換失敗件数を
+  記録（`show security nat` とデーモンログ）。
 
 ## ビルド
 
@@ -90,6 +100,7 @@ arca-fw# show security flow session
 sudo arcafwctl 'show | compare'
 sudo arcafwctl show security policies
 sudo arcafwctl show security flow session
+sudo arcafwctl show security nat
 sudo arcafwctl show security address-book
 sudo arcafwctl show security applications
 sudo arcafwctl show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
@@ -110,15 +121,26 @@ arca-fw# set application-set web application http
 arca-fw# set policy trust untrust allow-web match application-set web source-address-book corp-nets destination-address-book server-net then permit
 ```
 
+### NAT
+
+```
+arca-fw# set nat snat snat-udp from-zone trust to-zone untrust protocol udp destination-port 5000 source-address 192.0.2.10 translate source 198.51.100.1 port-range 40000-40001
+arca-fw# set nat dnat dnat-web from-zone untrust to-zone trust protocol tcp destination-port 8080 destination-address 192.0.2.10 translate destination 192.0.2.20 translate-port 80
+arca-fw# set nat static static-1 internal-zone trust external-zone untrust internal-address 192.0.2.30 external-address 198.51.100.30
+arca-fw# commit check
+arca-fw# commit
+arca-fw# show security nat
+```
+
 ## 制約
 
 - IPv4 のみ。
 - 単体構成（HA・セッション同期は未対応）。
 - VPP のデータインターフェース作成と IP アドレス設定は VPP 側で行います。
-  デーモンはゾーン割り当て、ポリシー、セッションを管理します。VPP を再起動した
+  デーモンはゾーン割り当て、ポリシー、NAT、セッションを管理します。VPP を再起動した
   場合はインターフェースの再作成とデーモンの再適用が必要です。
 - `arca_fw_plugin` は VPP のメインスレッドで処理します（ワーカースレッド対応は未実装）。
 - 管理プレーン（`to-zone local`）は Linux の nftables と conntrack で適用します。
-  転送通信は Linux を経由しません。
+  転送・NAT 通信は Linux を経由しません。
 - ポリシー変更は VPP プラグイン設定全体を原子的に再読み込みします（差分適用では
   ありません）。
