@@ -1,0 +1,69 @@
+package ha
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParseIfacesConf(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "vpp-ifaces.conf")
+	data := `# comment
+ens19 host-ens19 10.10.1.1/24 2001:db8:1::1/64
+ens20 host-ens20 mac 02:00:00:00:00:20 10.10.2.1/24
+`
+	if err := os.WriteFile(p, []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+	specs, err := ParseIfacesConf(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(specs) != 2 {
+		t.Fatalf("got %d specs", len(specs))
+	}
+	if specs[0].LinuxIf != "ens19" || specs[0].VPPIf != "host-ens19" || len(specs[0].Addrs) != 2 {
+		t.Fatalf("unexpected spec 0: %+v", specs[0])
+	}
+	if specs[1].MAC != "02:00:00:00:00:20" || len(specs[1].Addrs) != 1 || specs[1].Addrs[0] != "10.10.2.1/24" {
+		t.Fatalf("unexpected spec 1: %+v", specs[1])
+	}
+}
+
+func TestVPPInterfaceControllerPromoteDemote(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "vpp-ifaces.conf")
+	if err := os.WriteFile(p, []byte("ens19 host-ens19 10.0.0.1/24\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	c := &VPPInterfaceController{
+		ConfPath: p,
+		Runner: func(name string, args ...string) ([]byte, error) {
+			calls = append(calls, name+" "+strings.Join(args, " "))
+			return []byte("ok"), nil
+		},
+	}
+	if err := c.Promote(); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(calls, "\n")
+	for _, want := range []string{
+		"vppctl create host-interface name ens19",
+		"vppctl set interface state host-ens19 up",
+		"vppctl set interface ip address host-ens19 10.0.0.1/24",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing call %q in:\n%s", want, joined)
+		}
+	}
+	calls = nil
+	if err := c.Demote(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(calls, "\n"), "vppctl set interface state host-ens19 down") {
+		t.Fatalf("demote did not set interface down: %v", calls)
+	}
+}

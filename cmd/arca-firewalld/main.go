@@ -12,6 +12,7 @@ import (
 
 	"github.com/akam1o/arca-firewall/internal/daemon"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
+	"github.com/akam1o/arca-firewall/internal/ha"
 )
 
 var version = "dev"
@@ -36,6 +37,22 @@ func main() {
 		logger.Fatalf("initialize engine: %v", err)
 	}
 	engine.Version = version
+
+	haCfg := ha.ConfigFromEnv()
+	var haMgr *ha.Manager
+	if !haCfg.Enabled {
+		if err := engine.SetLease(-1); err != nil {
+			logger.Printf("warning: disable HA lease enforcement: %v", err)
+		}
+	} else {
+		ifaces := &ha.VPPInterfaceController{ConfPath: haCfg.IfacesConf}
+		haMgr = ha.NewManager(haCfg, engine, ifaces, logger)
+		engine.HAStatus = haMgr.Status
+		if err := haMgr.Start(); err != nil {
+			logger.Fatalf("start HA: %v", err)
+		}
+	}
+
 	ln, err := daemon.Serve(*socketPath, engine)
 	if err != nil {
 		logger.Fatalf("listen %s: %v", *socketPath, err)
@@ -86,6 +103,9 @@ func main() {
 	<-sig
 	close(stopMonitor)
 	logger.Printf("shutting down")
+	if haMgr != nil {
+		haMgr.Stop()
+	}
 	if metricsServer != nil {
 		_ = metricsServer.Close()
 	}
