@@ -26,11 +26,25 @@ const (
 // Config is the complete firewall configuration. Policies are evaluated in
 // first-match order within each from-zone/to-zone pair.
 type Config struct {
-	Hostname   string            `json:"hostname,omitempty"`
-	Zones      []string          `json:"zones,omitempty"`
-	Interfaces map[string]string `json:"interfaces,omitempty"`
-	Policies   []Policy          `json:"policies,omitempty"`
-	Flow       Flow              `json:"flow"`
+	Hostname        string                    `json:"hostname,omitempty"`
+	AddressBooks    map[string][]string       `json:"address_books,omitempty"`
+	Applications    map[string]Application    `json:"applications,omitempty"`
+	ApplicationSets map[string]ApplicationSet `json:"application_sets,omitempty"`
+	Zones           []string                  `json:"zones,omitempty"`
+	Interfaces      map[string]string         `json:"interfaces,omitempty"`
+	Policies        []Policy                  `json:"policies,omitempty"`
+	Flow            Flow                      `json:"flow"`
+}
+
+// Application defines a reusable protocol and destination port match.
+type Application struct {
+	Protocol        string `json:"protocol"` // tcp, udp, icmp, any
+	DestinationPort int    `json:"destination_port,omitempty"`
+}
+
+// ApplicationSet groups named applications.
+type ApplicationSet struct {
+	Members []string `json:"members,omitempty"`
 }
 
 // Flow holds session table and timeout settings.
@@ -44,21 +58,27 @@ type Flow struct {
 
 // Policy is a single first-match policy rule.
 type Policy struct {
-	Name               string `json:"name"`
-	FromZone           string `json:"from_zone"`
-	ToZone             string `json:"to_zone"`
-	Protocol           string `json:"protocol"` // tcp, udp, icmp, any
-	DestinationPort    int    `json:"destination_port,omitempty"`
-	SourceAddress      string `json:"source_address,omitempty"`
-	DestinationAddress string `json:"destination_address,omitempty"`
-	Action             string `json:"action"` // permit, deny
+	Name                   string `json:"name"`
+	FromZone               string `json:"from_zone"`
+	ToZone                 string `json:"to_zone"`
+	Protocol               string `json:"protocol,omitempty"` // tcp, udp, icmp, any
+	DestinationPort        int    `json:"destination_port,omitempty"`
+	Application            string `json:"application,omitempty"`
+	SourceAddress          string `json:"source_address,omitempty"`
+	SourceAddressBook      string `json:"source_address_book,omitempty"`
+	DestinationAddress     string `json:"destination_address,omitempty"`
+	DestinationAddressBook string `json:"destination_address_book,omitempty"`
+	Action                 string `json:"action"` // permit, deny
 }
 
 // NewDefault returns an empty configuration with default flow settings.
 func NewDefault() Config {
 	return Config{
-		Interfaces: map[string]string{},
-		Flow:       DefaultFlow(),
+		AddressBooks:    map[string][]string{},
+		Applications:    map[string]Application{},
+		ApplicationSets: map[string]ApplicationSet{},
+		Interfaces:      map[string]string{},
+		Flow:            DefaultFlow(),
 	}
 }
 
@@ -91,6 +111,15 @@ func (c *Config) EnsureDefaults() {
 	if c.Flow.ICMPTimeout == 0 {
 		c.Flow.ICMPTimeout = d.ICMPTimeout
 	}
+	if c.AddressBooks == nil {
+		c.AddressBooks = map[string][]string{}
+	}
+	if c.Applications == nil {
+		c.Applications = map[string]Application{}
+	}
+	if c.ApplicationSets == nil {
+		c.ApplicationSets = map[string]ApplicationSet{}
+	}
 	if c.Interfaces == nil {
 		c.Interfaces = map[string]string{}
 	}
@@ -104,6 +133,18 @@ func (c Config) Clone() Config {
 	out.Interfaces = make(map[string]string, len(c.Interfaces))
 	for k, v := range c.Interfaces {
 		out.Interfaces[k] = v
+	}
+	out.AddressBooks = make(map[string][]string, len(c.AddressBooks))
+	for k, v := range c.AddressBooks {
+		out.AddressBooks[k] = append([]string(nil), v...)
+	}
+	out.Applications = make(map[string]Application, len(c.Applications))
+	for k, v := range c.Applications {
+		out.Applications[k] = v
+	}
+	out.ApplicationSets = make(map[string]ApplicationSet, len(c.ApplicationSets))
+	for k, v := range c.ApplicationSets {
+		out.ApplicationSets[k] = ApplicationSet{Members: append([]string(nil), v.Members...)}
 	}
 	return out
 }
@@ -159,6 +200,40 @@ func (c Config) Validate() error {
 			return fmt.Errorf("interface %q references undefined zone %q", iface, zone)
 		}
 	}
+	for name, entries := range c.AddressBooks {
+		if !identRe.MatchString(name) {
+			return fmt.Errorf("invalid address-book name %q", name)
+		}
+		for _, entry := range entries {
+			if err := validateCIDR(entry); err != nil {
+				return fmt.Errorf("address-book %q: %v", name, err)
+			}
+		}
+	}
+	for name, app := range c.Applications {
+		if !identRe.MatchString(name) {
+			return fmt.Errorf("invalid application name %q", name)
+		}
+		if err := validateProtocolPort("application "+fmt.Sprintf("%q", name), app.Protocol, app.DestinationPort); err != nil {
+			return err
+		}
+	}
+	for name, set := range c.ApplicationSets {
+		if !identRe.MatchString(name) {
+			return fmt.Errorf("invalid application-set name %q", name)
+		}
+		if _, both := c.Applications[name]; both {
+			return fmt.Errorf("name %q is defined as both application and application-set", name)
+		}
+		for _, member := range set.Members {
+			if !identRe.MatchString(member) {
+				return fmt.Errorf("application-set %q: invalid member %q", name, member)
+			}
+			if _, ok := c.Applications[member]; !ok {
+				return fmt.Errorf("application-set %q references undefined application %q", name, member)
+			}
+		}
+	}
 	seenKeys := map[string]bool{}
 	seenMarks := map[uint32]string{}
 	for i, p := range c.Policies {
@@ -179,30 +254,50 @@ func (c Config) Validate() error {
 			return fmt.Errorf("duplicate policy %q", p.Key())
 		}
 		seenKeys[p.Key()] = true
-		switch p.Protocol {
-		case "tcp", "udp":
-			if p.DestinationPort < 1 || p.DestinationPort > 65535 {
-				return fmt.Errorf("%s: destination-port must be 1..65535 for %s", where, p.Protocol)
+		if p.Application != "" {
+			if p.Protocol != "" || p.DestinationPort != 0 {
+				return fmt.Errorf("%s: application cannot be combined with protocol/destination-port", where)
 			}
-		case "icmp":
-			if p.DestinationPort != 0 {
-				return fmt.Errorf("%s: destination-port is not valid for icmp", where)
+			_, isApp := c.Applications[p.Application]
+			_, isSet := c.ApplicationSets[p.Application]
+			if !isApp && !isSet {
+				return fmt.Errorf("%s: references undefined application or application-set %q", where, p.Application)
 			}
-		case "any":
-			if p.DestinationPort != 0 {
-				return fmt.Errorf("%s: destination-port requires tcp or udp", where)
+		} else {
+			if err := validateProtocolPort(where, p.Protocol, p.DestinationPort); err != nil {
+				return err
 			}
-		default:
-			return fmt.Errorf("%s: unsupported protocol %q (want tcp, udp, icmp or any)", where, p.Protocol)
+		}
+		if p.SourceAddress != "" && p.SourceAddressBook != "" {
+			return fmt.Errorf("%s: specify either source-address or source-address-book, not both", where)
+		}
+		if p.DestinationAddress != "" && p.DestinationAddressBook != "" {
+			return fmt.Errorf("%s: specify either destination-address or destination-address-book, not both", where)
 		}
 		if p.SourceAddress != "" {
 			if err := validateCIDR(p.SourceAddress); err != nil {
 				return fmt.Errorf("%s: source-address: %v", where, err)
 			}
 		}
+		if p.SourceAddressBook != "" {
+			if !identRe.MatchString(p.SourceAddressBook) {
+				return fmt.Errorf("%s: invalid source-address-book name %q", where, p.SourceAddressBook)
+			}
+			if _, ok := c.AddressBooks[p.SourceAddressBook]; !ok {
+				return fmt.Errorf("%s: references undefined address-book %q", where, p.SourceAddressBook)
+			}
+		}
 		if p.DestinationAddress != "" {
 			if err := validateCIDR(p.DestinationAddress); err != nil {
 				return fmt.Errorf("%s: destination-address: %v", where, err)
+			}
+		}
+		if p.DestinationAddressBook != "" {
+			if !identRe.MatchString(p.DestinationAddressBook) {
+				return fmt.Errorf("%s: invalid destination-address-book name %q", where, p.DestinationAddressBook)
+			}
+			if _, ok := c.AddressBooks[p.DestinationAddressBook]; !ok {
+				return fmt.Errorf("%s: references undefined address-book %q", where, p.DestinationAddressBook)
 			}
 		}
 		if p.Action != "permit" && p.Action != "deny" {
@@ -221,6 +316,26 @@ func (c Config) Validate() error {
 	}
 	if c.Flow.TCPEstablished <= 0 || c.Flow.TCPUnreplied <= 0 || c.Flow.UDPTimeout <= 0 || c.Flow.ICMPTimeout <= 0 {
 		return fmt.Errorf("flow timeouts must be positive")
+	}
+	return nil
+}
+
+func validateProtocolPort(where, protocol string, port int) error {
+	switch protocol {
+	case "tcp", "udp":
+		if port < 1 || port > 65535 {
+			return fmt.Errorf("%s: destination-port must be 1..65535 for %s", where, protocol)
+		}
+	case "icmp":
+		if port != 0 {
+			return fmt.Errorf("%s: destination-port is not valid for icmp", where)
+		}
+	case "any":
+		if port != 0 {
+			return fmt.Errorf("%s: destination-port requires tcp or udp", where)
+		}
+	default:
+		return fmt.Errorf("%s: unsupported protocol %q (want tcp, udp, icmp or any)", where, protocol)
 	}
 	return nil
 }
@@ -259,6 +374,34 @@ func (c *Config) Normalize() {
 	for i := range c.Policies {
 		c.Policies[i].SourceAddress = normalizeCIDR(c.Policies[i].SourceAddress)
 		c.Policies[i].DestinationAddress = normalizeCIDR(c.Policies[i].DestinationAddress)
+	}
+	for name, entries := range c.AddressBooks {
+		seen := map[string]bool{}
+		out := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			norm := normalizeCIDR(entry)
+			if validateCIDR(norm) != nil {
+				norm = entry
+			}
+			if !seen[norm] {
+				seen[norm] = true
+				out = append(out, norm)
+			}
+		}
+		sort.Strings(out)
+		c.AddressBooks[name] = out
+	}
+	for name, set := range c.ApplicationSets {
+		seen := map[string]bool{}
+		out := make([]string, 0, len(set.Members))
+		for _, member := range set.Members {
+			if !seen[member] {
+				seen[member] = true
+				out = append(out, member)
+			}
+		}
+		sort.Strings(out)
+		c.ApplicationSets[name] = ApplicationSet{Members: out}
 	}
 	seen := map[string]bool{}
 	zones := make([]string, 0, len(c.Zones))
@@ -378,6 +521,61 @@ func (c *Config) Set(args []string) error {
 			return nil
 		}
 		return fmt.Errorf("usage: set flow session-limit <n> | set flow timeout <name> <seconds>")
+	case "address-book":
+		if len(args) != 4 || args[2] != "address" {
+			return fmt.Errorf("usage: set address-book <name> address <ip-or-cidr>")
+		}
+		if c.AddressBooks == nil {
+			c.AddressBooks = map[string][]string{}
+		}
+		entry := normalizeCIDR(args[3])
+		if validateCIDR(entry) != nil {
+			entry = args[3]
+		}
+		for _, existing := range c.AddressBooks[args[1]] {
+			if normalizeCIDR(existing) == entry {
+				return nil
+			}
+		}
+		c.AddressBooks[args[1]] = append(c.AddressBooks[args[1]], entry)
+		sort.Strings(c.AddressBooks[args[1]])
+		return nil
+	case "application":
+		if len(args) < 4 || args[2] != "protocol" {
+			return fmt.Errorf("usage: set application <name> protocol <tcp|udp|icmp|any> [destination-port <port>]")
+		}
+		app := Application{Protocol: args[3]}
+		if len(args) == 6 && (args[4] == "destination-port" || args[4] == "port") {
+			n, err := strconv.Atoi(args[5])
+			if err != nil {
+				return fmt.Errorf("destination-port must be an integer")
+			}
+			app.DestinationPort = n
+		} else if len(args) != 4 {
+			return fmt.Errorf("usage: set application <name> protocol <tcp|udp|icmp|any> [destination-port <port>]")
+		}
+		if c.Applications == nil {
+			c.Applications = map[string]Application{}
+		}
+		c.Applications[args[1]] = app
+		return nil
+	case "application-set":
+		if len(args) != 4 || args[2] != "application" {
+			return fmt.Errorf("usage: set application-set <name> application <application-name>")
+		}
+		if c.ApplicationSets == nil {
+			c.ApplicationSets = map[string]ApplicationSet{}
+		}
+		set := c.ApplicationSets[args[1]]
+		for _, m := range set.Members {
+			if m == args[3] {
+				return nil
+			}
+		}
+		set.Members = append(set.Members, args[3])
+		sort.Strings(set.Members)
+		c.ApplicationSets[args[1]] = set
+		return nil
 	case "policy":
 		return c.setPolicy(args[1:])
 	default:
@@ -388,9 +586,9 @@ func (c *Config) Set(args []string) error {
 func (c *Config) setPolicy(args []string) error {
 	// policy <from> <to> <name> [match ...] then <permit|deny>
 	if len(args) < 4 {
-		return fmt.Errorf("usage: set policy <from-zone> <to-zone> <name> match protocol <tcp|udp|icmp|any> [destination-port <port>] [source-address <cidr>] [destination-address <cidr>] then <permit|deny>")
+		return fmt.Errorf("usage: set policy <from-zone> <to-zone> <name> match (application <name> | application-set <name> | protocol <tcp|udp|icmp|any> [destination-port <port>]) [source-address <cidr> | source-address-book <name>] [destination-address <cidr> | destination-address-book <name>] then <permit|deny>")
 	}
-	p := Policy{FromZone: args[0], ToZone: args[1], Name: args[2], Protocol: "any"}
+	p := Policy{FromZone: args[0], ToZone: args[1], Name: args[2]}
 	i := 3
 	if i < len(args) && args[i] == "match" {
 		i++
@@ -404,20 +602,47 @@ func (c *Config) setPolicy(args []string) error {
 			switch key {
 			case "protocol":
 				p.Protocol = val
+				p.Application = ""
 			case "destination-port", "port":
 				n, err := strconv.Atoi(val)
 				if err != nil {
 					return fmt.Errorf("destination-port must be an integer")
 				}
 				p.DestinationPort = n
+				p.Application = ""
+			case "application", "application-set":
+				p.Application = val
+				p.Protocol = ""
+				p.DestinationPort = 0
 			case "source-address", "source":
-				p.SourceAddress = val
+				if isAddressLiteral(val) {
+					p.SourceAddress = val
+					p.SourceAddressBook = ""
+				} else {
+					p.SourceAddressBook = val
+					p.SourceAddress = ""
+				}
+			case "source-address-book", "source-book":
+				p.SourceAddressBook = val
+				p.SourceAddress = ""
 			case "destination-address", "destination":
-				p.DestinationAddress = val
+				if isAddressLiteral(val) {
+					p.DestinationAddress = val
+					p.DestinationAddressBook = ""
+				} else {
+					p.DestinationAddressBook = val
+					p.DestinationAddress = ""
+				}
+			case "destination-address-book", "destination-book":
+				p.DestinationAddressBook = val
+				p.DestinationAddress = ""
 			default:
 				return fmt.Errorf("unknown match keyword %q", key)
 			}
 		}
+	}
+	if p.Application == "" && p.Protocol == "" {
+		p.Protocol = "any"
 	}
 	if i >= len(args) || args[i] != "then" || i+1 != len(args)-1 {
 		return fmt.Errorf("expected: then <permit|deny>")
@@ -485,6 +710,58 @@ func (c *Config) Delete(args []string) error {
 			return nil
 		}
 		return fmt.Errorf("usage: delete flow session-limit | delete flow timeout <name>")
+	case "address-book":
+		if len(args) == 2 {
+			delete(c.AddressBooks, args[1])
+			return nil
+		}
+		if len(args) == 4 && args[2] == "address" {
+			entries := c.AddressBooks[args[1]]
+			target := normalizeCIDR(args[3])
+			if validateCIDR(target) != nil {
+				target = args[3]
+			}
+			out := entries[:0]
+			for _, e := range entries {
+				if normalizeCIDR(e) != target {
+					out = append(out, e)
+				}
+			}
+			if len(out) == 0 {
+				delete(c.AddressBooks, args[1])
+			} else {
+				c.AddressBooks[args[1]] = out
+			}
+			return nil
+		}
+		return fmt.Errorf("usage: delete address-book <name> [address <ip-or-cidr>]")
+	case "application":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: delete application <name>")
+		}
+		delete(c.Applications, args[1])
+		return nil
+	case "application-set":
+		if len(args) == 2 {
+			delete(c.ApplicationSets, args[1])
+			return nil
+		}
+		if len(args) == 4 && args[2] == "application" {
+			set := c.ApplicationSets[args[1]]
+			out := set.Members[:0]
+			for _, m := range set.Members {
+				if m != args[3] {
+					out = append(out, m)
+				}
+			}
+			if len(out) == 0 {
+				delete(c.ApplicationSets, args[1])
+			} else {
+				c.ApplicationSets[args[1]] = ApplicationSet{Members: out}
+			}
+			return nil
+		}
+		return fmt.Errorf("usage: delete application-set <name> [application <application-name>]")
 	case "policy":
 		if len(args) != 4 {
 			return fmt.Errorf("usage: delete policy <from-zone> <to-zone> <name>")
@@ -502,6 +779,10 @@ func (c *Config) Delete(args []string) error {
 	}
 }
 
+func isAddressLiteral(s string) bool {
+	return validateCIDR(s) == nil
+}
+
 // Render returns the human-readable configuration text.
 func (c Config) Render() string {
 	var b strings.Builder
@@ -509,7 +790,51 @@ func (c Config) Render() string {
 	if c.Hostname != "" {
 		fmt.Fprintf(&b, "    hostname %s;\n", c.Hostname)
 	}
-	b.WriteString("}\nsecurity {\n    zones {\n")
+	b.WriteString("}\nsecurity {\n    address-book {\n")
+	bookNames := make([]string, 0, len(c.AddressBooks))
+	for name := range c.AddressBooks {
+		bookNames = append(bookNames, name)
+	}
+	sort.Strings(bookNames)
+	for _, name := range bookNames {
+		fmt.Fprintf(&b, "        %s {\n", name)
+		entries := append([]string(nil), c.AddressBooks[name]...)
+		sort.Strings(entries)
+		for _, entry := range entries {
+			fmt.Fprintf(&b, "            address %s;\n", entry)
+		}
+		b.WriteString("        }\n")
+	}
+	b.WriteString("    }\n    applications {\n")
+	appNames := make([]string, 0, len(c.Applications))
+	for name := range c.Applications {
+		appNames = append(appNames, name)
+	}
+	sort.Strings(appNames)
+	for _, name := range appNames {
+		app := c.Applications[name]
+		fmt.Fprintf(&b, "        %s {\n            protocol %s;\n", name, app.Protocol)
+		if app.DestinationPort != 0 {
+			fmt.Fprintf(&b, "            destination-port %d;\n", app.DestinationPort)
+		}
+		b.WriteString("        }\n")
+	}
+	b.WriteString("    }\n    application-sets {\n")
+	setNames := make([]string, 0, len(c.ApplicationSets))
+	for name := range c.ApplicationSets {
+		setNames = append(setNames, name)
+	}
+	sort.Strings(setNames)
+	for _, name := range setNames {
+		fmt.Fprintf(&b, "        %s {\n", name)
+		members := append([]string(nil), c.ApplicationSets[name].Members...)
+		sort.Strings(members)
+		for _, member := range members {
+			fmt.Fprintf(&b, "            application %s;\n", member)
+		}
+		b.WriteString("        }\n")
+	}
+	b.WriteString("    }\n    zones {\n")
 	zones := append([]string(nil), c.Zones...)
 	sort.Strings(zones)
 	for _, z := range zones {
@@ -541,15 +866,30 @@ func (c Config) Render() string {
 			if p.FromZone != k.from || p.ToZone != k.to {
 				continue
 			}
-			fmt.Fprintf(&b, "            policy %s {\n                match {\n                    protocol %s;\n", p.Name, p.Protocol)
-			if p.DestinationPort != 0 {
-				fmt.Fprintf(&b, "                    destination-port %d;\n", p.DestinationPort)
+			fmt.Fprintf(&b, "            policy %s {\n                match {\n", p.Name)
+			if p.Application != "" {
+				if _, isSet := c.ApplicationSets[p.Application]; isSet {
+					fmt.Fprintf(&b, "                    application-set %s;\n", p.Application)
+				} else {
+					fmt.Fprintf(&b, "                    application %s;\n", p.Application)
+				}
+			} else {
+				fmt.Fprintf(&b, "                    protocol %s;\n", p.Protocol)
+				if p.DestinationPort != 0 {
+					fmt.Fprintf(&b, "                    destination-port %d;\n", p.DestinationPort)
+				}
 			}
 			if p.SourceAddress != "" {
 				fmt.Fprintf(&b, "                    source-address %s;\n", p.SourceAddress)
 			}
+			if p.SourceAddressBook != "" {
+				fmt.Fprintf(&b, "                    source-address-book %s;\n", p.SourceAddressBook)
+			}
 			if p.DestinationAddress != "" {
 				fmt.Fprintf(&b, "                    destination-address %s;\n", p.DestinationAddress)
+			}
+			if p.DestinationAddressBook != "" {
+				fmt.Fprintf(&b, "                    destination-address-book %s;\n", p.DestinationAddressBook)
 			}
 			fmt.Fprintf(&b, "                }\n                then %s;\n            }\n", p.Action)
 		}

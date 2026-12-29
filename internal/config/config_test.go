@@ -75,6 +75,148 @@ func TestDeleteAndDiff(t *testing.T) {
 	}
 }
 
+func v02Config(t *testing.T) Config {
+	t.Helper()
+	c := baseConfig(t)
+	for _, args := range [][]string{
+		{"address-book", "corp-nets", "address", "192.0.2.0/24"},
+		{"address-book", "corp-nets", "address", "192.0.2.10"},
+		{"address-book", "server-net", "address", "198.51.100.10"},
+		{"application", "https", "protocol", "tcp", "destination-port", "443"},
+		{"application", "http", "protocol", "tcp", "destination-port", "80"},
+		{"application", "diag-udp", "protocol", "udp", "destination-port", "5000"},
+		{"application", "diag-icmp", "protocol", "icmp"},
+		{"application-set", "web", "application", "https"},
+		{"application-set", "web", "application", "http"},
+		{"application-set", "diag", "application", "diag-udp"},
+		{"application-set", "diag", "application", "diag-icmp"},
+	} {
+		if err := c.Set(args); err != nil {
+			t.Fatalf("set %v: %v", args, err)
+		}
+	}
+	// Replace baseline policy with overlapping v0.2 rules.
+	if err := c.Delete([]string{"policy", "trust", "untrust", "allow-https"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"policy", "trust", "untrust", "deny-http", "match", "application", "http", "then", "deny"},
+		{"policy", "trust", "untrust", "allow-web", "match", "application-set", "web", "source-address-book", "corp-nets", "destination-address-book", "server-net", "then", "permit"},
+		{"policy", "trust", "untrust", "allow-web-fallback", "match", "application", "https", "source-address", "192.0.2.0/24", "destination-address", "198.51.100.0/24", "then", "permit"},
+		{"policy", "trust", "untrust", "allow-diag", "match", "application-set", "diag", "source-address-book", "corp-nets", "then", "permit"},
+	} {
+		if err := c.Set(args); err != nil {
+			t.Fatalf("set %v: %v", args, err)
+		}
+	}
+	c.Normalize()
+	return c
+}
+
+func TestAddressBookApplicationSetRenderAndValidate(t *testing.T) {
+	c := v02Config(t)
+	if err := c.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	text := c.Render()
+	for _, want := range []string{
+		"address-book {",
+		"address 192.0.2.0/24;",
+		"applications {",
+		"destination-port 443;",
+		"application-sets {",
+		"application https;",
+		"application-set web;",
+		"source-address-book corp-nets;",
+		"destination-address-book server-net;",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("render missing %q:\n%s", want, text)
+		}
+	}
+	// Non-CIDR source-address is stored as an address-book reference.
+	c2 := baseConfig(t)
+	if err := c2.Set([]string{"address-book", "corp", "address", "10.0.0.0/8"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c2.Set([]string{"policy", "trust", "untrust", "p", "match", "protocol", "tcp", "destination-port", "443", "source-address", "corp", "then", "permit"}); err != nil {
+		t.Fatal(err)
+	}
+	if c2.Policies[1].SourceAddressBook != "corp" || c2.Policies[1].SourceAddress != "" {
+		t.Fatalf("expected address-book reference, got %+v", c2.Policies[1])
+	}
+}
+
+func TestUndefinedReferencesRejected(t *testing.T) {
+	c := v02Config(t)
+	c.Policies[0].Application = "missing-app"
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "undefined application") {
+		t.Fatalf("expected undefined application error, got %v", err)
+	}
+
+	c = v02Config(t)
+	c.Policies[1].SourceAddressBook = "missing-book"
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "undefined address-book") {
+		t.Fatalf("expected undefined address-book error, got %v", err)
+	}
+
+	c = v02Config(t)
+	delete(c.Applications, "https")
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "undefined application") {
+		t.Fatalf("expected undefined application-set member error, got %v", err)
+	}
+
+	c = v02Config(t)
+	delete(c.AddressBooks, "corp-nets")
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "undefined address-book") {
+		t.Fatalf("expected undefined address-book error after delete, got %v", err)
+	}
+}
+
+func TestOverlappingPolicyMatch(t *testing.T) {
+	c := v02Config(t)
+	q := FlowQuery{FromZone: "trust", ToZone: "untrust", Protocol: "tcp", Source: "192.0.2.10", Destination: "198.51.100.10", DestinationPort: 443}
+	res := c.MatchFlow(q)
+	if res.Action != "permit" || res.Winner == nil || res.Winner.Name != "allow-web" {
+		t.Fatalf("unexpected HTTPS result: %+v", res)
+	}
+	if len(res.Matches) != 2 {
+		t.Fatalf("want 2 matching rules for HTTPS, got %d: %+v", len(res.Matches), res.Matches)
+	}
+	if !strings.Contains(res.Reason, "first-match") || !strings.Contains(res.Reason, "2 rules matched") || !strings.Contains(res.Reason, "application-set web") {
+		t.Fatalf("unexpected reason: %s", res.Reason)
+	}
+	if !strings.Contains(res.Summary(), "first-match (2 rules matched") {
+		t.Fatalf("unexpected summary: %s", res.Summary())
+	}
+
+	q.DestinationPort = 80
+	res = c.MatchFlow(q)
+	if res.Action != "deny" || res.Winner == nil || res.Winner.Name != "deny-http" || len(res.Matches) != 2 {
+		t.Fatalf("unexpected HTTP result: %+v", res)
+	}
+
+	q = FlowQuery{FromZone: "trust", ToZone: "untrust", Protocol: "udp", Source: "192.0.2.10", Destination: "198.51.100.10", DestinationPort: 5000}
+	res = c.MatchFlow(q)
+	if res.Action != "permit" || res.Winner == nil || res.Winner.Name != "allow-diag" {
+		t.Fatalf("unexpected UDP result: %+v", res)
+	}
+	q = FlowQuery{FromZone: "trust", ToZone: "untrust", Protocol: "icmp", Source: "192.0.2.10", Destination: "198.51.100.10"}
+	res = c.MatchFlow(q)
+	if res.Action != "permit" || res.Winner == nil || res.Winner.Name != "allow-diag" {
+		t.Fatalf("unexpected ICMP result: %+v", res)
+	}
+	q = FlowQuery{FromZone: "trust", ToZone: "untrust", Protocol: "tcp", Source: "203.0.113.5", Destination: "198.51.100.10", DestinationPort: 443}
+	res = c.MatchFlow(q)
+	if res.Winner != nil || !strings.Contains(res.Reason, "default deny") {
+		t.Fatalf("expected default deny, got %+v", res)
+	}
+	rendered := RenderMatchResult(q, res)
+	if !strings.Contains(rendered, "Applied rule: (none)") || !strings.Contains(rendered, "default deny") {
+		t.Fatalf("unexpected rendered result:\n%s", rendered)
+	}
+}
+
 func TestMarkStable(t *testing.T) {
 	a := Policy{FromZone: "trust", ToZone: "untrust", Name: "allow-https"}
 	b := Policy{FromZone: "trust", ToZone: "untrust", Name: "allow-https"}
