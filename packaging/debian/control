@@ -1,13 +1,14 @@
 Package: arca-firewall
-Version: 0.7.0
+Version: 0.8.0
 Section: net
 Priority: optional
 Architecture: amd64
 Maintainer: arca-firewall maintainers
-Depends: vpp (>= 26.10), vpp (<< 26.11), vpp-plugin-core, nftables, conntrack, iproute2
+Depends: vpp (>= 26.10), vpp (<< 26.11), vpp-plugin-core, vpp-crypto-engines, nftables, conntrack, iproute2
 Description: VPP-based zone stateful IPv4/IPv6 firewall with IPv4 NAT
  arca-firewall provides zone-based stateful IPv4/IPv6 filtering, IPv4 SNAT,
  DNAT and static NAT, arcafwctl, session logging, Prometheus metrics and
- configuration backup/restore, and active/standby HA with witness leasing,
- configuration/session synchronization. Transit traffic uses the arca_fw VPP
- plugin; the management plane uses Linux nftables/conntrack.
+ configuration backup/restore, active/standby HA with witness leasing,
+ configuration/session synchronization, and IPv4 IKEv2 IPsec VPN. Transit
+ traffic uses the arca_fw VPP plugin; the management plane uses Linux
+ nftables/conntrack.

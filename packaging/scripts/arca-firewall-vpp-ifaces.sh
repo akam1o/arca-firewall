@@ -3,7 +3,7 @@
 # /etc/arca-firewall/vpp-ifaces.conf.
 #
 # Format (one interface per line):
-#   <linux-ifname> <vpp-ifname> <address/prefix> [<address/prefix> ...]
+#   <linux-ifname> <vpp-ifname> [mac <mac>] <address/prefix> [<address/prefix> ...]
 # Example:
 #   ens19 host-ens19 192.0.2.1/24 2001:db8:1::1/64
 #   ens20 host-ens20 198.51.100.1/24 2001:db8:2::1/64
@@ -44,15 +44,32 @@ while IFS= read -r line; do
   linux_if=$1
   vpp_if=$2
   shift 2
+  mac=""
+  addrs=""
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "mac" ] && [ $# -ge 2 ]; then
+      mac=$2
+      shift 2
+    else
+      addrs="$addrs $1"
+      shift
+    fi
+  done
   if [ "$HA_MODE" = "1" ]; then
     "$VPPCTL" create host-interface name "$linux_if" >/dev/null 2>&1 || true
+    if [ -n "$mac" ]; then
+      "$VPPCTL" set interface mac address "$vpp_if" "$mac" >/dev/null 2>&1 || true
+    fi
     "$VPPCTL" set interface state "$vpp_if" down >/dev/null 2>&1 || true
     continue
   fi
   ip link set "$linux_if" up 2>/dev/null || true
   "$VPPCTL" create host-interface name "$linux_if" >/dev/null 2>&1 || true
+  if [ -n "$mac" ]; then
+    "$VPPCTL" set interface mac address "$vpp_if" "$mac" >/dev/null 2>&1 || true
+  fi
   "$VPPCTL" set interface state "$vpp_if" up >/dev/null 2>&1 || true
-  for addr in "$@"; do
+  for addr in $addrs; do
     "$VPPCTL" set interface ip address "$vpp_if" "$addr" >/dev/null 2>&1 || true
   done
 done < "$CONF"
