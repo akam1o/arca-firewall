@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -42,6 +43,8 @@ type Engine struct {
 	HookDir         string
 	DP              dataplane.DataPlane
 	Logger          *log.Logger
+	Version         string
+	RecentEvents    []dataplane.SessionEvent
 	Committed       config.Config
 	Candidate       config.Config
 	Pending         *PendingCommit
@@ -329,6 +332,183 @@ func (e *Engine) rollbackActiveLocked() error {
 	return nil
 }
 
+// PollEvents drains session start/close events from the data plane and logs them.
+func (e *Engine) PollEvents() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	events, err := e.DP.DrainEvents()
+	if err != nil {
+		return
+	}
+	for _, ev := range events {
+		ep := func(ip, port string) string {
+			if port == "" {
+				return ip
+			}
+			return ip + ":" + port
+		}
+		if ev.Kind == "START" {
+			e.Logger.Printf("session start rule=%s proto=%s source=%s destination=%s translated-source=%s translated-destination=%s",
+				ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort),
+				ep(ev.TransSrc, ev.TransSrcPort), ep(ev.TransDst, ev.TransDstPort))
+		} else {
+			e.Logger.Printf("session close rule=%s proto=%s source=%s destination=%s reason=%s",
+				ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort), ev.Reason)
+		}
+		e.RecentEvents = append(e.RecentEvents, ev)
+	}
+	if len(e.RecentEvents) > 200 {
+		e.RecentEvents = e.RecentEvents[len(e.RecentEvents)-200:]
+	}
+}
+
+const backupFormat = "arca-firewall-backup"
+const backupVersion = 1
+
+type backupBundle struct {
+	Format         string        `json:"format"`
+	Version        int           `json:"version"`
+	ProductVersion string        `json:"product_version,omitempty"`
+	CreatedAt      string        `json:"created_at"`
+	Checksum       string        `json:"checksum"`
+	Config         config.Config `json:"config"`
+}
+
+func (e *Engine) backupLocked() (string, error) {
+	cfg := e.Committed.Clone()
+	data, err := cfg.Marshal()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	bundle := backupBundle{
+		Format:         backupFormat,
+		Version:        backupVersion,
+		ProductVersion: e.Version,
+		CreatedAt:      time.Now().UTC().Format(time.RFC3339),
+		Checksum:       fmt.Sprintf("%x", sum),
+		Config:         cfg,
+	}
+	out, err := json.MarshalIndent(bundle, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return string(out) + "\n", nil
+}
+
+// Backup returns the committed configuration as a portable JSON backup bundle.
+func (e *Engine) Backup() (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.backupLocked()
+}
+
+// Restore validates and atomically applies a configuration backup bundle.
+func (e *Engine) Restore(content string) (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var bundle backupBundle
+	if err := json.Unmarshal([]byte(content), &bundle); err != nil {
+		return "", fmt.Errorf("parse backup: %w", err)
+	}
+	if bundle.Format != backupFormat {
+		return "", fmt.Errorf("unsupported backup format %q", bundle.Format)
+	}
+	if bundle.Version != backupVersion {
+		return "", fmt.Errorf("unsupported backup version %d", bundle.Version)
+	}
+	cfg := bundle.Config
+	cfg.EnsureDefaults()
+	cfg.Normalize()
+	data, err := cfg.Marshal()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	if fmt.Sprintf("%x", sum) != bundle.Checksum {
+		return "", fmt.Errorf("backup checksum mismatch")
+	}
+	if err := cfg.Validate(); err != nil {
+		return "", fmt.Errorf("backup configuration invalid: %w", err)
+	}
+	previousActive := e.activeConfigLocked()
+	if err := e.applyWithRestore(cfg, previousActive); err != nil {
+		return "", err
+	}
+	e.Committed = cfg.Clone()
+	e.Candidate = cfg.Clone()
+	if e.timer != nil {
+		e.timer.Stop()
+		e.timer = nil
+	}
+	e.Pending = nil
+	if err := e.persistLocked(); err != nil {
+		return "", fmt.Errorf("persist state: %w", err)
+	}
+	e.Logger.Printf("configuration restored from backup")
+	return "restore complete", nil
+}
+
+// Metrics renders Prometheus text metrics for the active configuration.
+func (e *Engine) Metrics() (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	cfg := e.activeConfigLocked()
+	counters, err := e.DP.Counters()
+	if err != nil {
+		return "", err
+	}
+	stats, _ := e.DP.ConntrackStats()
+	version := e.Version
+	if version == "" {
+		version = "dev"
+	}
+	esc := func(v string) string {
+		v = strings.ReplaceAll(v, "\\", "\\\\")
+		v = strings.ReplaceAll(v, "\"", "\\\"")
+		v = strings.ReplaceAll(v, "\n", "\\n")
+		return v
+	}
+	var b strings.Builder
+	b.WriteString("# HELP arca_firewall_build_info Build information.\n")
+	b.WriteString("# TYPE arca_firewall_build_info gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_build_info{version=\"%s\"} 1\n", esc(version))
+	b.WriteString("# HELP arca_firewall_policy_hits_total Per-policy matched packet count.\n")
+	b.WriteString("# TYPE arca_firewall_policy_hits_total counter\n")
+	var permitTotal, denyTotal uint64
+	for _, p := range cfg.Policies {
+		prefix := dataplane.RuleCommentPrefix
+		if p.Action == "deny" {
+			prefix = dataplane.DenyCommentPrefix
+		}
+		hits := counters[prefix+p.CommentKey()]
+		if p.Action == "permit" {
+			permitTotal += hits
+		} else {
+			denyTotal += hits
+		}
+		fmt.Fprintf(&b, "arca_firewall_policy_hits_total{rule=\"%s\",from_zone=\"%s\",to_zone=\"%s\",action=\"%s\"} %d\n",
+			esc(p.Key()), esc(p.FromZone), esc(p.ToZone), esc(p.Action), hits)
+	}
+	b.WriteString("# HELP arca_firewall_policy_decisions_total Total permit/deny rule matches.\n")
+	b.WriteString("# TYPE arca_firewall_policy_decisions_total counter\n")
+	fmt.Fprintf(&b, "arca_firewall_policy_decisions_total{action=\"permit\"} %d\n", permitTotal)
+	fmt.Fprintf(&b, "arca_firewall_policy_decisions_total{action=\"deny\"} %d\n", denyTotal)
+	b.WriteString("# TYPE arca_firewall_default_drops_total counter\n")
+	fmt.Fprintf(&b, "arca_firewall_default_drops_total %d\n", counters[dataplane.DefaultDropComment])
+	b.WriteString("# TYPE arca_firewall_management_default_drops_total counter\n")
+	fmt.Fprintf(&b, "arca_firewall_management_default_drops_total %d\n", counters[dataplane.InputDropComment])
+	b.WriteString("# TYPE arca_firewall_session_limit_drops_total counter\n")
+	fmt.Fprintf(&b, "arca_firewall_session_limit_drops_total %d\n", stats.TableFullDrops())
+	b.WriteString("# TYPE arca_firewall_nat_translation_failures_total counter\n")
+	fmt.Fprintf(&b, "arca_firewall_nat_translation_failures_total %d\n", stats.TranslationFailures())
+	b.WriteString("# TYPE arca_firewall_sessions_active gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_sessions_active %d\n", stats.Count)
+	b.WriteString("# TYPE arca_firewall_sessions_limit gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_sessions_limit %d\n", stats.Max)
+	return b.String(), nil
+}
+
 // Execute runs one CLI command and returns its output.
 func (e *Engine) Execute(line, mode string) (string, error) {
 	line = strings.TrimSpace(line)
@@ -367,6 +547,8 @@ func (e *Engine) Execute(line, mode string) (string, error) {
 		return e.commitLocked(tokens)
 	case "rollback":
 		return e.rollbackCommandLocked()
+	case "backup":
+		return e.backupLocked()
 	default:
 		return "", fmt.Errorf("unknown command %q (try 'help')", tokens[0])
 	}
@@ -410,6 +592,9 @@ func (e *Engine) showLocked(tokens []string, mode string) (string, error) {
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && (tokens[2] == "applications" || tokens[2] == "application-sets") {
 		return e.showApplicationsLocked()
+	}
+	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] == "events" {
+		return e.showEventsLocked()
 	}
 	if len(tokens) >= 2 && tokens[1] == "system" {
 		return e.showStatusLocked()
@@ -671,6 +856,28 @@ func (e *Engine) showApplicationsLocked() (string, error) {
 	return b.String(), nil
 }
 
+func (e *Engine) showEventsLocked() (string, error) {
+	if len(e.RecentEvents) == 0 {
+		return "No session events.", nil
+	}
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "SEQ\tEVENT\tPROTOCOL\tSOURCE\tDESTINATION\tRULE\tREASON\tTIMESTAMP")
+	for _, ev := range e.RecentEvents {
+		src := ev.Src
+		if ev.SrcPort != "" {
+			src += ":" + ev.SrcPort
+		}
+		dst := ev.Dst
+		if ev.DstPort != "" {
+			dst += ":" + ev.DstPort
+		}
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\n", ev.Seq, ev.Kind, ev.Protocol, src, dst, ev.Rule, ev.Reason, ev.Timestamp)
+	}
+	w.Flush()
+	return b.String(), nil
+}
+
 func (e *Engine) showStatusLocked() (string, error) {
 	var b strings.Builder
 	hostname := e.activeConfigLocked().Hostname
@@ -808,6 +1015,8 @@ const helpText = `Commands:
   commit                            apply candidate and make it the committed configuration
   commit confirmed <minutes>        apply candidate, roll back unless confirmed in time
   rollback                          discard candidate changes (or cancel a pending commit)
+  backup                            export committed configuration as JSON backup
+  restore <file>                    validate and apply a backup file (CLI command)
   show security policies            rule hit counters and default/session-limit drops
   show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp|icmpv6>
       source <ip> destination <ip> [destination-port <port>]
@@ -815,6 +1024,7 @@ const helpText = `Commands:
   show security nat                 NAT rules, translation attempts and failures
   show security address-book        configured address books
   show security applications        configured applications and application sets
+  show system events                recent session start/close events
   show system status                daemon and conntrack status
   exit / quit                       leave configuration mode or quit
 `

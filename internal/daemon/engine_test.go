@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"errors"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +24,7 @@ type fakeDP struct {
 	restoreFails   bool
 	counters       map[string]uint64
 	sessions       []dataplane.Session
+	events         []dataplane.SessionEvent
 }
 
 func (f *fakeDP) Apply(cfg, prev config.Config) error {
@@ -50,6 +53,7 @@ func (f *fakeDP) Sessions(c config.Config) ([]dataplane.Session, error) {
 func (f *fakeDP) ConntrackStats() (dataplane.ConntrackStats, error) {
 	return dataplane.ConntrackStats{Count: 1, Max: 100}, nil
 }
+func (f *fakeDP) DrainEvents() ([]dataplane.SessionEvent, error) { return f.events, nil }
 
 func newTestEngine(t *testing.T, dp *fakeDP) (*Engine, string) {
 	t.Helper()
@@ -283,6 +287,95 @@ func TestV02ReferencesPolicyMatchAndDiagnostics(t *testing.T) {
 	}
 	if _, err := e.Execute("commit check", "configure"); err == nil || !strings.Contains(err.Error(), "undefined application") {
 		t.Fatalf("expected undefined application-set member error, got %v", err)
+	}
+}
+
+func TestBackupRestoreAndMetrics(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	e.Version = "0.5.0"
+	setBasic(t, e)
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := e.Backup()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"format": "arca-firewall-backup"`, `"version": 1`, `"checksum"`, `"allow-https"`} {
+		if !strings.Contains(backup, want) {
+			t.Fatalf("backup missing %q:\n%s", want, backup)
+		}
+	}
+	if _, err := e.Execute("set policy trust untrust allow-http match protocol tcp destination-port 80 then permit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Committed.Policies) != 2 {
+		t.Fatalf("expected 2 policies before restore, got %d", len(e.Committed.Policies))
+	}
+	if out, err := e.Restore(backup); err != nil || !strings.Contains(out, "restore complete") {
+		t.Fatalf("restore: %q %v", out, err)
+	}
+	if len(e.Committed.Policies) != 1 || len(dp.applied.Policies) != 1 {
+		t.Fatalf("restore did not restore committed/applied config: %d/%d", len(e.Committed.Policies), len(dp.applied.Policies))
+	}
+	// Checksum corruption is rejected without changing active configuration.
+	bad := strings.Replace(backup, `"checksum": "`, `"checksum": "00`, 1)
+	if _, err := e.Restore(bad); err == nil || !strings.Contains(err.Error(), "checksum") {
+		t.Fatalf("expected checksum error, got %v", err)
+	}
+	if len(e.Committed.Policies) != 1 {
+		t.Fatal("failed restore changed committed config")
+	}
+
+	dp.counters = map[string]uint64{
+		"arca-rule:trust|untrust|allow-https": 5,
+		"arca-default-drop":                   2,
+		"arca-input-default-drop":             1,
+	}
+	metrics, err := e.Metrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`arca_firewall_build_info{version="0.5.0"} 1`,
+		`arca_firewall_policy_hits_total{rule="trust/untrust/allow-https",from_zone="trust",to_zone="untrust",action="permit"} 5`,
+		`arca_firewall_policy_decisions_total{action="permit"} 5`,
+		`arca_firewall_default_drops_total 2`,
+		`arca_firewall_management_default_drops_total 1`,
+		`arca_firewall_sessions_active 1`,
+	} {
+		if !strings.Contains(metrics, want) {
+			t.Errorf("metrics missing %q:\n%s", want, metrics)
+		}
+	}
+}
+
+func TestSessionEventsLogged(t *testing.T) {
+	dp := &fakeDP{events: []dataplane.SessionEvent{{
+		Seq: 1, Kind: "START", Protocol: "tcp", Src: "192.0.2.10", SrcPort: "40000",
+		Dst: "198.51.100.10", DstPort: "443", TransSrc: "192.0.2.10", TransSrcPort: "40000",
+		TransDst: "198.51.100.10", TransDstPort: "443", Rule: "trust/untrust/allow-https", Timestamp: 123,
+	}, {
+		Seq: 2, Kind: "CLOSE", Protocol: "tcp", Src: "192.0.2.10", SrcPort: "40000",
+		Dst: "198.51.100.10", DstPort: "443", TransSrc: "192.0.2.10", TransSrcPort: "40000",
+		TransDst: "198.51.100.10", TransDstPort: "443", Rule: "trust/untrust/allow-https", Reason: "tcp-close", Timestamp: 124,
+	}}}
+	e, _ := newTestEngine(t, dp)
+	e.Logger = log.New(io.Discard, "", 0)
+	e.PollEvents()
+	if len(e.RecentEvents) != 2 {
+		t.Fatalf("expected 2 events, got %d", len(e.RecentEvents))
+	}
+	out, err := e.Execute("show system events", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "START") || !strings.Contains(out, "CLOSE") || !strings.Contains(out, "tcp-close") {
+		t.Fatalf("unexpected events output: %s", out)
 	}
 }
 

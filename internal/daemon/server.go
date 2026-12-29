@@ -10,8 +10,9 @@ import (
 
 // Request is one command sent by arcafwctl.
 type Request struct {
-	Line string `json:"line"`
-	Mode string `json:"mode,omitempty"`
+	Line    string `json:"line"`
+	Mode    string `json:"mode,omitempty"`
+	Content string `json:"content,omitempty"`
 }
 
 // Response is the result of one command.
@@ -56,7 +57,13 @@ func handleConn(conn net.Conn, engine *Engine) {
 		if err := dec.Decode(&req); err != nil {
 			return
 		}
-		out, err := engine.Execute(req.Line, req.Mode)
+		var out string
+		var err error
+		if req.Line == "restore" {
+			out, err = engine.Restore(req.Content)
+		} else {
+			out, err = engine.Execute(req.Line, req.Mode)
+		}
 		resp := Response{OK: err == nil, Output: out}
 		if err != nil {
 			resp.Error = err.Error()
