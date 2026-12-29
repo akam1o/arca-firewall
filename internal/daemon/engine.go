@@ -582,27 +582,25 @@ func parseFlowQuery(args []string) (config.FlowQuery, error) {
 		}
 	}
 	if q.FromZone == "" || q.ToZone == "" || q.Protocol == "" || q.Source == "" || q.Destination == "" {
-		return q, fmt.Errorf("usage: show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp> source <ip> destination <ip> [destination-port <port>]")
+		return q, fmt.Errorf("usage: show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp|icmpv6> source <ip> destination <ip> [destination-port <port>]")
 	}
-	ip := net.ParseIP(q.Source)
-	if ip == nil || ip.To4() == nil {
-		return q, fmt.Errorf("invalid IPv4 source %q", q.Source)
+	if net.ParseIP(q.Source) == nil {
+		return q, fmt.Errorf("invalid source address %q", q.Source)
 	}
-	ip = net.ParseIP(q.Destination)
-	if ip == nil || ip.To4() == nil {
-		return q, fmt.Errorf("invalid IPv4 destination %q", q.Destination)
+	if net.ParseIP(q.Destination) == nil {
+		return q, fmt.Errorf("invalid destination address %q", q.Destination)
 	}
 	switch q.Protocol {
 	case "tcp", "udp":
 		if q.DestinationPort < 1 || q.DestinationPort > 65535 {
 			return q, fmt.Errorf("destination-port 1..65535 is required for %s", q.Protocol)
 		}
-	case "icmp":
+	case "icmp", "icmpv6":
 		if q.DestinationPort != 0 {
-			return q, fmt.Errorf("destination-port is not valid for icmp")
+			return q, fmt.Errorf("destination-port is not valid for %s", q.Protocol)
 		}
 	default:
-		return q, fmt.Errorf("unsupported protocol %q (want tcp, udp or icmp)", q.Protocol)
+		return q, fmt.Errorf("unsupported protocol %q (want tcp, udp, icmp or icmpv6)", q.Protocol)
 	}
 	return q, nil
 }
@@ -786,13 +784,13 @@ const helpText = `Commands:
   delete interface <iface>
   set address-book <name> address <ip-or-cidr>
   delete address-book <name> [address <ip-or-cidr>]
-  set application <name> protocol <tcp|udp|icmp|any> [destination-port <port>]
+  set application <name> protocol <tcp|udp|icmp|icmpv6|any> [destination-port <port>]
   delete application <name>
   set application-set <name> application <application-name>
   delete application-set <name> [application <application-name>]
   set policy <from> <to> <name> match
       (application <name> | application-set <name> |
-       protocol <tcp|udp|icmp|any> [destination-port <port>])
+       protocol <tcp|udp|icmp|icmpv6|any> [destination-port <port>])
       [source-address <cidr> | source-address-book <name>]
       [destination-address <cidr> | destination-address-book <name>]
       then <permit|deny>
@@ -811,7 +809,7 @@ const helpText = `Commands:
   commit confirmed <minutes>        apply candidate, roll back unless confirmed in time
   rollback                          discard candidate changes (or cancel a pending commit)
   show security policies            rule hit counters and default/session-limit drops
-  show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp>
+  show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp|icmpv6>
       source <ip> destination <ip> [destination-port <port>]
   show security flow session        active sessions with original/translated endpoints, rule, expiry and reason
   show security nat                 NAT rules, translation attempts and failures
