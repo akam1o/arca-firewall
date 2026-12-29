@@ -1,0 +1,610 @@
+// Package config defines the arca-firewall configuration model, validation,
+// rendering and candidate edit operations.
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"hash/fnv"
+	"net"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const (
+	DefaultSessionLimit   = 100000
+	DefaultTCPEstablished = 3600
+	DefaultTCPUnreplied   = 30
+	DefaultUDPTimeout     = 30
+	DefaultICMPTimeout    = 30
+
+	LocalZone = "local"
+)
+
+// Config is the complete firewall configuration. Policies are evaluated in
+// first-match order within each from-zone/to-zone pair.
+type Config struct {
+	Hostname   string            `json:"hostname,omitempty"`
+	Zones      []string          `json:"zones,omitempty"`
+	Interfaces map[string]string `json:"interfaces,omitempty"`
+	Policies   []Policy          `json:"policies,omitempty"`
+	Flow       Flow              `json:"flow"`
+}
+
+// Flow holds session table and timeout settings.
+type Flow struct {
+	SessionLimit   int `json:"session_limit"`
+	TCPEstablished int `json:"tcp_established"`
+	TCPUnreplied   int `json:"tcp_unreplied"`
+	UDPTimeout     int `json:"udp_timeout"`
+	ICMPTimeout    int `json:"icmp_timeout"`
+}
+
+// Policy is a single first-match policy rule.
+type Policy struct {
+	Name               string `json:"name"`
+	FromZone           string `json:"from_zone"`
+	ToZone             string `json:"to_zone"`
+	Protocol           string `json:"protocol"` // tcp, udp, icmp, any
+	DestinationPort    int    `json:"destination_port,omitempty"`
+	SourceAddress      string `json:"source_address,omitempty"`
+	DestinationAddress string `json:"destination_address,omitempty"`
+	Action             string `json:"action"` // permit, deny
+}
+
+// NewDefault returns an empty configuration with default flow settings.
+func NewDefault() Config {
+	return Config{
+		Interfaces: map[string]string{},
+		Flow:       DefaultFlow(),
+	}
+}
+
+// DefaultFlow returns default flow settings.
+func DefaultFlow() Flow {
+	return Flow{
+		SessionLimit:   DefaultSessionLimit,
+		TCPEstablished: DefaultTCPEstablished,
+		TCPUnreplied:   DefaultTCPUnreplied,
+		UDPTimeout:     DefaultUDPTimeout,
+		ICMPTimeout:    DefaultICMPTimeout,
+	}
+}
+
+// EnsureDefaults fills zero-valued flow settings with defaults and initializes maps.
+func (c *Config) EnsureDefaults() {
+	d := DefaultFlow()
+	if c.Flow.SessionLimit == 0 {
+		c.Flow.SessionLimit = d.SessionLimit
+	}
+	if c.Flow.TCPEstablished == 0 {
+		c.Flow.TCPEstablished = d.TCPEstablished
+	}
+	if c.Flow.TCPUnreplied == 0 {
+		c.Flow.TCPUnreplied = d.TCPUnreplied
+	}
+	if c.Flow.UDPTimeout == 0 {
+		c.Flow.UDPTimeout = d.UDPTimeout
+	}
+	if c.Flow.ICMPTimeout == 0 {
+		c.Flow.ICMPTimeout = d.ICMPTimeout
+	}
+	if c.Interfaces == nil {
+		c.Interfaces = map[string]string{}
+	}
+}
+
+// Clone returns a deep copy of the configuration.
+func (c Config) Clone() Config {
+	out := c
+	out.Zones = append([]string(nil), c.Zones...)
+	out.Policies = append([]Policy(nil), c.Policies...)
+	out.Interfaces = make(map[string]string, len(c.Interfaces))
+	for k, v := range c.Interfaces {
+		out.Interfaces[k] = v
+	}
+	return out
+}
+
+// Key returns the stable identity of a policy rule.
+func (p Policy) Key() string {
+	return p.FromZone + "/" + p.ToZone + "/" + p.Name
+}
+
+// CommentKey is a compact identity safe for an nftables comment.
+func (p Policy) CommentKey() string {
+	return p.FromZone + "|" + p.ToZone + "|" + p.Name
+}
+
+// Mark returns the conntrack mark assigned to a permitted policy. It is
+// derived from the rule identity so unchanged rules keep their mark when the
+// rule list is edited or reordered.
+func (p Policy) Mark() uint32 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(p.FromZone + "\x00" + p.ToZone + "\x00" + p.Name))
+	// 24-bit range above the low 0x100 reserved values.
+	return 0x100 + (h.Sum32() % 0xFFFF00)
+}
+
+var (
+	identRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+	ifaceRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]*$`)
+)
+
+// Validate checks configuration consistency and returns a descriptive error.
+func (c Config) Validate() error {
+	if c.Hostname != "" && !identRe.MatchString(c.Hostname) {
+		return fmt.Errorf("invalid hostname %q", c.Hostname)
+	}
+	zones := map[string]bool{}
+	for _, z := range c.Zones {
+		if !identRe.MatchString(z) {
+			return fmt.Errorf("invalid zone name %q", z)
+		}
+		if z == LocalZone {
+			return fmt.Errorf("zone name %q is reserved for the firewall itself", LocalZone)
+		}
+		if zones[z] {
+			return fmt.Errorf("duplicate zone %q", z)
+		}
+		zones[z] = true
+	}
+	for iface, zone := range c.Interfaces {
+		if !ifaceRe.MatchString(iface) {
+			return fmt.Errorf("invalid interface name %q", iface)
+		}
+		if !zones[zone] {
+			return fmt.Errorf("interface %q references undefined zone %q", iface, zone)
+		}
+	}
+	seenKeys := map[string]bool{}
+	seenMarks := map[uint32]string{}
+	for i, p := range c.Policies {
+		where := fmt.Sprintf("policy %q (index %d)", p.Key(), i)
+		if !identRe.MatchString(p.Name) || !identRe.MatchString(p.FromZone) || !identRe.MatchString(p.ToZone) {
+			return fmt.Errorf("%s: invalid name or zone identifier", where)
+		}
+		if !zones[p.FromZone] {
+			return fmt.Errorf("%s: from-zone %q is undefined", where, p.FromZone)
+		}
+		if p.ToZone != LocalZone && !zones[p.ToZone] {
+			return fmt.Errorf("%s: to-zone %q is undefined", where, p.ToZone)
+		}
+		if p.FromZone == LocalZone {
+			return fmt.Errorf("%s: from-zone %q is not supported", where, LocalZone)
+		}
+		if seenKeys[p.Key()] {
+			return fmt.Errorf("duplicate policy %q", p.Key())
+		}
+		seenKeys[p.Key()] = true
+		switch p.Protocol {
+		case "tcp", "udp":
+			if p.DestinationPort < 1 || p.DestinationPort > 65535 {
+				return fmt.Errorf("%s: destination-port must be 1..65535 for %s", where, p.Protocol)
+			}
+		case "icmp":
+			if p.DestinationPort != 0 {
+				return fmt.Errorf("%s: destination-port is not valid for icmp", where)
+			}
+		case "any":
+			if p.DestinationPort != 0 {
+				return fmt.Errorf("%s: destination-port requires tcp or udp", where)
+			}
+		default:
+			return fmt.Errorf("%s: unsupported protocol %q (want tcp, udp, icmp or any)", where, p.Protocol)
+		}
+		if p.SourceAddress != "" {
+			if err := validateCIDR(p.SourceAddress); err != nil {
+				return fmt.Errorf("%s: source-address: %v", where, err)
+			}
+		}
+		if p.DestinationAddress != "" {
+			if err := validateCIDR(p.DestinationAddress); err != nil {
+				return fmt.Errorf("%s: destination-address: %v", where, err)
+			}
+		}
+		if p.Action != "permit" && p.Action != "deny" {
+			return fmt.Errorf("%s: unsupported action %q (want permit or deny)", where, p.Action)
+		}
+		if p.Action == "permit" {
+			m := p.Mark()
+			if other, ok := seenMarks[m]; ok {
+				return fmt.Errorf("%s: conntrack mark collision with policy %q", where, other)
+			}
+			seenMarks[m] = p.Key()
+		}
+	}
+	if c.Flow.SessionLimit <= 0 {
+		return fmt.Errorf("flow session-limit must be positive")
+	}
+	if c.Flow.TCPEstablished <= 0 || c.Flow.TCPUnreplied <= 0 || c.Flow.UDPTimeout <= 0 || c.Flow.ICMPTimeout <= 0 {
+		return fmt.Errorf("flow timeouts must be positive")
+	}
+	return nil
+}
+
+func validateCIDR(s string) error {
+	if ip := net.ParseIP(s); ip != nil {
+		if ip.To4() == nil {
+			return fmt.Errorf("only IPv4 addresses are supported: %q", s)
+		}
+		return nil
+	}
+	ip, _, err := net.ParseCIDR(s)
+	if err != nil {
+		return fmt.Errorf("invalid IPv4 address or CIDR %q", s)
+	}
+	if ip.To4() == nil {
+		return fmt.Errorf("only IPv4 addresses are supported: %q", s)
+	}
+	return nil
+}
+
+func normalizeCIDR(s string) string {
+	if s == "" {
+		return ""
+	}
+	if ip := net.ParseIP(s); ip != nil {
+		if v4 := ip.To4(); v4 != nil {
+			return v4.String() + "/32"
+		}
+	}
+	return s
+}
+
+// Normalize canonicalizes CIDR fields and de-duplicates zones.
+func (c *Config) Normalize() {
+	for i := range c.Policies {
+		c.Policies[i].SourceAddress = normalizeCIDR(c.Policies[i].SourceAddress)
+		c.Policies[i].DestinationAddress = normalizeCIDR(c.Policies[i].DestinationAddress)
+	}
+	seen := map[string]bool{}
+	zones := make([]string, 0, len(c.Zones))
+	for _, z := range c.Zones {
+		if !seen[z] {
+			seen[z] = true
+			zones = append(zones, z)
+		}
+	}
+	c.Zones = zones
+}
+
+// PermitMarks returns the set of conntrack marks for permit policies.
+func (c Config) PermitMarks() map[uint32]Policy {
+	out := map[uint32]Policy{}
+	for _, p := range c.Policies {
+		if p.Action == "permit" {
+			out[p.Mark()] = p
+		}
+	}
+	return out
+}
+
+// ZoneInterfaces returns interfaces grouped by zone.
+func (c Config) ZoneInterfaces() map[string][]string {
+	out := map[string][]string{}
+	for iface, zone := range c.Interfaces {
+		out[zone] = append(out[zone], iface)
+	}
+	for z := range out {
+		sort.Strings(out[z])
+	}
+	return out
+}
+
+// MarshalJSON is standard JSON; Load/Save helpers use indented JSON.
+
+// ParseFile parses a persisted JSON configuration.
+func Parse(data []byte) (Config, error) {
+	var c Config
+	if err := json.Unmarshal(data, &c); err != nil {
+		return Config{}, fmt.Errorf("parse configuration: %w", err)
+	}
+	c.EnsureDefaults()
+	c.Normalize()
+	return c, nil
+}
+
+// Marshal returns indented JSON for persistence.
+func (c Config) Marshal() ([]byte, error) {
+	c.EnsureDefaults()
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+// Set applies a candidate edit command (without the leading "set").
+func (c *Config) Set(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("incomplete set command")
+	}
+	switch args[0] {
+	case "system":
+		if len(args) == 3 && args[1] == "hostname" {
+			c.Hostname = args[2]
+			return nil
+		}
+		return fmt.Errorf("usage: set system hostname <name>")
+	case "zone":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: set zone <zone>")
+		}
+		for _, z := range c.Zones {
+			if z == args[1] {
+				return nil
+			}
+		}
+		c.Zones = append(c.Zones, args[1])
+		return nil
+	case "interface":
+		if len(args) != 4 || args[2] != "zone" {
+			return fmt.Errorf("usage: set interface <iface> zone <zone>")
+		}
+		if c.Interfaces == nil {
+			c.Interfaces = map[string]string{}
+		}
+		c.Interfaces[args[1]] = args[3]
+		return nil
+	case "flow":
+		if len(args) == 3 && args[1] == "session-limit" {
+			n, err := strconv.Atoi(args[2])
+			if err != nil {
+				return fmt.Errorf("session-limit must be an integer")
+			}
+			c.Flow.SessionLimit = n
+			return nil
+		}
+		if len(args) == 4 && args[1] == "timeout" {
+			n, err := strconv.Atoi(args[3])
+			if err != nil {
+				return fmt.Errorf("timeout must be an integer")
+			}
+			switch args[2] {
+			case "tcp-established":
+				c.Flow.TCPEstablished = n
+			case "tcp-unreplied":
+				c.Flow.TCPUnreplied = n
+			case "udp":
+				c.Flow.UDPTimeout = n
+			case "icmp":
+				c.Flow.ICMPTimeout = n
+			default:
+				return fmt.Errorf("unknown timeout %q (want tcp-established, tcp-unreplied, udp or icmp)", args[2])
+			}
+			return nil
+		}
+		return fmt.Errorf("usage: set flow session-limit <n> | set flow timeout <name> <seconds>")
+	case "policy":
+		return c.setPolicy(args[1:])
+	default:
+		return fmt.Errorf("unknown set target %q", args[0])
+	}
+}
+
+func (c *Config) setPolicy(args []string) error {
+	// policy <from> <to> <name> [match ...] then <permit|deny>
+	if len(args) < 4 {
+		return fmt.Errorf("usage: set policy <from-zone> <to-zone> <name> match protocol <tcp|udp|icmp|any> [destination-port <port>] [source-address <cidr>] [destination-address <cidr>] then <permit|deny>")
+	}
+	p := Policy{FromZone: args[0], ToZone: args[1], Name: args[2], Protocol: "any"}
+	i := 3
+	if i < len(args) && args[i] == "match" {
+		i++
+		for i < len(args) && args[i] != "then" {
+			key := args[i]
+			if i+1 >= len(args) {
+				return fmt.Errorf("missing value for %q", key)
+			}
+			val := args[i+1]
+			i += 2
+			switch key {
+			case "protocol":
+				p.Protocol = val
+			case "destination-port", "port":
+				n, err := strconv.Atoi(val)
+				if err != nil {
+					return fmt.Errorf("destination-port must be an integer")
+				}
+				p.DestinationPort = n
+			case "source-address", "source":
+				p.SourceAddress = val
+			case "destination-address", "destination":
+				p.DestinationAddress = val
+			default:
+				return fmt.Errorf("unknown match keyword %q", key)
+			}
+		}
+	}
+	if i >= len(args) || args[i] != "then" || i+1 != len(args)-1 {
+		return fmt.Errorf("expected: then <permit|deny>")
+	}
+	p.Action = args[i+1]
+	key := p.Key()
+	for idx := range c.Policies {
+		if c.Policies[idx].Key() == key {
+			c.Policies[idx] = p
+			return nil
+		}
+	}
+	c.Policies = append(c.Policies, p)
+	return nil
+}
+
+// Delete applies a candidate delete command (without the leading "delete").
+func (c *Config) Delete(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("incomplete delete command")
+	}
+	switch args[0] {
+	case "system":
+		if len(args) == 2 && args[1] == "hostname" {
+			c.Hostname = ""
+			return nil
+		}
+		return fmt.Errorf("usage: delete system hostname")
+	case "zone":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: delete zone <zone>")
+		}
+		out := c.Zones[:0]
+		for _, z := range c.Zones {
+			if z != args[1] {
+				out = append(out, z)
+			}
+		}
+		c.Zones = out
+		return nil
+	case "interface":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: delete interface <iface>")
+		}
+		delete(c.Interfaces, args[1])
+		return nil
+	case "flow":
+		if len(args) == 2 && args[1] == "session-limit" {
+			c.Flow.SessionLimit = DefaultSessionLimit
+			return nil
+		}
+		if len(args) == 3 && args[1] == "timeout" {
+			switch args[2] {
+			case "tcp-established":
+				c.Flow.TCPEstablished = DefaultTCPEstablished
+			case "tcp-unreplied":
+				c.Flow.TCPUnreplied = DefaultTCPUnreplied
+			case "udp":
+				c.Flow.UDPTimeout = DefaultUDPTimeout
+			case "icmp":
+				c.Flow.ICMPTimeout = DefaultICMPTimeout
+			default:
+				return fmt.Errorf("unknown timeout %q", args[2])
+			}
+			return nil
+		}
+		return fmt.Errorf("usage: delete flow session-limit | delete flow timeout <name>")
+	case "policy":
+		if len(args) != 4 {
+			return fmt.Errorf("usage: delete policy <from-zone> <to-zone> <name>")
+		}
+		key := args[1] + "/" + args[2] + "/" + args[3]
+		for i, p := range c.Policies {
+			if p.Key() == key {
+				c.Policies = append(c.Policies[:i], c.Policies[i+1:]...)
+				return nil
+			}
+		}
+		return fmt.Errorf("policy %q not found", key)
+	default:
+		return fmt.Errorf("unknown delete target %q", args[0])
+	}
+}
+
+// Render returns the human-readable configuration text.
+func (c Config) Render() string {
+	var b strings.Builder
+	b.WriteString("system {\n")
+	if c.Hostname != "" {
+		fmt.Fprintf(&b, "    hostname %s;\n", c.Hostname)
+	}
+	b.WriteString("}\nsecurity {\n    zones {\n")
+	zones := append([]string(nil), c.Zones...)
+	sort.Strings(zones)
+	for _, z := range zones {
+		fmt.Fprintf(&b, "        %s;\n", z)
+	}
+	b.WriteString("    }\n    interfaces {\n")
+	ifaces := make([]string, 0, len(c.Interfaces))
+	for i := range c.Interfaces {
+		ifaces = append(ifaces, i)
+	}
+	sort.Strings(ifaces)
+	for _, iface := range ifaces {
+		fmt.Fprintf(&b, "        %s {\n            zone %s;\n        }\n", iface, c.Interfaces[iface])
+	}
+	b.WriteString("    }\n    policies {\n")
+	type pair struct{ from, to string }
+	pairs := []pair{}
+	seen := map[pair]bool{}
+	for _, p := range c.Policies {
+		k := pair{p.FromZone, p.ToZone}
+		if !seen[k] {
+			seen[k] = true
+			pairs = append(pairs, k)
+		}
+	}
+	for _, k := range pairs {
+		fmt.Fprintf(&b, "        from-zone %s to-zone %s {\n", k.from, k.to)
+		for _, p := range c.Policies {
+			if p.FromZone != k.from || p.ToZone != k.to {
+				continue
+			}
+			fmt.Fprintf(&b, "            policy %s {\n                match {\n                    protocol %s;\n", p.Name, p.Protocol)
+			if p.DestinationPort != 0 {
+				fmt.Fprintf(&b, "                    destination-port %d;\n", p.DestinationPort)
+			}
+			if p.SourceAddress != "" {
+				fmt.Fprintf(&b, "                    source-address %s;\n", p.SourceAddress)
+			}
+			if p.DestinationAddress != "" {
+				fmt.Fprintf(&b, "                    destination-address %s;\n", p.DestinationAddress)
+			}
+			fmt.Fprintf(&b, "                }\n                then %s;\n            }\n", p.Action)
+		}
+		b.WriteString("        }\n")
+	}
+	b.WriteString("    }\n    flow {\n")
+	fmt.Fprintf(&b, "        session-limit %d;\n        timeout {\n", c.Flow.SessionLimit)
+	fmt.Fprintf(&b, "            tcp-established %d;\n", c.Flow.TCPEstablished)
+	fmt.Fprintf(&b, "            tcp-unreplied %d;\n", c.Flow.TCPUnreplied)
+	fmt.Fprintf(&b, "            udp %d;\n", c.Flow.UDPTimeout)
+	fmt.Fprintf(&b, "            icmp %d;\n", c.Flow.ICMPTimeout)
+	b.WriteString("        }\n    }\n}\n")
+	return b.String()
+}
+
+// Diff returns a line-oriented diff from committed to candidate. An empty
+// string means the configurations are identical.
+func Diff(committed, candidate Config) string {
+	a := strings.Split(strings.TrimRight(committed.Render(), "\n"), "\n")
+	b := strings.Split(strings.TrimRight(candidate.Render(), "\n"), "\n")
+	if committed.Render() == candidate.Render() {
+		return ""
+	}
+	// LCS-based diff.
+	dp := make([][]int, len(a)+1)
+	for i := range dp {
+		dp[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				dp[i][j] = dp[i+1][j+1] + 1
+			} else if dp[i+1][j] >= dp[i][j+1] {
+				dp[i][j] = dp[i+1][j]
+			} else {
+				dp[i][j] = dp[i][j+1]
+			}
+		}
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "--- committed\n+++ candidate\n")
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
+		switch {
+		case i < len(a) && j < len(b) && a[i] == b[j]:
+			fmt.Fprintf(&out, " %s\n", a[i])
+			i++
+			j++
+		case j < len(b) && (i == len(a) || dp[i][j+1] >= dp[i+1][j]):
+			fmt.Fprintf(&out, "+%s\n", b[j])
+			j++
+		default:
+			fmt.Fprintf(&out, "-%s\n", a[i])
+			i++
+		}
+	}
+	return out.String()
+}
