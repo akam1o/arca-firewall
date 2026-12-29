@@ -20,6 +20,9 @@ arca-firewalld
 
 ## 設定モデル
 
+- `address_books` は名前付きの IPv4 アドレス・CIDR リストです。
+- `applications` はプロトコルと宛先ポートの組、`application_sets` は名前付き
+  アプリケーションの集合です。ポリシーは `application` で参照します。
 - ゾーンはインターフェースの名前付きグループです。予約名 `local` は装置自身を表し、
   ポリシーの宛先ゾーンとしてのみ使用します。
   使うインターフェースは VPP インターフェース名（例: `host-eth1`）、管理用は
@@ -28,6 +31,7 @@ arca-firewalld
   適用します。転送ルールは VPP、`to-zone local` ルールは Linux 管理プレーンへ適用します。
 - `flow` はセッションテーブル上限と TCP/UDP/ICMP の期限を設定します。
 
+`commit` と `commit check` で検証し、未定義のゾーン・アドレス帳・アプリケーション・
 重複ポリシー、不正な上限はデータプレーンに触れる前に拒否します。
 
 ## VPP プラグインへの対応

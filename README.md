@@ -34,6 +34,20 @@ implementation structure.
 - Failed apply restores the previous configuration; if restore fails, forwarding
   is stopped (fail-closed) and a critical error is logged.
 
+### Address books, applications and policy diagnostics
+
+- Named address books containing IPv4 addresses/CIDRs referenced by policies
+  (`source-address-book` / `destination-address-book`).
+- Named applications (`protocol` + `destination-port`) and application sets
+  grouping multiple applications; a policy referencing an application set
+  matches any member application.
+- `show security policy-match ...` reports the winning rule, decision reason,
+  matched conditions and all matching rules in first-match order.
+- `show security flow session` includes a `REASON` column showing the
+  first-match decision and number of matching rules.
+- Undefined references are rejected by `commit check` and `commit` before the
+  data plane is changed.
+
 ## Build
 
 Requirements:
@@ -87,8 +101,37 @@ Single-command use:
 sudo arcafwctl 'show | compare'
 sudo arcafwctl show security policies
 sudo arcafwctl show security flow session
+sudo arcafwctl show security address-book
+sudo arcafwctl show security applications
+sudo arcafwctl show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
 sudo arcafwctl set flow timeout udp 30
 sudo arcafwctl commit confirmed 5
 sudo arcafwctl commit
 ```
 
+### Address books and application sets
+
+```
+arca-fw# set address-book corp-nets address 192.0.2.0/24
+arca-fw# set address-book server-net address 198.51.100.10
+arca-fw# set application https protocol tcp destination-port 443
+arca-fw# set application http protocol tcp destination-port 80
+arca-fw# set application-set web application https
+arca-fw# set application-set web application http
+arca-fw# set policy trust untrust allow-web match application-set web source-address-book corp-nets destination-address-book server-net then permit
+```
+
+## Limitations
+
+- IPv4 only.
+- Single standalone node (no HA/session sync yet).
+- VPP data interface creation and IP addressing are configured on VPP (for
+  example via host interfaces and VPP startup scripts); the daemon manages zone
+  assignment, policy and session state. If VPP restarts, interfaces must
+  be recreated and the daemon reapplied.
+- The `arca_fw_plugin` processes packets on the VPP main thread (no worker
+  threading in the plugin yet).
+- Management plane policies (`to-zone local`) are enforced on Linux with
+  nftables and conntrack; transit traffic bypasses Linux.
+- Policy changes reload the complete VPP plugin configuration atomically rather
+  than incrementally updating rules.

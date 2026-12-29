@@ -21,6 +21,10 @@ arca-firewalld
 
 ## Configuration model
 
+- `address_books` maps a name to a list of IPv4 addresses/CIDRs.
+- `applications` defines reusable protocol/destination-port matches;
+  `application_sets` groups named applications. A policy references an
+  application or application set through its `application` field.
 - Zones are named groups of interfaces. The reserved `local` zone represents
   the firewall itself and is used only as a policy destination.
 - `interfaces` maps an interface to one zone. Interfaces used by transit
@@ -30,6 +34,8 @@ arca-firewalld
   rules apply to the Linux management plane.
 - `flow` sets the session table limit and TCP/UDP/ICMP timeouts.
 
+Validation runs on `commit` and `commit check`: undefined zone, address-book,
+application and application-set references, invalid protocols/ports/addresses,
 touching the data plane.
 
 ## VPP plugin mapping

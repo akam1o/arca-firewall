@@ -20,6 +20,7 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - 転送ポリシーと管理通信ポリシー（`to-zone local`）の分離。
 - TCP、UDP、ICMP Echo のステートフル検査とセッション有効期限の設定。
 - ルールごとの一致件数（`show security policies`）と、変換前後の両端・プロトコル・
+  適用ルール・有効期限・判定理由を含むセッション表示（`show security flow session`）。
 - 許可ルール削除のコミットで既存セッションを失効。
 - セッションテーブル上限の設定。追跡できない新規通信を拒否し、拒否件数を記録。
 - `configure` での候補編集、`show | compare`、`commit check`、`commit`、
@@ -27,3 +28,97 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - 確定待ちの自動ロールバックは CLI 切断、デーモン再起動、停止中の期限超過に対応。
 - 適用失敗時は直前の設定を復元し、復元にも失敗した場合は転送を停止して障害を記録。
 
+### アドレス帳・アプリケーションセット・ポリシー診断
+
+- IPv4 アドレス・CIDR をまとめた名前付きアドレス帳
+  （`source-address-book` / `destination-address-book`）。
+- プロトコルと宛先ポートを持つ名前付きアプリケーションとアプリケーションセット。
+  アプリケーションセット参照ポリシーは含まれるアプリケーションのいずれかに一致。
+- `show security policy-match ...` で適用ルール、判定理由、一致条件、先頭一致順の
+  全一致ルールを表示。
+- `show security flow session` に `REASON` 列を追加。
+- 未定義参照は `commit check` / `commit` で適用前に拒否。
+
+## ビルド
+
+必要なもの:
+
+- コントロールプレーン用 Go 1.27 ツールチェーン
+- VPP 26.10 と `vpp-dev`（ヘッダと CMake プラグインサポート）
+- 管理プレーン用 Linux `nftables` と `conntrack`
+
+```sh
+make test
+make build          # bin/arca-firewalld と bin/arcafwctl（linux/amd64）
+make vpp-plugin     # build/vpp-plugin/vpp_plugins/arca_fw_plugin.so
+```
+
+プラグインを VPP のプラグインディレクトリ（例:
+`/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`）へインストールし、VPP を
+再起動します。データ NIC は VPP のホストインターフェース（例: `host-eth1`、
+`host-eth2`）と IP アドレスをあらかじめ作成し、設定ではその VPP インターフェース名を
+ゾーンへ割り当てます。管理 NIC は Linux に残し `mgmt` ゾーンへ割り当てます。
+
+バイナリと `packaging/systemd/arca-firewalld.service` をインストールし、
+`/etc/arca-firewall/config.json`（例: `configs/example.json`）を配置してサービスを
+起動します。初期設定には管理接続の許可ルールが必要です。
+
+```sh
+sudo systemctl enable --now arca-firewalld
+sudo arcafwctl show system status
+sudo arcafwctl configure
+```
+
+## CLI 例
+
+```
+arca-fw> configure
+arca-fw# set policy trust untrust allow-https match protocol tcp destination-port 443 then permit
+arca-fw# set policy trust untrust allow-udp match protocol udp destination-port 5000 then permit
+arca-fw# set policy trust untrust allow-icmp match protocol icmp then permit
+arca-fw# set policy mgmt local allow-ssh match protocol tcp destination-port 22 then permit
+arca-fw# show | compare
+arca-fw# commit check
+arca-fw# commit
+arca-fw# show security policies
+arca-fw# show security flow session
+```
+
+単発コマンド:
+
+```sh
+sudo arcafwctl 'show | compare'
+sudo arcafwctl show security policies
+sudo arcafwctl show security flow session
+sudo arcafwctl show security address-book
+sudo arcafwctl show security applications
+sudo arcafwctl show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
+sudo arcafwctl set flow timeout udp 30
+sudo arcafwctl commit confirmed 5
+sudo arcafwctl commit
+```
+
+### アドレス帳とアプリケーションセット
+
+```
+arca-fw# set address-book corp-nets address 192.0.2.0/24
+arca-fw# set address-book server-net address 198.51.100.10
+arca-fw# set application https protocol tcp destination-port 443
+arca-fw# set application http protocol tcp destination-port 80
+arca-fw# set application-set web application https
+arca-fw# set application-set web application http
+arca-fw# set policy trust untrust allow-web match application-set web source-address-book corp-nets destination-address-book server-net then permit
+```
+
+## 制約
+
+- IPv4 のみ。
+- 単体構成（HA・セッション同期は未対応）。
+- VPP のデータインターフェース作成と IP アドレス設定は VPP 側で行います。
+  デーモンはゾーン割り当て、ポリシー、セッションを管理します。VPP を再起動した
+  場合はインターフェースの再作成とデーモンの再適用が必要です。
+- `arca_fw_plugin` は VPP のメインスレッドで処理します（ワーカースレッド対応は未実装）。
+- 管理プレーン（`to-zone local`）は Linux の nftables と conntrack で適用します。
+  転送通信は Linux を経由しません。
+- ポリシー変更は VPP プラグイン設定全体を原子的に再読み込みします（差分適用では
+  ありません）。
