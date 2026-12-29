@@ -427,6 +427,78 @@ func (e *Engine) ImportSessions(text string) error {
 	return e.DP.ImportSessions(text)
 }
 
+// GetDatastore returns a copy of the named configuration datastore
+// ("running" or "candidate").
+func (e *Engine) GetDatastore(name string) (config.Config, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	switch name {
+	case "running":
+		return e.Committed.Clone(), nil
+	case "candidate":
+		return e.Candidate.Clone(), nil
+	default:
+		return config.Config{}, fmt.Errorf("unknown datastore %q", name)
+	}
+}
+
+// SetCandidate replaces the candidate configuration after validation.
+func (e *Engine) SetCandidate(cfg config.Config) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	cfg.EnsureDefaults()
+	cfg.Normalize()
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	e.Candidate = cfg.Clone()
+	return nil
+}
+
+// ValidateCandidate validates the candidate configuration without applying it.
+func (e *Engine) ValidateCandidate() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.Candidate.Validate()
+}
+
+// Commit applies and commits the candidate configuration.
+func (e *Engine) Commit() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, err := e.commitLocked([]string{"commit"})
+	return err
+}
+
+// CommitConfirmed applies the candidate configuration with a rollback deadline.
+func (e *Engine) CommitConfirmed(minutes int) error {
+	if minutes <= 0 || minutes > 1440 {
+		return fmt.Errorf("confirm-timeout must be 1..1440 minutes")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, err := e.commitLocked([]string{"commit", "confirmed", strconv.Itoa(minutes)})
+	return err
+}
+
+// DiscardCandidate resets the candidate configuration to the running config.
+func (e *Engine) DiscardCandidate() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.Candidate = e.Committed.Clone()
+	return nil
+}
+
+// CancelCommit cancels a pending confirmed commit by rolling back.
+func (e *Engine) CancelCommit() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.Pending == nil {
+		return fmt.Errorf("no pending confirmed commit")
+	}
+	return e.rollbackActiveLocked()
+}
+
 // ConfigForSync returns the committed configuration for HA synchronization.
 func (e *Engine) ConfigForSync() config.Config {
 	e.mu.Lock()

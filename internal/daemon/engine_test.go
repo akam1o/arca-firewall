@@ -405,3 +405,42 @@ func TestRestoreFailureStopsForwarding(t *testing.T) {
 		t.Fatalf("expected fail-closed and logged error, got failclosed=%v last=%q", e.FailClosed, e.LastError)
 	}
 }
+
+func TestEngineDatastoreMethods(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	setBasic(t, e)
+	if err := e.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	running, err := e.GetDatastore("running")
+	if err != nil || len(running.Policies) != 1 {
+		t.Fatalf("running: %+v %v", running, err)
+	}
+	cand, err := e.GetDatastore("candidate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cand.Hostname = "changed"
+	if err := e.SetCandidate(cand); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ValidateCandidate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.CommitConfirmed(5); err != nil {
+		t.Fatal(err)
+	}
+	if e.Pending == nil {
+		t.Fatal("pending commit not set")
+	}
+	if err := e.CancelCommit(); err != nil {
+		t.Fatal(err)
+	}
+	if e.Pending != nil || e.Committed.Hostname == "changed" {
+		t.Fatalf("cancel commit did not roll back: pending=%v hostname=%q", e.Pending, e.Committed.Hostname)
+	}
+	if err := e.DiscardCandidate(); err != nil {
+		t.Fatal(err)
+	}
+}
