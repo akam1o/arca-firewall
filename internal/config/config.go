@@ -34,6 +34,7 @@ type Config struct {
 	Zones           []string                  `json:"zones,omitempty"`
 	Interfaces      map[string]string         `json:"interfaces,omitempty"`
 	NATRules        []NATRule                 `json:"nat_rules,omitempty"`
+	IPsecProfiles   []IPsecProfile            `json:"ipsec_profiles,omitempty"`
 	Policies        []Policy                  `json:"policies,omitempty"`
 	Flow            Flow                      `json:"flow"`
 }
@@ -60,6 +61,30 @@ type NATRule struct {
 	ExternalZone           string `json:"external_zone,omitempty"`
 	InternalAddress        string `json:"internal_address,omitempty"`
 	ExternalAddress        string `json:"external_address,omitempty"`
+}
+
+// IPsecProfile describes an IPv4 IKEv2 site-to-site VPN profile applied to
+// the VPP IKEv2/IPsec plugins. The tunnel interface is named ipsec-<Name>.
+type IPsecProfile struct {
+	Name                  string `json:"name"`
+	Zone                  string `json:"zone"`
+	Interface             string `json:"interface"`
+	LocalAddress          string `json:"local_address"`
+	RemoteAddress         string `json:"remote_address"`
+	LocalID               string `json:"local_id,omitempty"`
+	RemoteID              string `json:"remote_id,omitempty"`
+	LocalTrafficSelector  string `json:"local_traffic_selector"`
+	RemoteTrafficSelector string `json:"remote_traffic_selector"`
+	PreSharedKey          string `json:"pre_shared_key"`
+	Protocol              string `json:"protocol,omitempty"`
+	PortRangeStart        int    `json:"port_range_start,omitempty"`
+	PortRangeEnd          int    `json:"port_range_end,omitempty"`
+	Initiator             bool   `json:"initiator,omitempty"`
+}
+
+// TunnelInterface returns the deterministic VPP interface name for this profile.
+func (p IPsecProfile) TunnelInterface() string {
+	return "ipsec-" + p.Name
 }
 
 // Application defines a reusable protocol and destination port match.
@@ -161,6 +186,7 @@ func (c Config) Clone() Config {
 	out.Zones = append([]string(nil), c.Zones...)
 	out.Policies = append([]Policy(nil), c.Policies...)
 	out.NATRules = append([]NATRule(nil), c.NATRules...)
+	out.IPsecProfiles = append([]IPsecProfile(nil), c.IPsecProfiles...)
 	out.Interfaces = make(map[string]string, len(c.Interfaces))
 	for k, v := range c.Interfaces {
 		out.Interfaces[k] = v
@@ -201,8 +227,9 @@ func (p Policy) Mark() uint32 {
 }
 
 var (
-	identRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
-	ifaceRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]*$`)
+	identRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+	ifaceRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]*$`)
+	ipsecNameRe = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 )
 
 // Validate checks configuration consistency and returns a descriptive error.
@@ -232,6 +259,20 @@ func (c Config) Validate() error {
 		}
 		if !zones[zone] {
 			return fmt.Errorf("interface %q references undefined zone %q", iface, zone)
+		}
+	}
+	for i := range c.IPsecProfiles {
+		p := &c.IPsecProfiles[i]
+		p.LocalAddress = normalizeIP(p.LocalAddress)
+		p.RemoteAddress = normalizeIP(p.RemoteAddress)
+		p.LocalTrafficSelector = normalizeCIDR(p.LocalTrafficSelector)
+		p.RemoteTrafficSelector = normalizeCIDR(p.RemoteTrafficSelector)
+		if p.Protocol == "" {
+			p.Protocol = "any"
+		}
+		if p.PortRangeStart == 0 && p.PortRangeEnd == 0 {
+			p.PortRangeStart = 0
+			p.PortRangeEnd = 65535
 		}
 	}
 	for name, entries := range c.AddressBooks {
@@ -348,6 +389,67 @@ func (c Config) Validate() error {
 			}
 		default:
 			return fmt.Errorf("%s: unsupported nat type %q (want snat, dnat or static)", where, n.Kind)
+		}
+	}
+	seenIPsec := map[string]bool{}
+	for i, p := range c.IPsecProfiles {
+		where := fmt.Sprintf("ipsec profile %q (index %d)", p.Name, i)
+		if !ipsecNameRe.MatchString(p.Name) || len(p.Name) > 48 {
+			return fmt.Errorf("%s: invalid name (use up to 48 characters: letters, digits, underscore)", where)
+		}
+		if seenIPsec[p.Name] {
+			return fmt.Errorf("duplicate ipsec profile %q", p.Name)
+		}
+		seenIPsec[p.Name] = true
+		if !zones[p.Zone] || p.Zone == LocalZone {
+			return fmt.Errorf("%s: zone %q is undefined", where, p.Zone)
+		}
+		if !ifaceRe.MatchString(p.Interface) {
+			return fmt.Errorf("%s: invalid interface %q", where, p.Interface)
+		}
+		if _, ok := c.Interfaces[p.Interface]; !ok {
+			return fmt.Errorf("%s: interface %q is not assigned to a zone", where, p.Interface)
+		}
+		if err := validateSingleIP(p.LocalAddress); err != nil {
+			return fmt.Errorf("%s: local-address: %v", where, err)
+		}
+		if err := validateSingleIP(p.RemoteAddress); err != nil {
+			return fmt.Errorf("%s: remote-address: %v", where, err)
+		}
+		if p.LocalAddress == p.RemoteAddress {
+			return fmt.Errorf("%s: local-address and remote-address must differ", where)
+		}
+		for j := 0; j < i; j++ {
+			q := c.IPsecProfiles[j]
+			if q.LocalAddress == p.LocalAddress && q.RemoteAddress == p.RemoteAddress {
+				return fmt.Errorf("%s: duplicate ipsec endpoint pair %s -> %s (already used by profile %q)", where, p.LocalAddress, p.RemoteAddress, q.Name)
+			}
+		}
+		for label, val := range map[string]string{"local-id": p.LocalID, "remote-id": p.RemoteID} {
+			if val != "" && (strings.ContainsAny(val, " \t\r\n") || len(val) > 255) {
+				return fmt.Errorf("%s: invalid %s %q", where, label, val)
+			}
+		}
+		if err := validateIPv4CIDR(p.LocalTrafficSelector); err != nil {
+			return fmt.Errorf("%s: local-subnet: %v", where, err)
+		}
+		if err := validateIPv4CIDR(p.RemoteTrafficSelector); err != nil {
+			return fmt.Errorf("%s: remote-subnet: %v", where, err)
+		}
+		if p.PreSharedKey == "" || len(p.PreSharedKey) < 8 || len(p.PreSharedKey) > 128 || strings.ContainsAny(p.PreSharedKey, " \t\r\n") {
+			return fmt.Errorf("%s: pre-shared-key must be 8..128 characters without whitespace", where)
+		}
+		proto, err := ipsecProtocolNumber(p.Protocol)
+		if err != nil {
+			return fmt.Errorf("%s: %v", where, err)
+		}
+		if p.PortRangeStart != 0 || (p.PortRangeEnd != 0 && p.PortRangeEnd != 65535) {
+			if proto != 6 && proto != 17 {
+				return fmt.Errorf("%s: port-range requires protocol tcp or udp", where)
+			}
+			if p.PortRangeStart < 1 || p.PortRangeStart > 65535 || p.PortRangeEnd < 1 || p.PortRangeEnd > 65535 || p.PortRangeStart > p.PortRangeEnd {
+				return fmt.Errorf("%s: port-range must be 1..65535 with start <= end", where)
+			}
 		}
 	}
 	seenKeys := map[string]bool{}
@@ -480,6 +582,38 @@ func (c Config) validateNATMatch(where string, n NATRule) error {
 	return nil
 }
 
+func validateIPv4CIDR(s string) error {
+	ip, _, err := net.ParseCIDR(s)
+	if err != nil {
+		return fmt.Errorf("invalid IPv4 CIDR %q", s)
+	}
+	if ip.To4() == nil {
+		return fmt.Errorf("IPv4 CIDR required, got %q", s)
+	}
+	return nil
+}
+
+// IPsecProtocolNumber maps a configured protocol name to the IKEv2 traffic
+// selector protocol number (0 means any).
+func IPsecProtocolNumber(name string) (uint8, error) {
+	return ipsecProtocolNumber(name)
+}
+
+func ipsecProtocolNumber(name string) (uint8, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "", "any":
+		return 0, nil
+	case "icmp":
+		return 1, nil
+	case "tcp":
+		return 6, nil
+	case "udp":
+		return 17, nil
+	default:
+		return 0, fmt.Errorf("unsupported ipsec protocol %q (want any, tcp, udp or icmp)", name)
+	}
+}
+
 func validateSingleIP(s string) error {
 	ip := net.ParseIP(s)
 	if ip == nil || ip.To4() == nil {
@@ -555,6 +689,20 @@ func (c *Config) Normalize() {
 		n.InternalAddress = normalizeIP(n.InternalAddress)
 		n.ExternalAddress = normalizeIP(n.ExternalAddress)
 	}
+	for i := range c.IPsecProfiles {
+		p := &c.IPsecProfiles[i]
+		p.LocalAddress = normalizeIP(p.LocalAddress)
+		p.RemoteAddress = normalizeIP(p.RemoteAddress)
+		p.LocalTrafficSelector = normalizeCIDR(p.LocalTrafficSelector)
+		p.RemoteTrafficSelector = normalizeCIDR(p.RemoteTrafficSelector)
+		if p.Protocol == "" {
+			p.Protocol = "any"
+		}
+		if p.PortRangeStart == 0 && p.PortRangeEnd == 0 {
+			p.PortRangeStart = 0
+			p.PortRangeEnd = 65535
+		}
+	}
 	for name, entries := range c.AddressBooks {
 		seen := map[string]bool{}
 		out := make([]string, 0, len(entries))
@@ -583,6 +731,7 @@ func (c *Config) Normalize() {
 		sort.Strings(out)
 		c.ApplicationSets[name] = ApplicationSet{Members: out}
 	}
+	sort.Slice(c.IPsecProfiles, func(i, j int) bool { return c.IPsecProfiles[i].Name < c.IPsecProfiles[j].Name })
 	seen := map[string]bool{}
 	zones := make([]string, 0, len(c.Zones))
 	for _, z := range c.Zones {
@@ -756,6 +905,8 @@ func (c *Config) Set(args []string) error {
 		sort.Strings(set.Members)
 		c.ApplicationSets[args[1]] = set
 		return nil
+	case "ipsec":
+		return c.setIPsec(args[1:])
 	case "policy":
 		return c.setPolicy(args[1:])
 	case "nat":
@@ -763,6 +914,70 @@ func (c *Config) Set(args []string) error {
 	default:
 		return fmt.Errorf("unknown set target %q", args[0])
 	}
+}
+
+func (c *Config) setIPsec(args []string) error {
+	if len(args) < 3 || args[0] != "profile" {
+		return fmt.Errorf("usage: set ipsec profile <name> zone <zone> interface <vpp-if> local-address <ip> remote-address <ip> local-subnet <cidr> remote-subnet <cidr> pre-shared-key <key> [initiator] [local-id <id>] [remote-id <id>] [protocol <any|tcp|udp|icmp>] [port-range <a-b>]")
+	}
+	p := IPsecProfile{Name: args[1], Protocol: "any", PortRangeStart: 0, PortRangeEnd: 65535}
+	i := 2
+	for i < len(args) {
+		key := args[i]
+		if key == "initiator" {
+			p.Initiator = true
+			i++
+			continue
+		}
+		if i+1 >= len(args) {
+			return fmt.Errorf("missing value for %q", key)
+		}
+		val := args[i+1]
+		i += 2
+		switch key {
+		case "zone":
+			p.Zone = val
+		case "interface", "source-interface":
+			p.Interface = val
+		case "local-address":
+			p.LocalAddress = val
+		case "remote-address":
+			p.RemoteAddress = val
+		case "local-id":
+			p.LocalID = val
+		case "remote-id":
+			p.RemoteID = val
+		case "local-subnet", "local-traffic-selector":
+			p.LocalTrafficSelector = val
+		case "remote-subnet", "remote-traffic-selector":
+			p.RemoteTrafficSelector = val
+		case "pre-shared-key", "psk":
+			p.PreSharedKey = val
+		case "protocol":
+			p.Protocol = val
+		case "port-range":
+			parts := strings.Split(val, "-")
+			if len(parts) != 2 {
+				return fmt.Errorf("port-range must be <start>-<end>")
+			}
+			start, err1 := strconv.Atoi(parts[0])
+			end, err2 := strconv.Atoi(parts[1])
+			if err1 != nil || err2 != nil {
+				return fmt.Errorf("port-range must be <start>-<end>")
+			}
+			p.PortRangeStart, p.PortRangeEnd = start, end
+		default:
+			return fmt.Errorf("unknown ipsec keyword %q", key)
+		}
+	}
+	for idx := range c.IPsecProfiles {
+		if c.IPsecProfiles[idx].Name == p.Name {
+			c.IPsecProfiles[idx] = p
+			return nil
+		}
+	}
+	c.IPsecProfiles = append(c.IPsecProfiles, p)
+	return nil
 }
 
 func (c *Config) setNAT(args []string) error {
@@ -1081,6 +1296,17 @@ func (c *Config) Delete(args []string) error {
 			return fmt.Errorf("nat rule %q not found", args[2])
 		}
 		return fmt.Errorf("usage: delete nat <name>")
+	case "ipsec":
+		if len(args) != 3 || args[1] != "profile" {
+			return fmt.Errorf("usage: delete ipsec profile <name>")
+		}
+		for i, p := range c.IPsecProfiles {
+			if p.Name == args[2] {
+				c.IPsecProfiles = append(c.IPsecProfiles[:i], c.IPsecProfiles[i+1:]...)
+				return nil
+			}
+		}
+		return fmt.Errorf("ipsec profile %q not found", args[2])
 	case "policy":
 		if len(args) != 4 {
 			return fmt.Errorf("usage: delete policy <from-zone> <to-zone> <name>")
@@ -1215,6 +1441,29 @@ func (c Config) Render() string {
 		}
 		b.WriteString("        }\n")
 	}
+	b.WriteString("    }\n    ipsec {\n")
+	for _, p := range c.IPsecProfiles {
+		fmt.Fprintf(&b, "        profile %s {\n            type ikev2;\n            zone %s;\n            interface %s;\n", p.Name, p.Zone, p.Interface)
+		fmt.Fprintf(&b, "            local-address %s;\n            remote-address %s;\n", p.LocalAddress, p.RemoteAddress)
+		if p.LocalID != "" {
+			fmt.Fprintf(&b, "            local-id %s;\n", p.LocalID)
+		}
+		if p.RemoteID != "" {
+			fmt.Fprintf(&b, "            remote-id %s;\n", p.RemoteID)
+		}
+		fmt.Fprintf(&b, "            local-subnet %s;\n            remote-subnet %s;\n", p.LocalTrafficSelector, p.RemoteTrafficSelector)
+		fmt.Fprintf(&b, "            pre-shared-key ********;\n")
+		if p.Protocol != "" && p.Protocol != "any" {
+			fmt.Fprintf(&b, "            protocol %s;\n", p.Protocol)
+		}
+		if p.PortRangeStart != 0 || (p.PortRangeEnd != 0 && p.PortRangeEnd != 65535) {
+			fmt.Fprintf(&b, "            port-range %d-%d;\n", p.PortRangeStart, p.PortRangeEnd)
+		}
+		if p.Initiator {
+			b.WriteString("            initiator;\n")
+		}
+		b.WriteString("        }\n")
+	}
 	b.WriteString("    }\n    policies {\n")
 	type pair struct{ from, to string }
 	pairs := []pair{}
@@ -1277,7 +1526,12 @@ func Diff(committed, candidate Config) string {
 	a := strings.Split(strings.TrimRight(committed.Render(), "\n"), "\n")
 	b := strings.Split(strings.TrimRight(candidate.Render(), "\n"), "\n")
 	if committed.Render() == candidate.Render() {
-		return ""
+		a, _ := committed.Marshal()
+		b, _ := candidate.Marshal()
+		if string(a) == string(b) {
+			return ""
+		}
+		return "--- committed\n+++ candidate\n~ ipsec profile pre-shared-key or metadata changed\n"
 	}
 	// LCS-based diff.
 	dp := make([][]int, len(a)+1)

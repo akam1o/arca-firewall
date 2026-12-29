@@ -275,3 +275,64 @@ func TestSchemaVersionCompatibility(t *testing.T) {
 		t.Fatalf("expected schema_version rejection, got %v", err)
 	}
 }
+
+func TestIPsecProfileConfig(t *testing.T) {
+	c := NewDefault()
+	for _, args := range [][]string{
+		{"zone", "trust"}, {"zone", "untrust"}, {"interface", "host-eth1", "zone", "trust"}, {"interface", "host-eth2", "zone", "untrust"},
+		{"ipsec", "profile", "site_b", "zone", "untrust", "interface", "host-eth2",
+			"local-address", "192.0.2.1", "remote-address", "198.51.100.2",
+			"local-subnet", "10.1.0.0/24", "remote-subnet", "10.2.0.0/24",
+			"pre-shared-key", "test-psk-12345", "initiator"},
+	} {
+		if err := c.Set(args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.IPsecProfiles) != 1 {
+		t.Fatalf("expected 1 profile, got %d", len(c.IPsecProfiles))
+	}
+	p := c.IPsecProfiles[0]
+	if p.TunnelInterface() != "ipsec-site_b" || p.Protocol != "any" || p.PortRangeEnd != 65535 || !p.Initiator {
+		t.Fatalf("unexpected profile: %+v", p)
+	}
+	render := c.Render()
+	if !strings.Contains(render, "profile site_b") || !strings.Contains(render, "pre-shared-key ********;") {
+		t.Fatalf("render missing profile or leaked PSK:\n%s", render)
+	}
+	if strings.Contains(render, "test-psk-12345") {
+		t.Fatalf("render leaked pre-shared key")
+	}
+	// Changing only the PSK must still show a diff.
+	other := c.Clone()
+	other.IPsecProfiles[0].PreSharedKey = "another-psk-12345"
+	if Diff(c, other) == "" {
+		t.Fatal("PSK-only change produced empty diff")
+	}
+	// Validation rejects bad inputs.
+	bad := c.Clone()
+	bad.IPsecProfiles[0].RemoteTrafficSelector = "2001:db8::/64"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("IPv6 traffic selector should be rejected")
+	}
+	bad = c.Clone()
+	bad.IPsecProfiles[0].PreSharedKey = "short"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("short PSK should be rejected")
+	}
+	bad = c.Clone()
+	bad.IPsecProfiles[0].Interface = "missing0"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("undefined interface should be rejected")
+	}
+	if err := c.Delete([]string{"ipsec", "profile", "site_b"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.IPsecProfiles) != 0 {
+		t.Fatal("delete did not remove profile")
+	}
+}
