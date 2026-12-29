@@ -65,6 +65,17 @@ implementation structure.
   firewall host (for example a replacement/second host), persisting it across
   restarts.
 
+### Active/standby HA (v0.7)
+
+- Two-node active/standby HA with a witness lease service (`arcafw-witness`) for
+  split-brain prevention and fail-closed fencing.
+- Configuration and session synchronization from active to standby over TCP/9443;
+  existing sessions survive failover.
+- The VPP plugin enforces a short forwarding lease, and `arca-firewall-vpp-ifaces`
+  / the HA manager promote and demote VPP data interfaces on lease changes.
+- See [docs/ha.md](docs/ha.md) for deployment, environment variables, witness
+  setup, required management rule (`tcp/9443`) and verification results.
+
 ### IPv4 NAT (IPv4 only)
 
 - SNAT with optional source port range (`translate source <ip> [port-range a-b]`).
@@ -87,7 +98,7 @@ Requirements:
 
 ```sh
 make test
-make build          # bin/arca-firewalld and bin/arcafwctl (linux/amd64)
+make build          # bin/arca-firewalld, bin/arcafwctl and bin/arcafw-witness (linux/amd64)
 make vpp-plugin     # build/vpp-plugin/vpp_plugins/arca_fw_plugin.so (on a host with VPP dev headers)
 make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP dev headers and dpkg-deb)
 ```
@@ -95,7 +106,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.6.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.7.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -104,7 +115,8 @@ sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
 `arca-firewall-vpp-ifaces.service` recreates the configured VPP host interfaces and
 addresses after VPP starts or restarts. Supported platforms, upgrade/downgrade
 and compatibility policies are in [docs/compatibility.md](docs/compatibility.md);
-standalone stability results are in [docs/stability.md](docs/stability.md).
+standalone stability results are in [docs/stability.md](docs/stability.md), and
+active/standby HA deployment and verification are in [docs/ha.md](docs/ha.md).
 
 Install the plugin into VPP's plugin directory (for example
 `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`) and restart VPP.
@@ -150,6 +162,7 @@ sudo arcafwctl show security address-book
 sudo arcafwctl show security applications
 sudo arcafwctl show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
 sudo arcafwctl show system events
+sudo arcafwctl show system status
 sudo arcafwctl backup /tmp/arca-firewall-backup.json
 sudo arcafwctl restore /tmp/arca-firewall-backup.json
 curl -s http://127.0.0.1:9101/metrics | head
@@ -195,7 +208,9 @@ arca-fw# show security nat
 ## Limitations
 
 - IPv6 NAT/NAPT is not implemented (NAT rules are IPv4 only).
-- Single standalone node (no HA/session sync yet).
+- HA is active/standby for two nodes with a required witness service; there is
+  no preemption, and a witness outage stops forwarding on both nodes by design
+  (see [docs/ha.md](docs/ha.md)).
 - VPP data interface creation and IP addressing are configured on VPP (for
   example via host interfaces and VPP startup scripts); the daemon manages zone
   assignment, policy, NAT and session state. If VPP restarts, interfaces must

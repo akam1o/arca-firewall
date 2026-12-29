@@ -62,10 +62,12 @@ does not pass through Linux.
 - IPv6 NAT/NAPT is not implemented; NAT rules are IPv4 only.
 - `arca_fw_plugin` currently processes packets on the VPP main thread; worker
   multithreading and lock-free per-worker session tables are future work.
-- VPP data interface creation and IP addressing are configured outside the
-  daemon (VPP host interfaces/startup configuration). If VPP restarts,
-  interfaces must be recreated and the daemon reapplied.
+- VPP data interface creation and IP addressing are managed by the packaging
+  setup service / HA manager (VPP host interfaces from
+  `/etc/arca-firewall/vpp-ifaces.conf`). If VPP restarts, the setup service and
+  daemon reapply them via systemd ordering.
 - Policy changes reload the complete plugin configuration; existing sessions
   are preserved for unchanged permit rules and removed for deleted rules.
 - Management plane filtering uses Linux nftables/conntrack.
-- No NAT64, IPv6, HA/session sync, or IPsec yet.
+- No NAT64, IPv6 NAT/NAPT, or IPsec yet. Active/standby HA with witness leasing
+  and session synchronization is implemented in v0.7 (see `docs/ha.md`).

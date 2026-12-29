@@ -54,6 +54,17 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - `arcafwctl restore <file>` はバックアップを検証して原子的に適用し、再起動後も
   維持します（別ホストへの復元にも利用可能）。
 
+### アクティブ／スタンバイ HA（v0.7）
+
+- Witness リースサービス（`arcafw-witness`）によるスプリットブレイン防止と
+  フェイルクローズなフェンシングを備えた 2 ノードのアクティブ／スタンバイ HA。
+- アクティブからスタンバイへ TCP/9443 で設定とセッションを同期し、既存セッションは
+  フェイルオーバー後も継続。
+- VPP プラグインが短い転送リースを強制し、`arca-firewall-vpp-ifaces` と HA マネージャが
+  リース変化に応じて VPP データインターフェースを昇格・降格。
+- 導入手順、環境変数、Witness 設定、必要な管理ルール（`tcp/9443`）、検証結果は
+  [docs/ha.ja.md](docs/ha.ja.md) を参照。
+
 ### IPv4 NAT（IPv4 のみ）
 
 - 送信元ポート範囲を指定できる SNAT（`translate source <ip> [port-range a-b]`）。
@@ -74,7 +85,7 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 
 ```sh
 make test
-make build          # bin/arca-firewalld と bin/arcafwctl（linux/amd64）
+make build          # bin/arca-firewalld、bin/arcafwctl、bin/arcafw-witness（linux/amd64）
 make vpp-plugin     # build/vpp-plugin/vpp_plugins/arca_fw_plugin.so
 make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッダと dpkg-deb が必要）
 ```
@@ -82,7 +93,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.6.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.7.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -91,7 +102,8 @@ sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
 `arca-firewall-vpp-ifaces.service` は VPP の起動・再起動後に設定済みの VPP ホスト
 インターフェースとアドレスを再作成します。対応環境・更新／切り戻し・互換性方針は
 [docs/compatibility.ja.md](docs/compatibility.ja.md)、単体構成の安定性検証結果は
-[docs/stability.ja.md](docs/stability.ja.md) を参照してください。
+[docs/stability.ja.md](docs/stability.ja.md)、アクティブ／スタンバイ HA の導入と検証は
+[docs/ha.ja.md](docs/ha.ja.md) を参照してください。
 
 プラグインを VPP のプラグインディレクトリ（例:
 `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`）へインストールし、VPP を
@@ -135,6 +147,7 @@ sudo arcafwctl show security address-book
 sudo arcafwctl show security applications
 sudo arcafwctl show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
 sudo arcafwctl show system events
+sudo arcafwctl show system status
 sudo arcafwctl backup /tmp/arca-firewall-backup.json
 sudo arcafwctl restore /tmp/arca-firewall-backup.json
 curl -s http://127.0.0.1:9101/metrics | head
@@ -180,7 +193,9 @@ arca-fw# show security nat
 ## 制約
 
 - IPv6 の NAT/NAPT は未対応です（NAT ルールは IPv4 のみ）。
-- 単体構成（HA・セッション同期は未対応）。
+- HA は Witness 必須の 2 ノードアクティブ／スタンバイ構成です。プリエンプションは
+  なく、Witness 障害時は設計上両ノードとも転送を停止します
+  （[docs/ha.ja.md](docs/ha.ja.md) 参照）。
 - VPP のデータインターフェース作成と IP アドレス設定は VPP 側で行います。
   デーモンはゾーン割り当て、ポリシー、NAT、セッションを管理します。VPP を再起動した
   場合はインターフェースの再作成とデーモンの再適用が必要です。

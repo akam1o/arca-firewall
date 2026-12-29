@@ -14,6 +14,7 @@ arca-firewalld
     ├── committed configuration + pending confirmed commit
     ├── persistent state /var/lib/arca-firewall/state.json
     ├── committed configuration /etc/arca-firewall/config.json
+    ├── optional HA manager (witness lease, peer sync on :9443)
     └── data plane
           ├── VPP arca_fw_plugin (VPP 26.10)
           │     ├── ip4-unicast prerouting: sessions + DNAT/static inbound
@@ -103,6 +104,28 @@ touching the data plane.
   format/version/checksum and configuration validation, applies the bundle
   atomically with the same restore-on-failure behavior as commit, persists it,
   and clears any pending confirmed commit.
+
+## HA (v0.7)
+
+- `internal/ha` implements a witness-leased active/standby manager. Each node
+  starts with an expired plugin lease and VPP data interfaces down. Only the
+  witness lease holder is promoted: it brings VPP interfaces up with their
+  addresses and sets a short plugin forwarding lease; the daemon refreshes the
+  lease while active.
+- If the witness lease cannot be renewed or the daemon stops/freezes, the VPP
+  plugin lease expires and prerouting drops transit packets. The demoted node
+  also brings its interfaces down.
+- The active node pushes the committed configuration and an exported session
+  snapshot to the standby over `POST /ha/sync` every heartbeat. The standby
+  applies the configuration through the normal validation/apply/persist path
+  and replaces its VPP session table with `vppctl arca-fw import sessions`.
+- The plugin supports `vppctl arca-fw lease <seconds|off>`,
+  `export sessions` and `import sessions <file>`. Session snapshots include
+  IPv4/IPv6 original/translated endpoints, protocol, rule, remaining timeout
+  and reply state.
+- HA settings are read from environment variables (`/etc/arca-firewall/ha.env`).
+  Management-plane filtering is node-local, so the `tcp/9443` sync port must be
+  permitted by a `mgmt -> local` policy on both nodes.
 
 ## Test hooks
 

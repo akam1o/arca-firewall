@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.6）
+## 対応環境（v0.7）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -18,9 +18,12 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 ## パッケージとインストール方針
 
 - `scripts/build-deb.sh` / `make deb` で `arca-firewall_<version>_amd64.deb` を生成します。
-- パッケージは `/usr/bin/arca-firewalld`、`/usr/bin/arcafwctl`、VPP プラグイン、
-  systemd ユニット（`arca-firewalld.service`、`arca-firewall-vpp-ifaces.service`）、
-  VPP インターフェース設定スクリプトをインストールします。
+- パッケージは `/usr/bin/arca-firewalld`、`/usr/bin/arcafwctl`、
+  `/usr/bin/arcafw-witness`、VPP プラグイン、systemd ユニット
+  （`arca-firewalld.service`、`arca-firewall-vpp-ifaces.service`、
+  `arcafw-witness.service`）、VPP インターフェース設定スクリプトをインストールします。
+- HA のノード固有設定は `arca-firewalld.service` が `/etc/arca-firewall/ha.env`
+  から読み込みます。設定スキーマは変更しません（[ha.ja.md](ha.ja.md) 参照）。
 - `/etc/arca-firewall/config.json` と `/etc/arca-firewall/vpp-ifaces.conf` は conffile
   として扱われ、更新・切り戻しでも保持されます。
 - 実行時状態は `/var/lib/arca-firewall/state.json` に保存され、更新・切り戻し・再起動を
@@ -51,7 +54,8 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `commit confirmed <分>`、`rollback`、`backup`、`restore`、`show security policies`、
   `show security policy-match`、`show security flow session`、`show security nat`、
   `show security address-book`、`show security applications`、`show system status`、
-  `show system events`。
+  `show system events`。HA 有効時の `show system status` は HA ロールとリース情報を
+  含みます。
 - マイナーリリースではコマンドや出力列の追加があります。人間向けの表形式は機械可読
   API ではないため、単発コマンドの安定したフィールドを使うか、メトリクスには
   Prometheus エンドポイントを使用してください。
@@ -62,12 +66,16 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 
 - IPv6 の NAT/NAPT は未対応です（NAT ルールは IPv4 のみ）。
 - VPP プラグインは VPP メインスレッドで処理します（ワーカースレッド未対応）。
-- HA・セッション同期、IPsec VPN、NETCONF、Suricata 連携は未対応です（v0.7〜v0.10 で
-  計画）。
+- HA は Witness 必須の 2 ノードアクティブ／スタンバイ構成で、プリエンプションや
+  VRRP・共通 MAC 対応はありません。管理プレーンのフィルタはノードローカルのため、
+  両ノードに `tcp/9443` の管理許可ルールが必要です。HA の制約は
+  [ha.ja.md](ha.ja.md) を参照してください。
+- IPsec VPN、NETCONF、Suricata 連携は v0.7 の対象外です（v0.8〜v0.10 で計画）。
 - VPP のデータインターフェースとアドレスは
   `/etc/arca-firewall/vpp-ifaces.conf` から `arca-firewall-vpp-ifaces.service` が設定
   します（または外部で設定）。VPP 再起動時は systemd の順序でインターフェースを再作成し、
-  デーモンが設定を再適用します。
+  デーモンが設定を再適用します。HA モードではインターフェースをダウン状態で作成し、
+  昇格・降格を HA マネージャが行います。
 - 管理プレーン（`to-zone local`）は Linux の nftables と conntrack で適用します。
   転送・NAT 通信は Linux を経由しません。
 - Prometheus メトリクスは既定でループバック待ち受けで、認証はありません。

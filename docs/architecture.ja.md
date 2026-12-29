@@ -13,6 +13,7 @@ arca-firewalld
     ├── 確定済み設定 + 確定待ちコミット
     ├── 永続状態 /var/lib/arca-firewall/state.json
     ├── 確定済み設定 /etc/arca-firewall/config.json
+    ├── 任意の HA マネージャ（Witness リース、:9443 ピア同期）
     └── データプレーン
           ├── VPP arca_fw_plugin（VPP 26.10）
           │     ├── ip4-unicast prerouting: セッション + DNAT/静的 NAT 内向き
@@ -91,6 +92,25 @@ arca-firewalld
   チェックサム・設定）として出力します。`restore` は形式・バージョン・チェックサムと
   設定検証を行い、コミットと同じ失敗時復元動作で原子的に適用し、永続化して
   確定待ちコミットを解除します。
+
+## HA（v0.7）
+
+- `internal/ha` が Witness リースによるアクティブ／スタンバイ管理を実装します。
+  各ノードは期限切れのプラグインリースとダウン状態の VPP データインターフェースで
+  起動します。Witness リースを取得したノードのみが昇格し、VPP インターフェースと
+  アドレスを復元して短い転送リースを設定します。アクティブ中はデーモンが更新します。
+- Witness リースの更新失敗、デーモン停止、フリーズ時は VPP プラグインのリースが
+  失効し、prerouting が転送パケットを破棄します。降格ノードはインターフェースも
+  ダウンさせます。
+- アクティブはハートビートごとに確定済み設定とセッションスナップショットを
+  `POST /ha/sync` でスタンバイへ送信します。スタンバイは通常の検証・適用・永続化経路で
+  設定を適用し、`vppctl arca-fw import sessions` でセッションテーブルを置き換えます。
+- プラグインは `vppctl arca-fw lease <秒|off>`、`export sessions`、
+  `import sessions <file>` に対応します。スナップショットには IPv4/IPv6 の変換前後
+  両端、プロトコル、ルール、残り有効期限、応答状態を含みます。
+- HA 設定は環境変数（`/etc/arca-firewall/ha.env`）から読み込みます。管理プレーンは
+  ノードローカルのため、両ノードの `mgmt -> local` ポリシーで `tcp/9443` を許可する
+  必要があります。
 
 ## 試験用フック
 

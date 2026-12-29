@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.6)
+## Supported platforms (v0.7)
 
 | Component | Supported |
 | --- | --- |
@@ -18,9 +18,13 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 ## Package and install policy
 
 - `scripts/build-deb.sh` / `make deb` builds `arca-firewall_<version>_amd64.deb`.
-- The package installs `/usr/bin/arca-firewalld`, `/usr/bin/arcafwctl`, the VPP
-  plugin, the systemd units (`arca-firewalld.service`,
-  `arca-firewall-vpp-ifaces.service`) and the VPP interface setup script.
+- The package installs `/usr/bin/arca-firewalld`, `/usr/bin/arcafwctl`,
+  `/usr/bin/arcafw-witness`, the VPP plugin, the systemd units
+  (`arca-firewalld.service`, `arca-firewall-vpp-ifaces.service`,
+  `arcafw-witness.service`) and the VPP interface setup script.
+- Optional node-local HA settings are read from `/etc/arca-firewall/ha.env` by
+  `arca-firewalld.service`; they do not change the configuration schema. See
+  [ha.md](ha.md).
 - `/etc/arca-firewall/config.json` and `/etc/arca-firewall/vpp-ifaces.conf` are
   conffiles; upgrades and downgrades preserve them.
 - Runtime state is kept in `/var/lib/arca-firewall/state.json` and is preserved
@@ -55,7 +59,8 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   `restore`, `show security policies`, `show security policy-match`,
   `show security flow session`, `show security nat`, `show security
   address-book`, `show security applications`, `show system status`,
-  `show system events`.
+  `show system events`. `show system status` includes HA role/lease information
+  when HA is enabled.
 - New commands and optional output columns may be added in minor releases.
   Human-readable table formatting is not intended as a machine-readable API;
   use single-command queries and parse stable fields, or use the Prometheus
@@ -68,12 +73,18 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 - IPv6 NAT/NAPT is not implemented; NAT rules are IPv4 only.
 - The VPP plugin processes packets on the VPP main thread (no worker threading
   yet).
-- No HA/session sync, IPsec VPN, NETCONF or Suricata integration yet (planned
-  for v0.7-v0.10).
+- HA is active/standby for two nodes with a required witness service, no
+  preemption, and no VRRP/shared-MAC support. Management-plane filtering is
+  node-local, so both nodes need the `tcp/9443` management permit rule. See
+  [ha.md](ha.md) for HA limitations.
+- IPsec VPN, NETCONF and Suricata integration are not part of v0.7 (planned for
+  v0.8-v0.10).
 - VPP data interfaces and addresses are configured by
   `arca-firewall-vpp-ifaces.service` from `/etc/arca-firewall/vpp-ifaces.conf`
   (or externally); if VPP restarts, the setup unit recreates them and the
-  daemon reapplies the configuration via systemd ordering.
+  daemon reapplies the configuration via systemd ordering. In HA mode the
+  interfaces are created down and promotion/demotion is controlled by the HA
+  manager.
 - Management plane (`to-zone local`) filtering uses Linux nftables/conntrack;
   transit/NAT traffic bypasses Linux.
 - Prometheus metrics listen on loopback by default and have no authentication.
