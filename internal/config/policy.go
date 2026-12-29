@@ -18,10 +18,20 @@ type AppMatch struct {
 // PolicyAppMatches resolves a policy's inline match or application reference
 // into concrete protocol/port matches.
 func (c Config) PolicyAppMatches(p Policy) []AppMatch {
-	if p.Application == "" {
-		return []AppMatch{{Protocol: p.Protocol, DestinationPort: p.DestinationPort}}
+	return c.resolveAppMatches(p.Application, p.Protocol, p.DestinationPort)
+}
+
+// NATAppMatches resolves a NAT rule's inline or application reference into
+// concrete protocol/port matches.
+func (c Config) NATAppMatches(n NATRule) []AppMatch {
+	return c.resolveAppMatches(n.Application, n.Protocol, n.DestinationPort)
+}
+
+func (c Config) resolveAppMatches(application, protocol string, port int) []AppMatch {
+	if application == "" {
+		return []AppMatch{{Protocol: protocol, DestinationPort: port}}
 	}
-	if set, ok := c.ApplicationSets[p.Application]; ok {
+	if set, ok := c.ApplicationSets[application]; ok {
 		out := make([]AppMatch, 0, len(set.Members))
 		for _, member := range set.Members {
 			if app, ok := c.Applications[member]; ok {
@@ -29,28 +39,38 @@ func (c Config) PolicyAppMatches(p Policy) []AppMatch {
 					Protocol:        app.Protocol,
 					DestinationPort: app.DestinationPort,
 					Application:     member,
-					Set:             p.Application,
+					Set:             application,
 				})
 			}
 		}
 		return out
 	}
-	if app, ok := c.Applications[p.Application]; ok {
+	if app, ok := c.Applications[application]; ok {
 		return []AppMatch{{
 			Protocol:        app.Protocol,
 			DestinationPort: app.DestinationPort,
-			Application:     p.Application,
+			Application:     application,
 		}}
 	}
 	return nil
 }
 
+// UniqueNATAppMatches returns NATAppMatches with duplicate protocol/port pairs
+// removed, preserving order.
+func (c Config) UniqueNATAppMatches(n NATRule) []AppMatch {
+	return dedupeAppMatches(c.NATAppMatches(n))
+}
+
 // UniquePolicyAppMatches returns PolicyAppMatches with duplicate protocol/port
 // pairs removed, preserving order.
 func (c Config) UniquePolicyAppMatches(p Policy) []AppMatch {
+	return dedupeAppMatches(c.PolicyAppMatches(p))
+}
+
+func dedupeAppMatches(matches []AppMatch) []AppMatch {
 	seen := map[string]bool{}
 	out := []AppMatch{}
-	for _, m := range c.PolicyAppMatches(p) {
+	for _, m := range matches {
 		key := fmt.Sprintf("%s/%d", m.Protocol, m.DestinationPort)
 		if seen[key] {
 			continue
@@ -59,6 +79,61 @@ func (c Config) UniquePolicyAppMatches(p Policy) []AppMatch {
 		out = append(out, m)
 	}
 	return out
+}
+
+// NATMatchText renders the match column for show security nat.
+func (c Config) NATMatchText(n NATRule) string {
+	if n.Kind == "static" {
+		return fmt.Sprintf("%s:%s <-> %s:%s", n.ExternalZone, n.ExternalAddress, n.InternalZone, n.InternalAddress)
+	}
+	var parts []string
+	if n.Application != "" {
+		if _, isSet := c.ApplicationSets[n.Application]; isSet {
+			parts = append(parts, "application-set "+n.Application)
+		} else {
+			parts = append(parts, "application "+n.Application)
+		}
+	} else {
+		match := n.Protocol
+		if n.DestinationPort != 0 {
+			match += fmt.Sprintf("/%d", n.DestinationPort)
+		}
+		parts = append(parts, match)
+	}
+	if n.SourceAddress != "" {
+		parts = append(parts, "src "+n.SourceAddress)
+	}
+	if n.SourceAddressBook != "" {
+		parts = append(parts, "src book:"+n.SourceAddressBook)
+	}
+	if n.DestinationAddress != "" {
+		parts = append(parts, "dst "+n.DestinationAddress)
+	}
+	if n.DestinationAddressBook != "" {
+		parts = append(parts, "dst book:"+n.DestinationAddressBook)
+	}
+	return strings.Join(parts, " ")
+}
+
+// NATTranslationText renders the translation column for show security nat.
+func NATTranslationText(n NATRule) string {
+	switch n.Kind {
+	case "snat":
+		out := "source " + n.TranslateSource
+		if n.PortRangeStart != 0 {
+			out += fmt.Sprintf(":%d-%d", n.PortRangeStart, n.PortRangeEnd)
+		}
+		return out
+	case "dnat":
+		out := "destination " + n.TranslateDestination
+		if n.TranslatePort != 0 {
+			out += fmt.Sprintf(":%d", n.TranslatePort)
+		}
+		return out
+	case "static":
+		return fmt.Sprintf("%s <-> %s", n.ExternalAddress, n.InternalAddress)
+	}
+	return ""
 }
 
 // PolicyMatchText renders the match column for show security policies.

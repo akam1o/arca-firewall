@@ -32,8 +32,33 @@ type Config struct {
 	ApplicationSets map[string]ApplicationSet `json:"application_sets,omitempty"`
 	Zones           []string                  `json:"zones,omitempty"`
 	Interfaces      map[string]string         `json:"interfaces,omitempty"`
+	NATRules        []NATRule                 `json:"nat_rules,omitempty"`
 	Policies        []Policy                  `json:"policies,omitempty"`
 	Flow            Flow                      `json:"flow"`
+}
+
+// NATRule describes SNAT, DNAT or static NAT.
+type NATRule struct {
+	Name                   string `json:"name"`
+	Kind                   string `json:"kind"` // snat, dnat, static
+	FromZone               string `json:"from_zone,omitempty"`
+	ToZone                 string `json:"to_zone,omitempty"`
+	Protocol               string `json:"protocol,omitempty"`
+	DestinationPort        int    `json:"destination_port,omitempty"`
+	Application            string `json:"application,omitempty"`
+	SourceAddress          string `json:"source_address,omitempty"`
+	SourceAddressBook      string `json:"source_address_book,omitempty"`
+	DestinationAddress     string `json:"destination_address,omitempty"`
+	DestinationAddressBook string `json:"destination_address_book,omitempty"`
+	TranslateSource        string `json:"translate_source,omitempty"`
+	TranslateDestination   string `json:"translate_destination,omitempty"`
+	TranslatePort          int    `json:"translate_port,omitempty"`
+	PortRangeStart         int    `json:"port_range_start,omitempty"`
+	PortRangeEnd           int    `json:"port_range_end,omitempty"`
+	InternalZone           string `json:"internal_zone,omitempty"`
+	ExternalZone           string `json:"external_zone,omitempty"`
+	InternalAddress        string `json:"internal_address,omitempty"`
+	ExternalAddress        string `json:"external_address,omitempty"`
 }
 
 // Application defines a reusable protocol and destination port match.
@@ -130,6 +155,7 @@ func (c Config) Clone() Config {
 	out := c
 	out.Zones = append([]string(nil), c.Zones...)
 	out.Policies = append([]Policy(nil), c.Policies...)
+	out.NATRules = append([]NATRule(nil), c.NATRules...)
 	out.Interfaces = make(map[string]string, len(c.Interfaces))
 	for k, v := range c.Interfaces {
 		out.Interfaces[k] = v
@@ -234,6 +260,83 @@ func (c Config) Validate() error {
 			}
 		}
 	}
+	seenNAT := map[string]bool{}
+	for i, n := range c.NATRules {
+		where := fmt.Sprintf("nat rule %q (index %d)", n.Name, i)
+		if !identRe.MatchString(n.Name) {
+			return fmt.Errorf("%s: invalid name", where)
+		}
+		if seenNAT[n.Name] {
+			return fmt.Errorf("duplicate nat rule %q", n.Name)
+		}
+		seenNAT[n.Name] = true
+		switch n.Kind {
+		case "snat", "dnat":
+			if !zones[n.FromZone] {
+				return fmt.Errorf("%s: from-zone %q is undefined", where, n.FromZone)
+			}
+			if n.ToZone == LocalZone || !zones[n.ToZone] {
+				return fmt.Errorf("%s: to-zone %q is undefined", where, n.ToZone)
+			}
+			if err := c.validateNATMatch(where, n); err != nil {
+				return err
+			}
+			if n.Kind == "snat" {
+				if err := validateSingleIP(n.TranslateSource); err != nil {
+					return fmt.Errorf("%s: translate source: %v", where, err)
+				}
+				if n.TranslateDestination != "" || n.TranslatePort != 0 {
+					return fmt.Errorf("%s: snat does not accept destination translation", where)
+				}
+				if n.PortRangeStart != 0 || n.PortRangeEnd != 0 {
+					if n.PortRangeStart < 1 || n.PortRangeStart > 65535 || n.PortRangeEnd < 1 || n.PortRangeEnd > 65535 {
+						return fmt.Errorf("%s: port-range must be 1..65535", where)
+					}
+					if n.PortRangeStart > n.PortRangeEnd {
+						return fmt.Errorf("%s: port-range start must be <= end", where)
+					}
+				}
+				if n.InternalZone != "" || n.ExternalZone != "" || n.InternalAddress != "" || n.ExternalAddress != "" {
+					return fmt.Errorf("%s: snat does not accept static NAT fields", where)
+				}
+			} else {
+				if err := validateSingleIP(n.TranslateDestination); err != nil {
+					return fmt.Errorf("%s: translate destination: %v", where, err)
+				}
+				if n.TranslateSource != "" || n.PortRangeStart != 0 || n.PortRangeEnd != 0 {
+					return fmt.Errorf("%s: dnat does not accept source translation or port-range", where)
+				}
+				if n.TranslatePort != 0 && (n.TranslatePort < 1 || n.TranslatePort > 65535) {
+					return fmt.Errorf("%s: translate-port must be 1..65535", where)
+				}
+				if n.InternalZone != "" || n.ExternalZone != "" || n.InternalAddress != "" || n.ExternalAddress != "" {
+					return fmt.Errorf("%s: dnat does not accept static NAT fields", where)
+				}
+			}
+		case "static":
+			if n.FromZone != "" || n.ToZone != "" || n.Protocol != "" || n.DestinationPort != 0 ||
+				n.Application != "" || n.SourceAddress != "" || n.SourceAddressBook != "" ||
+				n.DestinationAddress != "" || n.DestinationAddressBook != "" ||
+				n.TranslateSource != "" || n.TranslateDestination != "" || n.TranslatePort != 0 ||
+				n.PortRangeStart != 0 || n.PortRangeEnd != 0 {
+				return fmt.Errorf("%s: static nat does not accept match or translate fields", where)
+			}
+			if !zones[n.InternalZone] || n.InternalZone == LocalZone {
+				return fmt.Errorf("%s: internal-zone %q is undefined", where, n.InternalZone)
+			}
+			if !zones[n.ExternalZone] || n.ExternalZone == LocalZone {
+				return fmt.Errorf("%s: external-zone %q is undefined", where, n.ExternalZone)
+			}
+			if err := validateSingleIP(n.InternalAddress); err != nil {
+				return fmt.Errorf("%s: internal-address: %v", where, err)
+			}
+			if err := validateSingleIP(n.ExternalAddress); err != nil {
+				return fmt.Errorf("%s: external-address: %v", where, err)
+			}
+		default:
+			return fmt.Errorf("%s: unsupported nat type %q (want snat, dnat or static)", where, n.Kind)
+		}
+	}
 	seenKeys := map[string]bool{}
 	seenMarks := map[uint32]string{}
 	for i, p := range c.Policies {
@@ -320,6 +423,67 @@ func (c Config) Validate() error {
 	return nil
 }
 
+func (c Config) validateNATMatch(where string, n NATRule) error {
+	if n.Application != "" {
+		if n.Protocol != "" || n.DestinationPort != 0 {
+			return fmt.Errorf("%s: application cannot be combined with protocol/destination-port", where)
+		}
+		_, isApp := c.Applications[n.Application]
+		_, isSet := c.ApplicationSets[n.Application]
+		if !isApp && !isSet {
+			return fmt.Errorf("%s: references undefined application or application-set %q", where, n.Application)
+		}
+	} else {
+		if err := validateProtocolPort(where, n.Protocol, n.DestinationPort); err != nil {
+			return err
+		}
+	}
+	if n.SourceAddress != "" && n.SourceAddressBook != "" {
+		return fmt.Errorf("%s: specify either source-address or source-address-book, not both", where)
+	}
+	if n.DestinationAddress != "" && n.DestinationAddressBook != "" {
+		return fmt.Errorf("%s: specify either destination-address or destination-address-book, not both", where)
+	}
+	if n.SourceAddress != "" {
+		if err := validateCIDR(n.SourceAddress); err != nil {
+			return fmt.Errorf("%s: source-address: %v", where, err)
+		}
+	}
+	if n.SourceAddressBook != "" {
+		if _, ok := c.AddressBooks[n.SourceAddressBook]; !ok {
+			return fmt.Errorf("%s: references undefined address-book %q", where, n.SourceAddressBook)
+		}
+	}
+	if n.DestinationAddress != "" {
+		if err := validateCIDR(n.DestinationAddress); err != nil {
+			return fmt.Errorf("%s: destination-address: %v", where, err)
+		}
+	}
+	if n.DestinationAddressBook != "" {
+		if _, ok := c.AddressBooks[n.DestinationAddressBook]; !ok {
+			return fmt.Errorf("%s: references undefined address-book %q", where, n.DestinationAddressBook)
+		}
+	}
+	return nil
+}
+
+func validateSingleIP(s string) error {
+	ip := net.ParseIP(s)
+	if ip == nil || ip.To4() == nil {
+		return fmt.Errorf("invalid IPv4 address %q", s)
+	}
+	return nil
+}
+
+func normalizeIP(s string) string {
+	if ip := net.ParseIP(s); ip != nil {
+		if v4 := ip.To4(); v4 != nil {
+			return v4.String()
+		}
+	}
+	return s
+}
+
 func validateProtocolPort(where, protocol string, port int) error {
 	switch protocol {
 	case "tcp", "udp":
@@ -374,6 +538,15 @@ func (c *Config) Normalize() {
 	for i := range c.Policies {
 		c.Policies[i].SourceAddress = normalizeCIDR(c.Policies[i].SourceAddress)
 		c.Policies[i].DestinationAddress = normalizeCIDR(c.Policies[i].DestinationAddress)
+	}
+	for i := range c.NATRules {
+		n := &c.NATRules[i]
+		n.SourceAddress = normalizeCIDR(n.SourceAddress)
+		n.DestinationAddress = normalizeCIDR(n.DestinationAddress)
+		n.TranslateSource = normalizeIP(n.TranslateSource)
+		n.TranslateDestination = normalizeIP(n.TranslateDestination)
+		n.InternalAddress = normalizeIP(n.InternalAddress)
+		n.ExternalAddress = normalizeIP(n.ExternalAddress)
 	}
 	for name, entries := range c.AddressBooks {
 		seen := map[string]bool{}
@@ -578,9 +751,128 @@ func (c *Config) Set(args []string) error {
 		return nil
 	case "policy":
 		return c.setPolicy(args[1:])
+	case "nat":
+		return c.setNAT(args[1:])
 	default:
 		return fmt.Errorf("unknown set target %q", args[0])
 	}
+}
+
+func (c *Config) setNAT(args []string) error {
+	// nat <snat|dnat|static> <name> ...
+	if len(args) < 3 {
+		return fmt.Errorf("usage: set nat <snat|dnat|static> <name> ...")
+	}
+	n := NATRule{Kind: args[0], Name: args[1]}
+	i := 2
+	for i < len(args) {
+		key := args[i]
+		if key == "match" {
+			i++
+			continue
+		}
+		if key == "translate" {
+			if i+2 >= len(args) {
+				return fmt.Errorf("usage: translate source|destination <ip>")
+			}
+			what, val := args[i+1], args[i+2]
+			switch what {
+			case "source":
+				n.TranslateSource = val
+			case "destination":
+				n.TranslateDestination = val
+			default:
+				return fmt.Errorf("translate expects source or destination, got %q", what)
+			}
+			i += 3
+			continue
+		}
+		if i+1 >= len(args) {
+			return fmt.Errorf("missing value for %q", key)
+		}
+		val := args[i+1]
+		i += 2
+		switch key {
+		case "from-zone", "from":
+			n.FromZone = val
+		case "to-zone", "to":
+			n.ToZone = val
+		case "source-address", "source":
+			if isAddressLiteral(val) {
+				n.SourceAddress = val
+				n.SourceAddressBook = ""
+			} else {
+				n.SourceAddressBook = val
+				n.SourceAddress = ""
+			}
+		case "source-address-book", "source-book":
+			n.SourceAddressBook = val
+			n.SourceAddress = ""
+		case "destination-address", "destination":
+			if isAddressLiteral(val) {
+				n.DestinationAddress = val
+				n.DestinationAddressBook = ""
+			} else {
+				n.DestinationAddressBook = val
+				n.DestinationAddress = ""
+			}
+		case "destination-address-book", "destination-book":
+			n.DestinationAddressBook = val
+			n.DestinationAddress = ""
+		case "application", "application-set":
+			n.Application = val
+			n.Protocol = ""
+			n.DestinationPort = 0
+		case "protocol":
+			n.Protocol = val
+			n.Application = ""
+		case "destination-port", "port":
+			v, err := strconv.Atoi(val)
+			if err != nil {
+				return fmt.Errorf("destination-port must be an integer")
+			}
+			n.DestinationPort = v
+			n.Application = ""
+		case "port-range":
+			parts := strings.Split(val, "-")
+			if len(parts) != 2 {
+				return fmt.Errorf("port-range must be <start>-<end>")
+			}
+			start, err1 := strconv.Atoi(parts[0])
+			end, err2 := strconv.Atoi(parts[1])
+			if err1 != nil || err2 != nil {
+				return fmt.Errorf("port-range must be <start>-<end>")
+			}
+			n.PortRangeStart, n.PortRangeEnd = start, end
+		case "translate-port":
+			v, err := strconv.Atoi(val)
+			if err != nil {
+				return fmt.Errorf("translate-port must be an integer")
+			}
+			n.TranslatePort = v
+		case "internal-zone":
+			n.InternalZone = val
+		case "external-zone":
+			n.ExternalZone = val
+		case "internal-address":
+			n.InternalAddress = val
+		case "external-address":
+			n.ExternalAddress = val
+		default:
+			return fmt.Errorf("unknown nat keyword %q", key)
+		}
+	}
+	if n.Kind != "static" && n.Application == "" && n.Protocol == "" {
+		n.Protocol = "any"
+	}
+	for idx := range c.NATRules {
+		if c.NATRules[idx].Name == n.Name {
+			c.NATRules[idx] = n
+			return nil
+		}
+	}
+	c.NATRules = append(c.NATRules, n)
+	return nil
 }
 
 func (c *Config) setPolicy(args []string) error {
@@ -762,6 +1054,26 @@ func (c *Config) Delete(args []string) error {
 			return nil
 		}
 		return fmt.Errorf("usage: delete application-set <name> [application <application-name>]")
+	case "nat":
+		if len(args) == 2 {
+			for i, n := range c.NATRules {
+				if n.Name == args[1] {
+					c.NATRules = append(c.NATRules[:i], c.NATRules[i+1:]...)
+					return nil
+				}
+			}
+			return fmt.Errorf("nat rule %q not found", args[1])
+		}
+		if len(args) == 3 {
+			for i, n := range c.NATRules {
+				if n.Name == args[2] {
+					c.NATRules = append(c.NATRules[:i], c.NATRules[i+1:]...)
+					return nil
+				}
+			}
+			return fmt.Errorf("nat rule %q not found", args[2])
+		}
+		return fmt.Errorf("usage: delete nat <name>")
 	case "policy":
 		if len(args) != 4 {
 			return fmt.Errorf("usage: delete policy <from-zone> <to-zone> <name>")
@@ -848,6 +1160,53 @@ func (c Config) Render() string {
 	sort.Strings(ifaces)
 	for _, iface := range ifaces {
 		fmt.Fprintf(&b, "        %s {\n            zone %s;\n        }\n", iface, c.Interfaces[iface])
+	}
+	b.WriteString("    }\n    nat {\n")
+	for _, n := range c.NATRules {
+		fmt.Fprintf(&b, "        rule %s {\n            type %s;\n", n.Name, n.Kind)
+		if n.Kind == "static" {
+			fmt.Fprintf(&b, "            internal-zone %s;\n            external-zone %s;\n            internal-address %s;\n            external-address %s;\n", n.InternalZone, n.ExternalZone, n.InternalAddress, n.ExternalAddress)
+		} else {
+			fmt.Fprintf(&b, "            from-zone %s;\n            to-zone %s;\n", n.FromZone, n.ToZone)
+			fmt.Fprintf(&b, "            match {\n")
+			if n.Application != "" {
+				if _, isSet := c.ApplicationSets[n.Application]; isSet {
+					fmt.Fprintf(&b, "                application-set %s;\n", n.Application)
+				} else {
+					fmt.Fprintf(&b, "                application %s;\n", n.Application)
+				}
+			} else {
+				fmt.Fprintf(&b, "                protocol %s;\n", n.Protocol)
+				if n.DestinationPort != 0 {
+					fmt.Fprintf(&b, "                destination-port %d;\n", n.DestinationPort)
+				}
+			}
+			if n.SourceAddress != "" {
+				fmt.Fprintf(&b, "                source-address %s;\n", n.SourceAddress)
+			}
+			if n.SourceAddressBook != "" {
+				fmt.Fprintf(&b, "                source-address-book %s;\n", n.SourceAddressBook)
+			}
+			if n.DestinationAddress != "" {
+				fmt.Fprintf(&b, "                destination-address %s;\n", n.DestinationAddress)
+			}
+			if n.DestinationAddressBook != "" {
+				fmt.Fprintf(&b, "                destination-address-book %s;\n", n.DestinationAddressBook)
+			}
+			b.WriteString("            }\n")
+			if n.Kind == "snat" {
+				fmt.Fprintf(&b, "            translate source %s;\n", n.TranslateSource)
+				if n.PortRangeStart != 0 {
+					fmt.Fprintf(&b, "            port-range %d-%d;\n", n.PortRangeStart, n.PortRangeEnd)
+				}
+			} else {
+				fmt.Fprintf(&b, "            translate destination %s;\n", n.TranslateDestination)
+				if n.TranslatePort != 0 {
+					fmt.Fprintf(&b, "            translate-port %d;\n", n.TranslatePort)
+				}
+			}
+		}
+		b.WriteString("        }\n")
 	}
 	b.WriteString("    }\n    policies {\n")
 	type pair struct{ from, to string }
