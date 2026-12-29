@@ -217,6 +217,35 @@ func TestOverlappingPolicyMatch(t *testing.T) {
 	}
 }
 
+func TestIPv6DualStackPolicyMatch(t *testing.T) {
+	c := baseConfig(t)
+	for _, args := range [][]string{
+		{"address-book", "v6-nets", "address", "2001:db8:1::/48"},
+		{"address-book", "v6-nets", "address", "2001:db8:1::10"},
+		{"application", "icmpv6-echo", "protocol", "icmpv6"},
+		{"application-set", "v6-diag", "application", "icmpv6-echo"},
+		{"policy", "trust", "untrust", "allow-v6-icmp", "match", "application-set", "v6-diag", "source-address-book", "v6-nets", "then", "permit"},
+	} {
+		if err := c.Set(args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("validate IPv6 config: %v", err)
+	}
+	res := c.MatchFlow(FlowQuery{FromZone: "trust", ToZone: "untrust", Protocol: "icmpv6", Source: "2001:db8:1::10", Destination: "2001:db8:2::10"})
+	if res.Action != "permit" || res.Winner == nil || res.Winner.Key() != "trust/untrust/allow-v6-icmp" {
+		t.Fatalf("unexpected IPv6 match: %+v", res)
+	}
+	// IPv4 tcp/443 policy still matches IPv4 and IPv6 addresses.
+	res4 := c.MatchFlow(FlowQuery{FromZone: "trust", ToZone: "untrust", Protocol: "tcp", Source: "192.0.2.10", Destination: "198.51.100.10", DestinationPort: 443})
+	res6 := c.MatchFlow(FlowQuery{FromZone: "trust", ToZone: "untrust", Protocol: "tcp", Source: "2001:db8:1::10", Destination: "2001:db8:2::10", DestinationPort: 443})
+	if res4.Winner == nil || res6.Winner == nil {
+		t.Fatalf("dual-stack TCP policy should match both families: v4=%+v v6=%+v", res4, res6)
+	}
+}
+
 func TestMarkStable(t *testing.T) {
 	a := Policy{FromZone: "trust", ToZone: "untrust", Name: "allow-https"}
 	b := Policy{FromZone: "trust", ToZone: "untrust", Name: "allow-https"}

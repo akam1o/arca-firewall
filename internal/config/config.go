@@ -281,6 +281,11 @@ func (c Config) Validate() error {
 			if err := c.validateNATMatch(where, n); err != nil {
 				return err
 			}
+			for _, app := range c.NATAppMatches(n) {
+				if app.Protocol == "icmpv6" {
+					return fmt.Errorf("%s: IPv6 protocols are not supported by IPv4 NAT", where)
+				}
+			}
 			if n.Kind == "snat" {
 				if err := validateSingleIP(n.TranslateSource); err != nil {
 					return fmt.Errorf("%s: translate source: %v", where, err)
@@ -490,9 +495,9 @@ func validateProtocolPort(where, protocol string, port int) error {
 		if port < 1 || port > 65535 {
 			return fmt.Errorf("%s: destination-port must be 1..65535 for %s", where, protocol)
 		}
-	case "icmp":
+	case "icmp", "icmpv6":
 		if port != 0 {
-			return fmt.Errorf("%s: destination-port is not valid for icmp", where)
+			return fmt.Errorf("%s: destination-port is not valid for %s", where, protocol)
 		}
 	case "any":
 		if port != 0 {
@@ -506,17 +511,10 @@ func validateProtocolPort(where, protocol string, port int) error {
 
 func validateCIDR(s string) error {
 	if ip := net.ParseIP(s); ip != nil {
-		if ip.To4() == nil {
-			return fmt.Errorf("only IPv4 addresses are supported: %q", s)
-		}
 		return nil
 	}
-	ip, _, err := net.ParseCIDR(s)
-	if err != nil {
-		return fmt.Errorf("invalid IPv4 address or CIDR %q", s)
-	}
-	if ip.To4() == nil {
-		return fmt.Errorf("only IPv4 addresses are supported: %q", s)
+	if _, _, err := net.ParseCIDR(s); err != nil {
+		return fmt.Errorf("invalid IP address or CIDR %q", s)
 	}
 	return nil
 }
@@ -529,6 +527,7 @@ func normalizeCIDR(s string) string {
 		if v4 := ip.To4(); v4 != nil {
 			return v4.String() + "/32"
 		}
+		return ip.String() + "/128"
 	}
 	return s
 }
