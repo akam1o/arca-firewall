@@ -118,6 +118,14 @@ typedef struct {
 } arca_session_t;
 
 #define ARCA_MAX_EVENTS 1024
+#define ARCA_MAX_BLOCKS 1024
+
+typedef struct {
+  u8 used;
+  u8 family;
+  u32 ip;
+  u8 ip6[16];
+} arca_block_t;
 
 typedef struct {
   u64 seq;
@@ -171,6 +179,8 @@ typedef struct {
 
   u8 lease_active;
   u32 lease_until;
+
+  arca_block_t blocks[ARCA_MAX_BLOCKS];
 } arca_fw_main_t;
 
 static arca_fw_main_t fw_main;
@@ -189,6 +199,121 @@ static u32
 arca_now (void)
 {
   return (u32) clib_time_now (&fw_main.vm->clib_time);
+}
+
+static int
+block_lookup4 (u32 src)
+{
+  for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
+    arca_block_t *b = &fw_main.blocks[i];
+    if (b->used && b->family == 4 && b->ip == src)
+      return 1;
+  }
+  return 0;
+}
+
+static int
+block_lookup6 (const u8 *src)
+{
+  for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
+    arca_block_t *b = &fw_main.blocks[i];
+    if (b->used && b->family == 6 && memcmp (b->ip6, src, 16) == 0)
+      return 1;
+  }
+  return 0;
+}
+
+static int
+block_parse (const char *text, arca_block_t *out)
+{
+  memset (out, 0, sizeof (*out));
+  if (strchr (text, ':')) {
+    if (inet_pton (AF_INET6, text, out->ip6) != 1)
+      return -1;
+    out->family = 6;
+    return 0;
+  }
+  struct in_addr a;
+  if (inet_pton (AF_INET, text, &a) != 1)
+    return -1;
+  out->family = 4;
+  out->ip = ntohl (a.s_addr);
+  return 0;
+}
+
+static int
+block_same (const arca_block_t *a, const arca_block_t *b)
+{
+  if (a->family != b->family)
+    return 0;
+  if (a->family == 4)
+    return a->ip == b->ip;
+  return memcmp (a->ip6, b->ip6, 16) == 0;
+}
+
+static int
+block_add (const char *text)
+{
+  arca_block_t nb;
+  if (block_parse (text, &nb) != 0)
+    return -1;
+  int free_idx = -1;
+  for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
+    arca_block_t *b = &fw_main.blocks[i];
+    if (b->used && block_same (b, &nb))
+      return 0;
+    if (!b->used && free_idx < 0)
+      free_idx = i;
+  }
+  if (free_idx < 0)
+    return -2;
+  fw_main.blocks[free_idx] = nb;
+  fw_main.blocks[free_idx].used = 1;
+  return 0;
+}
+
+static int
+block_del (const char *text)
+{
+  arca_block_t nb;
+  if (block_parse (text, &nb) != 0)
+    return -1;
+  for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
+    arca_block_t *b = &fw_main.blocks[i];
+    if (b->used && block_same (b, &nb)) {
+      b->used = 0;
+      return 0;
+    }
+  }
+  return 0;
+}
+
+static void
+block_clear (void)
+{
+  memset (fw_main.blocks, 0, sizeof (fw_main.blocks));
+}
+
+static void
+show_blocks (vlib_main_t *vm)
+{
+  for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
+    arca_block_t *b = &fw_main.blocks[i];
+    if (!b->used)
+      continue;
+    if (b->family == 4) {
+      struct in_addr a;
+      a.s_addr = htonl (b->ip);
+      char buf[INET_ADDRSTRLEN];
+      inet_ntop (AF_INET, &a, buf, sizeof (buf));
+      vlib_cli_output (vm, "BLOCK %s", buf);
+    } else {
+      char buf[INET6_ADDRSTRLEN];
+      inet_ntop (AF_INET6, b->ip6, buf, sizeof (buf));
+      vlib_cli_output (vm, "BLOCK %s", buf);
+    }
+  }
+  vlib_cli_output (vm, "END");
 }
 
 static u32
@@ -983,6 +1108,10 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
     u8 icmp_type, tcp_flags;
     if (parse_packet6 (b, 0, &ip6, &proto, src, dst, &sport, &dport, &has_ports, &icmp_type, &tcp_flags) != 0)
       continue;
+    if (block_lookup6 (src)) {
+      nexts[i] = 0;
+      continue;
+    }
     arca_key_t k;
     make_key6 (src, dst, sport, dport, proto, &k);
     u64 val = 0;
@@ -1408,6 +1537,10 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
     int has_ports;
     u8 tcp_flags;
     if (parse_packet (b, 0, &ip4, &proto, &src, &dst, &sport, &dport, &has_ports, &tcp_flags) != 0) {
+      nexts[i] = 0;
+      continue;
+    }
+    if (block_lookup4 (src)) {
       nexts[i] = 0;
       continue;
     }
@@ -2026,6 +2159,32 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     import_sessions_file (vm, path);
     return 0;
   }
+  if (unformat (input, "block %s", &path)) {
+    int rc = block_add (path);
+    if (rc == 0)
+      vlib_cli_output (vm, "OK");
+    else if (rc == -2)
+      vlib_cli_output (vm, "ERR block table full");
+    else
+      vlib_cli_output (vm, "ERR invalid address");
+    return 0;
+  }
+  if (unformat (input, "unblock %s", &path)) {
+    if (block_del (path) != 0)
+      vlib_cli_output (vm, "ERR invalid address");
+    else
+      vlib_cli_output (vm, "OK");
+    return 0;
+  }
+  if (unformat (input, "clear blocks")) {
+    block_clear ();
+    vlib_cli_output (vm, "OK");
+    return 0;
+  }
+  if (unformat (input, "show blocks")) {
+    show_blocks (vm);
+    return 0;
+  }
   if (unformat (input, "show events")) {
     show_events (vm, 0);
     return 0;
@@ -2043,7 +2202,7 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     vlib_cli_output (vm, "PONG");
     return 0;
   }
-  return clib_error_return (0, "usage: arca-fw load <file> | show rules | show sessions | clear sessions | lease off|<secs> | export sessions | import sessions <file> | ping");
+  return clib_error_return (0, "usage: arca-fw load <file> | show rules | show sessions | clear sessions | lease off|<secs> | export sessions | import sessions <file> | block <ip> | unblock <ip> | clear blocks | show blocks | ping");
 }
 
 VLIB_CLI_COMMAND (arca_fw_cli_command, static) = {
