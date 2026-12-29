@@ -2,8 +2,8 @@
 
 [English](README.md) | [日本語](README.ja.md)
 
-**arca-firewall** is VPP-based zone stateful IPv4 firewall with SNAT, DNAT and
-static NAT for Linux. `arca-firewalld` manages persistent configuration,
+**arca-firewall** is a VPP-based dual-stack IPv4/IPv6 zone stateful firewall
+with IPv4 SNAT, DNAT and static NAT for Linux. `arca-firewalld` manages persistent configuration,
 candidate/commit workflow and automatic rollback, while `arcafwctl` provides
 interactive and single-command CLI.
 
@@ -21,7 +21,9 @@ implementation structure.
 - Interfaces assigned to zones; per source/destination zone pair first-match
   policy evaluation; unmatched traffic and unassigned interfaces are denied.
 - Separate transit policies and management access policies (`to-zone local`).
-- Stateful TCP, UDP and ICMP Echo inspection with configurable session expiry.
+- Stateful TCP, UDP and ICMP/ICMPv6 Echo inspection with configurable session expiry.
+- IPv6 and dual-stack forwarding with ICMPv6, Neighbor Discovery and Path MTU
+  Discovery (ICMPv6 Packet Too Big).
 - Per-rule hit counters (`show security policies`) and active sessions with
   original/translated endpoints, protocol, applied rule, expiry and reason
   (`show security flow session`).
@@ -37,7 +39,7 @@ implementation structure.
 
 ### Address books, applications and policy diagnostics
 
-- Named address books containing IPv4 addresses/CIDRs referenced by policies
+- Named address books containing IPv4/IPv6 addresses/CIDRs referenced by policies
   (`source-address-book` / `destination-address-book`).
 - Named applications (`protocol` + `destination-port`) and application sets
   grouping multiple applications; a policy referencing an application set
@@ -49,7 +51,7 @@ implementation structure.
 - Undefined references are rejected by `commit check` and `commit` before the
   data plane is changed.
 
-### IPv4 NAT
+### IPv4 NAT (IPv4 only)
 
 - SNAT with optional source port range (`translate source <ip> [port-range a-b]`).
 - DNAT with destination address and optional port translation
@@ -135,6 +137,17 @@ arca-fw# set application-set web application http
 arca-fw# set policy trust untrust allow-web match application-set web source-address-book corp-nets destination-address-book server-net then permit
 ```
 
+### IPv6 and dual-stack
+
+```
+arca-fw# set address-book v6-nets address 2001:db8:1::/48
+arca-fw# set application icmpv6-echo protocol icmpv6
+arca-fw# set policy trust untrust allow-icmpv6 match application icmpv6-echo then permit
+arca-fw# set policy trust untrust allow-v6-web match protocol tcp destination-port 443 source-address-book v6-nets then permit
+arca-fw# commit check
+arca-fw# commit
+```
+
 ### NAT
 
 ```
@@ -148,14 +161,14 @@ arca-fw# show security nat
 
 ## Limitations
 
-- IPv4 only.
+- IPv6 NAT/NAPT is not implemented (NAT rules are IPv4 only).
 - Single standalone node (no HA/session sync yet).
 - VPP data interface creation and IP addressing are configured on VPP (for
   example via host interfaces and VPP startup scripts); the daemon manages zone
   assignment, policy, NAT and session state. If VPP restarts, interfaces must
   be recreated and the daemon reapplied.
-- The `arca_fw_plugin` processes packets on the VPP main thread (no worker
-  threading in the plugin yet).
+- The `arca_fw_plugin` processes IPv4 and IPv6 packets on the VPP main thread (no
+  worker threading in the plugin yet).
 - Management plane policies (`to-zone local`) are enforced on Linux with
   nftables and conntrack; transit/NAT traffic bypasses Linux.
 - Policy changes reload the complete VPP plugin configuration atomically rather

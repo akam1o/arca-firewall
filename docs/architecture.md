@@ -23,7 +23,7 @@ arca-firewalld
 
 ## Configuration model
 
-- `address_books` maps a name to a list of IPv4 addresses/CIDRs.
+- `address_books` maps a name to a list of IPv4/IPv6 addresses/CIDRs.
 - `applications` defines reusable protocol/destination-port matches;
   `application_sets` groups named applications. A policy references an
   application or application set through its `application` field.
@@ -37,6 +37,8 @@ arca-firewalld
   matching rule wins. Transit rules apply to VPP interfaces; `to-zone local`
   rules apply to the Linux management plane.
 - `flow` sets the session table limit and TCP/UDP/ICMP timeouts.
+- Policies and applications support `tcp`, `udp`, `icmp`, `icmpv6` and `any`;
+  TCP/UDP policies match both IPv4 and IPv6 unless restricted by addresses.
 
 Validation runs on `commit` and `commit check`: undefined zone, address-book,
 application and application-set references, invalid protocols/ports/addresses,
@@ -51,6 +53,10 @@ touching the data plane.
   Established forward packets get forward NAT; reverse packets get reverse NAT.
   New flows matching DNAT/static-inbound rules get destination translation and
   a pending session before route lookup.
+- IPv6 feature nodes (`arca-fw-prerouting-v6` on `ip6-unicast` and
+  `arca-fw-postrouting-v6` on `ip6-output`) implement the same first-match
+  policy/session logic for IPv6; ICMPv6 errors (types 1-4) are passed for
+  PMTUD/ND, and IPv6 sessions are stored in the same 40-byte bihash.
 - `arca-fw-postrouting` on `ip4-output` evaluates first-match zone-pair policy
   for new flows (original source, post-DNAT destination/port), creates sessions,
   applies SNAT/static-outbound translation and rewrites source/port/checksums.
@@ -66,7 +72,7 @@ touching the data plane.
 
 ## Management plane and recovery
 
-- `to-zone local` policies are rendered to Linux nftables table
+- `to-zone local` policies (IPv4 and IPv6) are rendered to Linux nftables table
   `inet arca_fw_local` with conntrack marks; locally originated firewall traffic
   receives mark `0x1` so replies are accepted.
 - `commit` validates, applies atomically, and updates the committed

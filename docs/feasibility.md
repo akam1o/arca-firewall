@@ -8,8 +8,9 @@ The transit data plane is therefore based on FD.io VPP 26.10.
 
 ## Requirements that constrained the design
 
-- IPv4 stateful inspection for TCP, UDP and ICMP Echo across two interfaces
-  (zone pairs), with first-match policy order.
+- Dual-stack IPv4/IPv6 stateful inspection for TCP, UDP, ICMP and ICMPv6 Echo
+  across two interfaces (zone pairs), with first-match policy order.
+- IPv6 Neighbor Discovery and Path MTU Discovery (ICMPv6 Packet Too Big).
 - Separate management access policies for the firewall itself.
 - Per-rule hit counters.
 - Session inspection with original and translated endpoints, protocol, applied
@@ -34,6 +35,10 @@ NAT requirements directly in the VPP graph:
 
 - `arca-fw-prerouting` on the `ip4-unicast` feature arc (before route lookup)
   handles session lookup and destination NAT / static inbound translation.
+- IPv6 uses `arca-fw-prerouting-v6` on `ip6-unicast` and `arca-fw-postrouting-v6`
+  on `ip6-output` with the same stateful session table (40-byte 5-tuples) and
+  policy engine; ICMPv6 error messages (types 1-4) are allowed for PMTUD and
+  neighbor discovery.
 - `arca-fw-postrouting` on the `ip4-output` feature arc (after route lookup,
   where both input and output interfaces are known) enforces first-match
   zone-pair policies, creates sessions, applies SNAT/static outbound
@@ -54,7 +59,7 @@ does not pass through Linux.
 
 ## Limitations
 
-- IPv4 only.
+- IPv6 NAT/NAPT is not implemented; NAT rules are IPv4 only.
 - `arca_fw_plugin` currently processes packets on the VPP main thread; worker
   multithreading and lock-free per-worker session tables are future work.
 - VPP data interface creation and IP addressing are configured outside the

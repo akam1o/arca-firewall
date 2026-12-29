@@ -2,8 +2,8 @@
 
 English | [日本語](README.ja.md)
 
-**arca-firewall** は VPP ベースのゾーン単位ステートフル IPv4 ファイアウォールです。
-SNAT、DNAT、静的 NAT に対応し、`arca-firewalld` が設定の永続化・候補設定とコミット・
+**arca-firewall** は VPP ベースのデュアルスタック IPv4/IPv6 ゾーン単位ステートフル
+ファイアウォールです。IPv4 の SNAT、DNAT、静的 NAT に対応し、`arca-firewalld` が設定の永続化・候補設定とコミット・
 自動復旧を、`arcafwctl` が対話形式と単発コマンドを提供します。
 
 転送データプレーンは VPP 26.10 の `arca_fw_plugin` プラグインです。管理インターフェースは
@@ -18,7 +18,9 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - インターフェースのゾーン割り当て、送信元・宛先ゾーンごとの先頭一致ポリシー、
   未一致・ゾーン未割り当て通信の拒否。
 - 転送ポリシーと管理通信ポリシー（`to-zone local`）の分離。
-- TCP、UDP、ICMP Echo のステートフル検査とセッション有効期限の設定。
+- TCP、UDP、ICMP/ICMPv6 Echo のステートフル検査とセッション有効期限の設定。
+- IPv6・デュアルスタック転送、ICMPv6、近隣探索（ND）、経路 MTU 探索（ICMPv6
+  Packet Too Big）。
 - ルールごとの一致件数（`show security policies`）と、変換前後の両端・プロトコル・
   適用ルール・有効期限・判定理由を含むセッション表示（`show security flow session`）。
 - 許可ルール削除のコミットで既存セッションを失効。
@@ -30,7 +32,7 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 
 ### アドレス帳・アプリケーションセット・ポリシー診断
 
-- IPv4 アドレス・CIDR をまとめた名前付きアドレス帳
+- IPv4/IPv6 アドレス・CIDR をまとめた名前付きアドレス帳
   （`source-address-book` / `destination-address-book`）。
 - プロトコルと宛先ポートを持つ名前付きアプリケーションとアプリケーションセット。
   アプリケーションセット参照ポリシーは含まれるアプリケーションのいずれかに一致。
@@ -39,7 +41,7 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - `show security flow session` に `REASON` 列を追加。
 - 未定義参照は `commit check` / `commit` で適用前に拒否。
 
-### IPv4 NAT
+### IPv4 NAT（IPv4 のみ）
 
 - 送信元ポート範囲を指定できる SNAT（`translate source <ip> [port-range a-b]`）。
 - 宛先アドレスとポート変換に対応した DNAT
@@ -121,6 +123,17 @@ arca-fw# set application-set web application http
 arca-fw# set policy trust untrust allow-web match application-set web source-address-book corp-nets destination-address-book server-net then permit
 ```
 
+### IPv6 とデュアルスタック
+
+```
+arca-fw# set address-book v6-nets address 2001:db8:1::/48
+arca-fw# set application icmpv6-echo protocol icmpv6
+arca-fw# set policy trust untrust allow-icmpv6 match application icmpv6-echo then permit
+arca-fw# set policy trust untrust allow-v6-web match protocol tcp destination-port 443 source-address-book v6-nets then permit
+arca-fw# commit check
+arca-fw# commit
+```
+
 ### NAT
 
 ```
@@ -134,7 +147,7 @@ arca-fw# show security nat
 
 ## 制約
 
-- IPv4 のみ。
+- IPv6 の NAT/NAPT は未対応です（NAT ルールは IPv4 のみ）。
 - 単体構成（HA・セッション同期は未対応）。
 - VPP のデータインターフェース作成と IP アドレス設定は VPP 側で行います。
   デーモンはゾーン割り当て、ポリシー、NAT、セッションを管理します。VPP を再起動した

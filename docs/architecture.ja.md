@@ -22,7 +22,7 @@ arca-firewalld
 
 ## 設定モデル
 
-- `address_books` は名前付きの IPv4 アドレス・CIDR リストです。
+- `address_books` は名前付きの IPv4/IPv6 アドレス・CIDR リストです。
 - `applications` はプロトコルと宛先ポートの組、`application_sets` は名前付き
   アプリケーションの集合です。ポリシーは `application` で参照します。
 - ゾーンはインターフェースの名前付きグループです。予約名 `local` は装置自身を表し、
@@ -34,6 +34,8 @@ arca-firewalld
 - `policies` は順序付きリストで、送信元・宛先ゾーンの組の中で最初に一致したルールを
   適用します。転送ルールは VPP、`to-zone local` ルールは Linux 管理プレーンへ適用します。
 - `flow` はセッションテーブル上限と TCP/UDP/ICMP の期限を設定します。
+- ポリシーとアプリケーションは `tcp`、`udp`、`icmp`、`icmpv6`、`any` に対応し、
+  TCP/UDP ポリシーはアドレス条件がなければ IPv4/IPv6 の両方に一致します。
 
 `commit` と `commit check` で検証し、未定義のゾーン・アドレス帳・アプリケーション・
 アプリケーションセット参照、不正なプロトコル・ポート・アドレス、NAT パラメータ、
@@ -47,6 +49,10 @@ arca-firewalld
   確立済みの順方向パケットには順方向 NAT、応答パケットには逆方向 NAT を適用します。
   DNAT／静的 NAT 内向きに一致する新規フローはルート検索前に宛先を変換し、
   保留セッションを作成します。
+- IPv6 は `ip6-unicast` の `arca-fw-prerouting-v6` と `ip6-output` の
+  `arca-fw-postrouting-v6` で同じ先頭一致ポリシー・セッション処理を行います。
+  ICMPv6 エラー（タイプ 1〜4）は PMTUD/ND のため通過させ、IPv6 セッションも
+  同じ 40 バイト bihash に格納します。
 - `arca-fw-postrouting`（`ip4-output`）は新規フローの先頭一致ゾーンペアポリシーを
   評価し（送信元は変換前、宛先は DNAT 後）、セッションを作成して SNAT／静的 NAT
   外向き変換と送信元・ポート・チェックサムの書き換えを行います。
@@ -61,7 +67,7 @@ arca-firewalld
 
 ## 管理プレーンと復旧
 
-- `to-zone local` ポリシーは conntrack mark を使った Linux nftables テーブル
+- `to-zone local` ポリシー（IPv4/IPv6）は conntrack mark を使った Linux nftables テーブル
   `inet arca_fw_local` として描画します。装置自身が開始した通信は mark `0x1` を
   付与して応答を許可します。
 - `commit` は検証・原子的適用の後に確定済み設定を更新します。
