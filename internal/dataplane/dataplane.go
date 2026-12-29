@@ -9,11 +9,12 @@ import (
 )
 
 const (
-	RuleCommentPrefix  = "arca-rule:"
-	DenyCommentPrefix  = "arca-deny:"
-	NATCommentPrefix   = "arca-nat:"
-	DefaultDropComment = "arca-default-drop"
-	InputDropComment   = "arca-input-default-drop"
+	RuleCommentPrefix     = "arca-rule:"
+	DenyCommentPrefix     = "arca-deny:"
+	NATCommentPrefix      = "arca-nat:"
+	DefaultDropComment    = "arca-default-drop"
+	InputDropComment      = "arca-input-default-drop"
+	ManagementDropComment = "arca-mgmt-source-drop"
 
 	LocalManagementTable = "arca_fw_local"
 

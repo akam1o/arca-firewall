@@ -253,8 +253,10 @@ func TestRenderVPPConfigIPsecTunnelInterface(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := RenderVPPConfig(c)
-	if !strings.Contains(out, "IFACE ipsec-site_b untrust") {
-		t.Fatalf("missing ipsec tunnel interface mapping:\n%s", out)
+	for _, want := range []string{"IFACE ipsec-site_b untrust", "IPSEC_LOCAL 192.0.2.1 198.51.100.2"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
 	}
 }
 
@@ -357,6 +359,23 @@ func TestSetBlockedSourcesCommands(t *testing.T) {
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing call %q in:\n%s", want, joined)
+		}
+	}
+}
+
+func TestLocalRulesetManagementRestrictions(t *testing.T) {
+	c := sampleConfig(t)
+	c.Management = &config.ManagementConfig{AllowedSources: []string{"192.0.2.0/24", "2001:db8::/32"}}
+	c.Normalize()
+	out := RenderLocalRuleset(c)
+	for _, want := range []string{
+		"set mgmt_allowed_v4 { type ipv4_addr; flags interval; elements = { 192.0.2.0/24 } }",
+		"set mgmt_allowed_v6 { type ipv6_addr; flags interval; elements = { 2001:db8::/32 } }",
+		`meta nfproto ipv4 ct state new ip saddr != @mgmt_allowed_v4 counter drop comment "arca-mgmt-source-drop"`,
+		`meta nfproto ipv6 ct state new ip6 saddr != @mgmt_allowed_v6 counter drop comment "arca-mgmt-source-drop"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("local ruleset missing %q:\n%s", want, out)
 		}
 	}
 }

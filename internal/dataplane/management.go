@@ -59,6 +59,20 @@ func RenderLocalRuleset(cfg config.Config) string {
 		}
 	}
 
+	if cfg.Management != nil && len(cfg.Management.AllowedSources) > 0 {
+		v4, v6 := splitCIDRFamilies(cfg.Management.AllowedSources)
+		if len(v4) > 0 {
+			fmt.Fprintf(&b, "  set mgmt_allowed_v4 { type ipv4_addr; flags interval; elements = { %s } }\n", strings.Join(canonicalCIDRsV4(v4), ", "))
+		} else {
+			b.WriteString("  set mgmt_allowed_v4 { type ipv4_addr; flags interval; }\n")
+		}
+		if len(v6) > 0 {
+			fmt.Fprintf(&b, "  set mgmt_allowed_v6 { type ipv6_addr; flags interval; elements = { %s } }\n", strings.Join(canonicalCIDRsV6(v6), ", "))
+		} else {
+			b.WriteString("  set mgmt_allowed_v6 { type ipv6_addr; flags interval; }\n")
+		}
+	}
+
 	zoneIfaces := cfg.ZoneInterfaces()
 	localZones := map[string]bool{}
 	for _, p := range cfg.Policies {
@@ -97,6 +111,10 @@ func RenderLocalRuleset(cfg config.Config) string {
 	fmt.Fprintf(&b, "    meta nfproto ipv6 ct state established,related ct mark 0x%x accept\n", LocalOutMark)
 	b.WriteString("    meta nfproto ipv4 ct state established,related ct mark @allowed_marks accept\n")
 	b.WriteString("    meta nfproto ipv6 ct state established,related ct mark @allowed_marks accept\n")
+	if cfg.Management != nil && len(cfg.Management.AllowedSources) > 0 {
+		fmt.Fprintf(&b, "    meta nfproto ipv4 ct state new ip saddr != @mgmt_allowed_v4 counter drop comment %q\n", ManagementDropComment)
+		fmt.Fprintf(&b, "    meta nfproto ipv6 ct state new ip6 saddr != @mgmt_allowed_v6 counter drop comment %q\n", ManagementDropComment)
+	}
 	for _, p := range cfg.Policies {
 		if p.ToZone != config.LocalZone {
 			continue
@@ -197,6 +215,8 @@ func matchConditionFields(sourceAddress, sourceBook, destinationAddress, destina
 		b.WriteString(" meta l4proto icmp")
 	case "icmpv6":
 		b.WriteString(" meta l4proto icmpv6")
+	case "esp":
+		b.WriteString(" meta l4proto esp")
 	}
 	if sourceAddress != "" {
 		fmt.Fprintf(&b, " ip saddr %s", sourceAddress)
@@ -224,6 +244,8 @@ func matchConditionFamily(cfg config.Config, srcAddr, srcBook, dstAddr, dstBook 
 		b.WriteString(" meta l4proto icmp")
 	case "icmpv6":
 		b.WriteString(" meta l4proto icmpv6")
+	case "esp":
+		b.WriteString(" meta l4proto esp")
 	}
 	prefix := "ip"
 	if family == 6 {
