@@ -1,17 +1,47 @@
 {
   "hostname": "arca-fw",
   "address_books": {
-    "corp-nets": ["192.0.2.0/24"],
-    "server-net": ["198.51.100.10/32"]
+    "corp-nets": [
+      "192.0.2.0/24"
+    ],
+    "server-net": [
+      "198.51.100.10/32"
+    ],
+    "v6-nets": [
+      "2001:db8:1::/48"
+    ]
   },
   "applications": {
-    "https": {"protocol": "tcp", "destination_port": 443},
-    "http": {"protocol": "tcp", "destination_port": 80}
+    "https": {
+      "protocol": "tcp",
+      "destination_port": 443
+    },
+    "http": {
+      "protocol": "tcp",
+      "destination_port": 80
+    },
+    "icmpv6-echo": {
+      "protocol": "icmpv6"
+    }
   },
   "application_sets": {
-    "web": {"members": ["http", "https"]}
+    "web": {
+      "members": [
+        "http",
+        "https"
+      ]
+    },
+    "v6-diag": {
+      "members": [
+        "icmpv6-echo"
+      ]
+    }
   },
-  "zones": ["mgmt", "trust", "untrust"],
+  "zones": [
+    "mgmt",
+    "trust",
+    "untrust"
+  ],
   "interfaces": {
     "eth0": "mgmt",
     "host-eth1": "trust",
@@ -82,6 +112,23 @@
       "to_zone": "trust",
       "protocol": "tcp",
       "destination_port": 80,
+      "action": "permit"
+    },
+    {
+      "name": "allow-icmpv6",
+      "from_zone": "trust",
+      "to_zone": "untrust",
+      "application": "v6-diag",
+      "source_address_book": "v6-nets",
+      "action": "permit"
+    },
+    {
+      "name": "allow-v6-web",
+      "from_zone": "trust",
+      "to_zone": "untrust",
+      "protocol": "tcp",
+      "destination_port": 443,
+      "source_address_book": "v6-nets",
       "action": "permit"
     }
   ],
