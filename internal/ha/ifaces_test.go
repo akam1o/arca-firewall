@@ -12,7 +12,7 @@ func TestParseIfacesConf(t *testing.T) {
 	p := filepath.Join(dir, "vpp-ifaces.conf")
 	data := `# comment
 ens19 host-ens19 10.10.1.1/24 2001:db8:1::1/64
-ens20 host-ens20 mac 02:00:00:00:00:20 10.10.2.1/24
+ens20 host-ens20 mac 02:00:00:00:00:20 rx-queues 2 10.10.2.1/24
 `
 	if err := os.WriteFile(p, []byte(data), 0644); err != nil {
 		t.Fatal(err)
@@ -27,7 +27,7 @@ ens20 host-ens20 mac 02:00:00:00:00:20 10.10.2.1/24
 	if specs[0].LinuxIf != "ens19" || specs[0].VPPIf != "host-ens19" || len(specs[0].Addrs) != 2 {
 		t.Fatalf("unexpected spec 0: %+v", specs[0])
 	}
-	if specs[1].MAC != "02:00:00:00:00:20" || len(specs[1].Addrs) != 1 || specs[1].Addrs[0] != "10.10.2.1/24" {
+	if specs[1].MAC != "02:00:00:00:00:20" || specs[1].RxQueues != 2 || len(specs[1].Addrs) != 1 || specs[1].Addrs[0] != "10.10.2.1/24" {
 		t.Fatalf("unexpected spec 1: %+v", specs[1])
 	}
 }

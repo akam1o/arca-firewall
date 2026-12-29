@@ -8,15 +8,17 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
 // InterfaceSpec describes one VPP host interface and its addresses.
 type InterfaceSpec struct {
-	LinuxIf string
-	VPPIf   string
-	MAC     string
-	Addrs   []string
+	LinuxIf  string
+	VPPIf    string
+	MAC      string
+	RxQueues int
+	Addrs    []string
 }
 
 // InterfaceController promotes/demotes the VPP data interfaces.
@@ -51,6 +53,11 @@ func ParseIfacesConf(path string) ([]InterfaceSpec, error) {
 		for i := 2; i < len(fields); i++ {
 			if fields[i] == "mac" && i+1 < len(fields) {
 				spec.MAC = fields[i+1]
+				i++
+				continue
+			}
+			if fields[i] == "rx-queues" && i+1 < len(fields) {
+				spec.RxQueues, _ = strconv.Atoi(fields[i+1])
 				i++
 				continue
 			}
@@ -103,7 +110,11 @@ func (c *VPPInterfaceController) Promote() error {
 	}
 	for _, s := range specs {
 		_, _ = c.run("ip", "link", "set", s.LinuxIf, "up")
-		_, _ = c.run(c.vppctlPath(), "create", "host-interface", "name", s.LinuxIf)
+		createArgs := []string{"create", "host-interface", "name", s.LinuxIf}
+		if s.RxQueues > 0 {
+			createArgs = append(createArgs, "num-rx-queues", strconv.Itoa(s.RxQueues))
+		}
+		_, _ = c.run(c.vppctlPath(), createArgs...)
 		if s.MAC != "" {
 			_, _ = c.run(c.vppctlPath(), "set", "interface", "mac", "address", s.VPPIf, s.MAC)
 		}
