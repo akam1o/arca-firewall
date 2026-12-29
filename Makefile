@@ -1,7 +1,7 @@
 GO ?= go
 BIN_DIR ?= bin
 VPP_BUILD_DIR ?= build/vpp-plugin
-VERSION ?= 0.4.0
+VERSION ?= 0.5.0
 
 .PHONY: build vpp-plugin test fmt vet clean
 
