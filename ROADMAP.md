@@ -13,13 +13,14 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes the entire session table on each heartbeat (v0.18).
 - Suricata EVE JSON alerts can trigger temporary source IP blocks after detection. Inline IPS to block the triggering packet is planned for v0.22.
 
-## Proposed milestones from v0.14
+## Proposed milestones from v0.13.1
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.14 | Address sets, FQDNs, schedules, policy diagnostics | Reflect DNS and schedule changes in decisions and distinguish shadowed rules from unused rules. |
+| v0.13.1 | SRX-style CLI navigation and configuration loading | Return to the parent hierarchy with `up`, display only the current subtree and preserve unrelated candidate settings with `load set`. |
+| v0.14 | SRX-style policy syntax, address sets, FQDNs, schedules, policy diagnostics | Reflect DNS and schedule changes in decisions and distinguish shadowed rules from unused rules. |
 | v0.15 | VLANs, LACP, VRFs | Apply zones per VLAN, isolate sessions across VRFs with overlapping addresses and maintain traffic after a member link fails. |
 | v0.16 | DoS protection, rate limits, source spoofing protection | Set per-zone thresholds, count excess and spoofed packets dropped and preserve unaffected established flows. |
 | v0.17 | IPFIX, Syslog, top talkers, packet tracing | Correlate exported flows and logs with sessions and compare predicted routing, NAT and policy decisions with observed forwarding. |
@@ -32,6 +33,20 @@ Versions indicate the proposed order of work. Release dates remain open. We aim 
 | v0.24 | REST API, Terraform, Ansible | Reapplying identical configuration produces no changes. Invalid updates leave the running configuration intact. |
 | v0.25 | FRR integration, BGP, OSPF, BFD | Verify route learning, withdrawal and convergence after failure. Apply the correct zone policy after route changes. |
 | v0.26 | Production readiness tests | Publish conditions, results and known limitations for sustained load, recovery, upgrade and downgrade tests on each supported platform. |
+
+### v0.13.1 CLI acceptance tests
+
+1. Make `up` leave one logical level including its name. Verify that it returns from `security-zone trust` to `security zones` and from `policy allow-web` to its zone pair. Display `[edit …]` on the line above the prompt.
+2. In configuration mode, scope `show` to the current subtree. Reapplying the relative commands from `show | display set` at the same level produces no diff.
+3. Apply `load set` and `load set terminal` commands to the existing candidate. Leave it unchanged on input errors. Replace the entire candidate with `load override`.
+4. Use `interfaces` as the canonical zone keyword and verify that the legacy `interface` alias produces the same result. Accept only unambiguous abbreviations.
+5. Exit configuration mode on `commit and-quit` only after success. Chain `match`, `except` and `count` and verify the filtered count.
+
+### Follow-up CLI features and checks
+
+- **v0.14:** Define named addresses, `dns-name` entries and `address-set` groups under `security address-book global` and reference them directly by name in policies. Verify matches for `any`, lists such as `[ office-a office-b ]` and built-in applications such as `arca-https`. Set `description`, `scheduler-name`, `then log session-init` and `then log session-close` independently and verify schedules and log output.
+- **v0.17:** Check `show security policies` details, hit counts and zone filters against actual data. Verify `show security flow session` summaries and prefix, port and protocol filters. Support `display json`, `display xml` and `no-more`.
+- **v0.19:** Track revisions with `commit comment` and `show system commit`. Discard pending edits with `rollback 0` and verify restoration and comparison of the previous revision with `rollback 1` and `show | compare rollback 1`. Test configuration import and export with `load merge terminal` and `save`.
 
 ### v0.13 CLI acceptance tests (verified in v0.13.0)
 
