@@ -132,6 +132,12 @@
       "action": "permit"
     }
   ],
+  "suricata": {
+    "enabled": false,
+    "eve_log": "/var/log/suricata/eve.json",
+    "block_alerts": false,
+    "block_timeout": 300
+  },
   "flow": {
     "session_limit": 100000,
     "tcp_established": 3600,
