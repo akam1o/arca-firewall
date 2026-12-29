@@ -239,3 +239,100 @@ func itoa(v uint32) string {
 	}
 	return string(b[i:])
 }
+
+func TestRenderVPPConfigIPsecTunnelInterface(t *testing.T) {
+	c := sampleConfig(t)
+	if err := c.Set([]string{"ipsec", "profile", "site_b", "zone", "untrust", "interface", "host-eth2",
+		"local-address", "192.0.2.1", "remote-address", "198.51.100.2",
+		"local-subnet", "192.0.2.0/24", "remote-subnet", "10.20.0.0/24",
+		"pre-shared-key", "test-psk-12345", "initiator"}); err != nil {
+		t.Fatal(err)
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	out := RenderVPPConfig(c)
+	if !strings.Contains(out, "IFACE ipsec-site_b untrust") {
+		t.Fatalf("missing ipsec tunnel interface mapping:\n%s", out)
+	}
+}
+
+func TestIPsecReconcileCommands(t *testing.T) {
+	c := sampleConfig(t)
+	if err := c.Set([]string{"ipsec", "profile", "site_b", "zone", "untrust", "interface", "host-eth2",
+		"local-address", "192.0.2.1", "remote-address", "198.51.100.2",
+		"local-subnet", "192.0.2.0/24", "remote-subnet", "10.20.0.0/24",
+		"pre-shared-key", "test-psk-12345", "initiator"}); err != nil {
+		t.Fatal(err)
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	d := &VPPDataPlane{
+		VppctlPath: "vppctl",
+		Runner: func(name string, args ...string) ([]byte, error) {
+			call := name + " " + strings.Join(args, " ")
+			calls = append(calls, call)
+			switch {
+			case strings.HasPrefix(call, "vppctl show ikev2 profile"):
+				return []byte(""), nil
+			case strings.HasPrefix(call, "vppctl show interface"):
+				return []byte("host-eth1 1 up\nhost-eth2 2 up\n"), nil
+			case strings.HasPrefix(call, "vppctl show ipip tunnel"):
+				return []byte(""), nil
+			case strings.HasPrefix(call, "vppctl create ipip tunnel"):
+				return []byte(""), nil
+			}
+			return []byte(""), nil
+		},
+	}
+	// Simulate tunnel appearing after create for rename lookup.
+	created := false
+	d.Runner = func(name string, args ...string) ([]byte, error) {
+		call := name + " " + strings.Join(args, " ")
+		calls = append(calls, call)
+		switch {
+		case strings.HasPrefix(call, "vppctl show ikev2 profile"):
+			return []byte(""), nil
+		case strings.HasPrefix(call, "vppctl show interface"):
+			if created {
+				return []byte("host-eth1 1 up\nhost-eth2 2 up\nipip0 3 down\n"), nil
+			}
+			return []byte("host-eth1 1 up\nhost-eth2 2 up\n"), nil
+		case strings.HasPrefix(call, "vppctl show ipip tunnel"):
+			if created {
+				return []byte("[0] instance 0 src 192.0.2.1 dst 198.51.100.2 table-ID 0 sw-if-idx 3 flags [none] dscp CS0\n"), nil
+			}
+			return []byte(""), nil
+		case strings.HasPrefix(call, "vppctl create ipip tunnel"):
+			created = true
+			return []byte(""), nil
+		}
+		return []byte(""), nil
+	}
+	if err := d.reconcileIPsec(c, config.NewDefault()); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(calls, "\n")
+	for _, want := range []string{
+		"vppctl create ipip tunnel src 192.0.2.1 dst 198.51.100.2",
+		"vppctl set interface name ipip0 ipsec-site_b",
+		"vppctl ikev2 profile add site_b",
+		"vppctl ikev2 profile set site_b auth shared-key-mic string test-psk-12345",
+		"vppctl ikev2 profile set site_b traffic-selector local ip-range 192.0.2.0 - 192.0.2.255 port-range 0 - 65535 protocol 0",
+		"vppctl ikev2 profile set site_b traffic-selector remote ip-range 10.20.0.0 - 10.20.0.255 port-range 0 - 65535 protocol 0",
+		"vppctl ikev2 profile set site_b responder host-eth2 198.51.100.2",
+		"vppctl ikev2 profile set site_b tunnel ipsec-site_b",
+		"vppctl ikev2 profile set site_b ike-crypto-alg aes-cbc 256 ike-integ-alg hmac-sha2-256-128 ike-dh modp-2048",
+		"vppctl ikev2 initiate sa-init site_b",
+		"vppctl set interface ip address ipsec-site_b 169.254.",
+		"vppctl ip route add 10.20.0.0/24 via ipsec-site_b",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing call %q in:\n%s", want, joined)
+		}
+	}
+}

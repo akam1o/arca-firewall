@@ -46,6 +46,7 @@ func (f *fakeDP) ImportSessions(text string) error {
 	f.mu.Unlock()
 	return nil
 }
+func (f *fakeDP) IPsecStatus(details bool) (string, error) { return "No active IPsec SAs.\n", nil }
 func (f *fakeDP) Lease() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

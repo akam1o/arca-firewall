@@ -24,7 +24,8 @@ type VPPDataPlane struct {
 	ConfigPath           string
 	FailClosedConfigPath string
 	// Runner is replaceable in tests. If nil, commands are executed directly.
-	Runner func(name string, args ...string) ([]byte, error)
+	Runner     func(name string, args ...string) ([]byte, error)
+	ipsecDirty bool
 }
 
 // NewVPPDataPlane returns the production VPP + Linux management data plane.
@@ -98,12 +99,23 @@ func (d *VPPDataPlane) applyLocal(cfg, previous config.Config) error {
 	return nil
 }
 
-// Apply loads the VPP plugin configuration and management-plane rules.
+// Apply reconciles IPsec tunnels/profiles, loads the VPP plugin configuration
+// and management-plane rules.
 func (d *VPPDataPlane) Apply(cfg, previous config.Config) error {
-	if err := d.loadVPPConfig(d.ConfigPath, RenderVPPConfig(cfg)); err != nil {
+	if err := d.reconcileIPsec(cfg, previous); err != nil {
+		d.ipsecDirty = true
 		return err
 	}
-	return d.applyLocal(cfg, previous)
+	if err := d.loadVPPConfig(d.ConfigPath, RenderVPPConfig(cfg)); err != nil {
+		d.ipsecDirty = true
+		return err
+	}
+	if err := d.applyLocal(cfg, previous); err != nil {
+		d.ipsecDirty = true
+		return err
+	}
+	d.ipsecDirty = false
+	return nil
 }
 
 // InstallFailClosed clears all VPP forwarding policy so transit traffic is
@@ -147,6 +159,9 @@ func vppZones(cfg config.Config) map[string]bool {
 			zones[n.ToZone] = true
 		}
 	}
+	for _, p := range cfg.IPsecProfiles {
+		zones[p.Zone] = true
+	}
 	return zones
 }
 
@@ -183,6 +198,9 @@ func RenderVPPConfig(cfg config.Config) string {
 			continue
 		}
 		fmt.Fprintf(&b, "IFACE %s %s\n", iface, zone)
+	}
+	for _, p := range cfg.IPsecProfiles {
+		fmt.Fprintf(&b, "IFACE %s %s\n", p.TunnelInterface(), p.Zone)
 	}
 
 	for _, p := range cfg.Policies {
