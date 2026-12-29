@@ -6,8 +6,10 @@ PartOf=vpp.service
 
 [Service]
 Type=simple
+Environment=ARCA_NETCONF_ADDR=127.0.0.1:830
+EnvironmentFile=-/etc/arca-firewall/netconf.env
 EnvironmentFile=-/etc/arca-firewall/ha.env
-ExecStart=/usr/bin/arca-firewalld --socket /run/arca-firewall/arcafw.sock --config /etc/arca-firewall/config.json --state /var/lib/arca-firewall/state.json --hooks-dir /run/arca-firewall --metrics-addr 127.0.0.1:9101
+ExecStart=/usr/bin/arca-firewalld --socket /run/arca-firewall/arcafw.sock --config /etc/arca-firewall/config.json --state /var/lib/arca-firewall/state.json --hooks-dir /run/arca-firewall --metrics-addr 127.0.0.1:9101 --netconf-addr ${ARCA_NETCONF_ADDR}
 RuntimeDirectory=arca-firewall
 RuntimeDirectoryMode=0750
 ConfigurationDirectory=arca-firewall

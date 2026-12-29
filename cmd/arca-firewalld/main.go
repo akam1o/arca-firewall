@@ -13,6 +13,7 @@ import (
 	"github.com/akam1o/arca-firewall/internal/daemon"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
 	"github.com/akam1o/arca-firewall/internal/ha"
+	"github.com/akam1o/arca-firewall/internal/netconf"
 )
 
 var version = "dev"
@@ -23,6 +24,10 @@ func main() {
 	statePath := flag.String("state", "/var/lib/arca-firewall/state.json", "persistent state path")
 	hookDir := flag.String("hooks-dir", "/run/arca-firewall", "directory for test fault-injection hooks")
 	metricsAddr := flag.String("metrics-addr", "127.0.0.1:9101", "Prometheus metrics HTTP listen address (empty disables)")
+	netconfAddr := flag.String("netconf-addr", "127.0.0.1:830", "NETCONF over SSH listen address (empty disables)")
+	netconfHostKey := flag.String("netconf-host-key", "/var/lib/arca-firewall/ssh_host_ed25519_key", "NETCONF SSH host key path")
+	netconfAuthorizedKeys := flag.String("netconf-authorized-keys", "/etc/arca-firewall/netconf_authorized_keys", "NETCONF SSH authorized keys file")
+	netconfPassword := flag.String("netconf-password", os.Getenv("ARCA_NETCONF_PASSWORD"), "NETCONF SSH password (prefer authorized keys)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -58,6 +63,20 @@ func main() {
 		logger.Fatalf("listen %s: %v", *socketPath, err)
 	}
 	logger.Printf("listening on %s", *socketPath)
+
+	var netconfServer *netconf.Server
+	if *netconfAddr != "" {
+		netconfServer = netconf.NewServer(netconf.Config{
+			Addr:               *netconfAddr,
+			HostKeyPath:        *netconfHostKey,
+			AuthorizedKeysPath: *netconfAuthorizedKeys,
+			Password:           *netconfPassword,
+		}, engine, logger)
+		if err := netconfServer.Start(); err != nil {
+			logger.Fatalf("start netconf: %v", err)
+		}
+		logger.Printf("netconf listening on %s", netconfServer.Addr())
+	}
 
 	var metricsServer *http.Server
 	if *metricsAddr != "" {
@@ -105,6 +124,9 @@ func main() {
 	logger.Printf("shutting down")
 	if haMgr != nil {
 		haMgr.Stop()
+	}
+	if netconfServer != nil {
+		_ = netconfServer.Close()
 	}
 	if metricsServer != nil {
 		_ = metricsServer.Close()
