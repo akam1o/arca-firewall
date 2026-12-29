@@ -1,0 +1,575 @@
+// Package daemon implements the arca-firewalld configuration engine, commit
+// workflow, persistence and Unix socket API.
+package daemon
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"text/tabwriter"
+	"time"
+
+	"github.com/akam1o/arca-firewall/internal/config"
+	"github.com/akam1o/arca-firewall/internal/dataplane"
+)
+
+// PendingCommit is a confirmed commit waiting for confirmation.
+type PendingCommit struct {
+	Deadline time.Time     `json:"deadline"`
+	Minutes  int           `json:"minutes"`
+	Previous config.Config `json:"previous"`
+	Applied  config.Config `json:"applied"`
+}
+
+type persistentState struct {
+	Committed config.Config  `json:"committed"`
+	Candidate config.Config  `json:"candidate"`
+	Pending   *PendingCommit `json:"pending,omitempty"`
+}
+
+// Engine owns all configuration state.
+type Engine struct {
+	mu            sync.Mutex
+	ConfigPath    string
+	StatePath     string
+	HookDir       string
+	DP            dataplane.DataPlane
+	Logger        *log.Logger
+	Committed     config.Config
+	Candidate     config.Config
+	Pending       *PendingCommit
+	FailClosed    bool
+	LastError     string
+	timer         *time.Timer
+	timerDeadline time.Time
+}
+
+// NewEngine loads persisted state and applies the active configuration. It
+// installs a fail-closed forwarding rule before restoring policy.
+func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, logger *log.Logger) (*Engine, error) {
+	if logger == nil {
+		logger = log.New(os.Stderr, "arca-firewalld: ", log.LstdFlags)
+	}
+	e := &Engine{
+		ConfigPath: configPath,
+		StatePath:  statePath,
+		HookDir:    hookDir,
+		DP:         dp,
+		Logger:     logger,
+		Committed:  config.NewDefault(),
+		Candidate:  config.NewDefault(),
+	}
+	if err := e.load(); err != nil {
+		e.Logger.Printf("warning: loading state: %v", err)
+	}
+	if err := e.DP.InstallFailClosed(); err != nil {
+		e.Logger.Printf("error: install fail-closed rule: %v", err)
+		e.LastError = "install fail-closed: " + err.Error()
+	} else {
+		e.FailClosed = true
+	}
+	now := time.Now()
+	switch {
+	case e.Pending != nil && !now.Before(e.Pending.Deadline):
+		e.Logger.Printf("confirmed commit expired while daemon was stopped; restoring committed configuration")
+		if err := e.DP.Apply(e.Committed, e.Committed); err != nil {
+			e.Logger.Printf("CRITICAL: restore committed configuration failed: %v; forwarding stopped", err)
+			e.LastError = "restore committed failed: " + err.Error()
+		} else {
+			e.clearFailClosedLocked()
+		}
+		e.Pending = nil
+		e.Candidate = e.Committed.Clone()
+		_ = e.persistLocked()
+	case e.Pending != nil:
+		remaining := time.Until(e.Pending.Deadline)
+		e.Logger.Printf("resuming confirmed commit, %.0fs remaining", remaining.Seconds())
+		if err := e.DP.Apply(e.Pending.Applied, e.Committed); err != nil {
+			e.Logger.Printf("CRITICAL: applying pending confirmed configuration failed: %v; forwarding stopped", err)
+			e.LastError = "apply pending failed: " + err.Error()
+		} else {
+			e.clearFailClosedLocked()
+		}
+		// Resume the rollback deadline even if applying the pending config failed;
+		// the rollback will restore the committed configuration at the deadline.
+		e.schedulePendingLocked()
+	default:
+		if err := e.DP.Apply(e.Committed, e.Committed); err != nil {
+			e.Logger.Printf("CRITICAL: applying committed configuration failed: %v; forwarding stopped", err)
+			e.LastError = "apply committed failed: " + err.Error()
+		} else {
+			e.clearFailClosedLocked()
+		}
+	}
+	return e, nil
+}
+
+func (e *Engine) load() error {
+	data, err := os.ReadFile(e.StatePath)
+	if err == nil {
+		var st persistentState
+		if err := json.Unmarshal(data, &st); err != nil {
+			return fmt.Errorf("parse %s: %w", e.StatePath, err)
+		}
+		st.Committed.EnsureDefaults()
+		st.Committed.Normalize()
+		st.Candidate.EnsureDefaults()
+		st.Candidate.Normalize()
+		if st.Pending != nil {
+			st.Pending.Previous.EnsureDefaults()
+			st.Pending.Previous.Normalize()
+			st.Pending.Applied.EnsureDefaults()
+			st.Pending.Applied.Normalize()
+		}
+		e.Committed = st.Committed
+		e.Candidate = st.Candidate
+		e.Pending = st.Pending
+		return nil
+	}
+	if !os.IsNotExist(err) {
+		return err
+	}
+	cfgData, err := os.ReadFile(e.ConfigPath)
+	if err == nil {
+		cfg, err := config.Parse(cfgData)
+		if err != nil {
+			return fmt.Errorf("parse %s: %w", e.ConfigPath, err)
+		}
+		e.Committed = cfg
+		e.Candidate = cfg.Clone()
+		return nil
+	}
+	if !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func (e *Engine) persistLocked() error {
+	st := persistentState{Committed: e.Committed, Candidate: e.Candidate, Pending: e.Pending}
+	if err := os.MkdirAll(filepath.Dir(e.StatePath), 0755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	if err := atomicWrite(e.StatePath, data, 0600); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(e.ConfigPath), 0755); err != nil {
+		return err
+	}
+	cfgData, err := e.Committed.Marshal()
+	if err != nil {
+		return err
+	}
+	return atomicWrite(e.ConfigPath, cfgData, 0644)
+}
+
+func atomicWrite(path string, data []byte, mode os.FileMode) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func (e *Engine) clearFailClosedLocked() {
+	if err := e.DP.ClearFailClosed(); err != nil {
+		e.Logger.Printf("warning: clearing fail-closed rule: %v", err)
+	} else {
+		e.FailClosed = false
+	}
+}
+
+func (e *Engine) activeConfigLocked() config.Config {
+	if e.Pending != nil {
+		return e.Pending.Applied
+	}
+	return e.Committed
+}
+
+func (e *Engine) hookExists(name string) bool {
+	if e.HookDir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(e.HookDir, name))
+	return err == nil
+}
+
+// applyWithRestore applies next. On failure it restores previous; if restore
+// fails too it installs the fail-closed forwarding rule and logs a critical
+// error.
+func (e *Engine) applyWithRestore(next, previous config.Config) error {
+	if e.hookExists("fail-apply") {
+		_ = os.Remove(filepath.Join(e.HookDir, "fail-apply"))
+		err := fmt.Errorf("injected apply failure")
+		e.Logger.Printf("apply failed: %v", err)
+		if e.hookExists("fail-restore") {
+			e.installFailClosedLocked("injected restore failure")
+			return fmt.Errorf("apply failed: %v; restore failed: injected restore failure", err)
+		}
+		if rerr := e.DP.Apply(previous, next); rerr != nil {
+			e.installFailClosedLocked(rerr.Error())
+			return fmt.Errorf("apply failed: %v; restore failed: %v", err, rerr)
+		}
+		e.Logger.Printf("previous configuration restored after apply failure")
+		return fmt.Errorf("apply failed: %v (previous configuration restored)", err)
+	}
+	if err := e.DP.Apply(next, previous); err != nil {
+		e.Logger.Printf("apply failed: %v; restoring previous configuration", err)
+		if e.hookExists("fail-restore") {
+			e.installFailClosedLocked("injected restore failure")
+			return fmt.Errorf("apply failed: %v; restore failed: injected restore failure", err)
+		}
+		if rerr := e.DP.Apply(previous, previous); rerr != nil {
+			e.installFailClosedLocked(rerr.Error())
+			return fmt.Errorf("apply failed: %v; restore failed: %v", err, rerr)
+		}
+		e.Logger.Printf("previous configuration restored after apply failure")
+		return fmt.Errorf("apply failed: %v (previous configuration restored)", err)
+	}
+	e.LastError = ""
+	e.clearFailClosedLocked()
+	return nil
+}
+
+func (e *Engine) installFailClosedLocked(reason string) {
+	e.Logger.Printf("CRITICAL: stopping forwarding: %s", reason)
+	e.LastError = "forwarding stopped: " + reason
+	if err := e.DP.InstallFailClosed(); err != nil {
+		e.Logger.Printf("CRITICAL: install fail-closed rule failed: %v", err)
+	} else {
+		e.FailClosed = true
+	}
+}
+
+func (e *Engine) schedulePendingLocked() {
+	if e.Pending == nil {
+		return
+	}
+	deadline := e.Pending.Deadline
+	if e.timer != nil && e.timerDeadline.Equal(deadline) {
+		return
+	}
+	if e.timer != nil {
+		e.timer.Stop()
+	}
+	e.timerDeadline = deadline
+	delay := time.Until(deadline)
+	if delay < 0 {
+		delay = 0
+	}
+	e.timer = time.AfterFunc(delay, func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.Pending == nil || !e.Pending.Deadline.Equal(deadline) {
+			return
+		}
+		e.Logger.Printf("confirmed commit deadline reached; rolling back to committed configuration")
+		if err := e.rollbackActiveLocked(); err != nil {
+			e.Logger.Printf("CRITICAL: automatic rollback failed: %v", err)
+		}
+	})
+}
+
+func (e *Engine) rollbackActiveLocked() error {
+	if e.Pending == nil {
+		return nil
+	}
+	target := e.Pending.Previous
+	previous := e.Pending.Applied
+	if err := e.DP.Apply(target, previous); err != nil {
+		e.installFailClosedLocked("rollback apply failed: " + err.Error())
+		e.Pending = nil
+		if e.timer != nil {
+			e.timer.Stop()
+			e.timer = nil
+		}
+		e.Candidate = e.Committed.Clone()
+		_ = e.persistLocked()
+		return err
+	}
+	e.Pending = nil
+	if e.timer != nil {
+		e.timer.Stop()
+		e.timer = nil
+	}
+	e.Candidate = e.Committed.Clone()
+	e.clearFailClosedLocked()
+	_ = e.persistLocked()
+	return nil
+}
+
+// Execute runs one CLI command and returns its output.
+func (e *Engine) Execute(line, mode string) (string, error) {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return "", nil
+	}
+	// Normalize "show | compare" spacing.
+	norm := strings.Join(strings.Fields(strings.ReplaceAll(line, "|", " | ")), " ")
+	tokens := strings.Fields(norm)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	switch tokens[0] {
+	case "help":
+		return helpText, nil
+	case "configure":
+		return "Entering configuration mode", nil
+	case "show":
+		return e.showLocked(tokens, mode)
+	case "set":
+		if len(tokens) < 2 {
+			return "", fmt.Errorf("incomplete set command")
+		}
+		if err := e.Candidate.Set(tokens[1:]); err != nil {
+			return "", err
+		}
+		return "", nil
+	case "delete":
+		if len(tokens) < 2 {
+			return "", fmt.Errorf("incomplete delete command")
+		}
+		if err := e.Candidate.Delete(tokens[1:]); err != nil {
+			return "", err
+		}
+		return "", nil
+	case "commit":
+		return e.commitLocked(tokens)
+	case "rollback":
+		return e.rollbackCommandLocked()
+	default:
+		return "", fmt.Errorf("unknown command %q (try 'help')", tokens[0])
+	}
+}
+
+func (e *Engine) showLocked(tokens []string, mode string) (string, error) {
+	if len(tokens) == 1 || (len(tokens) == 2 && tokens[1] == "configuration") {
+		if mode == "configure" {
+			return e.Candidate.Render(), nil
+		}
+		return e.activeConfigLocked().Render(), nil
+	}
+	if len(tokens) >= 2 && tokens[1] == "|" && len(tokens) == 3 && tokens[2] == "compare" {
+		diff := config.Diff(e.Committed, e.Candidate)
+		if diff == "" {
+			return "No changes.", nil
+		}
+		return diff, nil
+	}
+	if len(tokens) == 2 && tokens[1] == "compare" {
+		diff := config.Diff(e.Committed, e.Candidate)
+		if diff == "" {
+			return "No changes.", nil
+		}
+		return diff, nil
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "policies" {
+		return e.showPoliciesLocked()
+	}
+	if len(tokens) >= 4 && tokens[1] == "security" && tokens[2] == "flow" && tokens[3] == "session" {
+		return e.showSessionsLocked()
+	}
+	if len(tokens) >= 2 && tokens[1] == "system" {
+		return e.showStatusLocked()
+	}
+	return "", fmt.Errorf("unknown show command %q", strings.Join(tokens, " "))
+}
+
+func (e *Engine) showPoliciesLocked() (string, error) {
+	cfg := e.activeConfigLocked()
+	counters, err := e.DP.Counters()
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "POLICY\tFROM\tTO\tMATCH\tACTION\tHITS")
+	for _, p := range cfg.Policies {
+		match := p.Protocol
+		if p.DestinationPort != 0 {
+			match += fmt.Sprintf("/%d", p.DestinationPort)
+		}
+		if p.SourceAddress != "" {
+			match += " src " + p.SourceAddress
+		}
+		if p.DestinationAddress != "" {
+			match += " dst " + p.DestinationAddress
+		}
+		prefix := dataplane.RuleCommentPrefix
+		if p.Action == "deny" {
+			prefix = dataplane.DenyCommentPrefix
+		}
+		hits := counters[prefix+p.CommentKey()]
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\n", p.Key(), p.FromZone, p.ToZone, match, p.Action, hits)
+	}
+	w.Flush()
+	fmt.Fprintf(&b, "Default transit drops: %d\n", counters[dataplane.DefaultDropComment])
+	fmt.Fprintf(&b, "Management default drops: %d\n", counters[dataplane.InputDropComment])
+	if st, err := e.DP.ConntrackStats(); err == nil {
+		fmt.Fprintf(&b, "Session table: %d/%d\n", st.Count, st.Max)
+		fmt.Fprintf(&b, "Session table full drops: %d\n", st.TableFullDrops())
+	}
+	return b.String(), nil
+}
+
+func (e *Engine) showSessionsLocked() (string, error) {
+	cfg := e.activeConfigLocked()
+	sessions, err := e.DP.Sessions(cfg)
+	if err != nil {
+		return "", err
+	}
+	if len(sessions) == 0 {
+		return "No active sessions.", nil
+	}
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "SOURCE\tDESTINATION\tPROTOCOL\tRULE\tEXPIRES")
+	for _, s := range sessions {
+		src := s.Src
+		if s.SrcPort != "" {
+			src += ":" + s.SrcPort
+		}
+		dst := s.Dst
+		if s.DstPort != "" {
+			dst += ":" + s.DstPort
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%ds\n", src, dst, s.Protocol, s.Rule, s.Expires)
+	}
+	w.Flush()
+	return b.String(), nil
+}
+
+func (e *Engine) showStatusLocked() (string, error) {
+	var b strings.Builder
+	hostname := e.activeConfigLocked().Hostname
+	if hostname == "" {
+		hostname = "(unset)"
+	}
+	fmt.Fprintf(&b, "Hostname: %s\n", hostname)
+	if e.Pending != nil {
+		remaining := time.Until(e.Pending.Deadline)
+		if remaining < 0 {
+			remaining = 0
+		}
+		fmt.Fprintf(&b, "Configuration: confirmed commit pending (rollback in %s)\n", remaining.Round(time.Second))
+	} else {
+		b.WriteString("Configuration: committed\n")
+	}
+	fmt.Fprintf(&b, "Forwarding stopped (fail-closed): %v\n", e.FailClosed)
+	if e.LastError != "" {
+		fmt.Fprintf(&b, "Last error: %s\n", e.LastError)
+	}
+	if st, err := e.DP.ConntrackStats(); err == nil {
+		fmt.Fprintf(&b, "Conntrack sessions: %d/%d (insert_failed=%d drop=%d early_drop=%d)\n", st.Count, st.Max, st.InsertFailed, st.Drop, st.EarlyDrop)
+	}
+	return b.String(), nil
+}
+
+func (e *Engine) commitLocked(tokens []string) (string, error) {
+	if len(tokens) >= 2 && tokens[1] == "check" {
+		if err := e.Candidate.Validate(); err != nil {
+			return "", fmt.Errorf("configuration check failed: %w", err)
+		}
+		return "configuration check succeeds", nil
+	}
+	if len(tokens) >= 2 && tokens[1] == "confirmed" {
+		if len(tokens) != 3 {
+			return "", fmt.Errorf("usage: commit confirmed <minutes>")
+		}
+		minutes, err := strconv.Atoi(tokens[2])
+		if err != nil || minutes <= 0 {
+			return "", fmt.Errorf("commit confirmed minutes must be a positive integer")
+		}
+		if err := e.Candidate.Validate(); err != nil {
+			return "", fmt.Errorf("configuration check failed: %w", err)
+		}
+		previousActive := e.activeConfigLocked()
+		rollbackTarget := e.Committed
+		if err := e.applyWithRestore(e.Candidate, previousActive); err != nil {
+			return "", err
+		}
+		now := time.Now()
+		e.Pending = &PendingCommit{
+			Deadline: now.Add(time.Duration(minutes) * time.Minute),
+			Minutes:  minutes,
+			Previous: rollbackTarget.Clone(),
+			Applied:  e.Candidate.Clone(),
+		}
+		e.Candidate = e.Candidate.Clone()
+		e.schedulePendingLocked()
+		if err := e.persistLocked(); err != nil {
+			return "", fmt.Errorf("persist state: %w", err)
+		}
+		e.Logger.Printf("commit confirmed applied; rollback in %d minute(s)", minutes)
+		return fmt.Sprintf("commit confirmed applied; will roll back in %d minute(s) unless confirmed", minutes), nil
+	}
+	if len(tokens) != 1 {
+		return "", fmt.Errorf("usage: commit | commit check | commit confirmed <minutes>")
+	}
+	if err := e.Candidate.Validate(); err != nil {
+		return "", fmt.Errorf("configuration check failed: %w", err)
+	}
+	previousActive := e.activeConfigLocked()
+	if err := e.applyWithRestore(e.Candidate, previousActive); err != nil {
+		return "", err
+	}
+	e.Committed = e.Candidate.Clone()
+	e.Candidate = e.Committed.Clone()
+	if e.Pending != nil {
+		if e.timer != nil {
+			e.timer.Stop()
+			e.timer = nil
+		}
+		e.Pending = nil
+	}
+	if err := e.persistLocked(); err != nil {
+		return "", fmt.Errorf("persist state: %w", err)
+	}
+	e.Logger.Printf("commit complete")
+	return "commit complete", nil
+}
+
+func (e *Engine) rollbackCommandLocked() (string, error) {
+	if e.Pending != nil {
+		if err := e.rollbackActiveLocked(); err != nil {
+			return "", fmt.Errorf("rollback failed: %w", err)
+		}
+		return "rollback complete", nil
+	}
+	e.Candidate = e.Committed.Clone()
+	return "candidate reset to committed configuration", nil
+}
+
+const helpText = `Commands:
+  configure                         enter configuration mode
+  show                              show candidate (config mode) or active configuration
+  show | compare                    diff candidate against committed configuration
+  set system hostname <name>
+  set zone <zone>
+  delete zone <zone>
+  set interface <iface> zone <zone>
+  delete interface <iface>
+  set policy <from> <to> <name> match protocol <tcp|udp|icmp|any>
+      [destination-port <port>] [source-address <cidr>] [destination-address <cidr>]
+      then <permit|deny>
+  delete policy <from> <to> <name>
+  set flow session-limit <n>
+  set flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
+  commit check                      validate candidate without applying
+  commit                            apply candidate and make it the committed configuration
+  commit confirmed <minutes>        apply candidate, roll back unless confirmed in time
+  rollback                          discard candidate changes (or cancel a pending commit)
+  show security policies            rule hit counters and default/session-limit drops
+  show security flow session        active sessions with endpoints, rule and expiry
+  show system status                daemon and conntrack status
+  exit / quit                       leave configuration mode or quit
+`
