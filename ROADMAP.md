@@ -9,8 +9,8 @@ arca-firewall aims to provide zone-based stateful filtering on Linux. The first 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
 - Transit ESP is filtered by zone policy (`protocol esp`) while local IPsec ESP is preserved, management source allowlists are enforced, and the CLI and NETCONF share a configuration lock with release on disconnect (v0.11).
-- The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes the entire session table on each heartbeat (v0.17).
-- Suricata EVE JSON alerts can trigger temporary source IP blocks after detection. Inline IPS to block the triggering packet is planned for v0.21.
+- The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes the entire session table on each heartbeat (v0.18).
+- Suricata EVE JSON alerts can trigger temporary source IP blocks after detection. Inline IPS to block the triggering packet is planned for v0.22.
 
 ## Proposed milestones from v0.13
 
@@ -18,19 +18,27 @@ Versions indicate the proposed order of work. Release dates remain open. We aim 
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.13 | Address sets, FQDNs, schedules, policy diagnostics | Reflect DNS and schedule changes in decisions and distinguish shadowed rules from unused rules. |
-| v0.14 | VLANs, LACP, VRFs | Apply zones per VLAN, isolate sessions across VRFs with overlapping addresses and maintain traffic after a member link fails. |
-| v0.15 | DoS protection, rate limits, source spoofing protection | Set per-zone thresholds, count excess and spoofed packets dropped and preserve unaffected established flows. |
-| v0.16 | IPFIX, Syslog, top talkers, packet tracing | Correlate exported flows and logs with sessions and compare predicted routing, NAT and policy decisions with observed forwarding. |
-| v0.17 | Incremental HA sync, virtual MAC, path monitoring | Test resynchronization after link loss and failover on path failure. Verify TCP and NAT continuity, prevent dual forwarding and measure interruption time. |
-| v0.18 | Configuration history, audit logs, RBAC, gRPC | Compare and restore revisions. Enforce permissions across management interfaces and record authors, changes and outcomes with secrets redacted. |
-| v0.19 | Hairpin NAT, NAT pools, twice NAT | Verify bidirectional translation for each mode. Preserve existing flows and log new translation failures on pool exhaustion. |
-| v0.20 | IPsec NAT-T, certificate authentication, IPv6, multiple traffic selectors | Establish tunnels behind NAT and over IPv6. Verify continuity during rekeying and block all protected traffic on tunnel failure. |
-| v0.21 | Suricata inline IPS, threat intelligence feeds | Log and pass the same test traffic in IDS mode and block it in IPS mode. Verify forwarding policy and notification on inspection failure and retain the last good feed on update failure. |
-| v0.22 | Web UI, dashboard, session viewer | Let read-only users trace sessions to rules and NAT mappings while denying configuration changes. |
-| v0.23 | REST API, Terraform, Ansible | Reapplying identical configuration produces no changes. Invalid updates leave the running configuration intact. |
-| v0.24 | FRR integration, BGP, OSPF, BFD | Verify route learning, withdrawal and convergence after failure. Apply the correct zone policy after route changes. |
-| v0.25 | Production readiness tests | Publish conditions, results and known limitations for sustained load, recovery, upgrade and downgrade tests on each supported platform. |
+| v0.13 | Junos SRX-style CLI | Verify that hierarchical editing and legacy shorthand produce equivalent configurations and that exporting and reloading preserves rule order and decisions. |
+| v0.14 | Address sets, FQDNs, schedules, policy diagnostics | Reflect DNS and schedule changes in decisions and distinguish shadowed rules from unused rules. |
+| v0.15 | VLANs, LACP, VRFs | Apply zones per VLAN, isolate sessions across VRFs with overlapping addresses and maintain traffic after a member link fails. |
+| v0.16 | DoS protection, rate limits, source spoofing protection | Set per-zone thresholds, count excess and spoofed packets dropped and preserve unaffected established flows. |
+| v0.17 | IPFIX, Syslog, top talkers, packet tracing | Correlate exported flows and logs with sessions and compare predicted routing, NAT and policy decisions with observed forwarding. |
+| v0.18 | Incremental HA sync, virtual MAC, path monitoring | Test resynchronization after link loss and failover on path failure. Verify TCP and NAT continuity, prevent dual forwarding and measure interruption time. |
+| v0.19 | Configuration history, audit logs, RBAC, gRPC | Compare and restore revisions. Enforce permissions across management interfaces and record authors, changes and outcomes with secrets redacted. |
+| v0.20 | Hairpin NAT, NAT pools, twice NAT | Verify bidirectional translation for each mode. Preserve existing flows and log new translation failures on pool exhaustion. |
+| v0.21 | IPsec NAT-T, certificate authentication, IPv6, multiple traffic selectors | Establish tunnels behind NAT and over IPv6. Verify continuity during rekeying and block all protected traffic on tunnel failure. |
+| v0.22 | Suricata inline IPS, threat intelligence feeds | Log and pass the same test traffic in IDS mode and block it in IPS mode. Verify forwarding policy and notification on inspection failure and retain the last good feed on update failure. |
+| v0.23 | Web UI, dashboard, session viewer | Let read-only users trace sessions to rules and NAT mappings while denying configuration changes. |
+| v0.24 | REST API, Terraform, Ansible | Reapplying identical configuration produces no changes. Invalid updates leave the running configuration intact. |
+| v0.25 | FRR integration, BGP, OSPF, BFD | Verify route learning, withdrawal and convergence after failure. Apply the correct zone policy after route changes. |
+| v0.26 | Production readiness tests | Publish conditions, results and known limitations for sustained load, recovery, upgrade and downgrade tests on each supported platform. |
+
+### v0.13 CLI acceptance tests
+
+1. Verify context-aware Tab completion and `?` under `security zones`, `security policies`, `security address-book` and `applications`. Recall and edit commands from history.
+2. Navigate with `edit`, `up` and `top`. Change `match` and `then` independently with `set` and `delete`. Inspect active policies with `run show security policies` and pending changes with `show | compare`.
+3. Edit policies with `insert`, `activate`, `deactivate` and `rename`. Run `commit check` and `commit`, then verify that decisions reflect rule order and activation state.
+4. Import `show configuration | display set` output into an empty candidate with `load set`. Verify the distinction between `load merge` and `load override` and reproduce the same policies using legacy syntax.
 
 ## Proposed v1.0 release criteria
 
