@@ -41,6 +41,19 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - `show security flow session` に `REASON` 列を追加。
 - 未定義参照は `commit check` / `commit` で適用前に拒否。
 
+### 可観測性とバックアップ
+
+- VPP プラグインがセッション開始・終了イベントを記録し、デーモンがログ出力します
+  （journald）。直近のイベントは `arcafwctl show system events` で確認できます。
+- Prometheus メトリクスを既定で `http://127.0.0.1:9101/metrics` に公開します
+  （`arca-firewalld` の `--metrics-addr`）。ポリシー別の許可・拒否件数、デフォルト／
+  管理破棄、セッション上限破棄、NAT 変換失敗、アクティブ／上限セッション数を
+  含みます。
+- `arcafwctl backup <file>` は確定済み設定を形式バージョンとチェックサム付きの
+  JSON バンドルとして出力します。
+- `arcafwctl restore <file>` はバックアップを検証して原子的に適用し、再起動後も
+  維持します（別ホストへの復元にも利用可能）。
+
 ### IPv4 NAT（IPv4 のみ）
 
 - 送信元ポート範囲を指定できる SNAT（`translate source <ip> [port-range a-b]`）。
@@ -106,6 +119,10 @@ sudo arcafwctl show security nat
 sudo arcafwctl show security address-book
 sudo arcafwctl show security applications
 sudo arcafwctl show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
+sudo arcafwctl show system events
+sudo arcafwctl backup /tmp/arca-firewall-backup.json
+sudo arcafwctl restore /tmp/arca-firewall-backup.json
+curl -s http://127.0.0.1:9101/metrics | head
 sudo arcafwctl set flow timeout udp 30
 sudo arcafwctl commit confirmed 5
 sudo arcafwctl commit
@@ -153,6 +170,8 @@ arca-fw# show security nat
   デーモンはゾーン割り当て、ポリシー、NAT、セッションを管理します。VPP を再起動した
   場合はインターフェースの再作成とデーモンの再適用が必要です。
 - `arca_fw_plugin` は VPP のメインスレッドで処理します（ワーカースレッド対応は未実装）。
+- メトリクスエンドポイントは既定でループバックに待ち受けます。Prometheus から参照する
+  場合は `--metrics-addr 0.0.0.0:9101` などを指定してください。認証はありません。
 - 管理プレーン（`to-zone local`）は Linux の nftables と conntrack で適用します。
   転送・NAT 通信は Linux を経由しません。
 - ポリシー変更は VPP プラグイン設定全体を原子的に再読み込みします（差分適用では

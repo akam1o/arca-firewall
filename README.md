@@ -51,6 +51,20 @@ implementation structure.
 - Undefined references are rejected by `commit check` and `commit` before the
   data plane is changed.
 
+### Observability and backup
+
+- Session start/close events are emitted by the VPP plugin and logged by the
+  daemon (journald); inspect recent events with `arcafwctl show system events`.
+- Prometheus metrics are served at `http://127.0.0.1:9101/metrics` by default
+  (`--metrics-addr` on `arca-firewalld`), including per-policy permit/deny
+  counters, default/management drops, session limit drops, NAT translation
+  failures and active/limit session counts.
+- `arcafwctl backup <file>` exports the committed configuration as a portable
+  JSON bundle with format version and checksum.
+- `arcafwctl restore <file>` validates and atomically applies a backup on the
+  firewall host (for example a replacement/second host), persisting it across
+  restarts.
+
 ### IPv4 NAT (IPv4 only)
 
 - SNAT with optional source port range (`translate source <ip> [port-range a-b]`).
@@ -120,6 +134,10 @@ sudo arcafwctl show security nat
 sudo arcafwctl show security address-book
 sudo arcafwctl show security applications
 sudo arcafwctl show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
+sudo arcafwctl show system events
+sudo arcafwctl backup /tmp/arca-firewall-backup.json
+sudo arcafwctl restore /tmp/arca-firewall-backup.json
+curl -s http://127.0.0.1:9101/metrics | head
 sudo arcafwctl set flow timeout udp 30
 sudo arcafwctl commit confirmed 5
 sudo arcafwctl commit
@@ -169,6 +187,9 @@ arca-fw# show security nat
   be recreated and the daemon reapplied.
 - The `arca_fw_plugin` processes IPv4 and IPv6 packets on the VPP main thread (no
   worker threading in the plugin yet).
+- The metrics endpoint listens on loopback by default; pass
+  `--metrics-addr 0.0.0.0:9101` (or the desired address) to expose it to a
+  Prometheus server. There is no authentication on the metrics endpoint.
 - Management plane policies (`to-zone local`) are enforced on Linux with
   nftables and conntrack; transit/NAT traffic bypasses Linux.
 - Policy changes reload the complete VPP plugin configuration atomically rather

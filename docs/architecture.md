@@ -88,6 +88,22 @@ touching the data plane.
   recorded and logged.
 - The daemon monitors NAT failure counters and logs new translation failures.
 
+## Observability and backup
+
+- The VPP plugin keeps a ring of session START/CLOSE events (timeout,
+  rule-removed, config-reload, tcp-close, tcp-reset). The daemon polls and
+  drains them every second, logs them, and keeps the recent events for
+  `show system events`.
+- `arca-firewalld` serves Prometheus text metrics on `--metrics-addr`
+  (default `127.0.0.1:9101`): per-policy hits/decisions, default and
+  management drops, session-limit drops, NAT translation failures and active
+  session count/limit.
+- `arcafwctl backup <file>` exports the committed configuration as a JSON
+  bundle (`format`, `version`, checksum, config). `restore` verifies the
+  format/version/checksum and configuration validation, applies the bundle
+  atomically with the same restore-on-failure behavior as commit, persists it,
+  and clears any pending confirmed commit.
+
 ## Test hooks
 
 For fault-injection verification, the daemon checks for files in `--hooks-dir`
