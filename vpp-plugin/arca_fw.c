@@ -168,6 +168,9 @@ typedef struct {
   int event_head;
   int event_count;
   u64 event_seq;
+
+  u8 lease_active;
+  u32 lease_until;
 } arca_fw_main_t;
 
 static arca_fw_main_t fw_main;
@@ -969,6 +972,10 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     vnet_feature_next_u16 (&nexts[i], b);
+    if (fw_main.lease_active && now > fw_main.lease_until) {
+      nexts[i] = 0;
+      continue;
+    }
     ip6_header_t *ip6;
     u8 proto, src[16], dst[16];
     u16 sport, dport;
@@ -1390,6 +1397,10 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     vnet_feature_next_u16 (&nexts[i], b);
+    if (fw_main.lease_active && now > fw_main.lease_until) {
+      nexts[i] = 0;
+      continue;
+    }
     ip4_header_t *ip4;
     u8 proto;
     u32 src, dst;
@@ -1782,6 +1793,148 @@ show_sessions (vlib_main_t *vm)
 }
 
 static void
+export_sessions (vlib_main_t *vm)
+{
+  u32 now = arca_now ();
+  for (int i = 0; i < ARCA_MAX_SESSIONS; i++) {
+    arca_session_t *s = &fw_main.sessions[i];
+    if (!s->used || fw_session_expired (s, now))
+      continue;
+    u32 rem = s->timeout - (u32) (now - s->last_seen);
+    char os[INET6_ADDRSTRLEN], od[INET6_ADDRSTRLEN], ts[INET6_ADDRSTRLEN], td[INET6_ADDRSTRLEN];
+    if (s->family == 6) {
+      inet_ntop (AF_INET6, s->o_src6, os, sizeof (os));
+      inet_ntop (AF_INET6, s->o_dst6, od, sizeof (od));
+      inet_ntop (AF_INET6, s->t_src6, ts, sizeof (ts));
+      inet_ntop (AF_INET6, s->t_dst6, td, sizeof (td));
+    } else {
+      struct in_addr a;
+      a.s_addr = htonl (s->o_src); inet_ntop (AF_INET, &a, os, sizeof (os));
+      a.s_addr = htonl (s->o_dst); inet_ntop (AF_INET, &a, od, sizeof (od));
+      a.s_addr = htonl (s->t_src); inet_ntop (AF_INET, &a, ts, sizeof (ts));
+      a.s_addr = htonl (s->t_dst); inet_ntop (AF_INET, &a, td, sizeof (td));
+    }
+    char osp[8] = "-", odp[8] = "-", tsp[8] = "-", tdp[8] = "-";
+    if (s->proto == 6 || s->proto == 17) {
+      snprintf (osp, sizeof (osp), "%u", s->o_sport);
+      snprintf (odp, sizeof (odp), "%u", s->o_dport);
+      snprintf (tsp, sizeof (tsp), "%u", s->t_sport);
+      snprintf (tdp, sizeof (tdp), "%u", s->t_dport);
+    }
+    vlib_cli_output (vm, "SYNC %s %s %s %s %s %s %s %s %s %s %u %u",
+                     proto_name (s->proto), os, osp, od, odp, ts, tsp, td, tdp,
+                     s->rule_key, rem, s->seen_reply);
+  }
+  vlib_cli_output (vm, "END");
+}
+
+static void
+reset_sessions_silent (void)
+{
+  for (int i = 0; i < ARCA_MAX_SESSIONS; i++) {
+    arca_session_t *s = &fw_main.sessions[i];
+    if (s->used)
+      fw_session_del_keys (s);
+    s->used = 0;
+  }
+  fw_main.active_sessions = 0;
+  fw_main.free_top = 0;
+  for (int i = ARCA_MAX_SESSIONS - 1; i >= 0; i--)
+    fw_main.free_list[fw_main.free_top++] = i;
+}
+
+static int
+parse_proto_name (const char *s)
+{
+  int p = parse_proto (s);
+  return p;
+}
+
+static int
+import_sessions_file (vlib_main_t *vm, const char *path)
+{
+  FILE *f = fopen (path, "r");
+  if (!f) {
+    vlib_cli_output (vm, "ERR open %s failed", path);
+    return -1;
+  }
+  reset_sessions_silent ();
+  u32 now = arca_now ();
+  char line[4096];
+  while (fgets (line, sizeof (line), f)) {
+    char *toks[32];
+    int nt = 0;
+    char *save = NULL;
+    for (char *t = strtok_r (line, " \t\r\n", &save); t && nt < 32; t = strtok_r (NULL, " \t\r\n", &save))
+      toks[nt++] = t;
+    if (nt != 13 || strcmp (toks[0], "SYNC") != 0)
+      continue;
+    int proto = parse_proto_name (toks[1]);
+    if (proto < 0)
+      continue;
+    u8 src6[16], dst6[16], tsrc6[16], tdst6[16];
+    int family = strchr (toks[2], ':') ? 6 : 4;
+    int ok = 1;
+    if (family == 6) {
+      if (inet_pton (AF_INET6, toks[2], src6) != 1 || inet_pton (AF_INET6, toks[4], dst6) != 1 ||
+          inet_pton (AF_INET6, toks[6], tsrc6) != 1 || inet_pton (AF_INET6, toks[8], tdst6) != 1)
+        ok = 0;
+    } else {
+      if (inet_pton (AF_INET, toks[2], src6) != 1 || inet_pton (AF_INET, toks[4], dst6) != 1 ||
+          inet_pton (AF_INET, toks[6], tsrc6) != 1 || inet_pton (AF_INET, toks[8], tdst6) != 1)
+        ok = 0;
+    }
+    if (!ok)
+      continue;
+    u16 osp = strcmp (toks[3], "-") ? (u16) atoi (toks[3]) : 0;
+    u16 odp = strcmp (toks[5], "-") ? (u16) atoi (toks[5]) : 0;
+    u16 tsp = strcmp (toks[7], "-") ? (u16) atoi (toks[7]) : 0;
+    u16 tdp = strcmp (toks[9], "-") ? (u16) atoi (toks[9]) : 0;
+    u32 rem = (u32) strtoul (toks[11], NULL, 10);
+    if (rem == 0)
+      rem = 1;
+    int idx = fw_session_alloc ();
+    if (idx < 0)
+      break;
+    arca_session_t *s = &fw_main.sessions[idx];
+    memset (s, 0, sizeof (*s));
+    s->used = 1;
+    s->family = (u8) family;
+    s->proto = (u8) proto;
+    if (family == 6) {
+      memcpy (s->o_src6, src6, 16);
+      memcpy (s->o_dst6, dst6, 16);
+      memcpy (s->t_src6, tsrc6, 16);
+      memcpy (s->t_dst6, tdst6, 16);
+    } else {
+      memcpy (&s->o_src, src6, 4);
+      memcpy (&s->o_dst, dst6, 4);
+      memcpy (&s->t_src, tsrc6, 4);
+      memcpy (&s->t_dst, tdst6, 4);
+      s->o_src = ntohl (s->o_src);
+      s->o_dst = ntohl (s->o_dst);
+      s->t_src = ntohl (s->t_src);
+      s->t_dst = ntohl (s->t_dst);
+    }
+    s->o_sport = osp;
+    s->o_dport = odp;
+    s->t_sport = tsp;
+    s->t_dport = tdp;
+    s->last_seen = now;
+    s->timeout = rem;
+    s->seen_reply = (u8) atoi (toks[12]);
+    snprintf (s->rule_key, sizeof (s->rule_key), "%s", toks[10]);
+    if (family == 4 && (s->o_src != s->t_src || s->o_sport != s->t_sport))
+      s->nat_flags = 1;
+    fw_main.active_sessions++;
+    fw_session_add_keys (idx, s);
+  }
+  fclose (f);
+  vlib_cli_output (vm, "OK");
+  return 0;
+}
+
+static void
 show_events (vlib_main_t *vm, int drain)
 {
   for (int i = 0; i < fw_main.event_count; i++) {
@@ -1822,6 +1975,7 @@ static clib_error_t *
 arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 {
   char *path = 0;
+  int secs = 0;
   if (unformat (input, "load %s", &path)) {
     char err[256] = {0};
     if (load_config_file (path, err, sizeof (err)) != 0) {
@@ -1837,6 +1991,29 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   }
   if (unformat (input, "show sessions")) {
     show_sessions (vm);
+    return 0;
+  }
+  if (unformat (input, "lease off")) {
+    fw_main.lease_active = 0;
+    fw_main.lease_until = 0;
+    vlib_cli_output (vm, "OK");
+    return 0;
+  }
+  if (unformat (input, "lease %d", &secs)) {
+    fw_main.lease_active = 1;
+    if (secs <= 0)
+      fw_main.lease_until = 0;
+    else
+      fw_main.lease_until = arca_now () + (u32) secs;
+    vlib_cli_output (vm, "OK");
+    return 0;
+  }
+  if (unformat (input, "export sessions")) {
+    export_sessions (vm);
+    return 0;
+  }
+  if (unformat (input, "import sessions %s", &path)) {
+    import_sessions_file (vm, path);
     return 0;
   }
   if (unformat (input, "show events")) {
@@ -1856,7 +2033,7 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     vlib_cli_output (vm, "PONG");
     return 0;
   }
-  return clib_error_return (0, "usage: arca-fw load <file> | show rules | show sessions | clear sessions | ping");
+  return clib_error_return (0, "usage: arca-fw load <file> | show rules | show sessions | clear sessions | lease off|<secs> | export sessions | import sessions <file> | ping");
 }
 
 VLIB_CLI_COMMAND (arca_fw_cli_command, static) = {
