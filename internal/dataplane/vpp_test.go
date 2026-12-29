@@ -193,6 +193,22 @@ func TestRenderVPPConfigIPv6(t *testing.T) {
 	}
 }
 
+func TestParseVPPEvents(t *testing.T) {
+	events := parseVPPEvents(`EVENT 1 START tcp 192.0.2.10 40000 198.51.100.10 443 192.0.2.10 40000 198.51.100.10 443 trust|untrust|allow-https - 123
+EVENT 2 CLOSE icmpv6 2001:db8:1::10 - 2001:db8:2::10 - 2001:db8:1::10 - 2001:db8:2::10 - trust|untrust|allow-icmpv6 timeout 124
+END
+`)
+	if len(events) != 2 {
+		t.Fatalf("want 2 events, got %d", len(events))
+	}
+	if events[0].Kind != "START" || events[0].Rule != "trust/untrust/allow-https" || events[0].DstPort != "443" || events[0].Reason != "" {
+		t.Fatalf("unexpected event: %+v", events[0])
+	}
+	if events[1].Kind != "CLOSE" || events[1].Protocol != "icmpv6" || events[1].Src != "2001:db8:1::10" || events[1].SrcPort != "" || events[1].Reason != "timeout" {
+		t.Fatalf("unexpected IPv6 event: %+v", events[1])
+	}
+}
+
 func TestParseLocalConntrack(t *testing.T) {
 	c := sampleConfig(t)
 	permit := localPermitMarks(c)

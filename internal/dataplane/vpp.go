@@ -386,6 +386,58 @@ func parseVPPSessions(output string) []Session {
 	return sessions
 }
 
+// DrainEvents returns and clears session start/close events from the plugin.
+func (d *VPPDataPlane) DrainEvents() ([]SessionEvent, error) {
+	out, err := d.run(d.VppctlPath, "arca-fw", "drain", "events")
+	if err != nil {
+		return nil, err
+	}
+	return parseVPPEvents(string(out)), nil
+}
+
+func parseVPPEvents(output string) []SessionEvent {
+	var events []SessionEvent
+	sc := bufio.NewScanner(strings.NewReader(output))
+	port := func(s string) string {
+		if s == "-" {
+			return ""
+		}
+		return s
+	}
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) == 0 || fields[0] != "EVENT" || len(fields) != 15 {
+			continue
+		}
+		seq, err := strconv.ParseUint(fields[1], 10, 64)
+		if err != nil {
+			continue
+		}
+		ts, _ := strconv.ParseInt(fields[14], 10, 64)
+		reason := fields[13]
+		if reason == "-" {
+			reason = ""
+		}
+		events = append(events, SessionEvent{
+			Seq:          seq,
+			Kind:         fields[2],
+			Protocol:     fields[3],
+			Src:          fields[4],
+			SrcPort:      port(fields[5]),
+			Dst:          fields[6],
+			DstPort:      port(fields[7]),
+			TransSrc:     fields[8],
+			TransSrcPort: port(fields[9]),
+			TransDst:     fields[10],
+			TransDstPort: port(fields[11]),
+			Rule:         strings.ReplaceAll(fields[12], "|", "/"),
+			Reason:       reason,
+			Timestamp:    ts,
+		})
+	}
+	return events
+}
+
 func parseLocalConntrack(output string, permit map[uint32]config.Policy) []Session {
 	var sessions []Session
 	sc := bufio.NewScanner(strings.NewReader(output))

@@ -30,6 +30,25 @@ type DataPlane interface {
 	Counters() (map[string]uint64, error)
 	Sessions(cfg config.Config) ([]Session, error)
 	ConntrackStats() (ConntrackStats, error)
+	DrainEvents() ([]SessionEvent, error)
+}
+
+// SessionEvent is a session start/close event emitted by the data plane.
+type SessionEvent struct {
+	Seq          uint64
+	Kind         string // START or CLOSE
+	Protocol     string
+	Src          string
+	SrcPort      string
+	Dst          string
+	DstPort      string
+	TransSrc     string
+	TransSrcPort string
+	TransDst     string
+	TransDstPort string
+	Rule         string
+	Reason       string
+	Timestamp    int64
 }
 
 // ConntrackStats reports session table usage and translation failures.
