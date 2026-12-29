@@ -595,6 +595,8 @@ func (e *Engine) Metrics() (string, error) {
 	fmt.Fprintf(&b, "arca_firewall_sessions_active %d\n", stats.Count)
 	b.WriteString("# TYPE arca_firewall_sessions_limit gauge\n")
 	fmt.Fprintf(&b, "arca_firewall_sessions_limit %d\n", stats.Max)
+	b.WriteString("# TYPE arca_firewall_ipsec_profiles gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_ipsec_profiles %d\n", len(cfg.IPsecProfiles))
 	if e.HAStatus != nil {
 		_, enabled, active := e.HAStatus()
 		if enabled {
@@ -683,6 +685,10 @@ func (e *Engine) showLocked(tokens []string, mode string) (string, error) {
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "nat" {
 		return e.showNATLocked()
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "ipsec" {
+		details := len(tokens) >= 4 && tokens[3] == "sa"
+		return e.showIPsecLocked(details)
 	}
 	if len(tokens) >= 4 && tokens[1] == "security" && tokens[2] == "flow" && tokens[3] == "session" {
 		return e.showSessionsLocked()
@@ -788,6 +794,29 @@ func sessionReason(cfg config.Config, s dataplane.Session) string {
 		DestinationPort: port,
 	}
 	return cfg.MatchFlow(q).Summary()
+}
+
+func (e *Engine) showIPsecLocked(details bool) (string, error) {
+	cfg := e.activeConfigLocked()
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "PROFILE\tZONE\tINTERFACE\tLOCAL\tREMOTE\tLOCAL-SUBNET\tREMOTE-SUBNET\tROLE")
+	for _, p := range cfg.IPsecProfiles {
+		role := "responder"
+		if p.Initiator {
+			role = "initiator"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Zone, p.Interface, p.LocalAddress, p.RemoteAddress, p.LocalTrafficSelector, p.RemoteTrafficSelector, role)
+	}
+	w.Flush()
+	status, err := e.DP.IPsecStatus(details)
+	if err != nil {
+		fmt.Fprintf(&b, "IPsec status unavailable: %v\n", err)
+		return b.String(), nil
+	}
+	b.WriteString("\nIKEv2 SAs:\n")
+	b.WriteString(status)
+	return b.String(), nil
 }
 
 func (e *Engine) showNATLocked() (string, error) {
@@ -1121,6 +1150,12 @@ const helpText = `Commands:
   set nat static <name> internal-zone <zone> external-zone <zone>
       internal-address <ip> external-address <ip>
   delete nat <name>
+  set ipsec profile <name> zone <zone> interface <vpp-if>
+      local-address <ip> remote-address <ip>
+      local-subnet <cidr> remote-subnet <cidr> pre-shared-key <key>
+      [initiator] [local-id <id>] [remote-id <id>]
+      [protocol <any|tcp|udp|icmp>] [port-range <start>-<end>]
+  delete ipsec profile <name>
   set flow session-limit <n>
   set flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
   commit check                      validate candidate without applying
@@ -1134,6 +1169,8 @@ const helpText = `Commands:
       source <ip> destination <ip> [destination-port <port>]
   show security flow session        active sessions with original/translated endpoints, rule, expiry and reason
   show security nat                 NAT rules, translation attempts and failures
+  show security ipsec               IPsec profiles and IKEv2 SA status
+  show security ipsec sa            detailed IKEv2 SA status
   show security address-book        configured address books
   show security applications        configured applications and application sets
   show system events                recent session start/close events
