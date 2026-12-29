@@ -73,9 +73,11 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 	if err := e.load(); err != nil {
 		e.Logger.Printf("warning: loading state: %v", err)
 	}
+	var startupErr error
 	if err := e.DP.InstallFailClosed(); err != nil {
 		e.Logger.Printf("error: install fail-closed rule: %v", err)
 		e.LastError = "install fail-closed: " + err.Error()
+		startupErr = err
 	} else {
 		e.FailClosed = true
 	}
@@ -86,6 +88,7 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 		if err := e.DP.Apply(e.Committed, e.Committed); err != nil {
 			e.Logger.Printf("CRITICAL: restore committed configuration failed: %v; forwarding stopped", err)
 			e.LastError = "restore committed failed: " + err.Error()
+			startupErr = err
 		} else {
 			e.clearFailClosedLocked()
 		}
@@ -98,6 +101,7 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 		if err := e.DP.Apply(e.Pending.Applied, e.Committed); err != nil {
 			e.Logger.Printf("CRITICAL: applying pending confirmed configuration failed: %v; forwarding stopped", err)
 			e.LastError = "apply pending failed: " + err.Error()
+			startupErr = err
 		} else {
 			e.clearFailClosedLocked()
 		}
@@ -108,12 +112,16 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 		if err := e.DP.Apply(e.Committed, e.Committed); err != nil {
 			e.Logger.Printf("CRITICAL: applying committed configuration failed: %v; forwarding stopped", err)
 			e.LastError = "apply committed failed: " + err.Error()
+			startupErr = err
 		} else {
 			e.clearFailClosedLocked()
 		}
 	}
 	if st, err := e.DP.ConntrackStats(); err == nil {
 		e.lastNATFailures = st.TranslationFailures()
+	}
+	if startupErr != nil {
+		return e, fmt.Errorf("startup data plane apply failed: %w", startupErr)
 	}
 	return e, nil
 }
@@ -425,7 +433,20 @@ func (e *Engine) Restore(content string) (string, error) {
 		return "", err
 	}
 	sum := sha256.Sum256(data)
-	if fmt.Sprintf("%x", sum) != bundle.Checksum {
+	checksumOK := fmt.Sprintf("%x", sum) == bundle.Checksum
+	if !checksumOK {
+		// v0.1-v0.5 backups predate schema_version; verify using the legacy
+		// marshaled form without schema_version.
+		legacy := cfg.Clone()
+		legacy.EnsureDefaults()
+		legacy.SchemaVersion = 0
+		if legacyData, lerr := json.MarshalIndent(legacy, "", "  "); lerr == nil {
+			legacyData = append(legacyData, '\n')
+			legacySum := sha256.Sum256(legacyData)
+			checksumOK = fmt.Sprintf("%x", legacySum) == bundle.Checksum
+		}
+	}
+	if !checksumOK {
 		return "", fmt.Errorf("backup checksum mismatch")
 	}
 	if err := cfg.Validate(); err != nil {
@@ -885,6 +906,10 @@ func (e *Engine) showStatusLocked() (string, error) {
 		hostname = "(unset)"
 	}
 	fmt.Fprintf(&b, "Hostname: %s\n", hostname)
+	if e.Version != "" {
+		fmt.Fprintf(&b, "Version: %s\n", e.Version)
+	}
+	fmt.Fprintf(&b, "Configuration schema: %d\n", e.activeConfigLocked().SchemaVersion)
 	if e.Pending != nil {
 		remaining := time.Until(e.Pending.Deadline)
 		if remaining < 0 {
