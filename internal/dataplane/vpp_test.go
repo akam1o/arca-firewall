@@ -49,7 +49,7 @@ func TestRenderVPPConfig(t *testing.T) {
 	}
 }
 
-func TestRenderVPPConfigAddressBookAppSet(t *testing.T) {
+func TestRenderVPPConfigAddressBookAppSetAndNAT(t *testing.T) {
 	c := sampleConfig(t)
 	for _, args := range [][]string{
 		{"address-book", "corp-nets", "address", "192.0.2.0/24"},
@@ -60,6 +60,9 @@ func TestRenderVPPConfigAddressBookAppSet(t *testing.T) {
 		{"application-set", "web", "application", "https"},
 		{"application-set", "web", "application", "http"},
 		{"policy", "trust", "untrust", "allow-web", "match", "application-set", "web", "source-address-book", "corp-nets", "destination-address-book", "server-net", "then", "permit"},
+		{"nat", "snat", "snat-udp", "from-zone", "trust", "to-zone", "untrust", "protocol", "udp", "destination-port", "5000", "translate", "source", "198.51.100.1", "port-range", "40000-40001"},
+		{"nat", "dnat", "dnat-web", "from-zone", "untrust", "to-zone", "trust", "protocol", "tcp", "destination-port", "8080", "destination-address", "192.0.2.10", "translate", "destination", "192.0.2.20", "translate-port", "80"},
+		{"nat", "static", "static-1", "internal-zone", "trust", "external-zone", "untrust", "internal-address", "192.0.2.30", "external-address", "198.51.100.30"},
 	} {
 		if err := c.Set(args); err != nil {
 			t.Fatalf("%v: %v", args, err)
@@ -73,9 +76,12 @@ func TestRenderVPPConfigAddressBookAppSet(t *testing.T) {
 	for _, want := range []string{
 		"RULE trust untrust trust|untrust|allow-web permit tcp 443 192.0.2.0/24,192.0.2.10/32 198.51.100.10/32",
 		"RULE trust untrust trust|untrust|allow-web permit tcp 80 192.0.2.0/24,192.0.2.10/32 198.51.100.10/32",
+		"SNAT snat-udp trust untrust udp 5000 any any 198.51.100.1 40000 40001",
+		"DNAT dnat-web untrust trust tcp 8080 any 192.0.2.10/32 192.0.2.20 80",
+		"STATIC static-1 trust untrust 192.0.2.30 198.51.100.30",
 	} {
 		if !strings.Contains(out, want) {
-			t.Errorf("vpp config missing %q: %s", want, out)
+			t.Errorf("vpp config missing %q:\n%s", want, out)
 		}
 	}
 }

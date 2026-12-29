@@ -138,6 +138,15 @@ func vppZones(cfg config.Config) map[string]bool {
 			zones[p.ToZone] = true
 		}
 	}
+	for _, n := range cfg.NATRules {
+		if n.Kind == "static" {
+			zones[n.InternalZone] = true
+			zones[n.ExternalZone] = true
+		} else {
+			zones[n.FromZone] = true
+			zones[n.ToZone] = true
+		}
+	}
 	return zones
 }
 
@@ -193,6 +202,37 @@ func RenderVPPConfig(cfg config.Config) string {
 		}
 	}
 
+	for _, n := range cfg.NATRules {
+		switch n.Kind {
+		case "static":
+			fmt.Fprintf(&b, "STATIC %s %s %s %s %s\n",
+				n.Name, n.InternalZone, n.ExternalZone, n.InternalAddress, n.ExternalAddress)
+		case "snat":
+			src := cidrCSV(n.SourceAddress, n.SourceAddressBook, cfg.AddressBooks)
+			dst := cidrCSV(n.DestinationAddress, n.DestinationAddressBook, cfg.AddressBooks)
+			for _, app := range cfg.UniqueNATAppMatches(n) {
+				proto := app.Protocol
+				if proto == "" {
+					proto = "any"
+				}
+				fmt.Fprintf(&b, "SNAT %s %s %s %s %d %s %s %s %d %d\n",
+					n.Name, n.FromZone, n.ToZone, proto, app.DestinationPort,
+					src, dst, n.TranslateSource, n.PortRangeStart, n.PortRangeEnd)
+			}
+		case "dnat":
+			src := cidrCSV(n.SourceAddress, n.SourceAddressBook, cfg.AddressBooks)
+			dst := cidrCSV(n.DestinationAddress, n.DestinationAddressBook, cfg.AddressBooks)
+			for _, app := range cfg.UniqueNATAppMatches(n) {
+				proto := app.Protocol
+				if proto == "" {
+					proto = "any"
+				}
+				fmt.Fprintf(&b, "DNAT %s %s %s %s %d %s %s %s %d\n",
+					n.Name, n.FromZone, n.ToZone, proto, app.DestinationPort,
+					src, dst, n.TranslateDestination, n.TranslatePort)
+			}
+		}
+	}
 	return b.String()
 }
 
