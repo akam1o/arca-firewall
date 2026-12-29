@@ -336,3 +336,45 @@ func TestIPsecProfileConfig(t *testing.T) {
 		t.Fatal("delete did not remove profile")
 	}
 }
+
+func TestSuricataConfig(t *testing.T) {
+	c := NewDefault()
+	if c.Suricata.Enabled || c.Suricata.EveLog != "/var/log/suricata/eve.json" || c.Suricata.BlockTimeout != 300 {
+		t.Fatalf("unexpected defaults: %+v", c.Suricata)
+	}
+	for _, args := range [][]string{
+		{"suricata", "enabled", "true"},
+		{"suricata", "eve-log", "/var/log/suricata/custom.json"},
+		{"suricata", "block-alerts", "on"},
+		{"suricata", "block-timeout", "60"},
+	} {
+		if err := c.Set(args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if !c.Suricata.Enabled || !c.Suricata.BlockAlerts || c.Suricata.EveLog != "/var/log/suricata/custom.json" || c.Suricata.BlockTimeout != 60 {
+		t.Fatalf("unexpected config: %+v", c.Suricata)
+	}
+	if !strings.Contains(c.Render(), "eve-log /var/log/suricata/custom.json;") {
+		t.Fatalf("render missing suricata settings:\n%s", c.Render())
+	}
+	bad := c.Clone()
+	bad.Suricata.EveLog = "relative.json"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("relative eve-log path should be rejected")
+	}
+	bad = c.Clone()
+	bad.Suricata.BlockTimeout = 0
+	if err := bad.Validate(); err == nil {
+		t.Fatal("zero block-timeout should be rejected")
+	}
+	if err := c.Delete([]string{"suricata"}); err != nil {
+		t.Fatal(err)
+	}
+	if c.Suricata.Enabled || c.Suricata.EveLog != "/var/log/suricata/eve.json" || c.Suricata.BlockTimeout != 300 {
+		t.Fatalf("delete suricata did not reset defaults: %+v", c.Suricata)
+	}
+}

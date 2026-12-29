@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"net"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -35,6 +36,7 @@ type Config struct {
 	Interfaces      map[string]string         `json:"interfaces,omitempty"`
 	NATRules        []NATRule                 `json:"nat_rules,omitempty"`
 	IPsecProfiles   []IPsecProfile            `json:"ipsec_profiles,omitempty"`
+	Suricata        SuricataConfig            `json:"suricata"`
 	Policies        []Policy                  `json:"policies,omitempty"`
 	Flow            Flow                      `json:"flow"`
 }
@@ -87,6 +89,20 @@ func (p IPsecProfile) TunnelInterface() string {
 	return "ipsec-" + p.Name
 }
 
+// SuricataConfig configures Suricata EVE JSON alert ingestion and optional
+// automatic source blocking.
+type SuricataConfig struct {
+	Enabled      bool   `json:"enabled"`
+	EveLog       string `json:"eve_log"`
+	BlockAlerts  bool   `json:"block_alerts"`
+	BlockTimeout int    `json:"block_timeout"`
+}
+
+// DefaultSuricata returns the default Suricata integration settings.
+func DefaultSuricata() SuricataConfig {
+	return SuricataConfig{EveLog: "/var/log/suricata/eve.json", BlockTimeout: 300}
+}
+
 // Application defines a reusable protocol and destination port match.
 type Application struct {
 	Protocol        string `json:"protocol"` // tcp, udp, icmp, any
@@ -130,6 +146,7 @@ func NewDefault() Config {
 		Applications:    map[string]Application{},
 		ApplicationSets: map[string]ApplicationSet{},
 		Interfaces:      map[string]string{},
+		Suricata:        DefaultSuricata(),
 		Flow:            DefaultFlow(),
 	}
 }
@@ -177,6 +194,13 @@ func (c *Config) EnsureDefaults() {
 	}
 	if c.Interfaces == nil {
 		c.Interfaces = map[string]string{}
+	}
+	ds := DefaultSuricata()
+	if c.Suricata.EveLog == "" {
+		c.Suricata.EveLog = ds.EveLog
+	}
+	if c.Suricata.BlockTimeout <= 0 {
+		c.Suricata.BlockTimeout = ds.BlockTimeout
 	}
 }
 
@@ -529,6 +553,15 @@ func (c Config) Validate() error {
 			seenMarks[m] = p.Key()
 		}
 	}
+	if c.Suricata.Enabled && strings.TrimSpace(c.Suricata.EveLog) == "" {
+		return fmt.Errorf("suricata eve-log must be set when suricata is enabled")
+	}
+	if c.Suricata.EveLog != "" && !filepath.IsAbs(c.Suricata.EveLog) {
+		return fmt.Errorf("suricata eve-log must be an absolute path")
+	}
+	if c.Suricata.BlockTimeout < 1 || c.Suricata.BlockTimeout > 86400 {
+		return fmt.Errorf("suricata block-timeout must be 1..86400 seconds")
+	}
 	if c.Flow.SessionLimit <= 0 {
 		return fmt.Errorf("flow session-limit must be positive")
 	}
@@ -779,6 +812,36 @@ func Parse(data []byte) (Config, error) {
 	return c, nil
 }
 
+// MarshalLegacy returns indented JSON in the pre-v0.9 layout without the
+// suricata section, used to verify checksums of older backup bundles.
+func (c Config) MarshalLegacy(schemaVersion int) ([]byte, error) {
+	c.EnsureDefaults()
+	type legacyConfig struct {
+		SchemaVersion   int                       `json:"schema_version,omitempty"`
+		Hostname        string                    `json:"hostname,omitempty"`
+		AddressBooks    map[string][]string       `json:"address_books,omitempty"`
+		Applications    map[string]Application    `json:"applications,omitempty"`
+		ApplicationSets map[string]ApplicationSet `json:"application_sets,omitempty"`
+		Zones           []string                  `json:"zones,omitempty"`
+		Interfaces      map[string]string         `json:"interfaces,omitempty"`
+		NATRules        []NATRule                 `json:"nat_rules,omitempty"`
+		IPsecProfiles   []IPsecProfile            `json:"ipsec_profiles,omitempty"`
+		Policies        []Policy                  `json:"policies,omitempty"`
+		Flow            Flow                      `json:"flow"`
+	}
+	lc := legacyConfig{
+		SchemaVersion: schemaVersion, Hostname: c.Hostname, AddressBooks: c.AddressBooks,
+		Applications: c.Applications, ApplicationSets: c.ApplicationSets, Zones: c.Zones,
+		Interfaces: c.Interfaces, NATRules: c.NATRules, IPsecProfiles: c.IPsecProfiles,
+		Policies: c.Policies, Flow: c.Flow,
+	}
+	b, err := json.MarshalIndent(lc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
 // Marshal returns indented JSON for persistence.
 func (c Config) Marshal() ([]byte, error) {
 	c.EnsureDefaults()
@@ -907,6 +970,8 @@ func (c *Config) Set(args []string) error {
 		return nil
 	case "ipsec":
 		return c.setIPsec(args[1:])
+	case "suricata":
+		return c.setSuricata(args[1:])
 	case "policy":
 		return c.setPolicy(args[1:])
 	case "nat":
@@ -914,6 +979,48 @@ func (c *Config) Set(args []string) error {
 	default:
 		return fmt.Errorf("unknown set target %q", args[0])
 	}
+}
+
+func parseOnOff(s string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "true", "on", "yes", "1":
+		return true, nil
+	case "false", "off", "no", "0":
+		return false, nil
+	default:
+		return false, fmt.Errorf("expected true/false (or on/off), got %q", s)
+	}
+}
+
+func (c *Config) setSuricata(args []string) error {
+	if len(args) != 2 {
+		return fmt.Errorf("usage: set suricata <enabled|eve-log|block-alerts|block-timeout> <value>")
+	}
+	switch args[0] {
+	case "enabled":
+		v, err := parseOnOff(args[1])
+		if err != nil {
+			return err
+		}
+		c.Suricata.Enabled = v
+	case "eve-log":
+		c.Suricata.EveLog = args[1]
+	case "block-alerts":
+		v, err := parseOnOff(args[1])
+		if err != nil {
+			return err
+		}
+		c.Suricata.BlockAlerts = v
+	case "block-timeout":
+		n, err := strconv.Atoi(args[1])
+		if err != nil {
+			return fmt.Errorf("block-timeout must be an integer")
+		}
+		c.Suricata.BlockTimeout = n
+	default:
+		return fmt.Errorf("unknown suricata keyword %q", args[0])
+	}
+	return nil
 }
 
 func (c *Config) setIPsec(args []string) error {
@@ -1296,6 +1403,28 @@ func (c *Config) Delete(args []string) error {
 			return fmt.Errorf("nat rule %q not found", args[2])
 		}
 		return fmt.Errorf("usage: delete nat <name>")
+	case "suricata":
+		if len(args) == 1 {
+			c.Suricata = DefaultSuricata()
+			return nil
+		}
+		if len(args) != 2 {
+			return fmt.Errorf("usage: delete suricata [enabled|eve-log|block-alerts|block-timeout]")
+		}
+		d := DefaultSuricata()
+		switch args[1] {
+		case "enabled":
+			c.Suricata.Enabled = d.Enabled
+		case "eve-log":
+			c.Suricata.EveLog = d.EveLog
+		case "block-alerts":
+			c.Suricata.BlockAlerts = d.BlockAlerts
+		case "block-timeout":
+			c.Suricata.BlockTimeout = d.BlockTimeout
+		default:
+			return fmt.Errorf("unknown suricata keyword %q", args[1])
+		}
+		return nil
 	case "ipsec":
 		if len(args) != 3 || args[1] != "profile" {
 			return fmt.Errorf("usage: delete ipsec profile <name>")
@@ -1464,6 +1593,8 @@ func (c Config) Render() string {
 		}
 		b.WriteString("        }\n")
 	}
+	b.WriteString("    }\n    suricata {\n")
+	fmt.Fprintf(&b, "        enabled %v;\n        eve-log %s;\n        block-alerts %v;\n        block-timeout %d;\n", c.Suricata.Enabled, c.Suricata.EveLog, c.Suricata.BlockAlerts, c.Suricata.BlockTimeout)
 	b.WriteString("    }\n    policies {\n")
 	type pair struct{ from, to string }
 	pairs := []pair{}
