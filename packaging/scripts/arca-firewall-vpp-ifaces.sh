@@ -1,0 +1,43 @@
+#!/bin/sh
+# Create VPP host interfaces and assign addresses from
+# /etc/arca-firewall/vpp-ifaces.conf.
+#
+# Format (one interface per line):
+#   <linux-ifname> <vpp-ifname> <address/prefix> [<address/prefix> ...]
+# Example:
+#   ens19 host-ens19 192.0.2.1/24 2001:db8:1::1/64
+#   ens20 host-ens20 198.51.100.1/24 2001:db8:2::1/64
+set -eu
+CONF=${ARCA_FW_IFACES_CONF:-/etc/arca-firewall/vpp-ifaces.conf}
+VPPCTL=${VPPCTL:-vppctl}
+
+[ -r "$CONF" ] || exit 0
+command -v "$VPPCTL" >/dev/null 2>&1 || exit 0
+
+# Wait for the VPP CLI socket to become ready after vpp.service starts.
+i=0
+while [ "$i" -lt 60 ]; do
+  if "$VPPCTL" show version >/dev/null 2>&1; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 0.5
+done
+
+while IFS= read -r line; do
+  case "$line" in
+    ''|'#'*) continue ;;
+  esac
+  # shellcheck disable=SC2086
+  set -- $line
+  linux_if=$1
+  vpp_if=$2
+  shift 2
+  ip link set "$linux_if" up 2>/dev/null || true
+  "$VPPCTL" create host-interface name "$linux_if" >/dev/null 2>&1 || true
+  "$VPPCTL" set interface state "$vpp_if" up >/dev/null 2>&1 || true
+  for addr in "$@"; do
+    "$VPPCTL" set interface ip address "$vpp_if" "$addr" >/dev/null 2>&1 || true
+  done
+done < "$CONF"
+exit 0

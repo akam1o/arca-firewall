@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "hostname": "arca-fw",
+  "zones": ["mgmt"],
+  "interfaces": {"eth0": "mgmt"},
+  "policies": [
+    {"name": "allow-ssh", "from_zone": "mgmt", "to_zone": "local", "protocol": "tcp", "destination_port": 22, "action": "permit"}
+  ],
+  "flow": {"session_limit": 100000, "tcp_established": 3600, "tcp_unreplied": 30, "udp_timeout": 30, "icmp_timeout": 30}
+}

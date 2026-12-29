@@ -1,0 +1,15 @@
+[Unit]
+Description=arca-firewall VPP host interface setup
+After=vpp.service
+Before=arca-firewalld.service
+Wants=vpp.service
+PartOf=vpp.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/arca-firewall/vpp-ifaces.sh
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target

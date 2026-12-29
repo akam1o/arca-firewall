@@ -1,9 +1,9 @@
 GO ?= go
 BIN_DIR ?= bin
 VPP_BUILD_DIR ?= build/vpp-plugin
-VERSION ?= 0.5.0
+VERSION ?= 0.6.0
 
-.PHONY: build vpp-plugin test fmt vet clean
+.PHONY: build vpp-plugin deb test fmt vet clean
 
 build:
 	mkdir -p $(BIN_DIR)
@@ -13,6 +13,9 @@ build:
 vpp-plugin:
 	cmake -S vpp-plugin -B $(VPP_BUILD_DIR) -DCMAKE_BUILD_TYPE=Release
 	cmake --build $(VPP_BUILD_DIR) -j
+
+deb:
+	./scripts/build-deb.sh $(VERSION)
 
 test:
 	$(GO) test ./...
@@ -24,4 +27,4 @@ vet:
 	$(GO) vet ./...
 
 clean:
-	rm -rf $(BIN_DIR) $(VPP_BUILD_DIR)
+	rm -rf $(BIN_DIR) $(VPP_BUILD_DIR) dist build/deb
