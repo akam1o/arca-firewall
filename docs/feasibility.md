@@ -1,0 +1,57 @@
+# Data plane decision: VPP
+
+English | [日本語](feasibility.ja.md)
+
+arca-firewall targets enterprise deployments and high forwarding performance,
+consistent with the other Arca projects (such as arca-router and arca-lb).
+The transit data plane is therefore based on FD.io VPP 26.10.
+
+## Requirements that constrained the design
+
+- IPv4 stateful inspection for TCP, UDP and ICMP Echo across two interfaces
+  (zone pairs), with first-match policy order.
+- Separate management access policies for the firewall itself.
+- Per-rule hit counters.
+- Session inspection with original and translated endpoints, protocol, applied
+  rule, expiry and decision reason.
+- Removing a permit rule invalidates its existing sessions while preserving
+  unrelated sessions.
+- Configurable session table limit that rejects and counts untrackable flows.
+  range is exhausted.
+
+## Why a custom VPP plugin
+
+VPP's built-in ACL plugin provides stateless ACLs and per-interface stateful
+reflection. Its stateful reflection is scoped per interface/lookup context, so it
+does not directly express cross-interface zone-pair stateful policy with
+independent session invalidation, session listing with applied rule/expiry, and
+
+`arca_fw_plugin` is a small VPP plugin that implements the stateful firewall and
+
+- `arca-fw-prerouting` on the `ip4-unicast` feature arc (before route lookup)
+- `arca-fw-postrouting` on the `ip4-output` feature arc (after route lookup,
+  where both input and output interfaces are known) enforces first-match
+  translation, and records counters and translation failures.
+- Sessions are stored in a VPP bihash keyed by the forward/reverse 5-tuples and
+  expose original and translated endpoints, protocol, applied rule, expiry and
+  timeout.
+  commands (`arca-fw show rules`, `arca-fw show sessions`) consumed by the Go
+  daemon. Configuration is loaded atomically with `arca-fw load <file>`.
+
+## Management plane
+
+The management NIC stays on Linux (not owned by VPP). Policies with
+`to-zone local` (for example management SSH) are enforced by a dedicated Linux
+does not pass through Linux.
+
+## Limitations
+
+- IPv4 only.
+- `arca_fw_plugin` currently processes packets on the VPP main thread; worker
+  multithreading and lock-free per-worker session tables are future work.
+- VPP data interface creation and IP addressing are configured outside the
+  daemon (VPP host interfaces/startup configuration). If VPP restarts,
+  interfaces must be recreated and the daemon reapplied.
+- Policy changes reload the complete plugin configuration; existing sessions
+  are preserved for unchanged permit rules and removed for deleted rules.
+- Management plane filtering uses Linux nftables/conntrack.

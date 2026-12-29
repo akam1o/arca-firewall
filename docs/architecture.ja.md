@@ -1,0 +1,59 @@
+# アーキテクチャ
+
+[English](architecture.md) | 日本語
+
+転送データプレーンは VPP の `arca_fw_plugin`、管理プレーンは Linux です。
+
+```
+arcafwctl（対話形式 / 単発コマンド）
+    │ Unix ソケット /run/arca-firewall/arcafw.sock 上の JSON
+    ▼
+arca-firewalld
+    ├── 候補設定（set/delete/rollback で編集）
+    ├── 確定済み設定 + 確定待ちコミット
+    ├── 永続状態 /var/lib/arca-firewall/state.json
+    ├── 確定済み設定 /etc/arca-firewall/config.json
+    └── データプレーン
+          ├── VPP arca_fw_plugin（VPP 26.10）
+          └── Linux 管理プレーン（nftables テーブル inet arca_fw_local）
+```
+
+## 設定モデル
+
+- ゾーンはインターフェースの名前付きグループです。予約名 `local` は装置自身を表し、
+  ポリシーの宛先ゾーンとしてのみ使用します。
+  使うインターフェースは VPP インターフェース名（例: `host-eth1`）、管理用は
+  Linux インターフェース名（例: `eth0`）です。
+- `policies` は順序付きリストで、送信元・宛先ゾーンの組の中で最初に一致したルールを
+  適用します。転送ルールは VPP、`to-zone local` ルールは Linux 管理プレーンへ適用します。
+- `flow` はセッションテーブル上限と TCP/UDP/ICMP の期限を設定します。
+
+重複ポリシー、不正な上限はデータプレーンに触れる前に拒否します。
+
+## VPP プラグインへの対応
+
+  生成し、`vppctl arca-fw load <file>` で原子的に読み込みます。
+- `arca-fw-prerouting`（`ip4-unicast`）は 5 タプルでセッションを検索します。
+  保留セッションを作成します。
+- `arca-fw-postrouting`（`ip4-output`）は新規フローの先頭一致ゾーンペアポリシーを
+  返します。
+  削除されたルールのセッションを削除します。
+
+## 管理プレーンと復旧
+
+- `to-zone local` ポリシーは conntrack mark を使った Linux nftables テーブル
+  `inet arca_fw_local` として描画します。装置自身が開始した通信は mark `0x1` を
+  付与して応答を許可します。
+- `commit` は検証・原子的適用の後に確定済み設定を更新します。
+- `commit confirmed N` は候補を適用し、期限と直前の確定済み設定を永続化します。
+  期限内に確定しなければ期限に直前の設定を復元します。
+- デーモン起動時は最初にフェイルクローズ用の VPP 設定（ルール・インターフェースなし）を
+  読み込み、永続化されたポリシーを復元するまで転送を拒否します。
+- 適用失敗時は直前の設定を復元します。復元にも失敗した場合はフェイルクローズ設定を
+  維持し、重大エラーを記録・ログ出力します。
+
+## 試験用フック
+
+障害注入検証のため、デーモンは `--hooks-dir`（既定 `/run/arca-firewall`）のファイルを
+確認します。`fail-apply` は次の適用を 1 回失敗させ、`fail-restore` はその後の復元を
+失敗させます。
