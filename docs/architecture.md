@@ -105,6 +105,21 @@ touching the data plane.
   atomically with the same restore-on-failure behavior as commit, persists it,
   and clears any pending confirmed commit.
 
+## NETCONF (v0.9)
+
+- `internal/netconf` implements an SSH server with subsystem `netconf` and
+  RFC 6242 chunked framing. It authenticates with authorized public keys
+  (`netconf_authorized_keys`) and/or `ARCA_NETCONF_PASSWORD`.
+- RPCs map onto engine methods: `get`/`get-config` read running/candidate
+  datastores, `edit-config` replaces the candidate after validation,
+  `validate` validates the candidate, `commit` and confirmed `commit` use the
+  same `commitLocked` apply/persist/rollback path as `arcafwctl`,
+  `discard-changes` resets the candidate and `cancel-commit` rolls back a
+  pending confirmed commit.
+- Configuration is serialized as XML in namespace
+  `urn:arca-firewall:config:1.0`. `edit-config` replaces the whole candidate;
+  lock/unlock, startup datastore and subtree filtering are not implemented.
+
 ## IPsec (v0.8)
 
 - Each configured IPsec profile is applied through the VPP IKEv2 plugin and the

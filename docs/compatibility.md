@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.8)
+## Supported platforms (v0.9)
 
 | Component | Supported |
 | --- | --- |
@@ -26,6 +26,9 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 - Optional node-local HA settings are read from `/etc/arca-firewall/ha.env` by
   `arca-firewalld.service`; they do not change the configuration schema. See
   [ha.md](ha.md).
+- NETCONF over SSH settings are read from `/etc/arca-firewall/netconf.env`
+  (listener address) and `/etc/arca-firewall/netconf_authorized_keys`; see
+  [netconf.md](netconf.md).
 - `/etc/arca-firewall/config.json` and `/etc/arca-firewall/vpp-ifaces.conf` are
   conffiles; upgrades and downgrades preserve them.
 - Runtime state is kept in `/var/lib/arca-firewall/state.json` and is preserved
@@ -83,7 +86,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   certificate authentication, NAT-T and multiple traffic selectors per profile
   are not supported. ESP transit is bypassed by the plugin. See
   [ipsec.md](ipsec.md).
-- NETCONF and Suricata integration are planned for v0.9-v0.10.
+- NETCONF is implemented in v0.9 with a custom XML schema
+  (`urn:arca-firewall:config:1.0`), full candidate replacement in
+  `edit-config`, and without lock/unlock, startup datastore or subtree
+  filtering. See [netconf.md](netconf.md).
+- Suricata integration is planned for v0.10.
 - VPP data interfaces and addresses are configured by
   `arca-firewall-vpp-ifaces.service` from `/etc/arca-firewall/vpp-ifaces.conf`
   (or externally); if VPP restarts, the setup unit recreates them and the

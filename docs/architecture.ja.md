@@ -93,6 +93,20 @@ arca-firewalld
   設定検証を行い、コミットと同じ失敗時復元動作で原子的に適用し、永続化して
   確定待ちコミットを解除します。
 
+## NETCONF（v0.9）
+
+- `internal/netconf` が SSH サブシステム `netconf` と RFC 6242 チャンクフレーミングを
+  実装します。許可公開鍵（`netconf_authorized_keys`）および／または
+  `ARCA_NETCONF_PASSWORD` で認証します。
+- RPC はエンジンのメソッドに対応します: `get`/`get-config` は running/candidate
+  データストアを読み、`edit-config` は検証後に候補を置換、`validate` は候補を検証、
+  `commit` と confirmed `commit` は `arcafwctl` と同じ `commitLocked` の適用・永続化・
+  ロールバック経路を使用、`discard-changes` は候補を戻し、`cancel-commit` は確定待ち
+  コミットをロールバックします。
+- 設定は名前空間 `urn:arca-firewall:config:1.0` の XML として表現します。
+  `edit-config` は候補全体を置換し、lock/unlock、startup データストア、サブツリー
+  フィルタは未実装です。
+
 ## IPsec（v0.8）
 
 - 各 IPsec プロファイルは VPP の IKEv2 プラグインと IPsec プラグインで適用します。

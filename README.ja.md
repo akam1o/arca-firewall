@@ -54,6 +54,14 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - `arcafwctl restore <file>` はバックアップを検証して原子的に適用し、再起動後も
   維持します（別ホストへの復元にも利用可能）。
 
+### NETCONF over SSH（v0.9）
+
+- NETCONF over SSH サーバ（SSH サブシステム `netconf`）で候補／確定済み設定、
+  validate、commit、confirmed commit、discard／cancel、close-session RPC を提供。
+- SSH 許可鍵（`/etc/arca-firewall/netconf_authorized_keys`）および／または
+  `ARCA_NETCONF_PASSWORD` で認証。既定の待ち受けは `127.0.0.1:830`。
+- 導入、対応 RPC、設定 XML、制約は [docs/netconf.ja.md](docs/netconf.ja.md) を参照。
+
 ### サイト間 IPsec VPN（v0.8）
 
 - VPP の IKEv2／IPsec プラグインを使用する、事前共有鍵認証の IPv4 IKEv2
@@ -105,7 +113,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.8.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.9.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -115,8 +123,8 @@ sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
 インターフェースとアドレスを再作成します。対応環境・更新／切り戻し・互換性方針は
 [docs/compatibility.ja.md](docs/compatibility.ja.md)、単体構成の安定性検証結果は
 [docs/stability.ja.md](docs/stability.ja.md)、アクティブ／スタンバイ HA の導入と検証は
-[docs/ha.ja.md](docs/ha.ja.md)、IPsec VPN の設定は [docs/ipsec.ja.md](docs/ipsec.ja.md)
-を参照してください。
+[docs/ha.ja.md](docs/ha.ja.md)、IPsec VPN の設定は [docs/ipsec.ja.md](docs/ipsec.ja.md)、
+NETCONF over SSH は [docs/netconf.ja.md](docs/netconf.ja.md) を参照してください。
 
 プラグインを VPP のプラグインディレクトリ（例:
 `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`）へインストールし、VPP を
@@ -223,3 +231,6 @@ arca-fw# show security nat
   転送・NAT 通信は Linux を経由しません。
 - ポリシー変更は VPP プラグイン設定全体を原子的に再読み込みします（差分適用では
   ありません）。
+- NETCONF は独自 XML スキーマ（`urn:arca-firewall:config:1.0`）を使用し、
+  `edit-config` は候補設定全体の置換のみです。lock/unlock、startup データストア、
+  サブツリーフィルタは未対応です（[docs/netconf.ja.md](docs/netconf.ja.md) 参照）。

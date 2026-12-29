@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.8）
+## 対応環境（v0.9）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -25,6 +25,9 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `arcafw-witness.service`）、VPP インターフェース設定スクリプトをインストールします。
 - HA のノード固有設定は `arca-firewalld.service` が `/etc/arca-firewall/ha.env`
   から読み込みます。設定スキーマは変更しません（[ha.ja.md](ha.ja.md) 参照）。
+- NETCONF over SSH の設定は `/etc/arca-firewall/netconf.env`（待ち受けアドレス）と
+  `/etc/arca-firewall/netconf_authorized_keys` から読み込みます
+  （[netconf.ja.md](netconf.ja.md) 参照）。
 - `/etc/arca-firewall/config.json` と `/etc/arca-firewall/vpp-ifaces.conf` は conffile
   として扱われ、更新・切り戻しでも保持されます。
 - 実行時状態は `/var/lib/arca-firewall/state.json` に保存され、更新・切り戻し・再起動を
@@ -75,7 +78,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 - IPsec は IPv4 サイト間 IKEv2 の事前共有鍵認証・固定変換方式のみです。IPv6 IPsec、
   証明書認証、NAT-T、1 プロファイル複数トラフィックセレクタは未対応です。プラグインは
   通過する ESP をバイパスします（[ipsec.ja.md](ipsec.ja.md) 参照）。
-- NETCONF、Suricata 連携は v0.9〜v0.10 で計画しています。
+- NETCONF は v0.9 で実装しましたが、独自 XML スキーマ
+  （`urn:arca-firewall:config:1.0`）、`edit-config` は候補全体の置換、lock/unlock・
+  startup データストア・サブツリーフィルタは未対応です（[netconf.ja.md](netconf.ja.md)
+  参照）。
+- Suricata 連携は v0.10 で計画しています。
 - VPP のデータインターフェースとアドレスは
   `/etc/arca-firewall/vpp-ifaces.conf` から `arca-firewall-vpp-ifaces.service` が設定
   します（または外部で設定）。VPP 再起動時は systemd の順序でインターフェースを再作成し、

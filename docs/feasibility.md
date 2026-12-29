@@ -66,6 +66,12 @@ HMAC-SHA2-256-128 transforms, and routes the remote traffic selector through
 the tunnel. `vpp-crypto-engines` is required for VPP crypto handlers. See
 `docs/ipsec.md` for configuration and limitations.
 
+## NETCONF
+
+v0.9 exposes configuration operations over NETCONF over SSH using the same
+candidate/running workflow and validation/commit engine as the CLI. The XML
+schema is custom (`urn:arca-firewall:config:1.0`); see `docs/netconf.md`.
+
 ## Limitations
 
 - IPv6 NAT/NAPT is not implemented; NAT rules are IPv4 only.

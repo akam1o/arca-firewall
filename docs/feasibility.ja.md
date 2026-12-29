@@ -60,6 +60,12 @@ v0.8 では VPP の IKEv2／IPsec プラグインを使用した IPv4 サイト�
 ハンドラには `vpp-crypto-engines` が必要です。設定と制約は `docs/ipsec.ja.md` を
 参照してください。
 
+## NETCONF
+
+v0.9 では CLI と同じ候補／確定済みワークフローと検証・コミットエンジンを使い、
+NETCONF over SSH で設定操作を提供します。XML スキーマは独自
+（`urn:arca-firewall:config:1.0`）です。詳細は `docs/netconf.ja.md` を参照してください。
+
 ## 制約
 
 - IPv6 の NAT/NAPT は未対応です（NAT ルールは IPv4 のみ）。

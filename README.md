@@ -65,6 +65,16 @@ implementation structure.
   firewall host (for example a replacement/second host), persisting it across
   restarts.
 
+### NETCONF over SSH (v0.9)
+
+- NETCONF over SSH server (SSH subsystem `netconf`) exposing candidate/running
+  configuration, validate, commit, confirmed commit, discard/cancel and
+  close-session RPCs.
+- Authentication with SSH authorized keys (`/etc/arca-firewall/netconf_authorized_keys`)
+  and/or `ARCA_NETCONF_PASSWORD`; default listener is `127.0.0.1:830`.
+- See [docs/netconf.md](docs/netconf.md) for deployment, supported RPCs,
+  configuration XML and limitations.
+
 ### Site-to-site IPsec VPN (v0.8)
 
 - IPv4 IKEv2 site-to-site VPN profiles with pre-shared keys applied through
@@ -118,7 +128,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.8.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.9.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -129,7 +139,8 @@ addresses after VPP starts or restarts. Supported platforms, upgrade/downgrade
 and compatibility policies are in [docs/compatibility.md](docs/compatibility.md);
 standalone stability results are in [docs/stability.md](docs/stability.md),
 active/standby HA deployment and verification are in [docs/ha.md](docs/ha.md),
-and IPsec VPN configuration is in [docs/ipsec.md](docs/ipsec.md).
+IPsec VPN configuration is in [docs/ipsec.md](docs/ipsec.md), and NETCONF over
+SSH is in [docs/netconf.md](docs/netconf.md).
 
 Install the plugin into VPP's plugin directory (for example
 `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`) and restart VPP.
@@ -241,3 +252,6 @@ arca-fw# show security nat
   nftables and conntrack; transit/NAT traffic bypasses Linux.
 - Policy changes reload the complete VPP plugin configuration atomically rather
   than incrementally updating rules.
+- NETCONF uses a custom XML schema (`urn:arca-firewall:config:1.0`), full
+  candidate replacement for `edit-config`, and does not implement lock/unlock,
+  startup datastore or subtree filtering. See [docs/netconf.md](docs/netconf.md).
