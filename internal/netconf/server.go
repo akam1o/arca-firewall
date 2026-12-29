@@ -1,0 +1,516 @@
+// Package netconf implements a NETCONF over SSH server for arca-firewall.
+package netconf
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/pem"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/akam1o/arca-firewall/internal/config"
+)
+
+const BaseNamespace = "urn:ietf:params:xml:ns:netconf:base:1.0"
+
+// Engine is the daemon interface used by the NETCONF server.
+type Engine interface {
+	GetDatastore(name string) (config.Config, error)
+	SetCandidate(cfg config.Config) error
+	ValidateCandidate() error
+	Commit() error
+	CommitConfirmed(minutes int) error
+	DiscardCandidate() error
+	CancelCommit() error
+}
+
+// Config configures the NETCONF over SSH server.
+type Config struct {
+	Addr               string
+	HostKeyPath        string
+	AuthorizedKeysPath string
+	Password           string
+}
+
+// Server serves NETCONF RPCs over SSH subsystem "netconf".
+type Server struct {
+	cfg      Config
+	engine   Engine
+	logger   *log.Logger
+	listener net.Listener
+	signer   ssh.Signer
+	sessions atomic.Uint64
+}
+
+// NewServer creates a NETCONF server.
+func NewServer(cfg Config, engine Engine, logger *log.Logger) *Server {
+	if logger == nil {
+		logger = log.New(os.Stderr, "arca-netconf: ", log.LstdFlags)
+	}
+	return &Server{cfg: cfg, engine: engine, logger: logger}
+}
+
+// Start loads the host key, listens and accepts SSH connections.
+func (s *Server) Start() error {
+	signer, err := loadOrCreateHostKey(s.cfg.HostKeyPath)
+	if err != nil {
+		return fmt.Errorf("netconf host key: %w", err)
+	}
+	s.signer = signer
+	ln, err := net.Listen("tcp", s.cfg.Addr)
+	if err != nil {
+		return err
+	}
+	s.listener = ln
+	go s.acceptLoop()
+	return nil
+}
+
+// Addr returns the listening address after Start.
+func (s *Server) Addr() string {
+	if s.listener == nil {
+		return ""
+	}
+	return s.listener.Addr().String()
+}
+
+// Close stops accepting connections.
+func (s *Server) Close() error {
+	if s.listener != nil {
+		return s.listener.Close()
+	}
+	return nil
+}
+
+func (s *Server) acceptLoop() {
+	for {
+		conn, err := s.listener.Accept()
+		if err != nil {
+			return
+		}
+		go s.handleConn(conn)
+	}
+}
+
+func loadOrCreateHostKey(path string) (ssh.Signer, error) {
+	if path != "" {
+		if data, err := os.ReadFile(path); err == nil {
+			return ssh.ParsePrivateKey(data)
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		return nil, err
+	}
+	if path != "" {
+		block, err := ssh.MarshalPrivateKey(priv, "arca-firewall netconf host key")
+		if err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(path, pem.EncodeToMemory(block), 0600); err != nil {
+			return nil, err
+		}
+	}
+	return signer, nil
+}
+
+func (s *Server) authorizedKey(key ssh.PublicKey) bool {
+	if s.cfg.AuthorizedKeysPath == "" {
+		return false
+	}
+	data, err := os.ReadFile(s.cfg.AuthorizedKeysPath)
+	if err != nil {
+		return false
+	}
+	for len(data) > 0 {
+		pub, _, _, rest, err := ssh.ParseAuthorizedKey(data)
+		if err != nil {
+			break
+		}
+		if bytes.Equal(pub.Marshal(), key.Marshal()) {
+			return true
+		}
+		data = rest
+	}
+	return false
+}
+
+func (s *Server) handleConn(conn net.Conn) {
+	sshCfg := &ssh.ServerConfig{
+		ServerVersion: "SSH-2.0-arca-firewall",
+		PublicKeyCallback: func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if s.authorizedKey(key) {
+				return &ssh.Permissions{}, nil
+			}
+			return nil, fmt.Errorf("unauthorized key")
+		},
+		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			if s.cfg.Password != "" && subtle.ConstantTimeCompare(pass, []byte(s.cfg.Password)) == 1 {
+				return &ssh.Permissions{}, nil
+			}
+			return nil, fmt.Errorf("unauthorized password")
+		},
+	}
+	sshCfg.AddHostKey(s.signer)
+	sconn, chans, reqs, err := ssh.NewServerConn(conn, sshCfg)
+	if err != nil {
+		_ = conn.Close()
+		return
+	}
+	defer sconn.Close()
+	go ssh.DiscardRequests(reqs)
+	for newChan := range chans {
+		if newChan.ChannelType() != "session" {
+			_ = newChan.Reject(ssh.UnknownChannelType, "only session channels are supported")
+			continue
+		}
+		ch, chReqs, err := newChan.Accept()
+		if err != nil {
+			continue
+		}
+		go s.handleSession(ch, chReqs, sconn.User())
+	}
+}
+
+func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request, user string) {
+	started := false
+	for req := range reqs {
+		switch req.Type {
+		case "subsystem":
+			var payload struct{ Name string }
+			if err := ssh.Unmarshal(req.Payload, &payload); err == nil && payload.Name == "netconf" {
+				if req.WantReply {
+					_ = req.Reply(true, nil)
+				}
+				started = true
+				go s.serveNETCONF(ch, user)
+				return
+			}
+			if req.WantReply {
+				_ = req.Reply(false, nil)
+			}
+		default:
+			if req.WantReply {
+				_ = req.Reply(false, nil)
+			}
+		}
+	}
+	if !started {
+		_ = ch.Close()
+	}
+}
+
+const serverHello = `<?xml version="1.0" encoding="UTF-8"?>
+<hello xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+  <capabilities>
+    <capability>urn:ietf:params:netconf:base:1.0</capability>
+    <capability>urn:ietf:params:netconf:base:1.1</capability>
+    <capability>urn:ietf:params:netconf:capability:candidate:1.0</capability>
+    <capability>urn:ietf:params:netconf:capability:confirmed-commit:1.0</capability>
+    <capability>urn:ietf:params:netconf:capability:validate:1.1</capability>
+    <capability>urn:arca-firewall:config:1.0</capability>
+  </capabilities>
+</hello>`
+
+func (s *Server) serveNETCONF(ch ssh.Channel, user string) {
+	defer ch.Close()
+	reader := bufio.NewReader(ch)
+	writer := bufio.NewWriter(ch)
+	sid := s.sessions.Add(1)
+	hello := strings.Replace(serverHello, "</capabilities>", fmt.Sprintf("</capabilities>\n  <session-id>%d</session-id>", sid), 1)
+	if err := writeMessage(writer, hello); err != nil {
+		return
+	}
+	clientHello, err := readMessage(reader)
+	if err != nil {
+		return
+	}
+	if !strings.Contains(clientHello, "<hello") {
+		s.logger.Printf("netconf session from %s: expected client hello", user)
+		return
+	}
+	s.logger.Printf("netconf session %d opened by %s", sid, user)
+	defer s.logger.Printf("netconf session %d closed", sid)
+	for {
+		msg, err := readMessage(reader)
+		if err != nil {
+			return
+		}
+		reply, closeSession := s.handleRPC(msg)
+		if reply != "" {
+			if err := writeMessage(writer, reply); err != nil {
+				return
+			}
+		}
+		if closeSession {
+			return
+		}
+	}
+}
+
+func readMessage(r *bufio.Reader) (string, error) {
+	var out strings.Builder
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return "", err
+		}
+		trimmed := strings.TrimRight(line, "\r\n")
+		if trimmed == "" {
+			continue
+		}
+		if trimmed == "##" {
+			return out.String(), nil
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			n, err := strconv.Atoi(strings.TrimSpace(trimmed[1:]))
+			if err != nil || n < 0 {
+				return "", fmt.Errorf("invalid NETCONF chunk header %q", trimmed)
+			}
+			buf := make([]byte, n)
+			if _, err := io.ReadFull(r, buf); err != nil {
+				return "", err
+			}
+			out.Write(buf)
+			continue
+		}
+		// Fallback for endpoints using EOM framing (]]>]]>).
+		if idx := strings.Index(trimmed, "]]>]]>"); idx >= 0 {
+			out.WriteString(trimmed[:idx])
+			return out.String(), nil
+		}
+		out.WriteString(line)
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return "", err
+			}
+			if idx := strings.Index(line, "]]>]]>"); idx >= 0 {
+				out.WriteString(line[:idx])
+				return out.String(), nil
+			}
+			out.WriteString(line)
+		}
+	}
+}
+
+func writeMessage(w *bufio.Writer, msg string) error {
+	if _, err := fmt.Fprintf(w, "\n#%d\n%s\n##\n", len(msg), msg); err != nil {
+		return err
+	}
+	return w.Flush()
+}
+
+type rpcDatastore struct {
+	Running   []struct{} `xml:"running"`
+	Candidate []struct{} `xml:"candidate"`
+	Startup   []struct{} `xml:"startup"`
+}
+
+func (d rpcDatastore) name() (string, error) {
+	count := 0
+	name := ""
+	if len(d.Running) > 0 {
+		count++
+		name = "running"
+	}
+	if len(d.Candidate) > 0 {
+		count++
+		name = "candidate"
+	}
+	if len(d.Startup) > 0 {
+		count++
+		name = "startup"
+	}
+	if count != 1 {
+		return "", fmt.Errorf("exactly one datastore must be specified")
+	}
+	return name, nil
+}
+
+type rpcGetConfig struct {
+	Source rpcDatastore `xml:"source"`
+}
+
+type rpcEditConfig struct {
+	Target           rpcDatastore `xml:"target"`
+	Config           *XMLConfig   `xml:"config"`
+	DefaultOperation string       `xml:"default-operation"`
+}
+
+type rpcValidate struct {
+	Source rpcDatastore `xml:"source"`
+}
+
+type rpcCommit struct {
+	Confirmed      []struct{} `xml:"confirmed"`
+	ConfirmTimeout *int       `xml:"confirm-timeout"`
+}
+
+type rpcMessage struct {
+	XMLName        xml.Name       `xml:"rpc"`
+	MessageID      string         `xml:"message-id,attr"`
+	GetConfig      *rpcGetConfig  `xml:"get-config"`
+	Get            []struct{}     `xml:"get"`
+	EditConfig     *rpcEditConfig `xml:"edit-config"`
+	Validate       *rpcValidate   `xml:"validate"`
+	Commit         *rpcCommit     `xml:"commit"`
+	DiscardChanges []struct{}     `xml:"discard-changes"`
+	CancelCommit   []struct{}     `xml:"cancel-commit"`
+	CloseSession   []struct{}     `xml:"close-session"`
+}
+
+func xmlEscape(s string) string {
+	var b bytes.Buffer
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
+func rpcOK(id string) string {
+	return fmt.Sprintf(`<rpc-reply xmlns="%s" message-id="%s"><ok/></rpc-reply>`, BaseNamespace, xmlEscape(id))
+}
+
+func rpcError(id, typ, tag, msg string) string {
+	return fmt.Sprintf(`<rpc-reply xmlns="%s" message-id="%s"><rpc-error><error-type>%s</error-type><error-tag>%s</error-tag><error-severity>error</error-severity><error-message>%s</error-message></rpc-error></rpc-reply>`,
+		BaseNamespace, xmlEscape(id), xmlEscape(typ), xmlEscape(tag), xmlEscape(msg))
+}
+
+func marshalConfigXML(c config.Config) (string, error) {
+	b, err := xml.Marshal(ConfigToXML(c))
+	if err != nil {
+		return "", err
+	}
+	s := string(b)
+	if strings.HasPrefix(s, "<config>") {
+		s = `<config xmlns="` + ConfigNamespace + `">` + strings.TrimPrefix(s, "<config>")
+	}
+	return s, nil
+}
+
+func rpcData(id string, c config.Config) (string, error) {
+	cfgXML, err := marshalConfigXML(c)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`<rpc-reply xmlns="%s" message-id="%s"><data>%s</data></rpc-reply>`, BaseNamespace, xmlEscape(id), cfgXML), nil
+}
+
+func (s *Server) handleRPC(msg string) (string, bool) {
+	var req rpcMessage
+	if err := xml.Unmarshal([]byte(msg), &req); err != nil {
+		return rpcError("", "rpc", "malformed-message", err.Error()), false
+	}
+	id := req.MessageID
+	if req.GetConfig != nil {
+		name, err := req.GetConfig.Source.name()
+		if err != nil {
+			return rpcError(id, "protocol", "bad-element", err.Error()), false
+		}
+		if name != "running" && name != "candidate" {
+			return rpcError(id, "protocol", "operation-not-supported", "datastore "+name+" is not supported"), false
+		}
+		cfg, err := s.engine.GetDatastore(name)
+		if err != nil {
+			return rpcError(id, "application", "operation-failed", err.Error()), false
+		}
+		reply, err := rpcData(id, cfg)
+		if err != nil {
+			return rpcError(id, "application", "operation-failed", err.Error()), false
+		}
+		return reply, false
+	}
+	if len(req.Get) > 0 {
+		cfg, err := s.engine.GetDatastore("running")
+		if err != nil {
+			return rpcError(id, "application", "operation-failed", err.Error()), false
+		}
+		reply, err := rpcData(id, cfg)
+		if err != nil {
+			return rpcError(id, "application", "operation-failed", err.Error()), false
+		}
+		return reply, false
+	}
+	if req.EditConfig != nil {
+		name, err := req.EditConfig.Target.name()
+		if err != nil {
+			return rpcError(id, "protocol", "bad-element", err.Error()), false
+		}
+		if name != "candidate" {
+			return rpcError(id, "protocol", "operation-not-supported", "edit-config target must be candidate"), false
+		}
+		if req.EditConfig.Config == nil {
+			return rpcError(id, "protocol", "missing-element", "edit-config requires config element"), false
+		}
+		cfg := ConfigFromXML(*req.EditConfig.Config)
+		if err := s.engine.SetCandidate(cfg); err != nil {
+			return rpcError(id, "application", "invalid-value", err.Error()), false
+		}
+		return rpcOK(id), false
+	}
+	if req.Validate != nil {
+		name, err := req.Validate.Source.name()
+		if err != nil {
+			return rpcError(id, "protocol", "bad-element", err.Error()), false
+		}
+		if name == "candidate" {
+			if err := s.engine.ValidateCandidate(); err != nil {
+				return rpcError(id, "application", "operation-failed", err.Error()), false
+			}
+		} else if name != "running" {
+			return rpcError(id, "protocol", "operation-not-supported", "validate source must be candidate or running"), false
+		}
+		return rpcOK(id), false
+	}
+	if req.Commit != nil {
+		if len(req.Commit.Confirmed) > 0 {
+			minutes := 5
+			if req.Commit.ConfirmTimeout != nil {
+				minutes = *req.Commit.ConfirmTimeout
+			}
+			if err := s.engine.CommitConfirmed(minutes); err != nil {
+				return rpcError(id, "application", "operation-failed", err.Error()), false
+			}
+		} else if err := s.engine.Commit(); err != nil {
+			return rpcError(id, "application", "operation-failed", err.Error()), false
+		}
+		return rpcOK(id), false
+	}
+	if len(req.DiscardChanges) > 0 {
+		if err := s.engine.DiscardCandidate(); err != nil {
+			return rpcError(id, "application", "operation-failed", err.Error()), false
+		}
+		return rpcOK(id), false
+	}
+	if len(req.CancelCommit) > 0 {
+		if err := s.engine.CancelCommit(); err != nil {
+			return rpcError(id, "application", "operation-failed", err.Error()), false
+		}
+		return rpcOK(id), false
+	}
+	if len(req.CloseSession) > 0 {
+		return rpcOK(id), true
+	}
+	return rpcError(id, "protocol", "operation-not-supported", "unsupported RPC operation"), false
+}

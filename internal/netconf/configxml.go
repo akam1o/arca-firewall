@@ -1,0 +1,284 @@
+package netconf
+
+import (
+	"encoding/xml"
+	"sort"
+
+	"github.com/akam1o/arca-firewall/internal/config"
+)
+
+const ConfigNamespace = "urn:arca-firewall:config:1.0"
+
+type XMLConfig struct {
+	XMLName       xml.Name           `xml:"config"`
+	Hostname      string             `xml:"hostname,omitempty"`
+	Zones         XMLZones           `xml:"zones"`
+	Interfaces    XMLInterfaces      `xml:"interfaces"`
+	AddressBooks  XMLAddressBooks    `xml:"address-books"`
+	Applications  XMLApplications    `xml:"applications"`
+	AppSets       XMLApplicationSets `xml:"application-sets"`
+	NATRules      XMLNATRules        `xml:"nat-rules"`
+	IPsecProfiles XMLIPsecProfiles   `xml:"ipsec-profiles"`
+	Policies      XMLPolicies        `xml:"policies"`
+	Flow          XMLFlow            `xml:"flow"`
+}
+
+type XMLZones struct {
+	Zone []string `xml:"zone"`
+}
+
+type XMLInterface struct {
+	Name string `xml:"name,attr"`
+	Zone string `xml:"zone,attr"`
+}
+type XMLInterfaces struct {
+	Interface []XMLInterface `xml:"interface"`
+}
+
+type XMLAddressBook struct {
+	Name      string   `xml:"name,attr"`
+	Addresses []string `xml:"address"`
+}
+type XMLAddressBooks struct {
+	Book []XMLAddressBook `xml:"address-book"`
+}
+
+type XMLApplication struct {
+	Name            string `xml:"name,attr"`
+	Protocol        string `xml:"protocol,attr"`
+	DestinationPort int    `xml:"destination-port,attr,omitempty"`
+}
+type XMLApplications struct {
+	Application []XMLApplication `xml:"application"`
+}
+
+type XMLApplicationSet struct {
+	Name    string   `xml:"name,attr"`
+	Members []string `xml:"member"`
+}
+type XMLApplicationSets struct {
+	Set []XMLApplicationSet `xml:"application-set"`
+}
+
+type XMLNATRule struct {
+	Name                   string `xml:"name,attr"`
+	Kind                   string `xml:"kind,attr"`
+	FromZone               string `xml:"from-zone,attr,omitempty"`
+	ToZone                 string `xml:"to-zone,attr,omitempty"`
+	Protocol               string `xml:"protocol,attr,omitempty"`
+	DestinationPort        int    `xml:"destination-port,attr,omitempty"`
+	Application            string `xml:"application,attr,omitempty"`
+	SourceAddress          string `xml:"source-address,attr,omitempty"`
+	SourceAddressBook      string `xml:"source-address-book,attr,omitempty"`
+	DestinationAddress     string `xml:"destination-address,attr,omitempty"`
+	DestinationAddressBook string `xml:"destination-address-book,attr,omitempty"`
+	TranslateSource        string `xml:"translate-source,attr,omitempty"`
+	TranslateDestination   string `xml:"translate-destination,attr,omitempty"`
+	TranslatePort          int    `xml:"translate-port,attr,omitempty"`
+	PortRangeStart         int    `xml:"port-range-start,attr,omitempty"`
+	PortRangeEnd           int    `xml:"port-range-end,attr,omitempty"`
+	InternalZone           string `xml:"internal-zone,attr,omitempty"`
+	ExternalZone           string `xml:"external-zone,attr,omitempty"`
+	InternalAddress        string `xml:"internal-address,attr,omitempty"`
+	ExternalAddress        string `xml:"external-address,attr,omitempty"`
+}
+type XMLNATRules struct {
+	Rule []XMLNATRule `xml:"nat-rule"`
+}
+
+type XMLIPsecProfile struct {
+	Name                  string `xml:"name,attr"`
+	Zone                  string `xml:"zone,attr"`
+	Interface             string `xml:"interface,attr"`
+	LocalAddress          string `xml:"local-address,attr"`
+	RemoteAddress         string `xml:"remote-address,attr"`
+	LocalID               string `xml:"local-id,attr,omitempty"`
+	RemoteID              string `xml:"remote-id,attr,omitempty"`
+	LocalTrafficSelector  string `xml:"local-subnet,attr"`
+	RemoteTrafficSelector string `xml:"remote-subnet,attr"`
+	PreSharedKey          string `xml:"pre-shared-key,attr"`
+	Protocol              string `xml:"protocol,attr,omitempty"`
+	PortRangeStart        int    `xml:"port-range-start,attr,omitempty"`
+	PortRangeEnd          int    `xml:"port-range-end,attr,omitempty"`
+	Initiator             bool   `xml:"initiator,attr,omitempty"`
+}
+type XMLIPsecProfiles struct {
+	Profile []XMLIPsecProfile `xml:"ipsec-profile"`
+}
+
+type XMLPolicy struct {
+	Name                   string `xml:"name,attr"`
+	FromZone               string `xml:"from-zone,attr"`
+	ToZone                 string `xml:"to-zone,attr"`
+	Protocol               string `xml:"protocol,attr,omitempty"`
+	DestinationPort        int    `xml:"destination-port,attr,omitempty"`
+	Application            string `xml:"application,attr,omitempty"`
+	SourceAddress          string `xml:"source-address,attr,omitempty"`
+	SourceAddressBook      string `xml:"source-address-book,attr,omitempty"`
+	DestinationAddress     string `xml:"destination-address,attr,omitempty"`
+	DestinationAddressBook string `xml:"destination-address-book,attr,omitempty"`
+	Action                 string `xml:"action,attr"`
+}
+type XMLPolicies struct {
+	Policy []XMLPolicy `xml:"policy"`
+}
+
+type XMLFlow struct {
+	SessionLimit   int `xml:"session-limit,attr"`
+	TCPEstablished int `xml:"tcp-established,attr"`
+	TCPUnreplied   int `xml:"tcp-unreplied,attr"`
+	UDPTimeout     int `xml:"udp-timeout,attr"`
+	ICMPTimeout    int `xml:"icmp-timeout,attr"`
+}
+
+// ConfigToXML converts a configuration into its NETCONF XML representation.
+func ConfigToXML(c config.Config) XMLConfig {
+	x := XMLConfig{
+		Hostname: c.Hostname,
+		Flow: XMLFlow{
+			SessionLimit:   c.Flow.SessionLimit,
+			TCPEstablished: c.Flow.TCPEstablished,
+			TCPUnreplied:   c.Flow.TCPUnreplied,
+			UDPTimeout:     c.Flow.UDPTimeout,
+			ICMPTimeout:    c.Flow.ICMPTimeout,
+		},
+	}
+	x.Zones.Zone = append([]string(nil), c.Zones...)
+	sort.Strings(x.Zones.Zone)
+
+	keys := make([]string, 0, len(c.Interfaces))
+	for k := range c.Interfaces {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		x.Interfaces.Interface = append(x.Interfaces.Interface, XMLInterface{Name: k, Zone: c.Interfaces[k]})
+	}
+
+	keys = keys[:0]
+	for k := range c.AddressBooks {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		book := XMLAddressBook{Name: k}
+		book.Addresses = append(book.Addresses, c.AddressBooks[k]...)
+		sort.Strings(book.Addresses)
+		x.AddressBooks.Book = append(x.AddressBooks.Book, book)
+	}
+
+	keys = keys[:0]
+	for k := range c.Applications {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		app := c.Applications[k]
+		x.Applications.Application = append(x.Applications.Application, XMLApplication{Name: k, Protocol: app.Protocol, DestinationPort: app.DestinationPort})
+	}
+
+	keys = keys[:0]
+	for k := range c.ApplicationSets {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		set := c.ApplicationSets[k]
+		members := append([]string(nil), set.Members...)
+		sort.Strings(members)
+		x.AppSets.Set = append(x.AppSets.Set, XMLApplicationSet{Name: k, Members: members})
+	}
+
+	for _, n := range c.NATRules {
+		x.NATRules.Rule = append(x.NATRules.Rule, XMLNATRule{
+			Name: n.Name, Kind: n.Kind, FromZone: n.FromZone, ToZone: n.ToZone,
+			Protocol: n.Protocol, DestinationPort: n.DestinationPort, Application: n.Application,
+			SourceAddress: n.SourceAddress, SourceAddressBook: n.SourceAddressBook,
+			DestinationAddress: n.DestinationAddress, DestinationAddressBook: n.DestinationAddressBook,
+			TranslateSource: n.TranslateSource, TranslateDestination: n.TranslateDestination,
+			TranslatePort: n.TranslatePort, PortRangeStart: n.PortRangeStart, PortRangeEnd: n.PortRangeEnd,
+			InternalZone: n.InternalZone, ExternalZone: n.ExternalZone,
+			InternalAddress: n.InternalAddress, ExternalAddress: n.ExternalAddress,
+		})
+	}
+	for _, p := range c.IPsecProfiles {
+		x.IPsecProfiles.Profile = append(x.IPsecProfiles.Profile, XMLIPsecProfile{
+			Name: p.Name, Zone: p.Zone, Interface: p.Interface,
+			LocalAddress: p.LocalAddress, RemoteAddress: p.RemoteAddress,
+			LocalID: p.LocalID, RemoteID: p.RemoteID,
+			LocalTrafficSelector: p.LocalTrafficSelector, RemoteTrafficSelector: p.RemoteTrafficSelector,
+			PreSharedKey: p.PreSharedKey, Protocol: p.Protocol,
+			PortRangeStart: p.PortRangeStart, PortRangeEnd: p.PortRangeEnd, Initiator: p.Initiator,
+		})
+	}
+	for _, p := range c.Policies {
+		x.Policies.Policy = append(x.Policies.Policy, XMLPolicy{
+			Name: p.Name, FromZone: p.FromZone, ToZone: p.ToZone,
+			Protocol: p.Protocol, DestinationPort: p.DestinationPort, Application: p.Application,
+			SourceAddress: p.SourceAddress, SourceAddressBook: p.SourceAddressBook,
+			DestinationAddress: p.DestinationAddress, DestinationAddressBook: p.DestinationAddressBook,
+			Action: p.Action,
+		})
+	}
+	return x
+}
+
+// ConfigFromXML converts a NETCONF XML configuration into a Config.
+func ConfigFromXML(x XMLConfig) config.Config {
+	c := config.NewDefault()
+	c.Hostname = x.Hostname
+	c.Zones = append([]string(nil), x.Zones.Zone...)
+	for _, i := range x.Interfaces.Interface {
+		c.Interfaces[i.Name] = i.Zone
+	}
+	for _, b := range x.AddressBooks.Book {
+		c.AddressBooks[b.Name] = append([]string(nil), b.Addresses...)
+	}
+	for _, a := range x.Applications.Application {
+		c.Applications[a.Name] = config.Application{Protocol: a.Protocol, DestinationPort: a.DestinationPort}
+	}
+	for _, s := range x.AppSets.Set {
+		c.ApplicationSets[s.Name] = config.ApplicationSet{Members: append([]string(nil), s.Members...)}
+	}
+	for _, n := range x.NATRules.Rule {
+		c.NATRules = append(c.NATRules, config.NATRule{
+			Name: n.Name, Kind: n.Kind, FromZone: n.FromZone, ToZone: n.ToZone,
+			Protocol: n.Protocol, DestinationPort: n.DestinationPort, Application: n.Application,
+			SourceAddress: n.SourceAddress, SourceAddressBook: n.SourceAddressBook,
+			DestinationAddress: n.DestinationAddress, DestinationAddressBook: n.DestinationAddressBook,
+			TranslateSource: n.TranslateSource, TranslateDestination: n.TranslateDestination,
+			TranslatePort: n.TranslatePort, PortRangeStart: n.PortRangeStart, PortRangeEnd: n.PortRangeEnd,
+			InternalZone: n.InternalZone, ExternalZone: n.ExternalZone,
+			InternalAddress: n.InternalAddress, ExternalAddress: n.ExternalAddress,
+		})
+	}
+	for _, p := range x.IPsecProfiles.Profile {
+		c.IPsecProfiles = append(c.IPsecProfiles, config.IPsecProfile{
+			Name: p.Name, Zone: p.Zone, Interface: p.Interface,
+			LocalAddress: p.LocalAddress, RemoteAddress: p.RemoteAddress,
+			LocalID: p.LocalID, RemoteID: p.RemoteID,
+			LocalTrafficSelector: p.LocalTrafficSelector, RemoteTrafficSelector: p.RemoteTrafficSelector,
+			PreSharedKey: p.PreSharedKey, Protocol: p.Protocol,
+			PortRangeStart: p.PortRangeStart, PortRangeEnd: p.PortRangeEnd, Initiator: p.Initiator,
+		})
+	}
+	for _, p := range x.Policies.Policy {
+		c.Policies = append(c.Policies, config.Policy{
+			Name: p.Name, FromZone: p.FromZone, ToZone: p.ToZone,
+			Protocol: p.Protocol, DestinationPort: p.DestinationPort, Application: p.Application,
+			SourceAddress: p.SourceAddress, SourceAddressBook: p.SourceAddressBook,
+			DestinationAddress: p.DestinationAddress, DestinationAddressBook: p.DestinationAddressBook,
+			Action: p.Action,
+		})
+	}
+	c.Flow = config.Flow{
+		SessionLimit:   x.Flow.SessionLimit,
+		TCPEstablished: x.Flow.TCPEstablished,
+		TCPUnreplied:   x.Flow.TCPUnreplied,
+		UDPTimeout:     x.Flow.UDPTimeout,
+		ICMPTimeout:    x.Flow.ICMPTimeout,
+	}
+	c.EnsureDefaults()
+	c.Normalize()
+	return c
+}
