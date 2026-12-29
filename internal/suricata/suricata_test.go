@@ -1,0 +1,65 @@
+package suricata
+
+import (
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/akam1o/arca-firewall/internal/config"
+)
+
+type fakeEngine struct {
+	settings config.SuricataConfig
+	alerts   []Alert
+}
+
+func (f *fakeEngine) SuricataSettings() config.SuricataConfig { return f.settings }
+func (f *fakeEngine) HandleSuricataAlert(a Alert) error {
+	f.alerts = append(f.alerts, a)
+	return nil
+}
+
+func TestWatcherTailsEVELog(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "eve.json")
+	eng := &fakeEngine{settings: config.SuricataConfig{Enabled: true, EveLog: path, BlockAlerts: true, BlockTimeout: 60}}
+	w := NewWatcher(eng, log.New(io.Discard, "", 0))
+	w.PollOnce() // path does not exist yet: initialize at offset 0
+
+	line1 := `{"timestamp":"2026-01-01T00:00:00Z","event_type":"alert","src_ip":"192.0.2.10","src_port":12345,"dest_ip":"198.51.100.10","dest_port":443,"proto":"TCP","alert":{"action":"allowed","signature_id":1000001,"signature":"TEST alert","category":"Test","severity":2}}`
+	if err := os.WriteFile(path, []byte(line1[:50]), 0644); err != nil {
+		t.Fatal(err)
+	}
+	w.PollOnce()
+	if len(eng.alerts) != 0 {
+		t.Fatal("partial line should not be dispatched")
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(line1[50:] + "\n")
+	_, _ = f.WriteString(`{"event_type":"dns","src_ip":"192.0.2.10","dest_ip":"198.51.100.53"}` + "\n")
+	_, _ = f.WriteString(`{"event_type":"drop","src_ip":"192.0.2.20","dest_ip":"198.51.100.10","proto":"UDP","alert":{"action":"blocked","signature_id":1000002,"signature":"DROP alert","category":"Drop","severity":1}}` + "\n")
+	_ = f.Close()
+	w.PollOnce()
+	if len(eng.alerts) != 2 {
+		t.Fatalf("expected 2 alerts, got %d: %+v", len(eng.alerts), eng.alerts)
+	}
+	a := eng.alerts[0]
+	if a.Signature != "TEST alert" || a.SrcIP != "192.0.2.10" || a.DstPort != 443 || a.Severity != 2 || a.Action != "allowed" {
+		t.Fatalf("unexpected alert: %+v", a)
+	}
+	if eng.alerts[1].EventType != "drop" || eng.alerts[1].SignatureID != 1000002 {
+		t.Fatalf("unexpected drop alert: %+v", eng.alerts[1])
+	}
+	// Disabled watcher ignores appended data.
+	eng.settings.Enabled = false
+	_, _ = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
+	w.PollOnce()
+	if len(eng.alerts) != 2 {
+		t.Fatal("disabled watcher should not dispatch")
+	}
+}
