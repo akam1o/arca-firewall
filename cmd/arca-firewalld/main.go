@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -20,6 +21,7 @@ func main() {
 	configPath := flag.String("config", "/etc/arca-firewall/config.json", "committed configuration path")
 	statePath := flag.String("state", "/var/lib/arca-firewall/state.json", "persistent state path")
 	hookDir := flag.String("hooks-dir", "/run/arca-firewall", "directory for test fault-injection hooks")
+	metricsAddr := flag.String("metrics-addr", "127.0.0.1:9101", "Prometheus metrics HTTP listen address (empty disables)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -33,11 +35,36 @@ func main() {
 	if err != nil {
 		logger.Fatalf("initialize engine: %v", err)
 	}
+	engine.Version = version
 	ln, err := daemon.Serve(*socketPath, engine)
 	if err != nil {
 		logger.Fatalf("listen %s: %v", *socketPath, err)
 	}
 	logger.Printf("listening on %s", *socketPath)
+
+	var metricsServer *http.Server
+	if *metricsAddr != "" {
+		mux := http.NewServeMux()
+		mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
+			text, err := engine.Metrics()
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+			_, _ = w.Write([]byte(text))
+		})
+		mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("ok\n"))
+		})
+		metricsServer = &http.Server{Addr: *metricsAddr, Handler: mux}
+		go func() {
+			logger.Printf("metrics listening on %s", *metricsAddr)
+			if err := metricsServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				logger.Printf("metrics server: %v", err)
+			}
+		}()
+	}
 
 	stopMonitor := make(chan struct{})
 	go func() {
@@ -47,6 +74,7 @@ func main() {
 			select {
 			case <-ticker.C:
 				engine.CheckNATFailures()
+				engine.PollEvents()
 			case <-stopMonitor:
 				return
 			}
@@ -58,6 +86,9 @@ func main() {
 	<-sig
 	close(stopMonitor)
 	logger.Printf("shutting down")
+	if metricsServer != nil {
+		_ = metricsServer.Close()
+	}
 	ln.Close()
 	_ = os.Remove(*socketPath)
 }
