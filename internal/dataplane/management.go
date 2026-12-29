@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"math/big"
 	"math/bits"
 	"net"
+	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/akam1o/arca-firewall/internal/config"
@@ -45,12 +48,15 @@ func RenderLocalRuleset(cfg config.Config) string {
 	}
 	sort.Strings(bookNames)
 	for _, name := range bookNames {
-		entries := canonicalCIDRs(cfg.AddressBooks[name])
-		if len(entries) == 0 {
-			fmt.Fprintf(&b, "  set %s { type ipv4_addr; flags interval; }\n", addressBookSetName(name))
-			continue
+		v4, v6 := splitCIDRFamilies(cfg.AddressBooks[name])
+		if len(v4) > 0 {
+			fmt.Fprintf(&b, "  set %s { type ipv4_addr; flags interval; elements = { %s } }\n",
+				addressBookSetName(name, 4), strings.Join(canonicalCIDRsV4(v4), ", "))
 		}
-		fmt.Fprintf(&b, "  set %s { type ipv4_addr; flags interval; elements = { %s } }\n", addressBookSetName(name), strings.Join(entries, ", "))
+		if len(v6) > 0 {
+			fmt.Fprintf(&b, "  set %s { type ipv6_addr; flags interval; elements = { %s } }\n",
+				addressBookSetName(name, 6), strings.Join(canonicalCIDRsV6(v6), ", "))
+		}
 	}
 
 	zoneIfaces := cfg.ZoneInterfaces()
@@ -81,24 +87,29 @@ func RenderLocalRuleset(cfg config.Config) string {
 	b.WriteString("  chain output {\n")
 	b.WriteString("    type filter hook output priority filter; policy accept;\n")
 	fmt.Fprintf(&b, "    meta nfproto ipv4 ct state new ct mark set 0x%x accept\n", LocalOutMark)
+	fmt.Fprintf(&b, "    meta nfproto ipv6 ct state new ct mark set 0x%x accept\n", LocalOutMark)
 	b.WriteString("  }\n")
 
 	b.WriteString("  chain input {\n")
 	b.WriteString("    type filter hook input priority filter; policy drop;\n")
 	b.WriteString("    iifname \"lo\" accept\n")
 	fmt.Fprintf(&b, "    meta nfproto ipv4 ct state established,related ct mark 0x%x accept\n", LocalOutMark)
+	fmt.Fprintf(&b, "    meta nfproto ipv6 ct state established,related ct mark 0x%x accept\n", LocalOutMark)
 	b.WriteString("    meta nfproto ipv4 ct state established,related ct mark @allowed_marks accept\n")
+	b.WriteString("    meta nfproto ipv6 ct state established,related ct mark @allowed_marks accept\n")
 	for _, p := range cfg.Policies {
 		if p.ToZone != config.LocalZone {
 			continue
 		}
-		base := fmt.Sprintf("meta nfproto ipv4 iifname @zone_%s", p.FromZone)
 		for _, app := range cfg.UniquePolicyAppMatches(p) {
-			cond := base + matchConditionFields(p.SourceAddress, p.SourceAddressBook, p.DestinationAddress, p.DestinationAddressBook, app)
-			if p.Action == "permit" {
-				fmt.Fprintf(&b, "    %s ct state new counter ct mark set 0x%x accept comment %q\n", cond, p.Mark(), RuleCommentPrefix+p.CommentKey())
-			} else {
-				fmt.Fprintf(&b, "    %s ct state new counter drop comment %q\n", cond, DenyCommentPrefix+p.CommentKey())
+			for _, family := range policyFamilies(cfg, p.SourceAddress, p.SourceAddressBook, p.DestinationAddress, p.DestinationAddressBook, app) {
+				cond := fmt.Sprintf("meta nfproto ipv%d iifname @zone_%s", family, p.FromZone)
+				cond += matchConditionFamily(cfg, p.SourceAddress, p.SourceAddressBook, p.DestinationAddress, p.DestinationAddressBook, app, family)
+				if p.Action == "permit" {
+					fmt.Fprintf(&b, "    %s ct state new counter ct mark set 0x%x accept comment %q\n", cond, p.Mark(), RuleCommentPrefix+p.CommentKey())
+				} else {
+					fmt.Fprintf(&b, "    %s ct state new counter drop comment %q\n", cond, DenyCommentPrefix+p.CommentKey())
+				}
 			}
 		}
 	}
@@ -106,6 +117,67 @@ func RenderLocalRuleset(cfg config.Config) string {
 	b.WriteString("  }\n")
 	b.WriteString("}\n")
 	return b.String()
+}
+
+func policyFamilies(cfg config.Config, srcAddr, srcBook, dstAddr, dstBook string, app config.AppMatch) []int {
+	families := map[int]bool{4: true, 6: true}
+	restrict := func(allowed ...int) {
+		next := map[int]bool{}
+		for _, f := range allowed {
+			if families[f] {
+				next[f] = true
+			}
+		}
+		families = next
+	}
+	switch app.Protocol {
+	case "icmp":
+		restrict(4)
+	case "icmpv6":
+		restrict(6)
+	}
+	if srcAddr != "" {
+		if cidrFamily(srcAddr) == 6 {
+			restrict(6)
+		} else {
+			restrict(4)
+		}
+	} else if srcBook != "" {
+		v4, v6 := splitCIDRFamilies(cfg.AddressBooks[srcBook])
+		allowed := []int{}
+		if len(v4) > 0 {
+			allowed = append(allowed, 4)
+		}
+		if len(v6) > 0 {
+			allowed = append(allowed, 6)
+		}
+		restrict(allowed...)
+	}
+	if dstAddr != "" {
+		if cidrFamily(dstAddr) == 6 {
+			restrict(6)
+		} else {
+			restrict(4)
+		}
+	} else if dstBook != "" {
+		v4, v6 := splitCIDRFamilies(cfg.AddressBooks[dstBook])
+		allowed := []int{}
+		if len(v4) > 0 {
+			allowed = append(allowed, 4)
+		}
+		if len(v6) > 0 {
+			allowed = append(allowed, 6)
+		}
+		restrict(allowed...)
+	}
+	out := []int{}
+	if families[4] {
+		out = append(out, 4)
+	}
+	if families[6] {
+		out = append(out, 6)
+	}
+	return out
 }
 
 func matchCondition(p config.Policy, app config.AppMatch) string {
@@ -123,30 +195,84 @@ func matchConditionFields(sourceAddress, sourceBook, destinationAddress, destina
 		}
 	case "icmp":
 		b.WriteString(" meta l4proto icmp")
-	case "any":
+	case "icmpv6":
+		b.WriteString(" meta l4proto icmpv6")
 	}
 	if sourceAddress != "" {
 		fmt.Fprintf(&b, " ip saddr %s", sourceAddress)
 	} else if sourceBook != "" {
-		fmt.Fprintf(&b, " ip saddr @%s", addressBookSetName(sourceBook))
+		fmt.Fprintf(&b, " ip saddr @%s", addressBookSetName(sourceBook, 4))
 	}
 	if destinationAddress != "" {
 		fmt.Fprintf(&b, " ip daddr %s", destinationAddress)
 	} else if destinationBook != "" {
-		fmt.Fprintf(&b, " ip daddr @%s", addressBookSetName(destinationBook))
+		fmt.Fprintf(&b, " ip daddr @%s", addressBookSetName(destinationBook, 4))
 	}
 	return b.String()
 }
 
-func addressBookSetName(name string) string {
+func matchConditionFamily(cfg config.Config, srcAddr, srcBook, dstAddr, dstBook string, app config.AppMatch, family int) string {
+	var b strings.Builder
+	switch app.Protocol {
+	case "tcp", "udp":
+		if app.DestinationPort != 0 {
+			fmt.Fprintf(&b, " meta l4proto %s th dport %d", app.Protocol, app.DestinationPort)
+		} else {
+			fmt.Fprintf(&b, " meta l4proto %s", app.Protocol)
+		}
+	case "icmp":
+		b.WriteString(" meta l4proto icmp")
+	case "icmpv6":
+		b.WriteString(" meta l4proto icmpv6")
+	}
+	prefix := "ip"
+	if family == 6 {
+		prefix = "ip6"
+	}
+	if srcAddr != "" {
+		fmt.Fprintf(&b, " %s saddr %s", prefix, srcAddr)
+	} else if srcBook != "" {
+		fmt.Fprintf(&b, " %s saddr @%s", prefix, addressBookSetName(srcBook, family))
+	}
+	if dstAddr != "" {
+		fmt.Fprintf(&b, " %s daddr %s", prefix, dstAddr)
+	} else if dstBook != "" {
+		fmt.Fprintf(&b, " %s daddr @%s", prefix, addressBookSetName(dstBook, family))
+	}
+	return b.String()
+}
+
+func addressBookSetName(name string, family int) string {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(name))
-	return fmt.Sprintf("addrbook_%x", h.Sum32())
+	return fmt.Sprintf("addrbook_%x_v%d", h.Sum32(), family)
+}
+
+func cidrFamily(entry string) int {
+	if strings.Contains(entry, ":") {
+		return 6
+	}
+	return 4
+}
+
+func splitCIDRFamilies(entries []string) (v4, v6 []string) {
+	for _, e := range entries {
+		if cidrFamily(e) == 6 {
+			v6 = append(v6, e)
+		} else {
+			v4 = append(v4, e)
+		}
+	}
+	return v4, v6
 }
 
 // canonicalCIDRs merges overlapping or adjacent IPv4 address-book entries into
 // non-overlapping CIDR intervals accepted by an nftables interval set.
 func canonicalCIDRs(entries []string) []string {
+	return canonicalCIDRsV4(entries)
+}
+
+func canonicalCIDRsV4(entries []string) []string {
 	type interval struct{ start, end uint64 }
 	intervals := make([]interval, 0, len(entries))
 	for _, entry := range entries {
@@ -206,6 +332,77 @@ func canonicalCIDRs(entries []string) []string {
 			v := uint32(start)
 			out = append(out, fmt.Sprintf("%s/%d", net.IPv4(byte(v>>24), byte(v>>16), byte(v>>8), byte(v)).String(), prefix))
 			start += block
+		}
+	}
+	return out
+}
+
+func canonicalCIDRsV6(entries []string) []string {
+	type interval struct{ start, end *big.Int }
+	intervals := make([]interval, 0, len(entries))
+	for _, entry := range entries {
+		prefix, err := netip.ParsePrefix(entry)
+		if err != nil {
+			addr, err2 := netip.ParseAddr(entry)
+			if err2 != nil || !addr.Is6() {
+				continue
+			}
+			prefix = netip.PrefixFrom(addr, 128)
+		}
+		addr := prefix.Addr()
+		if !addr.Is6() || addr.Is4In6() {
+			continue
+		}
+		prefix = prefix.Masked()
+		a16 := prefix.Addr().As16()
+		start := new(big.Int).SetBytes(a16[:])
+		size := new(big.Int).Lsh(big.NewInt(1), uint(128-prefix.Bits()))
+		end := new(big.Int).Add(start, size)
+		end.Sub(end, big.NewInt(1))
+		intervals = append(intervals, interval{start, end})
+	}
+	if len(intervals) == 0 {
+		return nil
+	}
+	sort.Slice(intervals, func(i, j int) bool {
+		c := intervals[i].start.Cmp(intervals[j].start)
+		if c == 0 {
+			return intervals[i].end.Cmp(intervals[j].end) < 0
+		}
+		return c < 0
+	})
+	merged := []interval{intervals[0]}
+	for _, iv := range intervals[1:] {
+		last := &merged[len(merged)-1]
+		nextStart := new(big.Int).Add(last.end, big.NewInt(1))
+		if iv.start.Cmp(nextStart) <= 0 {
+			if iv.end.Cmp(last.end) > 0 {
+				last.end = iv.end
+			}
+		} else {
+			merged = append(merged, iv)
+		}
+	}
+	var out []string
+	for _, iv := range merged {
+		start := new(big.Int).Set(iv.start)
+		for start.Cmp(iv.end) <= 0 {
+			remaining := new(big.Int).Sub(iv.end, start)
+			remaining.Add(remaining, big.NewInt(1))
+			exp := uint(remaining.BitLen() - 1)
+			align := uint(128)
+			if start.Sign() != 0 {
+				align = start.TrailingZeroBits()
+			}
+			if align < exp {
+				exp = align
+			}
+			block := new(big.Int).Lsh(big.NewInt(1), exp)
+			var raw [16]byte
+			start.FillBytes(raw[:])
+			addr := netip.AddrFrom16(raw)
+			out = append(out, addr.String()+"/"+strconv.Itoa(128-int(exp)))
+			start.Add(start, block)
 		}
 	}
 	return out

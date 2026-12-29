@@ -110,13 +110,14 @@ STATS 4 5 6 2 100000
 		t.Fatalf("unexpected derived stats: full=%d nat=%d", stats.TableFullDrops(), stats.TranslationFailures())
 	}
 
-	sessions := parseVPPSessions(`SESSION udp 192.0.2.10:40001 198.51.100.10:5000 198.51.100.1:40000 198.51.100.10:5000 trust|untrust|allow-udp 60
-SESSION tcp 198.51.100.10:50000 192.0.2.10:8080 198.51.100.10:50000 192.0.2.20:80 untrust|trust|allow-web-in 3599
-SESSION icmp 192.0.2.10 198.51.100.10 192.0.2.10 198.51.100.10 trust|untrust|allow-icmp 29
+	sessions := parseVPPSessions(`SESSION udp 192.0.2.10 40001 198.51.100.10 5000 198.51.100.1 40000 198.51.100.10 5000 trust|untrust|allow-udp 60
+SESSION tcp 198.51.100.10 50000 192.0.2.10 8080 198.51.100.10 50000 192.0.2.20 80 untrust|trust|allow-web-in 3599
+SESSION icmp 192.0.2.10 - 198.51.100.10 - 192.0.2.10 - 198.51.100.10 - trust|untrust|allow-icmp 29
+SESSION icmpv6 2001:db8:1::10 - 2001:db8:2::10 - 2001:db8:1::10 - 2001:db8:2::10 - trust|untrust|allow-icmpv6 29
 END
 `)
-	if len(sessions) != 3 {
-		t.Fatalf("want 3 sessions, got %d", len(sessions))
+	if len(sessions) != 4 {
+		t.Fatalf("want 4 sessions, got %d", len(sessions))
 	}
 	s := sessions[0]
 	if s.Protocol != "udp" || s.Src != "192.0.2.10" || s.SrcPort != "40001" || s.Dst != "198.51.100.10" ||
@@ -125,6 +126,9 @@ END
 	}
 	if sessions[2].SrcPort != "" || sessions[2].TransDstPort != "" {
 		t.Fatalf("ICMP session should not have ports: %+v", sessions[2])
+	}
+	if sessions[3].Protocol != "icmpv6" || sessions[3].Src != "2001:db8:1::10" || sessions[3].Dst != "2001:db8:2::10" {
+		t.Fatalf("unexpected IPv6 session: %+v", sessions[3])
 	}
 }
 
@@ -156,6 +160,36 @@ func TestLocalManagementRulesetAndCounters(t *testing.T) {
 	entries := canonicalCIDRs([]string{"192.0.2.0/24", "192.0.2.10"})
 	if len(entries) != 1 || entries[0] != "192.0.2.0/24" {
 		t.Fatalf("unexpected canonical CIDRs: %v", entries)
+	}
+}
+
+func TestRenderVPPConfigIPv6(t *testing.T) {
+	c := sampleConfig(t)
+	for _, args := range [][]string{
+		{"address-book", "v6-nets", "address", "2001:db8:1::/48"},
+		{"application", "icmpv6-echo", "protocol", "icmpv6"},
+		{"application-set", "v6-diag", "application", "icmpv6-echo"},
+		{"policy", "trust", "untrust", "allow-v6-icmp", "match", "application-set", "v6-diag", "source-address-book", "v6-nets", "then", "permit"},
+		{"policy", "mgmt", "local", "allow-ssh-v6", "match", "protocol", "tcp", "destination-port", "22", "then", "permit"},
+	} {
+		if err := c.Set(args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	out := RenderVPPConfig(c)
+	if !strings.Contains(out, "RULE trust untrust trust|untrust|allow-v6-icmp permit icmpv6 0 2001:db8:1::/48 any") {
+		t.Fatalf("IPv6 rule missing in VPP config:\n%s", out)
+	}
+	local := RenderLocalRuleset(c)
+	if !strings.Contains(local, `set addrbook_`) || !strings.Contains(local, "_v6") {
+		t.Errorf("IPv6 address-book set missing in local ruleset:\n%s", local)
+	}
+	if !strings.Contains(local, "meta nfproto ipv6 iifname @zone_mgmt meta l4proto tcp th dport 22") {
+		t.Errorf("IPv6 local rule missing:\n%s", local)
 	}
 }
 

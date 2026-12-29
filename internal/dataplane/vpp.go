@@ -351,44 +351,35 @@ func (d *VPPDataPlane) Sessions(cfg config.Config) ([]Session, error) {
 	return sessions, nil
 }
 
-func splitEndpoint(ep string) (string, string) {
-	if idx := strings.LastIndex(ep, ":"); idx > 0 {
-		return ep[:idx], ep[idx+1:]
-	}
-	return ep, ""
-}
-
 func parseVPPSessions(output string) []Session {
 	var sessions []Session
 	sc := bufio.NewScanner(strings.NewReader(output))
+	port := func(s string) string {
+		if s == "-" {
+			return ""
+		}
+		return s
+	}
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
-		if len(fields) == 0 || fields[0] != "SESSION" || len(fields) != 8 {
+		if len(fields) == 0 || fields[0] != "SESSION" || len(fields) != 12 {
 			continue
 		}
-		proto := fields[1]
-		expires, err := strconv.Atoi(fields[7])
+		expires, err := strconv.Atoi(fields[11])
 		if err != nil {
 			continue
 		}
-		src, srcPort := splitEndpoint(fields[2])
-		dst, dstPort := splitEndpoint(fields[3])
-		transSrc, transSrcPort := splitEndpoint(fields[4])
-		transDst, transDstPort := splitEndpoint(fields[5])
-		if proto != "tcp" && proto != "udp" {
-			srcPort, dstPort, transSrcPort, transDstPort = "", "", "", ""
-		}
 		sessions = append(sessions, Session{
-			Protocol:     proto,
-			Src:          src,
-			SrcPort:      srcPort,
-			Dst:          dst,
-			DstPort:      dstPort,
-			TransSrc:     transSrc,
-			TransSrcPort: transSrcPort,
-			TransDst:     transDst,
-			TransDstPort: transDstPort,
-			Rule:         strings.ReplaceAll(fields[6], "|", "/"),
+			Protocol:     fields[1],
+			Src:          fields[2],
+			SrcPort:      port(fields[3]),
+			Dst:          fields[4],
+			DstPort:      port(fields[5]),
+			TransSrc:     fields[6],
+			TransSrcPort: port(fields[7]),
+			TransDst:     fields[8],
+			TransDstPort: port(fields[9]),
+			Rule:         strings.ReplaceAll(fields[10], "|", "/"),
 			Expires:      expires,
 		})
 	}
