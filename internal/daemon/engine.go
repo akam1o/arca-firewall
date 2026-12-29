@@ -37,13 +37,15 @@ type persistentState struct {
 
 // Engine owns all configuration state.
 type Engine struct {
-	mu              sync.Mutex
-	ConfigPath      string
-	StatePath       string
-	HookDir         string
-	DP              dataplane.DataPlane
-	Logger          *log.Logger
-	Version         string
+	mu         sync.Mutex
+	ConfigPath string
+	StatePath  string
+	HookDir    string
+	DP         dataplane.DataPlane
+	Logger     *log.Logger
+	Version    string
+	// HAStatus optionally reports HA state for status output and metrics.
+	HAStatus        func() (text string, enabled bool, active bool)
 	RecentEvents    []dataplane.SessionEvent
 	Committed       config.Config
 	Candidate       config.Config
@@ -404,6 +406,72 @@ func (e *Engine) backupLocked() (string, error) {
 	return string(out) + "\n", nil
 }
 
+// SetLease sets the data plane HA lease.
+func (e *Engine) SetLease(seconds int) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.DP.SetLease(seconds)
+}
+
+// ExportSessions returns the active session snapshot for HA synchronization.
+func (e *Engine) ExportSessions() (string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.DP.ExportSessions()
+}
+
+// ImportSessions replaces local sessions with a synchronized snapshot.
+func (e *Engine) ImportSessions(text string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.DP.ImportSessions(text)
+}
+
+// ConfigForSync returns the committed configuration for HA synchronization.
+func (e *Engine) ConfigForSync() config.Config {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.Committed.Clone()
+}
+
+// SyncConfig applies a configuration received from the active HA peer.
+func (e *Engine) SyncConfig(cfg config.Config) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	cfg.EnsureDefaults()
+	cfg.Normalize()
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	curData, err := e.Committed.Marshal()
+	if err != nil {
+		return err
+	}
+	newData, err := cfg.Marshal()
+	if err != nil {
+		return err
+	}
+	if string(curData) == string(newData) {
+		return nil
+	}
+	previousActive := e.activeConfigLocked()
+	if err := e.applyWithRestore(cfg, previousActive); err != nil {
+		return err
+	}
+	e.Committed = cfg.Clone()
+	e.Candidate = cfg.Clone()
+	if e.timer != nil {
+		e.timer.Stop()
+		e.timer = nil
+	}
+	e.Pending = nil
+	if err := e.persistLocked(); err != nil {
+		return err
+	}
+	e.Logger.Printf("configuration synchronized from HA peer")
+	return nil
+}
+
 // Backup returns the committed configuration as a portable JSON backup bundle.
 func (e *Engine) Backup() (string, error) {
 	e.mu.Lock()
@@ -527,6 +595,17 @@ func (e *Engine) Metrics() (string, error) {
 	fmt.Fprintf(&b, "arca_firewall_sessions_active %d\n", stats.Count)
 	b.WriteString("# TYPE arca_firewall_sessions_limit gauge\n")
 	fmt.Fprintf(&b, "arca_firewall_sessions_limit %d\n", stats.Max)
+	if e.HAStatus != nil {
+		_, enabled, active := e.HAStatus()
+		if enabled {
+			v := 0
+			if active {
+				v = 1
+			}
+			b.WriteString("# TYPE arca_firewall_ha_active gauge\n")
+			fmt.Fprintf(&b, "arca_firewall_ha_active %d\n", v)
+		}
+	}
 	return b.String(), nil
 }
 
@@ -927,6 +1006,14 @@ func (e *Engine) showStatusLocked() (string, error) {
 		fmt.Fprintf(&b, "Conntrack sessions: %d/%d (insert_failed=%d drop=%d early_drop=%d)\n", st.Count, st.Max, st.InsertFailed, st.Drop, st.EarlyDrop)
 		fmt.Fprintf(&b, "NAT translation failures: %d\n", st.TranslationFailures())
 	}
+	if e.HAStatus != nil {
+		if text, enabled, _ := e.HAStatus(); enabled {
+			b.WriteString(text)
+			if !strings.HasSuffix(text, "\n") {
+				b.WriteString("\n")
+			}
+		}
+	}
 	return b.String(), nil
 }
 
@@ -1050,6 +1137,6 @@ const helpText = `Commands:
   show security address-book        configured address books
   show security applications        configured applications and application sets
   show system events                recent session start/close events
-  show system status                daemon and conntrack status
+  show system status                daemon, HA and conntrack status
   exit / quit                       leave configuration mode or quit
 `

@@ -31,6 +31,9 @@ type DataPlane interface {
 	Sessions(cfg config.Config) ([]Session, error)
 	ConntrackStats() (ConntrackStats, error)
 	DrainEvents() ([]SessionEvent, error)
+	SetLease(seconds int) error
+	ExportSessions() (string, error)
+	ImportSessions(text string) error
 }
 
 // SessionEvent is a session start/close event emitted by the data plane.

@@ -25,6 +25,9 @@ type fakeDP struct {
 	counters       map[string]uint64
 	sessions       []dataplane.Session
 	events         []dataplane.SessionEvent
+	leaseSeconds   int
+	exported       string
+	imported       string
 }
 
 func (f *fakeDP) Apply(cfg, prev config.Config) error {
@@ -54,6 +57,9 @@ func (f *fakeDP) ConntrackStats() (dataplane.ConntrackStats, error) {
 	return dataplane.ConntrackStats{Count: 1, Max: 100}, nil
 }
 func (f *fakeDP) DrainEvents() ([]dataplane.SessionEvent, error) { return f.events, nil }
+func (f *fakeDP) SetLease(seconds int) error                     { f.leaseSeconds = seconds; return nil }
+func (f *fakeDP) ExportSessions() (string, error)                { return f.exported, nil }
+func (f *fakeDP) ImportSessions(text string) error               { f.imported = text; return nil }
 
 func newTestEngine(t *testing.T, dp *fakeDP) (*Engine, string) {
 	t.Helper()

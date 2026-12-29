@@ -438,6 +438,61 @@ func parseVPPEvents(output string) []SessionEvent {
 	return events
 }
 
+// SetLease sets the data plane lease deadline used for HA fencing. Seconds
+// <= 0 makes the lease active but expired (drop forwarding immediately).
+// A negative value disables lease enforcement entirely (standalone mode).
+func (d *VPPDataPlane) SetLease(seconds int) error {
+	arg := strconv.Itoa(seconds)
+	if seconds < 0 {
+		arg = "off"
+	}
+	out, err := d.run(d.VppctlPath, "arca-fw", "lease", arg)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(out)) != "OK" {
+		return fmt.Errorf("vpp arca-fw lease failed: %s", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// ExportSessions returns the active session snapshot text for HA sync.
+func (d *VPPDataPlane) ExportSessions() (string, error) {
+	out, err := d.run(d.VppctlPath, "arca-fw", "export", "sessions")
+	if err != nil {
+		return "", err
+	}
+	return string(out), nil
+}
+
+// ImportSessions replaces the session table with a snapshot from the active node.
+func (d *VPPDataPlane) ImportSessions(text string) error {
+	if strings.TrimSpace(text) == "" {
+		text = "END\n"
+	}
+	tmp, err := os.CreateTemp("", "arca-fw-sessions-*.txt")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.WriteString(text); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	out, err := d.run(d.VppctlPath, "arca-fw", "import", "sessions", name)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(out)) != "OK" {
+		return fmt.Errorf("vpp arca-fw import sessions failed: %s", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 func parseLocalConntrack(output string, permit map[uint32]config.Policy) []Session {
 	var sessions []Session
 	sc := bufio.NewScanner(strings.NewReader(output))
