@@ -93,6 +93,22 @@ arca-firewalld
   設定検証を行い、コミットと同じ失敗時復元動作で原子的に適用し、永続化して
   確定待ちコミットを解除します。
 
+## Suricata 連携（v0.10）
+
+- `internal/suricata` が設定された Suricata EVE JSON ファイルを追尾し、
+  `alert`/`drop` イベントを解析して `Engine.HandleSuricataAlert` を呼びます。
+- エンジンは直近 200 件のアラート、シグネチャ／カテゴリ／重要度別カウンタ、期限付き
+  送信元ブロックマップをメモリに保持します。期限切れはデーモンの監視ループが削除し、
+  ブロックリストは `vppctl arca-fw clear blocks` / `block <ip>` で VPP プラグインへ
+  反映します。
+- VPP `arca_fw` プラグインは最大 1024 件の IPv4/IPv6 送信元ブロックを保持し、
+  IPv4/IPv6 の prerouting でセッション検索前に一致パケットを破棄します。ブロックは
+  メモリ上のみで、VPP／デーモン再起動時に消えます。
+- `show security suricata` は設定、直近アラート、ブロック送信元を表示し、メトリクスは
+  アラート件数、ブロック中送信元数、総ブロック数を公開します。
+- `suricata` 設定セクション以前の v0.1〜v0.8 の旧バックアップチェックサムは、
+  v0.9 以前の JSON レイアウトで検証します。
+
 ## NETCONF（v0.9）
 
 - `internal/netconf` が SSH サブシステム `netconf` と RFC 6242 チャンクフレーミングを

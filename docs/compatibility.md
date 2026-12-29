@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.9)
+## Supported platforms (v0.10)
 
 | Component | Supported |
 | --- | --- |
@@ -18,7 +18,9 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 ## Package and install policy
 
 - `scripts/build-deb.sh` / `make deb` builds `arca-firewall_<version>_amd64.deb`.
-- The package depends on `vpp-crypto-engines` for IPsec crypto handlers.
+- The package depends on `vpp-crypto-engines` for IPsec crypto handlers and
+  suggests `suricata` for EVE JSON alert generation (not required for basic
+  operation).
 - The package installs `/usr/bin/arca-firewalld`, `/usr/bin/arcafwctl`,
   `/usr/bin/arcafw-witness`, the VPP plugin, the systemd units
   (`arca-firewalld.service`, `arca-firewall-vpp-ifaces.service`,
@@ -46,23 +48,28 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 - Configuration is JSON with `schema_version` (defaults to 1 when absent, so
   v0.1-v0.5 configurations load unchanged).
 - New optional fields in v0.x are additive; missing fields receive defaults
-  (for example `flow` defaults, empty address books/application sets/NAT rules).
+  (for example `flow` defaults, empty address books/application sets/NAT rules,
+  disabled `suricata` section with `/var/log/suricata/eve.json` and 300s
+  block timeout).
 - Unknown `schema_version` values are rejected at validation/commit time before
   changing the data plane.
 - Validation rejects undefined references (zones, address books, applications,
   application-set members) and invalid NAT/protocol parameters before apply.
 - Configuration backups use `format: arca-firewall-backup`, `version: 1`, and a
   SHA-256 checksum of the normalized configuration. Restore verifies the format,
-  version, checksum and validation before applying.
+  version, checksum and validation before applying. Backups created by
+  v0.1-v0.8 (without the `suricata` section / older `schema_version` layout)
+  remain accepted via legacy checksum verification.
 
 ## CLI compatibility
 
 - Commands documented in `README.md` and `arcafwctl help` are the stable CLI
   surface for v0.x: `configure`, `show`, `show | compare`, `set`/`delete`,
   `commit check`, `commit`, `commit confirmed <minutes>`, `rollback`, `backup`,
-  `restore`, `set ipsec profile`, `delete ipsec profile`, `show security
-  policies`, `show security policy-match`, `show security flow session`,
-  `show security nat`, `show security ipsec`, `show security ipsec sa`,
+  `restore`, `set ipsec profile`, `delete ipsec profile`,
+  `set suricata`, `delete suricata`, `show security policies`,
+  `show security policy-match`, `show security flow session`, `show security nat`,
+  `show security ipsec`, `show security ipsec sa`, `show security suricata`,
   `show security address-book`, `show security applications`,
   `show system status`, `show system events`. `show system status` includes HA role/lease information
   when HA is enabled.
@@ -90,7 +97,10 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   (`urn:arca-firewall:config:1.0`), full candidate replacement in
   `edit-config`, and without lock/unlock, startup datastore or subtree
   filtering. See [netconf.md](netconf.md).
-- Suricata integration is planned for v0.10.
+- Suricata integration is EVE JSON tailing (IDS/log-driven) with optional
+  in-memory source-IP blocking in the VPP plugin; it does not embed Suricata or
+  mirror traffic, blocks are not persisted/HA-synced, and all alert/drop events
+  are treated equally. See [suricata.md](suricata.md).
 - VPP data interfaces and addresses are configured by
   `arca-firewall-vpp-ifaces.service` from `/etc/arca-firewall/vpp-ifaces.conf`
   (or externally); if VPP restarts, the setup unit recreates them and the

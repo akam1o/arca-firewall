@@ -118,6 +118,8 @@ Configuration is represented in namespace `urn:arca-firewall:config:1.0`:
     <policy name="allow-ssh" from-zone="mgmt" to-zone="local"
             protocol="tcp" destination-port="22" action="permit"/>
   </policies>
+  <suricata enabled="false" eve-log="/var/log/suricata/eve.json"
+            block-alerts="false" block-timeout="300"/>
   <flow session-limit="100000" tcp-established="3600"
         tcp-unreplied="30" udp-timeout="30" icmp-timeout="30"/>
 </config>

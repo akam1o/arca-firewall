@@ -72,6 +72,12 @@ v0.9 exposes configuration operations over NETCONF over SSH using the same
 candidate/running workflow and validation/commit engine as the CLI. The XML
 schema is custom (`urn:arca-firewall:config:1.0`); see `docs/netconf.md`.
 
+## Suricata
+
+v0.10 tails Suricata EVE JSON alerts in the daemon and can push alert source
+addresses into a VPP plugin blocklist for automatic temporary blocking. The
+integration is log-driven rather than inline IPS; see `docs/suricata.md`.
+
 ## Limitations
 
 - IPv6 NAT/NAPT is not implemented; NAT rules are IPv4 only.

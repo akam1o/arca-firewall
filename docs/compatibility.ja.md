@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.9）
+## 対応環境（v0.10）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -18,7 +18,8 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 ## パッケージとインストール方針
 
 - `scripts/build-deb.sh` / `make deb` で `arca-firewall_<version>_amd64.deb` を生成します。
-- パッケージは IPsec 暗号ハンドラ用に `vpp-crypto-engines` へ依存します。
+- パッケージは IPsec 暗号ハンドラ用に `vpp-crypto-engines` へ依存し、
+  EVE JSON アラート生成用に `suricata` を推奨します（基本動作には必須ではありません）。
 - パッケージは `/usr/bin/arca-firewalld`、`/usr/bin/arcafwctl`、
   `/usr/bin/arcafw-witness`、VPP プラグイン、systemd ユニット
   （`arca-firewalld.service`、`arca-firewall-vpp-ifaces.service`、
@@ -43,23 +44,27 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 - 設定は `schema_version` 付きの JSON です（省略時は 1 として扱うため、v0.1〜v0.5 の
   設定をそのまま読み込めます）。
 - v0.x の新規フィールドは追加方式とし、未指定フィールドには既定値を適用します
-  （`flow` の既定値、空のアドレス帳・アプリケーションセット・NAT ルールなど）。
+  （`flow` の既定値、空のアドレス帳・アプリケーションセット・NAT ルール、
+  無効な `suricata` セクションと `/var/log/suricata/eve.json`、300 秒の
+  ブロックタイムアウトなど）。
 - 未対応の `schema_version` は検証・コミット時にデータプレーンへ触れる前に拒否します。
 - 未定義参照（ゾーン、アドレス帳、アプリケーション、アプリケーションセットメンバー）や
   不正な NAT・プロトコルパラメータも適用前に拒否します。
 - 設定バックアップは `format: arca-firewall-backup`、`version: 1`、正規化設定の
   SHA-256 チェックサムを持ちます。復元時は形式・バージョン・チェックサム・検証を
-  確認してから適用します。
+  確認してから適用します。`suricata` セクション以前の v0.1〜v0.8 のバックアップも
+  旧形式チェックサム検証により復元できます。
 
 ## CLI の互換性
 
 - `README.md` と `arcafwctl help` に記載したコマンドを v0.x の安定 CLI とします:
   `configure`、`show`、`show | compare`、`set`/`delete`、`commit check`、`commit`、
   `commit confirmed <分>`、`rollback`、`backup`、`restore`、`set ipsec profile`、
-  `delete ipsec profile`、`show security policies`、`show security policy-match`、
-  `show security flow session`、`show security nat`、`show security ipsec`、
-  `show security ipsec sa`、`show security address-book`、`show security applications`、
-  `show system status`、`show system events`。HA 有効時の `show system status` は HA ロールとリース情報を
+  `delete ipsec profile`、`set suricata`、`delete suricata`、`show security policies`、
+  `show security policy-match`、`show security flow session`、`show security nat`、
+  `show security ipsec`、`show security ipsec sa`、`show security suricata`、
+  `show security address-book`、`show security applications`、`show system status`、
+  `show system events`。HA 有効時の `show system status` は HA ロールとリース情報を
   含みます。
 - マイナーリリースではコマンドや出力列の追加があります。人間向けの表形式は機械可読
   API ではないため、単発コマンドの安定したフィールドを使うか、メトリクスには
@@ -82,7 +87,9 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   （`urn:arca-firewall:config:1.0`）、`edit-config` は候補全体の置換、lock/unlock・
   startup データストア・サブツリーフィルタは未対応です（[netconf.ja.md](netconf.ja.md)
   参照）。
-- Suricata 連携は v0.10 で計画しています。
+- Suricata 連携は EVE JSON 追尾（IDS／ログ駆動）と VPP プラグインのメモリ上の
+  送信元 IP ブロックです。Suricata 本体の同梱や通信ミラー、ブロックの永続化・HA 同期、
+  イベントの重要度別フィルタはありません（[suricata.ja.md](suricata.ja.md) 参照）。
 - VPP のデータインターフェースとアドレスは
   `/etc/arca-firewall/vpp-ifaces.conf` から `arca-firewall-vpp-ifaces.service` が設定
   します（または外部で設定）。VPP 再起動時は systemd の順序でインターフェースを再作成し、

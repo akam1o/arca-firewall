@@ -65,6 +65,16 @@ implementation structure.
   firewall host (for example a replacement/second host), persisting it across
   restarts.
 
+### Suricata EVE JSON integration (v0.10)
+
+- Tails Suricata EVE JSON alerts (`suricata` configuration section), logs them
+  and exposes recent alerts via `arcafwctl show security suricata` and
+  Prometheus metrics.
+- Optional automatic source blocking (`block-alerts` / `block-timeout`) using
+  the VPP plugin dynamic IPv4/IPv6 blocklist with automatic expiry.
+- See [docs/suricata.md](docs/suricata.md) for configuration, verification and
+  limitations.
+
 ### NETCONF over SSH (v0.9)
 
 - NETCONF over SSH server (SSH subsystem `netconf`) exposing candidate/running
@@ -128,7 +138,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.9.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.10.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -139,8 +149,9 @@ addresses after VPP starts or restarts. Supported platforms, upgrade/downgrade
 and compatibility policies are in [docs/compatibility.md](docs/compatibility.md);
 standalone stability results are in [docs/stability.md](docs/stability.md),
 active/standby HA deployment and verification are in [docs/ha.md](docs/ha.md),
-IPsec VPN configuration is in [docs/ipsec.md](docs/ipsec.md), and NETCONF over
-SSH is in [docs/netconf.md](docs/netconf.md).
+IPsec VPN configuration is in [docs/ipsec.md](docs/ipsec.md), NETCONF over SSH
+is in [docs/netconf.md](docs/netconf.md), and Suricata integration is in
+[docs/suricata.md](docs/suricata.md).
 
 Install the plugin into VPP's plugin directory (for example
 `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`) and restart VPP.
@@ -183,6 +194,7 @@ sudo arcafwctl show security policies
 sudo arcafwctl show security flow session
 sudo arcafwctl show security nat
 sudo arcafwctl show security ipsec
+sudo arcafwctl show security suricata
 sudo arcafwctl show security address-book
 sudo arcafwctl show security applications
 sudo arcafwctl show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
@@ -255,3 +267,7 @@ arca-fw# show security nat
 - NETCONF uses a custom XML schema (`urn:arca-firewall:config:1.0`), full
   candidate replacement for `edit-config`, and does not implement lock/unlock,
   startup datastore or subtree filtering. See [docs/netconf.md](docs/netconf.md).
+- Suricata integration tails EVE JSON (IDS/log-driven) and optionally blocks
+  alert source IPs in memory; Suricata is not embedded, automatic blocks are not
+  persisted/HA-synced, and all alert/drop events are treated equally. See
+  [docs/suricata.md](docs/suricata.md).

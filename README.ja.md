@@ -54,6 +54,14 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - `arcafwctl restore <file>` はバックアップを検証して原子的に適用し、再起動後も
   維持します（別ホストへの復元にも利用可能）。
 
+### Suricata EVE JSON 連携（v0.10）
+
+- Suricata EVE JSON アラートを追尾（`suricata` 設定セクション）してログ出力し、
+  `arcafwctl show security suricata` と Prometheus メトリクスで直近アラートを公開。
+- VPP プラグインの動的 IPv4/IPv6 ブロックリストと自動期限切れによる任意の送信元
+  自動ブロック（`block-alerts` / `block-timeout`）。
+- 設定、検証結果、制約は [docs/suricata.ja.md](docs/suricata.ja.md) を参照。
+
 ### NETCONF over SSH（v0.9）
 
 - NETCONF over SSH サーバ（SSH サブシステム `netconf`）で候補／確定済み設定、
@@ -113,7 +121,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.9.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.10.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -124,7 +132,8 @@ sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
 [docs/compatibility.ja.md](docs/compatibility.ja.md)、単体構成の安定性検証結果は
 [docs/stability.ja.md](docs/stability.ja.md)、アクティブ／スタンバイ HA の導入と検証は
 [docs/ha.ja.md](docs/ha.ja.md)、IPsec VPN の設定は [docs/ipsec.ja.md](docs/ipsec.ja.md)、
-NETCONF over SSH は [docs/netconf.ja.md](docs/netconf.ja.md) を参照してください。
+NETCONF over SSH は [docs/netconf.ja.md](docs/netconf.ja.md)、Suricata 連携は
+[docs/suricata.ja.md](docs/suricata.ja.md) を参照してください。
 
 プラグインを VPP のプラグインディレクトリ（例:
 `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so`）へインストールし、VPP を
@@ -165,6 +174,7 @@ sudo arcafwctl show security policies
 sudo arcafwctl show security flow session
 sudo arcafwctl show security nat
 sudo arcafwctl show security ipsec
+sudo arcafwctl show security suricata
 sudo arcafwctl show security address-book
 sudo arcafwctl show security applications
 sudo arcafwctl show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
@@ -234,3 +244,6 @@ arca-fw# show security nat
 - NETCONF は独自 XML スキーマ（`urn:arca-firewall:config:1.0`）を使用し、
   `edit-config` は候補設定全体の置換のみです。lock/unlock、startup データストア、
   サブツリーフィルタは未対応です（[docs/netconf.ja.md](docs/netconf.ja.md) 参照）。
+- Suricata 連携は EVE JSON 追尾（IDS／ログ駆動）で、送信元 IP をメモリ上でブロック
+  します。Suricata 本体の同梱、ブロックの永続化・HA 同期、イベントの重要度別フィルタは
+  ありません（[docs/suricata.ja.md](docs/suricata.ja.md) 参照）。

@@ -105,6 +105,22 @@ touching the data plane.
   atomically with the same restore-on-failure behavior as commit, persists it,
   and clears any pending confirmed commit.
 
+## Suricata integration (v0.10)
+
+- `internal/suricata` tails the configured Suricata EVE JSON file, parses
+  `alert`/`drop` events and calls `Engine.HandleSuricataAlert`.
+- The engine keeps the last 200 alerts, per-signature/category/severity
+  counters and an in-memory blocked-source map with expiry. Expired entries are
+  removed by the daemon monitor loop and the blocklist is pushed to the VPP
+  plugin via `vppctl arca-fw clear blocks` / `block <ip>`.
+- The VPP `arca_fw` plugin keeps up to 1024 IPv4/IPv6 source blocks and drops
+  matching packets in IPv4/IPv6 prerouting before session lookup. Blocks are
+  in-memory only and are cleared on VPP/daemon restart.
+- `show security suricata` lists configuration, recent alerts and blocked
+  sources; metrics expose alert counts, blocked sources and total blocks.
+- Legacy backup checksums from v0.1-v0.8 (before the `suricata` config section)
+  are verified using the pre-v0.9 JSON layout.
+
 ## NETCONF (v0.9)
 
 - `internal/netconf` implements an SSH server with subsystem `netconf` and

@@ -66,6 +66,12 @@ v0.9 では CLI と同じ候補／確定済みワークフローと検証・コ�
 NETCONF over SSH で設定操作を提供します。XML スキーマは独自
 （`urn:arca-firewall:config:1.0`）です。詳細は `docs/netconf.ja.md` を参照してください。
 
+## Suricata
+
+v0.10 ではデーモンが Suricata EVE JSON アラートを追尾し、アラート送信元アドレスを
+VPP プラグインのブロックリストへ反映して一時的な自動ブロックを行えます。インライン
+IPS ではなくログ駆動の連携です。詳細は `docs/suricata.ja.md` を参照してください。
+
 ## 制約
 
 - IPv6 の NAT/NAPT は未対応です（NAT ルールは IPv4 のみ）。
