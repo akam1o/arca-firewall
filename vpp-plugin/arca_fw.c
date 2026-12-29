@@ -25,6 +25,7 @@
 #include <vnet/udp/udp.h>
 #include <vnet/tcp/tcp.h>
 #include <vpp/app/version.h>
+#include <vppinfra/lock.h>
 #include <vppinfra/bihash_40_8.h>
 #include <vppinfra/bihash_template.h>
 #include <vppinfra/bihash_template.c>
@@ -186,6 +187,8 @@ typedef struct {
   u32 ipsec_local[ARCA_MAX_IPSEC_LOCAL];
   u32 ipsec_remote[ARCA_MAX_IPSEC_LOCAL];
   int n_ipsec_local;
+
+  clib_spinlock_t lock;
 } arca_fw_main_t;
 
 static arca_fw_main_t fw_main;
@@ -203,7 +206,7 @@ typedef struct {
 static u32
 arca_now (void)
 {
-  return (u32) clib_time_now (&fw_main.vm->clib_time);
+  return (u32) vlib_time_now (vlib_get_main ());
 }
 
 static int
@@ -273,18 +276,24 @@ block_add (const char *text)
   arca_block_t nb;
   if (block_parse (text, &nb) != 0)
     return -1;
+  clib_spinlock_lock (&fw_main.lock);
   int free_idx = -1;
   for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
     arca_block_t *b = &fw_main.blocks[i];
-    if (b->used && block_same (b, &nb))
+    if (b->used && block_same (b, &nb)) {
+      clib_spinlock_unlock (&fw_main.lock);
       return 0;
+    }
     if (!b->used && free_idx < 0)
       free_idx = i;
   }
-  if (free_idx < 0)
+  if (free_idx < 0) {
+    clib_spinlock_unlock (&fw_main.lock);
     return -2;
+  }
   fw_main.blocks[free_idx] = nb;
   fw_main.blocks[free_idx].used = 1;
+  clib_spinlock_unlock (&fw_main.lock);
   return 0;
 }
 
@@ -294,25 +303,30 @@ block_del (const char *text)
   arca_block_t nb;
   if (block_parse (text, &nb) != 0)
     return -1;
+  clib_spinlock_lock (&fw_main.lock);
   for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
     arca_block_t *b = &fw_main.blocks[i];
     if (b->used && block_same (b, &nb)) {
       b->used = 0;
-      return 0;
+      break;
     }
   }
+  clib_spinlock_unlock (&fw_main.lock);
   return 0;
 }
 
 static void
 block_clear (void)
 {
+  clib_spinlock_lock (&fw_main.lock);
   memset (fw_main.blocks, 0, sizeof (fw_main.blocks));
+  clib_spinlock_unlock (&fw_main.lock);
 }
 
 static void
 show_blocks (vlib_main_t *vm)
 {
+  clib_spinlock_lock (&fw_main.lock);
   for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
     arca_block_t *b = &fw_main.blocks[i];
     if (!b->used)
@@ -329,6 +343,7 @@ show_blocks (vlib_main_t *vm)
       vlib_cli_output (vm, "BLOCK %s", buf);
     }
   }
+  clib_spinlock_unlock (&fw_main.lock);
   vlib_cli_output (vm, "END");
 }
 
@@ -1075,6 +1090,7 @@ load_config_file (const char *path, char *err, int err_len)
   }
 
   /* Preserve unrelated sessions across reload. */
+  clib_spinlock_lock (&fw_main.lock);
   fw_main.n_zones = next->n_zones;
   memcpy (fw_main.zone_names, next->zone_names, sizeof (fw_main.zone_names));
   memcpy (fw_main.zone_by_iface, next->zone_by_iface, sizeof (fw_main.zone_by_iface));
@@ -1093,6 +1109,7 @@ load_config_file (const char *path, char *err, int err_len)
   clib_mem_free (next);
 
   prune_sessions_for_config ();
+  clib_spinlock_unlock (&fw_main.lock);
 
   /* Enable feature arcs on all current interfaces (including unassigned ones,
      so traffic from unassigned interfaces is denied). */
@@ -1130,6 +1147,7 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
   u32 n = frame->n_vectors;
   u32 *from = vlib_frame_vector_args (frame);
   u16 *nexts = clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
+  clib_spinlock_lock (&fw_main.lock);
   u32 now = arca_now ();
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
@@ -1169,6 +1187,7 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
       }
     }
   }
+  clib_spinlock_unlock (&fw_main.lock);
   vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
   clib_mem_free (nexts);
   return n;
@@ -1185,6 +1204,7 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
   u32 n = frame->n_vectors;
   u32 *from = vlib_frame_vector_args (frame);
   u16 *nexts = clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
+  clib_spinlock_lock (&fw_main.lock);
   u32 now = arca_now ();
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
@@ -1281,6 +1301,7 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     fw_session_add_keys (idx, s);
     fw_event_add (1, s, NULL);
   }
+  clib_spinlock_unlock (&fw_main.lock);
   vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
   clib_mem_free (nexts);
   return n;
@@ -1558,8 +1579,8 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
   u32 n = frame->n_vectors;
   u32 *from = vlib_frame_vector_args (frame);
   u16 *nexts = clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
+  clib_spinlock_lock (&fw_main.lock);
   u32 now = arca_now ();
-
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     vnet_feature_next_u16 (&nexts[i], b);
@@ -1661,6 +1682,7 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
       }
     }
   }
+  clib_spinlock_unlock (&fw_main.lock);
   vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
   clib_mem_free (nexts);
   return n;
@@ -1677,8 +1699,8 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
   u32 n = frame->n_vectors;
   u32 *from = vlib_frame_vector_args (frame);
   u16 *nexts = clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
+  clib_spinlock_lock (&fw_main.lock);
   u32 now = arca_now ();
-
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     vnet_feature_next_u16 (&nexts[i], b);
@@ -1874,6 +1896,7 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
     }
     rewrite_packet (b, l3_off, ip4, proto, t_src, t_dst, t_sport, t_dport);
   }
+  clib_spinlock_unlock (&fw_main.lock);
   vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
   clib_mem_free (nexts);
   return n;
@@ -1927,6 +1950,7 @@ VNET_FEATURE_INIT (arca_fw_postrouting_feature, static) = {
 static void
 show_rules (vlib_main_t *vm)
 {
+  clib_spinlock_lock (&fw_main.lock);
   for (int i = 0; i < fw_main.n_rules; i++)
     vlib_cli_output (vm, "RULE %s %llu", fw_main.rules[i].key, fw_main.rules[i].hits);
   for (int i = 0; i < fw_main.n_nat; i++)
@@ -1934,11 +1958,13 @@ show_rules (vlib_main_t *vm)
   vlib_cli_output (vm, "STATS %llu %llu %llu %d %u", fw_main.default_drops,
                    fw_main.session_limit_drops, fw_main.nat_failures,
                    fw_main.active_sessions, fw_main.session_limit);
+  clib_spinlock_unlock (&fw_main.lock);
 }
 
 static void
 show_sessions (vlib_main_t *vm)
 {
+  clib_spinlock_lock (&fw_main.lock);
   u32 now = arca_now ();
   for (int i = 0; i < ARCA_MAX_SESSIONS; i++) {
     arca_session_t *s = &fw_main.sessions[i];
@@ -1970,12 +1996,14 @@ show_sessions (vlib_main_t *vm)
     vlib_cli_output (vm, "SESSION %s %s %s %s %s %s %s %s %s %s %u", proto_name (s->proto),
                      os, osp, od, odp, ts, tsp, td, tdp, s->rule_key, rem);
   }
+  clib_spinlock_unlock (&fw_main.lock);
   vlib_cli_output (vm, "END");
 }
 
 static void
 export_sessions (vlib_main_t *vm)
 {
+  clib_spinlock_lock (&fw_main.lock);
   u32 now = arca_now ();
   for (int i = 0; i < ARCA_MAX_SESSIONS; i++) {
     arca_session_t *s = &fw_main.sessions[i];
@@ -2006,6 +2034,7 @@ export_sessions (vlib_main_t *vm)
                      proto_name (s->proto), os, osp, od, odp, ts, tsp, td, tdp,
                      s->rule_key, rem, s->seen_reply);
   }
+  clib_spinlock_unlock (&fw_main.lock);
   vlib_cli_output (vm, "END");
 }
 
@@ -2039,6 +2068,7 @@ import_sessions_file (vlib_main_t *vm, const char *path)
     vlib_cli_output (vm, "ERR open %s failed", path);
     return -1;
   }
+  clib_spinlock_lock (&fw_main.lock);
   reset_sessions_silent ();
   u32 now = arca_now ();
   char line[4096];
@@ -2111,6 +2141,7 @@ import_sessions_file (vlib_main_t *vm, const char *path)
     fw_session_add_keys (idx, s);
   }
   fclose (f);
+  clib_spinlock_unlock (&fw_main.lock);
   vlib_cli_output (vm, "OK");
   return 0;
 }
@@ -2118,6 +2149,7 @@ import_sessions_file (vlib_main_t *vm, const char *path)
 static void
 show_events (vlib_main_t *vm, int drain)
 {
+  clib_spinlock_lock (&fw_main.lock);
   for (int i = 0; i < fw_main.event_count; i++) {
     arca_event_t *ev = &fw_main.events[(fw_main.event_head + i) % ARCA_MAX_EVENTS];
     char os[INET6_ADDRSTRLEN], od[INET6_ADDRSTRLEN], ts[INET6_ADDRSTRLEN], td[INET6_ADDRSTRLEN];
@@ -2149,6 +2181,7 @@ show_events (vlib_main_t *vm, int drain)
     fw_main.event_head = 0;
     fw_main.event_count = 0;
   }
+  clib_spinlock_unlock (&fw_main.lock);
   vlib_cli_output (vm, "END");
 }
 
@@ -2175,17 +2208,21 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     return 0;
   }
   if (unformat (input, "lease off")) {
+    clib_spinlock_lock (&fw_main.lock);
     fw_main.lease_active = 0;
     fw_main.lease_until = 0;
+    clib_spinlock_unlock (&fw_main.lock);
     vlib_cli_output (vm, "OK");
     return 0;
   }
   if (unformat (input, "lease %d", &secs)) {
+    clib_spinlock_lock (&fw_main.lock);
     fw_main.lease_active = 1;
     if (secs <= 0)
       fw_main.lease_until = 0;
     else
       fw_main.lease_until = arca_now () + (u32) secs;
+    clib_spinlock_unlock (&fw_main.lock);
     vlib_cli_output (vm, "OK");
     return 0;
   }
@@ -2253,6 +2290,7 @@ static clib_error_t *
 arca_fw_init (vlib_main_t *vm)
 {
   memset (&fw_main, 0, sizeof (fw_main));
+  clib_spinlock_init (&fw_main.lock);
   fw_main.vm = vm;
   fw_main.session_limit = 100000;
   fw_main.timeout_tcp_established = 3600;
