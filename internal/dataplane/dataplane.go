@@ -35,6 +35,7 @@ type DataPlane interface {
 	ExportSessions() (string, error)
 	ImportSessions(text string) error
 	IPsecStatus(details bool) (string, error)
+	SetBlockedSources(sources []string) error
 }
 
 // SessionEvent is a session start/close event emitted by the data plane.

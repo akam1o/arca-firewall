@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
+	"github.com/akam1o/arca-firewall/internal/suricata"
 )
 
 type fakeDP struct {
@@ -28,6 +31,7 @@ type fakeDP struct {
 	leaseSeconds   int
 	exported       string
 	imported       string
+	blocked        []string
 }
 
 func (f *fakeDP) Apply(cfg, prev config.Config) error {
@@ -61,6 +65,10 @@ func (f *fakeDP) SetLease(seconds int) error                     { f.leaseSecond
 func (f *fakeDP) ExportSessions() (string, error)                { return f.exported, nil }
 func (f *fakeDP) ImportSessions(text string) error               { f.imported = text; return nil }
 func (f *fakeDP) IPsecStatus(details bool) (string, error)       { return "No active IPsec SAs.\n", nil }
+func (f *fakeDP) SetBlockedSources(sources []string) error {
+	f.blocked = append([]string(nil), sources...)
+	return nil
+}
 
 func newTestEngine(t *testing.T, dp *fakeDP) (*Engine, string) {
 	t.Helper()
@@ -442,5 +450,80 @@ func TestEngineDatastoreMethods(t *testing.T) {
 	}
 	if err := e.DiscardCandidate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSuricataAlertsBlockAndExpire(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	e.Logger = log.New(io.Discard, "", 0)
+	for _, cmd := range []string{
+		"set suricata enabled true",
+		"set suricata eve-log /var/log/suricata/eve.json",
+		"set suricata block-alerts true",
+		"set suricata block-timeout 1",
+	} {
+		if _, err := e.Execute(cmd, "configure"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	alert := suricata.Alert{
+		Timestamp: "2026-01-01T00:00:00Z", EventType: "alert",
+		SrcIP: "192.0.2.50", SrcPort: 12345, DstIP: "198.51.100.10", DstPort: 443, Proto: "TCP",
+		Signature: "ET TEST alert", SignatureID: 2000001, Category: "Test", Severity: 2, Action: "allowed",
+	}
+	if err := e.HandleSuricataAlert(alert); err != nil {
+		t.Fatal(err)
+	}
+	if len(dp.blocked) != 1 || dp.blocked[0] != "192.0.2.50" {
+		t.Fatalf("blocked sources: %v", dp.blocked)
+	}
+	out, err := e.Execute("show security suricata", "operational")
+	if err != nil || !strings.Contains(out, "ET TEST alert") || !strings.Contains(out, "192.0.2.50") {
+		t.Fatalf("show suricata: %q %v", out, err)
+	}
+	metrics, err := e.Metrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`arca_firewall_suricata_alerts_total{signature="ET TEST alert",category="Test",severity="2"} 1`,
+		`arca_firewall_suricata_blocked_sources 1`,
+		`arca_firewall_suricata_blocks_total 1`,
+	} {
+		if !strings.Contains(metrics, want) {
+			t.Errorf("metrics missing %q:\n%s", want, metrics)
+		}
+	}
+	time.Sleep(1100 * time.Millisecond)
+	e.ExpireSuricataBlocks()
+	if len(dp.blocked) != 0 {
+		t.Fatalf("block did not expire: %v", dp.blocked)
+	}
+}
+
+func TestLegacyBackupChecksumWithoutSuricata(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	e.Logger = log.New(io.Discard, "", 0)
+	cfg := config.NewDefault()
+	cfg.Hostname = "legacy"
+	cfg.Zones = []string{"trust"}
+	cfg.Interfaces = map[string]string{"eth1": "trust"}
+	cfg.Normalize()
+	legacyJSON, err := cfg.MarshalLegacy(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(legacyJSON)
+	bundle := fmt.Sprintf(`{"format":"arca-firewall-backup","version":1,"checksum":"%x","config":%s}`, sum, strings.TrimSpace(string(legacyJSON)))
+	if _, err := e.Restore(bundle); err != nil {
+		t.Fatalf("legacy restore failed: %v", err)
+	}
+	if e.Committed.Hostname != "legacy" {
+		t.Fatalf("hostname=%q", e.Committed.Hostname)
 	}
 }

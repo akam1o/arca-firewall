@@ -20,7 +20,15 @@ type XMLConfig struct {
 	NATRules      XMLNATRules        `xml:"nat-rules"`
 	IPsecProfiles XMLIPsecProfiles   `xml:"ipsec-profiles"`
 	Policies      XMLPolicies        `xml:"policies"`
+	Suricata      XMLSuricata        `xml:"suricata"`
 	Flow          XMLFlow            `xml:"flow"`
+}
+
+type XMLSuricata struct {
+	Enabled      bool   `xml:"enabled,attr"`
+	EveLog       string `xml:"eve-log,attr"`
+	BlockAlerts  bool   `xml:"block-alerts,attr"`
+	BlockTimeout int    `xml:"block-timeout,attr"`
 }
 
 type XMLZones struct {
@@ -135,6 +143,10 @@ type XMLFlow struct {
 func ConfigToXML(c config.Config) XMLConfig {
 	x := XMLConfig{
 		Hostname: c.Hostname,
+		Suricata: XMLSuricata{
+			Enabled: c.Suricata.Enabled, EveLog: c.Suricata.EveLog,
+			BlockAlerts: c.Suricata.BlockAlerts, BlockTimeout: c.Suricata.BlockTimeout,
+		},
 		Flow: XMLFlow{
 			SessionLimit:   c.Flow.SessionLimit,
 			TCPEstablished: c.Flow.TCPEstablished,
@@ -270,6 +282,10 @@ func ConfigFromXML(x XMLConfig) config.Config {
 			DestinationAddress: p.DestinationAddress, DestinationAddressBook: p.DestinationAddressBook,
 			Action: p.Action,
 		})
+	}
+	c.Suricata = config.SuricataConfig{
+		Enabled: x.Suricata.Enabled, EveLog: x.Suricata.EveLog,
+		BlockAlerts: x.Suricata.BlockAlerts, BlockTimeout: x.Suricata.BlockTimeout,
 	}
 	c.Flow = config.Flow{
 		SessionLimit:   x.Flow.SessionLimit,

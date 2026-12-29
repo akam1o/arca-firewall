@@ -14,6 +14,7 @@ import (
 	"github.com/akam1o/arca-firewall/internal/dataplane"
 	"github.com/akam1o/arca-firewall/internal/ha"
 	"github.com/akam1o/arca-firewall/internal/netconf"
+	"github.com/akam1o/arca-firewall/internal/suricata"
 )
 
 var version = "dev"
@@ -102,6 +103,9 @@ func main() {
 		}()
 	}
 
+	suricataWatcher := suricata.NewWatcher(engine, logger)
+	suricataWatcher.Start()
+
 	stopMonitor := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(time.Second)
@@ -111,6 +115,7 @@ func main() {
 			case <-ticker.C:
 				engine.CheckNATFailures()
 				engine.PollEvents()
+				engine.ExpireSuricataBlocks()
 			case <-stopMonitor:
 				return
 			}
@@ -121,6 +126,7 @@ func main() {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
 	close(stopMonitor)
+	suricataWatcher.Stop()
 	logger.Printf("shutting down")
 	if haMgr != nil {
 		haMgr.Stop()

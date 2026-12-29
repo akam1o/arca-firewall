@@ -22,6 +22,7 @@ type fakeDP struct {
 	lease    int
 	exported string
 	imported string
+	blocked  []string
 }
 
 func (f *fakeDP) Apply(cfg, prev config.Config) error                   { return nil }
@@ -47,6 +48,12 @@ func (f *fakeDP) ImportSessions(text string) error {
 	return nil
 }
 func (f *fakeDP) IPsecStatus(details bool) (string, error) { return "No active IPsec SAs.\n", nil }
+func (f *fakeDP) SetBlockedSources(sources []string) error {
+	f.mu.Lock()
+	f.blocked = append([]string(nil), sources...)
+	f.mu.Unlock()
+	return nil
+}
 func (f *fakeDP) Lease() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

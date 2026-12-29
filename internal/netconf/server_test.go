@@ -115,6 +115,7 @@ func testConfig() config.Config {
 	c.ApplicationSets = map[string]config.ApplicationSet{"web": {Members: []string{"https"}}}
 	c.NATRules = []config.NATRule{{Name: "snat1", Kind: "snat", FromZone: "trust", ToZone: "untrust", Protocol: "udp", DestinationPort: 5000, TranslateSource: "198.51.100.1"}}
 	c.IPsecProfiles = []config.IPsecProfile{{Name: "site_b", Zone: "untrust", Interface: "host-eth2", LocalAddress: "192.0.2.1", RemoteAddress: "198.51.100.2", LocalTrafficSelector: "192.0.2.0/24", RemoteTrafficSelector: "10.20.0.0/24", PreSharedKey: "test-psk-12345", Initiator: true}}
+	c.Suricata = config.SuricataConfig{Enabled: true, EveLog: "/var/log/suricata/test.json", BlockAlerts: true, BlockTimeout: 60}
 	c.Flow = config.DefaultFlow()
 	c.Normalize()
 	return c

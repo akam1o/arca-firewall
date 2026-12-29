@@ -19,6 +19,7 @@ import (
 
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
+	"github.com/akam1o/arca-firewall/internal/suricata"
 )
 
 // PendingCommit is a confirmed commit waiting for confirmation.
@@ -55,6 +56,11 @@ type Engine struct {
 	timer           *time.Timer
 	timerDeadline   time.Time
 	lastNATFailures uint64
+
+	SuricataAlerts      []suricata.Alert
+	SuricataAlertCounts map[string]uint64
+	SuricataBlocked     map[string]time.Time
+	SuricataBlocksTotal uint64
 }
 
 // NewEngine loads persisted state and applies the active configuration. It
@@ -64,13 +70,15 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 		logger = log.New(os.Stderr, "arca-firewalld: ", log.LstdFlags)
 	}
 	e := &Engine{
-		ConfigPath: configPath,
-		StatePath:  statePath,
-		HookDir:    hookDir,
-		DP:         dp,
-		Logger:     logger,
-		Committed:  config.NewDefault(),
-		Candidate:  config.NewDefault(),
+		ConfigPath:          configPath,
+		StatePath:           statePath,
+		HookDir:             hookDir,
+		DP:                  dp,
+		Logger:              logger,
+		Committed:           config.NewDefault(),
+		Candidate:           config.NewDefault(),
+		SuricataAlertCounts: map[string]uint64{},
+		SuricataBlocked:     map[string]time.Time{},
 	}
 	if err := e.load(); err != nil {
 		e.Logger.Printf("warning: loading state: %v", err)
@@ -499,7 +507,82 @@ func (e *Engine) CancelCommit() error {
 	return e.rollbackActiveLocked()
 }
 
-// ConfigForSync returns the committed configuration for HA synchronization.
+// SuricataSettings returns the active Suricata integration settings.
+func (e *Engine) SuricataSettings() config.SuricataConfig {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.activeConfigLocked().Suricata
+}
+
+const suricataAlertLimit = 200
+
+// HandleSuricataAlert records a Suricata alert and optionally blocks its source.
+func (e *Engine) HandleSuricataAlert(alert suricata.Alert) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	cfg := e.activeConfigLocked()
+	if !cfg.Suricata.Enabled {
+		return nil
+	}
+	if len(e.SuricataAlerts) >= suricataAlertLimit {
+		copy(e.SuricataAlerts, e.SuricataAlerts[1:])
+		e.SuricataAlerts = e.SuricataAlerts[:suricataAlertLimit-1]
+	}
+	e.SuricataAlerts = append(e.SuricataAlerts, alert)
+	key := alert.Signature + "\x00" + alert.Category + "\x00" + strconv.Itoa(alert.Severity)
+	if e.SuricataAlertCounts == nil {
+		e.SuricataAlertCounts = map[string]uint64{}
+	}
+	e.SuricataAlertCounts[key]++
+	e.Logger.Printf("suricata alert signature=%q sid=%d severity=%d category=%q src=%s dst=%s action=%s",
+		alert.Signature, alert.SignatureID, alert.Severity, alert.Category, alert.SrcIP, alert.DstIP, alert.Action)
+	if cfg.Suricata.BlockAlerts && net.ParseIP(alert.SrcIP) != nil {
+		if e.SuricataBlocked == nil {
+			e.SuricataBlocked = map[string]time.Time{}
+		}
+		if _, exists := e.SuricataBlocked[alert.SrcIP]; !exists {
+			e.SuricataBlocksTotal++
+			e.Logger.Printf("suricata block source %s for %ds", alert.SrcIP, cfg.Suricata.BlockTimeout)
+		}
+		e.SuricataBlocked[alert.SrcIP] = time.Now().Add(time.Duration(cfg.Suricata.BlockTimeout) * time.Second)
+		if err := e.syncBlockedSourcesLocked(); err != nil {
+			e.Logger.Printf("suricata sync blocklist: %v", err)
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *Engine) syncBlockedSourcesLocked() error {
+	sources := make([]string, 0, len(e.SuricataBlocked))
+	for ip := range e.SuricataBlocked {
+		sources = append(sources, ip)
+	}
+	sort.Strings(sources)
+	return e.DP.SetBlockedSources(sources)
+}
+
+// ExpireSuricataBlocks removes expired automatic source blocks.
+func (e *Engine) ExpireSuricataBlocks() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := time.Now()
+	changed := false
+	for ip, until := range e.SuricataBlocked {
+		if !now.Before(until) {
+			delete(e.SuricataBlocked, ip)
+			changed = true
+			e.Logger.Printf("suricata unblock source %s (timeout)", ip)
+		}
+	}
+	if changed {
+		if err := e.syncBlockedSourcesLocked(); err != nil {
+			e.Logger.Printf("suricata sync blocklist: %v", err)
+		}
+	}
+}
+
+// ConfigForSync returns the committed configuration for HA synchronization.// ConfigForSync returns the committed configuration for HA synchronization.
 func (e *Engine) ConfigForSync() config.Config {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -575,15 +658,18 @@ func (e *Engine) Restore(content string) (string, error) {
 	sum := sha256.Sum256(data)
 	checksumOK := fmt.Sprintf("%x", sum) == bundle.Checksum
 	if !checksumOK {
-		// v0.1-v0.5 backups predate schema_version; verify using the legacy
-		// marshaled form without schema_version.
-		legacy := cfg.Clone()
-		legacy.EnsureDefaults()
-		legacy.SchemaVersion = 0
-		if legacyData, lerr := json.MarshalIndent(legacy, "", "  "); lerr == nil {
-			legacyData = append(legacyData, '\n')
+		// Backups from v0.1-v0.8 predate the suricata section (and v0.1-v0.5
+		// predate schema_version); verify against the legacy layouts.
+		for _, schema := range []int{1, 0} {
+			legacyData, lerr := cfg.MarshalLegacy(schema)
+			if lerr != nil {
+				continue
+			}
 			legacySum := sha256.Sum256(legacyData)
-			checksumOK = fmt.Sprintf("%x", legacySum) == bundle.Checksum
+			if fmt.Sprintf("%x", legacySum) == bundle.Checksum {
+				checksumOK = true
+				break
+			}
 		}
 	}
 	if !checksumOK {
@@ -669,6 +755,24 @@ func (e *Engine) Metrics() (string, error) {
 	fmt.Fprintf(&b, "arca_firewall_sessions_limit %d\n", stats.Max)
 	b.WriteString("# TYPE arca_firewall_ipsec_profiles gauge\n")
 	fmt.Fprintf(&b, "arca_firewall_ipsec_profiles %d\n", len(cfg.IPsecProfiles))
+	b.WriteString("# TYPE arca_firewall_suricata_alerts_total counter\n")
+	keys := make([]string, 0, len(e.SuricataAlertCounts))
+	for k := range e.SuricataAlertCounts {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		parts := strings.SplitN(k, "\x00", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		fmt.Fprintf(&b, "arca_firewall_suricata_alerts_total{signature=\"%s\",category=\"%s\",severity=\"%s\"} %d\n",
+			esc(parts[0]), esc(parts[1]), esc(parts[2]), e.SuricataAlertCounts[k])
+	}
+	b.WriteString("# TYPE arca_firewall_suricata_blocked_sources gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_blocked_sources %d\n", len(e.SuricataBlocked))
+	b.WriteString("# TYPE arca_firewall_suricata_blocks_total counter\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_blocks_total %d\n", e.SuricataBlocksTotal)
 	if e.HAStatus != nil {
 		_, enabled, active := e.HAStatus()
 		if enabled {
@@ -761,6 +865,9 @@ func (e *Engine) showLocked(tokens []string, mode string) (string, error) {
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "ipsec" {
 		details := len(tokens) >= 4 && tokens[3] == "sa"
 		return e.showIPsecLocked(details)
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "suricata" {
+		return e.showSuricataLocked()
 	}
 	if len(tokens) >= 4 && tokens[1] == "security" && tokens[2] == "flow" && tokens[3] == "session" {
 		return e.showSessionsLocked()
@@ -866,6 +973,50 @@ func sessionReason(cfg config.Config, s dataplane.Session) string {
 		DestinationPort: port,
 	}
 	return cfg.MatchFlow(q).Summary()
+}
+
+func (e *Engine) showSuricataLocked() (string, error) {
+	cfg := e.activeConfigLocked()
+	var b strings.Builder
+	state := "disabled"
+	if cfg.Suricata.Enabled {
+		state = "enabled"
+	}
+	fmt.Fprintf(&b, "Suricata: %s\n", state)
+	fmt.Fprintf(&b, "EVE log: %s\n", cfg.Suricata.EveLog)
+	fmt.Fprintf(&b, "Block alerts: %v (timeout %ds)\n", cfg.Suricata.BlockAlerts, cfg.Suricata.BlockTimeout)
+	fmt.Fprintf(&b, "Blocked sources: %d\n", len(e.SuricataBlocked))
+	if len(e.SuricataAlerts) > 0 {
+		w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "TIME\tSIGNATURE\tSID\tSEVERITY\tCATEGORY\tSOURCE\tDESTINATION\tACTION")
+		for _, a := range e.SuricataAlerts {
+			src, dst := a.SrcIP, a.DstIP
+			if a.SrcPort != 0 {
+				src += ":" + strconv.Itoa(a.SrcPort)
+			}
+			if a.DstPort != 0 {
+				dst += ":" + strconv.Itoa(a.DstPort)
+			}
+			fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\n", a.Timestamp, a.Signature, a.SignatureID, a.Severity, a.Category, src, dst, a.Action)
+		}
+		w.Flush()
+	} else {
+		b.WriteString("No Suricata alerts.\n")
+	}
+	if len(e.SuricataBlocked) > 0 {
+		ips := make([]string, 0, len(e.SuricataBlocked))
+		for ip := range e.SuricataBlocked {
+			ips = append(ips, ip)
+		}
+		sort.Strings(ips)
+		w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "BLOCKED SOURCE\tEXPIRES")
+		for _, ip := range ips {
+			fmt.Fprintf(w, "%s\t%s\n", ip, e.SuricataBlocked[ip].Format(time.RFC3339))
+		}
+		w.Flush()
+	}
+	return b.String(), nil
 }
 
 func (e *Engine) showIPsecLocked(details bool) (string, error) {
@@ -1107,6 +1258,9 @@ func (e *Engine) showStatusLocked() (string, error) {
 		fmt.Fprintf(&b, "Conntrack sessions: %d/%d (insert_failed=%d drop=%d early_drop=%d)\n", st.Count, st.Max, st.InsertFailed, st.Drop, st.EarlyDrop)
 		fmt.Fprintf(&b, "NAT translation failures: %d\n", st.TranslationFailures())
 	}
+	if e.activeConfigLocked().Suricata.Enabled {
+		fmt.Fprintf(&b, "Suricata: enabled (alerts=%d blocked=%d)\n", len(e.SuricataAlerts), len(e.SuricataBlocked))
+	}
 	if e.HAStatus != nil {
 		if text, enabled, _ := e.HAStatus(); enabled {
 			b.WriteString(text)
@@ -1228,6 +1382,8 @@ const helpText = `Commands:
       [initiator] [local-id <id>] [remote-id <id>]
       [protocol <any|tcp|udp|icmp>] [port-range <start>-<end>]
   delete ipsec profile <name>
+  set suricata <enabled|eve-log|block-alerts|block-timeout> <value>
+  delete suricata [enabled|eve-log|block-alerts|block-timeout]
   set flow session-limit <n>
   set flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
   commit check                      validate candidate without applying
@@ -1243,6 +1399,7 @@ const helpText = `Commands:
   show security nat                 NAT rules, translation attempts and failures
   show security ipsec               IPsec profiles and IKEv2 SA status
   show security ipsec sa            detailed IKEv2 SA status
+  show security suricata            Suricata alerts and blocked sources
   show security address-book        configured address books
   show security applications        configured applications and application sets
   show system events                recent session start/close events

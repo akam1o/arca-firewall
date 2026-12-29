@@ -336,3 +336,27 @@ func TestIPsecReconcileCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestSetBlockedSourcesCommands(t *testing.T) {
+	var calls []string
+	d := &VPPDataPlane{
+		VppctlPath: "vppctl",
+		Runner: func(name string, args ...string) ([]byte, error) {
+			calls = append(calls, name+" "+strings.Join(args, " "))
+			return []byte("OK\n"), nil
+		},
+	}
+	if err := d.SetBlockedSources([]string{"192.0.2.10", "2001:db8::10"}); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(calls, "\n")
+	for _, want := range []string{
+		"vppctl arca-fw clear blocks",
+		"vppctl arca-fw block 192.0.2.10",
+		"vppctl arca-fw block 2001:db8::10",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing call %q in:\n%s", want, joined)
+		}
+	}
+}
