@@ -50,6 +50,14 @@ Versions indicate the proposed order of work. Release dates remain open. We aim 
 | v0.40 | Web UI configuration editors and traffic analysis | Edit policy order, addresses and NAT, review the diff and impact, then commit. Trace traffic to matching policies and related events. |
 | v0.41 | Stable release candidate validation | Repeat the v0.26 tests on the release candidate. Publish performance, HA, security and compatibility results along with operations, upgrade and recovery guides. |
 
+### CLI alignment tests with arca-router
+
+Share examples with the [arca-router v1.8–v1.12 plan](https://github.com/akam1o/arca-router/blob/main/ROADMAP.md) and verify the expected configuration and behavior on both products.
+
+- **v0.26.1:** Test separate `[edit …]` prompt lines, `up` for named levels, Tab, `?`, abbreviations, `run show`, pipes and `load` / `save`. Keep `rollback N` candidate-only. Its equivalent on arca-router v1.7 is `rollback load N`; there, `rollback N` for N > 0 applies immediately.
+- **v0.27–v0.28:** Share examples for `interfaces … unit … family …`, static routes, BGP, OSPF, VRFs and routing policies. Compare filters and output fields for `show interfaces terse`, `show route` and `show bgp summary`.
+- **From v0.29:** Evaluate a shared Go module for parsing, completion, hierarchy navigation and configuration rendering. Keep SRX-specific security hierarchies, persistence, commits and data plane application in the product.
+
 ### CLI acceptance criteria for new features from v0.29
 
 - Define SRX-style hierarchies in the shared schema. Align keyword order and hierarchy with arca-router for shared features and document behavioral differences in English and Japanese examples.
