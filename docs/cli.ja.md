@@ -107,6 +107,11 @@ set security ike gateway <name> ike-policy <policy> local-interface <iface> remo
 set security ipsec proposal <name> protocol esp encryption-algorithm <alg> authentication-algorithm <alg> [lifetime-seconds <n>]
 set security ipsec policy <name> proposals <proposal>... [perfect-forward-secrecy keys <group>]
 set security ipsec vpn <name> bind-interface st0.0 ike gateway <gateway> ike ipsec-policy <policy> traffic-selector local <cidr> remote <cidr> [zone <zone>] [protocol <p>] [port-range <a-b>] [initiate]
+set security ike remote-access <name> gateway <gateway> ipsec-policy <policy> remote-address <ip> [client-id <id>] client-address <cidr> local-subnet <cidr> zone <zone> [pre-shared-key <secret>] [revoked] [disabled]
+set security wireguard interface <name> listen-port <port> private-key <key> source-address <ip> address <cidr> zone <zone> [mtu <n>] [disabled]
+set security wireguard peer <iface> <peer> public-key <key> endpoint <ip> port <port> allowed-ip <cidr>... [preshared-key <key>] [keepalive <n>] [revoked] [disabled]
+delete security wireguard interface|peer <name> [...]
+delete security ike remote-access <name>
 set security ipsec profile <name> ...
 set security flow session-limit <n>
 set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>

@@ -197,6 +197,11 @@ This list consolidates limitations from the feature guides:
   admin credential; Terraform `destroy` only removes state (retains firewall
   configuration); live `ansible-playbook` collection tests are not bundled
   (see [rest-api.md](rest-api.md)).
+- WireGuard supports IPv4 outer/inner only, requires a configured peer endpoint
+  and one inner CIDR per interface. IKEv2 remote access uses fixed per-client
+  public endpoints/tunnels (dynamic endpoints use WireGuard); credential
+  revocation uses `revoked`/`disabled`/delete and removes peer/profile routes
+  and tunnels. See [wireguard.md](wireguard.md) and [ipsec.md](ipsec.md).
 - Multi-WAN health probes use host `ping` (install `iputils-ping`). Failover
   updates new-flow PBR/default routes while established sessions stay pinned to
   their original WAN table until expiry/TCP close; SNAT mappings stay bound to

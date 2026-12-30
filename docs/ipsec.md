@@ -1,4 +1,4 @@
-# Site-to-site IPsec VPN (v0.8, updated v0.21 and v0.28.1)
+# IPsec VPN and IKEv2 remote access (v0.8, updated v0.35)
 
 English | [日本語](ipsec.ja.md)
 
@@ -10,7 +10,8 @@ UDP, and multiple traffic-selector pairs per profile. v0.28.1 adds separate
 (`proposal`, `policy`, `vpn`) hierarchies so proposals and policies can be
 reused across sites and VPNs can bind to an interfaces-managed tunnel such as
 `st0.0`. The legacy `security ipsec profile` / `set ipsec profile` syntax
-remains supported.
+remains supported. v0.35 adds IKEv2 remote-access client profiles; see also
+[WireGuard VPN](wireguard.md).
 
 ## Separate IKE and IPsec hierarchy (v0.28.1)
 
@@ -69,6 +70,50 @@ set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ips
   hierarchy; `show security ipsec` lists effective legacy and VPN profiles with
   their tunnel interface. `show configuration | display set` and NETCONF XML
   round-trip the new hierarchy.
+
+## IKEv2 remote access (v0.35)
+
+```
+set security ike proposal ike_prop encryption-algorithm aes-256-cbc hash-algorithm sha-256 dh-group group14
+set security ike policy ike_pol proposals ike_prop pre-shared-key <shared-secret>
+set security ike gateway ra_gw ike-policy ike_pol local-interface host-eth2 local-address 198.51.100.1
+set security ipsec proposal esp_prop protocol esp encryption-algorithm aes-256-gcm authentication-algorithm none
+set security ipsec policy esp_pol proposals esp_prop
+set security ike remote-access client1 gateway ra_gw ipsec-policy esp_pol \
+    remote-address 192.0.2.50 client-id client1.example.com \
+    client-address 10.9.0.2/32 local-subnet 10.10.0.0/24 zone vpn
+```
+
+- `security ike remote-access <name>` defines one remote-access client. It
+  references an `ike gateway` (local interface, local address, transforms,
+  NAT-T/UDP settings and IKE policy), an `ipsec-policy` (ESP transforms), the
+  client public `remote-address` (or the gateway's remote-address), optional
+  `client-id` (defaults to the client inner IP), required `client-address`
+  (inner CIDR) and `local-subnet` (protected network), and a tunnel `zone`.
+  `pre-shared-key <key>` optionally overrides the IKE policy PSK per client.
+- Each active client becomes an effective IPsec profile named `ra_<name>` with
+  tunnel interface `ipsec-ra_<name>`, remote IKE ID `client-id`, and traffic
+  selectors `local-subnet <-> client-address`. The tunnel interface is assigned
+  to the configured zone, so zone policies provide per-client access control.
+  The derived profile is validated with the same rules as legacy/VPN profiles
+  (unique endpoint pair, key/auth, selector families).
+- **Split tunnel:** set `local-subnet` to the protected internal prefix (for
+  example `10.10.0.0/24`) and permit `vpn -> trust` policies for the client.
+  **Full tunnel:** set `local-subnet 0.0.0.0/0` (or `::/0`) and configure
+  `vpn -> untrust` policy plus SNAT/DNAT for internet egress as needed.
+- **Revocation:** `revoked` or `disabled` retains the entry for audit/status
+  but excludes it from `EffectiveIPsecProfiles`. On the next commit the daemon
+  removes its VPP IKEv2 profile, remote-subnet route and tunnel interface; VPP
+  tears down the associated SAs when the tunnel interface is deleted. Removing
+  the entry with `delete security ike remote-access <name>` has the same effect.
+- `show security ike remote-access` lists clients and states;
+  `show security ipsec` includes `ra_<name>` effective profiles;
+  `show configuration | display set` and NETCONF XML round-trip the hierarchy.
+  Human/API/audit output masks PSKs.
+- VPP 26.10 IKEv2 responder profiles used here require a known client public
+  endpoint to create the fixed per-client IPIP tunnel and zone binding.
+  Dynamic-endpoint road-warrior clients should use [WireGuard](wireguard.md);
+  CA-chain/CRL/OCSP certificate revocation remains out of scope.
 
 ## Legacy profile configuration
 
@@ -222,6 +267,17 @@ the crypto engine package.
   matching a configured local endpoint pair bypass transit policy after the
   inner packet has already been evaluated by zone policy (IPv4 and IPv6).
 
+## Verification (v0.35 additions)
+
+- Config tests cover IKEv2 remote-access parsing, effective profile derivation,
+  split/full selectors, per-client PSK override, revocation exclusion, RenderSet
+  and NETCONF XML round-trip, and validation failures.
+- Dataplane tests cover remote-access VPP IKEv2 profile/tunnel/route commands and
+  revocation removing profile, route and tunnel; daemon tests cover status and
+  metrics. WireGuard config/dataplane/daemon tests cover interface creation,
+  peers/routes, per-client policies, split/full guidance, revocation and
+  withdrawal; see [wireguard.md](wireguard.md).
+
 ## Verification (v0.28.1 additions)
 
 - Config tests cover parsing, validation, reuse of proposals/policies across
@@ -245,8 +301,11 @@ the crypto engine package.
 
 ## Known limitations
 
-- IPsec is site-to-site IKEv2 only; IKEv2 client/road-warrior profiles are not
-  implemented.
+- IKEv2 remote access uses per-client profiles with a configured client public
+  endpoint (fixed per-client tunnel/zone); dynamic-endpoint road warriors are
+  supported through WireGuard. IKEv2 CA-chain/CRL/OCSP revocation is not
+  implemented; revocation uses `revoked`/`disabled`/delete and tears down the
+  profile/tunnel.
 - Transforms are configurable through IKE/IPsec proposals, but the VPP 26.10
   IKEv2 profile CLI does not expose per-profile SA lifetimes or PFS group
   selection in this integration; those values are stored and rendered for

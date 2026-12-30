@@ -133,6 +133,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.35 adds additive `wireguard_interfaces` and `ike_remote_accesses`
+  configuration in JSON/NETCONF XML, `security wireguard
+  interface|peer` and `security ike remote-access` hierarchies, `show security
+  wireguard`, `show security ike remote-access`, and VPN metrics. Existing
+  site-to-site IPsec and all prior configuration remain unchanged; WireGuard
+  and remote-access human/status output masks private/preshared keys and PSKs.
 - v0.34 adds additive `wan_links` and `policy_based_routes` fields under
   `routing` in JSON/NETCONF XML, the `routing-options wan-link` /
   `policy-based-route` hierarchies, the `show security wan` command, WAN

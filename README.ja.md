@@ -161,6 +161,32 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### WireGuard・IKEv2 リモートアクセス VPN（v0.35）
+
+- `security wireguard` 配下に WireGuard インターフェースとピアを追加しました:
+  `interface <name> listen-port <port> private-key <key> source-address <ip>
+  address <cidr> zone <zone> [mtu <n>] [disabled]` と
+  `peer <iface> <peer> public-key <key> endpoint <ip> port <port>
+  allowed-ip <cidr>... [preshared-key <key>] [keepalive <n>] [revoked] [disabled]`。
+  デーモンは VPP の WireGuard インターフェース／ピアを作成し、ピアごとの
+  `allowed-ip` ルートをインターフェース経由で登録します。ピア変更時は
+  インターフェースを再作成し、失効ピアとルートを即時削除します。
+- `security ike remote-access <name>` で IKEv2 リモートアクセスクライアントを
+  追加しました。gateway、ipsec-policy、remote-address、client-id、client-address、
+  local-subnet、zone、任意のクライアント別 PSK、revoked／disabled フラグを指定
+  できます。各クライアントは `ra_<name>` 有効プロファイル（トンネル
+  `ipsec-ra_<name>`）になり、スプリット（`local-subnet` に保護プレフィックス）と
+  フル（`0.0.0.0/0` または `::/0`）トンネルに対応します。クライアント別ゾーン／
+  ポリシーでアクセス制御し、失効時は VPP プロファイル、ルート、トンネルを削除して
+  SA を切断します。
+- `show security wireguard`、`show security ike remote-access`、VPN メトリクス
+  （`arca_firewall_wireguard_interfaces`、`arca_firewall_wireguard_peers`、
+  `arca_firewall_ike_remote_access_clients`）、JSON／NETCONF XML 往復、CLI
+  スキーマ・補完、英語・日本語の WireGuard、IPsec、CLI、アーキテクチャ、互換性、
+  運用、README、ロードマップ文書を追加・更新し、バージョン情報を 0.35.0 に更新
+  しました。[docs/wireguard.ja.md](docs/wireguard.ja.md) と
+  [docs/ipsec.ja.md](docs/ipsec.ja.md) を参照してください。
+
 ### マルチ WAN・ポリシーベースルーティング（v0.34）
 
 - 複数回線を管理する `routing-options wan-link <name>` 設定を追加しました。
@@ -545,7 +571,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.34.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.35.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -868,6 +894,11 @@ arca-fw# show security nat
   近隣探索を維持するため通過します。VLAN ごとに別々の VLAN サブインターフェースと
   ブリッジドメインを使用してください。プロバイダブリッジ（QinQ）は未対応です
   （[docs/network.ja.md](docs/network.ja.md) 参照）。
+- 本連携の WireGuard は IPv4 の外側エンドポイントと IPv4 内側プレフィックスのみ
+  対応し、ピアのエンドポイント設定とインターフェースごとに 1 つの内側 CIDR が
+  必要です。IKEv2 リモートアクセスは VPP IKEv2 用にクライアントごとの固定公開
+  エンドポイント／トンネルを使用します（動的エンドポイントは WireGuard を使用）。
+  CA チェーン／CRL 失効は未実装で、失効は `revoked`／`disabled`／削除で行います。
 - マルチ WAN のヘルスプローブは既定でホストの `ping` を使用します。`iputils-ping`
   を導入するか、プローバーを差し替えてください。フェイルオーバーは新規フローと
   メインテーブルのデフォルトルートを切り替え、確立済みセッションは期限切れ／TCP

@@ -123,6 +123,12 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.35 では `wireguard_interfaces`、`ike_remote_accesses` 設定を
+  JSON／NETCONF XML に追加し、`security wireguard interface|peer` と
+  `security ike remote-access` 階層、`show security wireguard`、
+  `show security ike remote-access`、VPN メトリクスを追加します。既存の
+  サイト間 IPsec と従来設定は変更せず、WireGuard／リモートアクセスの人間向け
+  表示・状態表示は秘密鍵・事前共有鍵・PSK を伏せます。
 - v0.34 では `routing` 配下の `wan_links`、`policy_based_routes` フィールドを
   JSON／NETCONF XML に追加し、`routing-options wan-link`／`policy-based-route` 階層、
   `show security wan`、WAN メトリクス、プラグイン `PBR` ディレクティブを追加します。

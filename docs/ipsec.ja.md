@@ -1,4 +1,4 @@
-# サイト間 IPsec VPN（v0.8、v0.21・v0.28.1 更新）
+# IPsec VPN・IKEv2 リモートアクセス（v0.8、v0.35 更新）
 
 [English](ipsec.md) | 日本語
 
@@ -67,6 +67,50 @@ set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ips
   `show security ipsec` で従来プロファイルと VPN の有効プロファイルをトンネル
   インターフェース付きで表示します。`show configuration | display set` と NETCONF XML
   は新しい階層を往復します。
+
+## IKEv2 リモートアクセス（v0.35）
+
+```
+set security ike proposal ike_prop encryption-algorithm aes-256-cbc hash-algorithm sha-256 dh-group group14
+set security ike policy ike_pol proposals ike_prop pre-shared-key <shared-secret>
+set security ike gateway ra_gw ike-policy ike_pol local-interface host-eth2 local-address 198.51.100.1
+set security ipsec proposal esp_prop protocol esp encryption-algorithm aes-256-gcm authentication-algorithm none
+set security ipsec policy esp_pol proposals esp_prop
+set security ike remote-access client1 gateway ra_gw ipsec-policy esp_pol \
+    remote-address 192.0.2.50 client-id client1.example.com \
+    client-address 10.9.0.2/32 local-subnet 10.10.0.0/24 zone vpn
+```
+
+- `security ike remote-access <name>` は 1 つのリモートアクセスクライアントを
+  定義します。`ike gateway`（ローカルインターフェース、ローカルアドレス、変換、
+  NAT-T／UDP 設定、IKE ポリシー）、`ipsec-policy`（ESP 変換）、クライアントの
+  公開 `remote-address`（省略時はゲートウェイの remote-address）、任意の
+  `client-id`（省略時はクライアント内側 IP）、必須の `client-address`（内側 CIDR）
+  と `local-subnet`（保護ネットワーク）、トンネルの `zone` を参照します。
+  `pre-shared-key <key>` でクライアントごとに IKE ポリシーの PSK を上書きできます。
+- 有効な各クライアントは `ra_<name>` という有効 IPsec プロファイル（トンネル
+  インターフェース `ipsec-ra_<name>`、リモート IKE ID `client-id`、トラフィック
+  セレクタ `local-subnet <-> client-address`）になります。トンネルインターフェース
+  は指定ゾーンへ割り当てられ、ゾーンポリシーでクライアント別アクセス制御を適用
+  できます。導出プロファイルは従来／VPN プロファイルと同じ規則（エンドポイント
+  ペア一意性、鍵／認証、セレクタファミリ）で検証されます。
+- **スプリットトンネル:** `local-subnet` を保護内部プレフィックス（例:
+  `10.10.0.0/24`）にし、クライアント用に `vpn -> trust` ポリシーを許可します。
+  **フルトンネル:** `local-subnet 0.0.0.0/0`（または `::/0`）にし、必要に応じて
+  `vpn -> untrust` ポリシーとインターネット出口用の SNAT／DNAT を設定します。
+- **失効:** `revoked`／`disabled` はエントリを監査・状態表示用に残しつつ
+  `EffectiveIPsecProfiles` から除外します。次回コミットで VPP の IKEv2 プロファイル、
+  リモートサブネットルート、トンネルインターフェースを削除し、トンネル削除により
+  VPP が関連 SA を切断します。`delete security ike remote-access <name>` でも同様
+  です。
+- `show security ike remote-access` がクライアントと状態を表示し、
+  `show security ipsec` は `ra_<name>` 有効プロファイルを含みます。
+  `show configuration | display set` と NETCONF XML は階層を往復します。人間向け
+  表示・API・監査ログは PSK を伏せます。
+- VPP 26.10 の IKEv2 レスポンダプロファイルはクライアントの公開エンドポイントを
+  使ってクライアントごとの固定 IPIP トンネルとゾーン割り当てを作成します。動的
+  エンドポイントのロードウォリアーは [WireGuard](wireguard.ja.md) を使用してください。
+  CA チェーン／CRL／OCSP による証明書失効は引き続き対象外です。
 
 ## 従来のプロファイル設定
 
@@ -217,6 +261,17 @@ VPP IKEv2 の CLI トークンパーサはハイフンを受け付けないた�
   ESP-in-UDP（UDP 4500）は、内側パケットが既にゾーンポリシーで評価済みのため
   転送ポリシーをバイパスします（IPv4／IPv6）。
 
+## 検証結果（v0.35 追加分）
+
+- 設定テストで IKEv2 リモートアクセスの解析、有効プロファイル導出、スプリット／
+  フルトンネルのセレクタ、クライアント別 PSK 上書き、失効除外、RenderSet／
+  NETCONF XML 往復、検証エラーを確認しました。
+- データプレーンテストでリモートアクセスの VPP IKEv2 プロファイル／トンネル／
+  ルートコマンドと失効時のプロファイル／ルート／トンネル削除、デーモンテストで
+  状態とメトリクスを確認しました。WireGuard の設定／データプレーン／デーモモン
+  テストでインターフェース作成、ピア／ルート、クライアント別ポリシー、スプリット／
+  フルトンネル、失効、撤回を確認しました（[wireguard.ja.md](wireguard.ja.md) 参照）。
+
 ## 検証結果（v0.28.1 追加分）
 
 - 設定テストで解析、検証、プロポーザル／ポリシーの複数ゲートウェイ・VPN での再利用、
@@ -240,7 +295,10 @@ VPP IKEv2 の CLI トークンパーサはハイフンを受け付けないた�
 
 ## 既知の制約
 
-- IPsec はサイト間 IKEv2 のみです。IKEv2 クライアント（ロードウォリアー）は未対応です。
+- IKEv2 リモートアクセスはクライアントごとの公開エンドポイントを設定する固定トンネル／
+  ゾーンのプロファイルです。動的エンドポイントのロードウォリアーは WireGuard で
+  対応します。IKEv2 の CA チェーン／CRL／OCSP 失効は未実装で、失効は
+  `revoked`／`disabled`／削除によりプロファイル／トンネルを切断します。
 - 変換方式は IKE／IPsec プロポーザルで設定できますが、VPP 26.10 の IKEv2
   プロファイル CLI はプロファイル単位の SA ライフタイムや PFS グループ選択を
   この連携で公開していないため、これらの値は設定互換のため保持・表示し、VPP は

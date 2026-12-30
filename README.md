@@ -182,6 +182,31 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### WireGuard and IKEv2 remote access VPN (v0.35)
+
+- Added WireGuard interfaces and peers under `security wireguard`:
+  `interface <name> listen-port <port> private-key <key> source-address <ip>
+  address <cidr> zone <zone> [mtu <n>] [disabled]` and
+  `peer <iface> <peer> public-key <key> endpoint <ip> port <port>
+  allowed-ip <cidr>... [preshared-key <key>] [keepalive <n>] [revoked] [disabled]`.
+  The daemon provisions VPP WireGuard interfaces/peers, installs per-peer
+  `allowed-ip` routes via the interface, and recreates an interface when peers
+  change so revoked peers and routes are removed immediately.
+- Added IKEv2 remote-access clients under `security ike remote-access <name>`:
+  gateway, ipsec-policy, remote-address, client-id, client-address,
+  local-subnet, zone, optional per-client PSK and revoked/disabled flags. Each
+  client becomes an effective profile `ra_<name>` with tunnel `ipsec-ra_<name>`;
+  split (`local-subnet` protected prefix) and full (`0.0.0.0/0` or `::/0`)
+  tunnels are supported, per-client zones/policies provide access control, and
+  revocation removes the VPP profile, route and tunnel (tearing down SAs).
+- Added `show security wireguard`, `show security ike remote-access`, VPN
+  metrics (`arca_firewall_wireguard_interfaces`, `arca_firewall_wireguard_peers`,
+  `arca_firewall_ike_remote_access_clients`), JSON/NETCONF XML round-trip, CLI
+  schema/completion, and English/Japanese WireGuard, IPsec, CLI, architecture,
+  compatibility, operations, README and roadmap docs; version metadata bumped to
+  0.35.0. See [docs/wireguard.md](docs/wireguard.md) and
+  [docs/ipsec.md](docs/ipsec.md).
+
 ### Multi-WAN and policy-based routing (v0.34)
 
 - Added `routing-options wan-link <name>` configuration for multiple uplinks:
@@ -598,7 +623,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.34.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.35.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -928,6 +953,11 @@ arca-fw# show security nat
   neighbor discovery working. Use separate VLAN subinterfaces and bridge
   domains per VLAN; provider bridging (QinQ) is not supported. See
   [docs/network.md](docs/network.md).
+- WireGuard in this integration supports IPv4 outer endpoints and IPv4 inner
+  prefixes, requires a configured peer endpoint and one inner CIDR per
+  interface. IKEv2 remote access uses a fixed per-client public endpoint/tunnel
+  for VPP IKEv2 (dynamic endpoints use WireGuard); CA-chain/CRL revocation is
+  not implemented and revocation uses `revoked`/`disabled`/delete.
 - Multi-WAN health probes use the host `ping` command by default; install
   `iputils-ping` or inject a custom prober. Failover reroutes new flows and the
   main default route, while established sessions remain pinned to their

@@ -108,6 +108,28 @@ arca-firewalld
   ルーティング（許可後）で送信元変換を同じセッションエントリで行い、双方向変換を
   提供します。`TraceFlow` もプール／twice／hairpin の変換を予測します。
 
+## WireGuard・IKEv2 リモートアクセス（v0.35）
+
+- `config.WireGuardInterface`（`security wireguard interface`）と
+  `config.WireGuardPeer`（`security wireguard peer`）が VPP WireGuard
+  インターフェースとピアを定義します。`VPPDataPlane.reconcileWireGuard` は
+  インターフェースを作成（`wireguard create ...`）し、リネーム・アドレス・MTU・
+  up 化、有効ピアの追加（allowed IP 付き）、`ip route add <allowed-ip> via
+  <iface>` ルート登録を行います。失効／無効ピアは有効ビューから除外し、ピア
+  変更時は失効ピアとルートを含めない構成でインターフェースを再作成します。
+  インターフェースは `IFACE <name> <zone>` として描画され、ゾーンポリシーが
+  送信元アドレスでクライアント別アクセス制御を行います。
+- `config.IKERemoteAccess`（`security ike remote-access`）は `ra_<name>` 有効
+  IPsec プロファイル（トンネル `ipsec-ra_<name>`、クライアント別リモート ID、
+  セレクタ、任意のクライアント別 PSK 上書き）を導出します。VPP IKEv2 の
+  既存 reconcile 経路を再利用し、失効時は有効プロファイルから除外して VPP
+  プロファイル、ルート、トンネルを削除し SA を切断します。スプリット／フル
+  トンネルは `local-subnet` の保護プレフィックスまたは `0.0.0.0/0`／`::/0` で
+  表現します。
+- `show security wireguard`、`show security ike remote-access`、メトリクス
+  （`arca_firewall_wireguard_interfaces`、`arca_firewall_wireguard_peers`、
+  `arca_firewall_ike_remote_access_clients`）が有効／失効状態を公開します。
+
 ## マルチ WAN・ポリシーベースルーティング（v0.34）
 
 - `config.WANLink`（`routing-options wan-link`）がアップリンクのインターフェース、

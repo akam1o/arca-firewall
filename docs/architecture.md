@@ -122,6 +122,27 @@ touching the data plane.
   same session entry, giving bidirectional translation. `TraceFlow` predicts
   pool/twice/hairpin translations.
 
+## WireGuard and IKEv2 remote access (v0.35)
+
+- `config.WireGuardInterface` (`security wireguard interface`) and
+  `config.WireGuardPeer` (`security wireguard peer`) define VPP WireGuard
+  interfaces and peers. `VPPDataPlane.reconcileWireGuard` creates the interface
+  (`wireguard create ...`), renames/assigns address/MTU/state, adds active peers
+  with allowed IPs and installs `ip route add <allowed-ip> via <iface>` routes.
+  Revoked/disabled peers are excluded from the active view; any peer change
+  recreates the interface without revoked peers and removes their routes. The
+  interface is rendered as `IFACE <name> <zone>` so zone policies provide
+  per-client access control by source address.
+- `config.IKERemoteAccess` (`security ike remote-access`) derives an effective
+  `ra_<name>` IPsec profile with tunnel `ipsec-ra_<name>`, per-client remote ID,
+  selectors and optional per-client PSK override. It reuses the VPP IKEv2
+  reconcile path; revocation excludes the profile and removes its VPP profile,
+  route and tunnel (tearing down SAs). Split/full tunnels are expressed by
+  `local-subnet` protected prefixes or `0.0.0.0/0`/`::/0`.
+- `show security wireguard`, `show security ike remote-access` and metrics
+  (`arca_firewall_wireguard_interfaces`, `arca_firewall_wireguard_peers`,
+  `arca_firewall_ike_remote_access_clients`) expose active/revoked state.
+
 ## Multi-WAN and policy-based routing (v0.34)
 
 - `config.WANLink` (`routing-options wan-link`) defines an uplink interface,
