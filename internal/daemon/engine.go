@@ -1823,13 +1823,26 @@ func (e *Engine) showIPsecLocked(details bool) (string, error) {
 	cfg := e.activeConfigLocked()
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "PROFILE\tZONE\tINTERFACE\tLOCAL\tREMOTE\tLOCAL-SUBNET\tREMOTE-SUBNET\tROLE")
+	fmt.Fprintln(w, "PROFILE\tZONE\tINTERFACE\tLOCAL\tREMOTE\tLOCAL-SUBNET\tREMOTE-SUBNET\tAUTH\tNAT-T\tROLE")
 	for _, p := range cfg.IPsecProfiles {
 		role := "responder"
 		if p.Initiator {
 			role = "initiator"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Zone, p.Interface, p.LocalAddress, p.RemoteAddress, p.LocalTrafficSelector, p.RemoteTrafficSelector, role)
+		auth := p.EffectiveAuthMethod()
+		natt := "enabled"
+		if p.DisableNATTraversal {
+			natt = "disabled"
+		} else if p.UDPEncapsulation {
+			natt = "enabled+udp-encap"
+		}
+		selectors := p.Selectors()
+		var locals, remotes []string
+		for _, sel := range selectors {
+			locals = append(locals, sel.Local)
+			remotes = append(remotes, sel.Remote)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Zone, p.Interface, p.LocalAddress, p.RemoteAddress, strings.Join(locals, ","), strings.Join(remotes, ","), auth, natt, role)
 	}
 	w.Flush()
 	status, err := e.DP.IPsecStatus(details)
@@ -2274,7 +2287,12 @@ const helpText = `Commands:
   delete applications application-set <name> [application <application-name>]
   set security nat <snat|dnat|static> <name> ...
   delete security nat <snat|dnat|static> <name>
-  set security ipsec profile <name> ...
+  set security ipsec profile <name> zone <zone> interface <vpp-if> local-address <ip> remote-address <ip>
+      local-subnet <cidr> remote-subnet <cidr> [local-subnet <cidr> remote-subnet <cidr> ...]
+      (pre-shared-key <key> | auth-method rsa-sig certificate <peer-cert>)
+      [initiator] [local-id <id>] [remote-id <id>] [protocol <any|tcp|udp|icmp>]
+      [port-range <a-b>] [udp-encap] [nat-traversal true|false]
+  set security ipsec local-key <private-key-file> / delete security ipsec local-key
   delete security ipsec profile <name>
   set security flow session-limit <n>
   set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>

@@ -409,7 +409,33 @@ func completeSecurity(verb string, args []string, dyn Dynamic) []Candidate {
 		return completeLegacyNAT(args[1:], dyn)
 	case "ipsec":
 		if len(args) == 1 {
-			return list(c("profile", "IPsec profile"))
+			return list(c("profile", "IPsec profile"), c("local-key", "local certificate private key"))
+		}
+		if args[1] == "profile" {
+			if len(args) >= 3 {
+				switch args[len(args)-1] {
+				case "zone":
+					return values(dyn.Zones, "zone")
+				case "interface", "source-interface":
+					return values(dyn.Interfaces, "interface")
+				case "auth-method":
+					return list(c("psk", "pre-shared key"), c("rsa-sig", "certificate authentication"))
+				case "protocol":
+					return list(c("any", ""), c("tcp", ""), c("udp", ""), c("icmp", ""))
+				case "nat-traversal":
+					return list(c("true", ""), c("false", ""))
+				default:
+					return list(
+						c("zone", "zone"), c("interface", "VPP interface"),
+						c("local-address", "local WAN endpoint"), c("remote-address", "remote WAN endpoint"),
+						c("local-subnet", "local traffic selector"), c("remote-subnet", "remote traffic selector"),
+						c("pre-shared-key", "PSK authentication"), c("auth-method", "psk or rsa-sig"),
+						c("certificate", "peer certificate file"), c("local-key", "local private key file"),
+						c("initiator", "initiate IKEv2"), c("udp-encap", "ESP over UDP"),
+						c("nat-traversal", "true or false"),
+					)
+				}
+			}
 		}
 	case "flow":
 		if len(args) == 1 {
