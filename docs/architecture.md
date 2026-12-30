@@ -121,6 +121,25 @@ touching the data plane.
   same session entry, giving bidirectional translation. `TraceFlow` predicts
   pool/twice/hairpin translations.
 
+## External authentication, API tokens and mTLS (v0.31)
+
+- `internal/config` adds `AuthConfig` under `system auth`: RADIUS/TACACS+
+  servers and user/group role maps, OIDC providers (issuer/client/JWKS/claims
+  and role maps), mTLS CA/CRL and role maps, and scoped API tokens (role,
+  scopes, expiry, revoked).
+- `internal/auth.Service` reads the active configuration on each request. It
+  authenticates RADIUS PAP (UDP, Filter-Id/Class groups), TACACS+ ASCII login
+  (TCP with GETDATA continuation), OIDC RS256/384/512 JWTs against JWKS with
+  issuer/audience/expiry checks, mTLS certificates against the CA plus a CRL
+  reloaded per request, and constant-time API bearer tokens. Resolved roles and
+  scopes are passed to the engine (`SetExternalIdentity` / `token:<name>`),
+  where `Engine.authorizeLocked` enforces role rank and scopes.
+- REST/Web HTTPS servers request client certificates when mTLS is configured
+  (`VerifyClientCertIfGiven`) and accept local/external Basic, Bearer tokens/OIDC
+  and mTLS; gRPC accepts Bearer/Basic metadata when external auth is configured
+  and retains the legacy trusted identity only when it is not. Token revocation,
+  expiry and CRL revocation reject subsequent requests.
+
 ## Configuration history, audit logs, RBAC and gRPC (v0.19)
 
 - `Engine` persists configuration `Revision`s and `AuditEntry` records in the

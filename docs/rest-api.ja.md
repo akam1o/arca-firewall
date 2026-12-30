@@ -18,8 +18,10 @@ arca-firewalld --rest-addr 127.0.0.1:9445 \
   --rest-users /etc/arca-firewall/web_users
 ```
 
-- HTTPS（TLS 1.2 以上）と HTTP Basic 認証は必須です。証明書／鍵やユーザーが
-  なければ起動を拒否します。
+- HTTPS（TLS 1.2 以上）は必須で、認証はローカルユーザーファイルの Basic 認証または
+  設定済み外部認証（RADIUS／TACACS+ Basic、Bearer API トークン／OIDC、任意の mTLS
+  クライアント証明書）を使用します。証明書／鍵がなく、ローカルユーザーも外部認証も
+  未設定の場合は起動を拒否します。
 - ユーザーファイル（0600）は `username:password` または
   `username:sha256:<hex>`（`#` コメント可）の 1 行 1 件です。
 - Debian のサービスは `ARCA_REST_ADDR`、`ARCA_REST_TLS_CERT`、`ARCA_REST_TLS_KEY`、
@@ -160,8 +162,9 @@ curl -u admin:secret -X PUT https://127.0.0.1:9445/api/v1/config \
 - REST API は完全設定の宣言的更新（`PUT /api/v1/config`）であり、オブジェクト単位の
   CRUD ではありません。候補ロック・編集・確定待ちの操作は CLI／NETCONF／Web UI／
   gRPC に残ります。
-- REST API は必須 HTTPS 上の HTTP Basic 認証のみで、Bearer トークン／OAuth／mTLS や
-  サーバーセッションは未実装です。
+- REST API は HTTPS 上でローカル／外部 Basic 認証、Bearer API トークン／OIDC、任意の
+  mTLS を使用します。対話的 OAuth ログインとサーバーセッションは未実装です。トークン
+  のスコープ／ロールと CRL 失効はリクエストごとに検査します。
 - Terraform プロバイダーは秘密情報を含む読み取りと書き込みに RBAC admin 認証情報が
   必要です。`destroy` はファイアウォール設定をリセットしません。
 - Ansible モジュールは Python の Ansible 実行環境と REST API 有効化が必要で、ライブ

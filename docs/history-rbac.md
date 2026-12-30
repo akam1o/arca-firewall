@@ -1,10 +1,12 @@
-# Configuration history, audit logs, RBAC and gRPC (v0.19)
+# Configuration history, audit logs, RBAC and gRPC (v0.19, updated v0.31)
 
 English | [日本語](history-rbac.ja.md)
 
 v0.19 adds configuration revision history, audit logging with secret
 redaction, role-based access control across management interfaces and a gRPC
-management API.
+management API. v0.31 adds external authentication (RADIUS, TACACS+, OIDC),
+scoped API tokens, mTLS client certificates and revocation checks, all mapped
+to RBAC roles.
 
 ## Configuration history
 
@@ -74,6 +76,65 @@ When RBAC is disabled (default) all users are allowed. When enabled, users not
 listed in `users` receive `default-role` (default `read-only`). RBAC is
 enforced by the CLI Unix socket server, NETCONF RPCs, the gRPC API and the Web UI (which additionally denies all Web changes while RBAC is disabled).
 
+## External authentication, API tokens and mTLS (v0.31)
+
+External identities are configured under `system auth` and mapped to RBAC roles
+(`read-only`, `operator`, `admin`). User-specific mappings take precedence over
+group mappings, which fall back to `system rbac user` and `default-role`.
+
+```
+set system auth radius server 192.0.2.10 port 1812 secret <secret> timeout 3
+set system auth radius group-role netops role operator
+set system auth radius user-role alice role admin
+
+set system auth tacacs server 192.0.2.11 port 49 secret <secret> timeout 3
+set system auth tacacs group-role netops role operator
+
+set system auth oidc provider corp issuer https://idp.example.com \
+    client-id arca-fw client-secret <secret> jwks-url https://idp.example.com/jwks \
+    username-claim preferred_username groups-claim groups
+set system auth oidc provider corp group-role netops role operator
+
+set system auth mtls ca /etc/arca-firewall/client-ca.pem crl /etc/arca-firewall/client-ca.crl
+set system auth mtls group-role netops role operator
+
+set system auth api-token ci token <secret> role operator scope read scope configure \
+    expires-at 2030-01-01T00:00:00Z
+set system auth api-token ci revoked
+```
+
+- **RADIUS** (`system auth radius server ...`): PAP Access-Request over UDP
+  (default port 1812). `Filter-Id` and `Class` attributes are treated as group
+  names and mapped through `group-role`; `user-role` maps exact usernames.
+- **TACACS+** (`system auth tacacs server ...`): ASCII login over TCP (default
+  port 49), including GETDATA password continuation. Returned message tokens
+  and configured `user-role`/`group-role` entries map to RBAC roles.
+- **OIDC** (`system auth oidc provider <name> ...`): bearer JWT verification
+  using RS256/RS384/RS512 and the provider JWKS (explicit `jwks-url` or OpenID
+  discovery). Issuer, audience (`client-id`), expiry/not-before, username claim
+  and groups claim are verified; groups/users map to roles.
+- **mTLS** (`system auth mtls ca <file> [crl <file>]`): HTTPS servers request
+  client certificates with `VerifyClientCertIfGiven`; the presented certificate
+  must verify against the configured CA for client-auth usage. CN (or email/
+  serial) is the username and Organization/OrganizationalUnit/URI hosts are
+  groups. If `crl` is configured, every request reloads the CRL and rejects
+  revoked certificate serials (fail-closed if the CRL cannot be read).
+- **Scoped API tokens** (`system auth api-token <name> ...`): bearer tokens
+  compared in constant time. `role` sets the RBAC role; optional `scope` values
+  (`read`, `configure`, `commit`, `restore`, `*`) further restrict actions
+  (for example a `role admin` token with only `read,configure` cannot commit or
+  restore). `expires-at` enforces RFC3339 expiry; `set ... revoked` (or
+  `delete system auth api-token <name>`) rejects the token immediately.
+- **API servers**: REST and Web UI accept local users-file Basic auth, external
+  RADIUS/TACACS+ Basic auth, Bearer API tokens/OIDC and client certificates
+  (when mTLS is configured). gRPC accepts `authorization: Bearer <token>` and
+  `authorization: Basic <base64>` metadata when external auth is configured;
+  without external auth it retains the legacy trusted `user`/`x-arca-user`
+  behavior for compatibility. Scoped tokens require the `read` scope for GET/
+  Web views; state-changing engine paths enforce the remaining scopes.
+- `show configuration | display set` and NETCONF XML round-trip the `auth`
+  configuration; human/API/audit output masks secrets and tokens.
+
 ## gRPC API
 
 `arca-firewalld --grpc-addr 127.0.0.1:9444` (default; empty disables) exposes
@@ -106,8 +167,16 @@ protobuf codec; server reflection is not registered.
 - RBAC configuration lives in the firewall configuration and is committed like
   other configuration; when enabled, ensure an admin user exists before
   committing RBAC changes.
-- gRPC uses plaintext HTTP/2 and trusts the caller-supplied user identity;
-  bind it to loopback (default) or a protected management network/proxy. TLS,
-  authentication tokens, reflection and streaming RPCs are not implemented.
+- gRPC uses plaintext HTTP/2; bearer/Basic external auth is available when
+  configured, but gRPC TLS/mTLS, reflection and streaming RPCs are not
+  implemented. Bind gRPC to loopback (default) or a protected management
+  network/proxy. Without external auth gRPC trusts the caller-supplied user
+  identity for backward compatibility.
+- OIDC uses bearer JWT validation only (no interactive browser/code flow or
+  token introspection); revocation relies on short token expiry. API token
+  revocation and mTLS CRL revocation are checked on every request. mTLS CA
+  files are loaded at server start; CRL files are reloaded per request.
+- External auth applies to REST, Web UI and gRPC API authentication. CLI Unix
+  socket and NETCONF keep their existing local/SSH credential model.
 - NETCONF author is the SSH username; password/key authentication remains the
   existing single credential configuration.

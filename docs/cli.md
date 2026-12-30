@@ -117,6 +117,12 @@ set security threat-feed <name> url <url> [interval <seconds>]
 
 set system hostname <name>
 set system rbac enabled <true|false> | default-role <role> | user <name> role <role>
+set system auth radius|tacacs server <host> [port <n>] [secret <secret>] [timeout <n>]
+set system auth radius|tacacs user-role|group-role <name> role <role>
+set system auth oidc provider <name> issuer <url> [client-id <id>] [client-secret <secret>] [jwks-url <url>] [username-claim <claim>] [groups-claim <claim>]
+set system auth oidc provider <name> user-role|group-role <name> role <role>
+set system auth mtls ca <file> [crl <file>] | user-role|group-role <name> role <role>
+set system auth api-token <name> token <secret> role <role> [scope <scope>]... [expires-at <RFC3339>] [revoked]
 set management allowed-source <ip-or-cidr>
 set telemetry ipfix collector <host> port <port> [protocol <udp|tcp>] [source-id <id>] [interval <seconds>]
 set telemetry syslog host <host> port <port> [protocol <udp|tcp>] [facility <name>]

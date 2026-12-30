@@ -182,6 +182,26 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### External authentication, scoped API tokens and mTLS (v0.31)
+
+- Added `system auth` configuration for external authentication mapped to RBAC
+  roles:
+  - RADIUS servers (PAP, Filter-Id/Class groups) and TACACS+ servers (ASCII
+    login) with user-role/group-role mappings
+  - OIDC providers with JWKS/JWT verification (issuer, audience, expiry,
+    username/groups claims) and role mappings
+  - mTLS client CA and CRL files with CN/group role mappings; revoked
+    certificate serials are rejected on every request
+  - Scoped API bearer tokens with role, `read`/`configure`/`commit`/`restore`
+    scopes, optional RFC3339 expiry and immediate revocation
+- REST/Web/gRPC API authentication accepts local credentials, external
+  RADIUS/TACACS+, API tokens, OIDC JWTs and (for HTTPS REST/Web) mTLS client
+  certificates. Scoped tokens enforce read scopes on views and action scopes in
+  the engine; revoked tokens/CRLs are rejected immediately.
+- Configuration JSON/NETCONF XML round-trip, secret masking and English/Japanese
+  history-RBAC, REST/Web UI, architecture, compatibility, operations, README and
+  roadmap docs updated; version metadata bumped to 0.31.0.
+
 ### Redundant witnesses, maintenance mode and rolling upgrades (v0.30)
 
 - `ARCA_HA_WITNESS` accepts a comma-separated list of independent witnesses.
@@ -511,7 +531,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.30.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.31.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -805,12 +825,14 @@ arca-fw# show security nat
   and not HA-synced. Threat feeds are plain-text IP/CIDR blocklists with local
   state caching and no HA synchronization. See [docs/suricata.md](docs/suricata.md)
   and [docs/threat-feeds.md](docs/threat-feeds.md).
-- Web UI and REST API are disabled by default, require HTTPS and HTTP Basic auth,
-  and require RBAC enabled for changes (Web UI also uses CSRF tokens and shared
-  configuration locks). Bearer tokens/OAuth/mTLS are not implemented, the Web UI
-  has no inline policy/order editor yet (planned for v0.40), and REST is a
-  full-configuration declarative API. See [docs/web-ui.md](docs/web-ui.md) and
-  [docs/rest-api.md](docs/rest-api.md).
+- Web UI and REST API are disabled by default, require HTTPS and authentication
+  (local Basic users, external RADIUS/TACACS+ Basic, Bearer API tokens/OIDC and
+  optional mTLS client certificates), and require RBAC enabled for changes (Web
+  UI also uses CSRF tokens and shared configuration locks). Interactive OIDC
+  browser login is not implemented, the Web UI has no inline policy/order editor
+  yet (planned for v0.40), and REST is a full-configuration declarative API. See
+  [docs/history-rbac.md](docs/history-rbac.md), [docs/web-ui.md](docs/web-ui.md)
+  and [docs/rest-api.md](docs/rest-api.md).
 - NETCONF uses a custom XML schema (`urn:arca-firewall:config:1.0`), full
   candidate replacement for `edit-config`, and does not implement startup
   datastore, `<copy-config>`, kill-session or subtree filtering; candidate

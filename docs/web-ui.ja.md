@@ -15,8 +15,10 @@ arca-firewalld --web-addr 127.0.0.1:9443 \
   --web-users /etc/arca-firewall/web_users
 ```
 
-- HTTPS（TLS 1.2 以上）と HTTP Basic 認証は必須です。証明書／鍵やユーザーが
-  なければ起動を拒否します。
+- HTTPS（TLS 1.2 以上）は必須で、認証はローカルユーザーファイルの Basic 認証または
+  設定済み外部認証（RADIUS／TACACS+ Basic、Bearer API トークン／OIDC、任意の mTLS
+  クライアント証明書）を使用します。証明書／鍵がなく、ローカルユーザーも外部認証も
+  未設定の場合は起動を拒否します。
 - ユーザーファイル（0600）は 1 行 1 件の `username:password` または
   `username:sha256:<hex>`（`#` コメント可）です。
 - Debian のサービスは `ARCA_WEB_ADDR`、`ARCA_WEB_TLS_CERT`、`ARCA_WEB_TLS_KEY`、

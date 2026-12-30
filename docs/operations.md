@@ -173,11 +173,12 @@ This list consolidates limitations from the feature guides:
   HA-synchronized. Threat feeds are plain-text IP/CIDR blocklists with local
   state caching and no HA sync (see [suricata.md](suricata.md),
   [threat-feeds.md](threat-feeds.md)).
-- Web UI and REST API are disabled by default, require HTTPS and HTTP Basic
-  auth, and require RBAC enabled for changes (Web UI also uses CSRF tokens and
-  shared configuration locks). There are no bearer tokens/OAuth/mTLS; the Web
-  UI has no inline policy/order editor yet (planned for v0.40); REST is a
-  full-configuration declarative API (see [web-ui.md](web-ui.md),
+- Web UI and REST API are disabled by default, require HTTPS and authentication
+  (local/external Basic, Bearer API tokens/OIDC and optional mTLS), and require
+  RBAC enabled for changes (Web UI also uses CSRF tokens and shared configuration
+  locks). Interactive OIDC browser login is not implemented; the Web UI has no
+  inline policy/order editor yet (planned for v0.40); REST is a full-configuration
+  declarative API (see [history-rbac.md](history-rbac.md), [web-ui.md](web-ui.md),
   [rest-api.md](rest-api.md)).
 - NETCONF uses a custom XML schema (`urn:arca-firewall:config:1.0`), replaces
   the whole candidate in `edit-config`, and does not implement startup

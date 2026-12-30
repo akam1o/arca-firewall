@@ -16,8 +16,10 @@ arca-firewalld --web-addr 127.0.0.1:9443 \
   --web-users /etc/arca-firewall/web_users
 ```
 
-- HTTPS (TLS 1.2+) and HTTP Basic authentication are mandatory; `Start` refuses
-  to listen without a certificate/key and at least one user.
+- HTTPS (TLS 1.2+) is mandatory and authentication uses local users-file Basic
+  auth or configured external auth (RADIUS/TACACS+ Basic, Bearer API tokens/OIDC,
+  optional mTLS client certificates); `Start` refuses to listen without a
+  certificate/key and at least one local user or configured external auth.
 - The users file (mode 0600) has one `username:password` or
   `username:sha256:<hex>` entry per line (`#` comments allowed).
 - The Debian service passes `ARCA_WEB_ADDR`, `ARCA_WEB_TLS_CERT`,

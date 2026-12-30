@@ -4,7 +4,7 @@
 
 arca-firewall は、ゾーン間の通信をセッション単位で制御する Linux 向けファイアウォールを目指す。最初の利用例は、社内ネットワークから外部への HTTPS 接続とその応答を許可し、外部からの新規接続を拒否する構成とする。
 
-## v0.30.0 時点の実装状況
+## v0.31.0 時点の実装状況
 
 単体構成に加え、[HA](docs/ha.ja.md)、[拠点間 IPsec](docs/ipsec.ja.md)、[NETCONF](docs/netconf.ja.md)、[Suricata 連携](docs/suricata.ja.md) を実装した。現状の主な制約と対応予定は以下のとおり。
 
@@ -16,6 +16,7 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 - IPFIX フローエクスポートと Syslog セッションログ、セッション別パケット／バイトカウンタ、通信量上位、セッション／ポリシー絞り込み、パケット診断、JSON/XML 構造化表示と `no-more` に対応する。詳細は [docs/telemetry.ja.md](docs/telemetry.ja.md) を参照（v0.17）。
 - HA は冗長 Witness の多数決クォーラム、アクティブをドレインして昇格を抑止するメンテナンスモード（ファイルまたは環境変数）、1 ノードずつのローリング更新手順に対応する。クォーラムが残る限り Witness 1 台停止でも転送を継続し、分断試験で両ノードが同時にアクティブにならないことを確認する。詳細は [docs/ha.ja.md](docs/ha.ja.md) を参照（v0.30）。
 - HA 同期は差分同期と定期／失敗時の全体再同期に対応し、アクティブ／スタンバイのデータインターフェースに仮想 MAC を設定でき、経路監視により上流到達性障害時はアクティブを降格できる。詳細は [docs/ha.ja.md](docs/ha.ja.md) を参照（v0.18）。
+- 外部認証が RADIUS、TACACS+、OIDC の利用者／グループを RBAC ロールへ対応付け、権限限定 API Bearer トークン（ロール＋read/configure/commit/restore スコープ、有効期限、失効）と mTLS クライアント証明書（CA＋CRL 失効）を REST／Web／gRPC API で適用する。詳細は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照（v0.31）。
 - 設定リビジョン履歴、シークレットを伏せた監査ログ、CLI／NETCONF／gRPC 共通の RBAC、gRPC 管理 API を実装した。詳細は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照（v0.19）。
 - 名前付き SNAT アドレスプール、Twice NAT、ヘアピン NAT を実装し、双方向のセッション変換と、既存フローを維持したプール枯渇時の変換失敗計上に対応した。詳細は [docs/nat.ja.md](docs/nat.ja.md) を参照（v0.20）。
 - `security ike`（`proposal`、`policy`、`gateway`）と `security ipsec`（`proposal`、`policy`、`vpn`）の階層を分離し、プロポーザル／ポリシーを複数拠点で再利用でき、VPN を `st0.0` のような interfaces 管理トンネルへバインドして、保護対象通信をトンネルルートのみに留め WAN への平文フォールバックを防ぐ。詳細は [docs/ipsec.ja.md](docs/ipsec.ja.md) を参照（v0.28.1）。
@@ -32,13 +33,12 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 - VPP プラグインはセッション、NAT ポート状態、ルール／NAT カウンタ、ゾーン／Screen 保護を 64 個のロック保護シャードへ分割し、世代チェック付きグローバルセッションインデックスで双方向セッションの所有権を、グローバルな NAT ポート所有ハッシュで SNAT ポートの一意性を維持する。設定リロード／CLI は全シャードロックを順序取得し、`show rules` はシャード別カウンタを集計する。詳細は [docs/performance.ja.md](docs/performance.ja.md) を参照（v0.29）。
 - VPP プラグインは複数 VPP ワーカーに対応し、共有状態をスレッドセーフに保護する。ワーカー数別のスループット、接続/秒、セッション数、p99 遅延のラボ測定結果は [docs/performance.ja.md](docs/performance.ja.md) に公開（v0.12）。HA はセッションを差分同期し、定期および失敗時に全体再同期する（v0.18）。
 
-## v0.31 以降の開発計画案
+## v0.32 以降の開発計画案
 
 バージョンは開発順序の目安で、リリース日は未定。設定履歴、監視、API は arca-router と操作方法を揃える方針とする。
 
 | 段階 | 開発範囲 | 完了条件 |
 | --- | --- | --- |
-| v0.31 | 外部認証と API 認証 | RADIUS、TACACS+、OIDC の利用者を RBAC に対応付ける。権限を限定した API トークンと mTLS を検証し、失効後のアクセスを拒否する |
 | v0.32 | SNMPv3、パケットキャプチャ、診断情報の一括取得 | 監視値を CLI と照合し、対象と取得量を限定した PCAP を出力できる。診断資料に秘密情報や PCAP を既定で含めない |
 | v0.33 | 透過型ファイアウォール | VPP ブリッジドメインで端末の IP・ゲートウェイを変えずにゾーンポリシーを適用し、VLAN 分離と ARP・IPv6 ND の動作を確認する |
 | v0.34 | マルチ WAN、ポリシーベースルーティング | 回線監視とポリシーに従い新規通信を迂回する。切り替え時の既存セッション、戻り経路、SNAT の扱いを検証して明記する |

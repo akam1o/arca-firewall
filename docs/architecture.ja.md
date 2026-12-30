@@ -107,6 +107,24 @@ arca-firewalld
   ルーティング（許可後）で送信元変換を同じセッションエントリで行い、双方向変換を
   提供します。`TraceFlow` もプール／twice／hairpin の変換を予測します。
 
+## 外部認証・API トークン・mTLS（v0.31）
+
+- `internal/config` は `system auth` 配下に `AuthConfig` を追加します。RADIUS／
+  TACACS+ サーバーとユーザー／グループのロール対応、OIDC プロバイダ（issuer／
+  client／JWKS／クレームとロール対応）、mTLS の CA／CRL とロール対応、権限限定 API
+  トークン（ロール、スコープ、有効期限、失効）を保持します。
+- `internal/auth.Service` はリクエストごとに稼働設定を読みます。RADIUS PAP（UDP、
+  Filter-Id／Class グループ）、TACACS+ ASCII ログイン（TCP、GETDATA 継続）、
+  OIDC RS256/384/512 JWT の JWKS 検証（issuer／audience／有効期限）、mTLS 証明書の
+  CA 検証とリクエストごとの CRL 再読み込み、定数時間の API Bearer トークン照合を
+  行います。解決したロールとスコープはエンジン（`SetExternalIdentity`／
+  `token:<name>`）へ渡し、`Engine.authorizeLocked` がロール順位とスコープを検査します。
+- REST／Web の HTTPS サーバーは mTLS 設定時にクライアント証明書を要求し
+  （`VerifyClientCertIfGiven`）、ローカル／外部 Basic、Bearer トークン／OIDC、mTLS を
+  受け付けます。gRPC は外部認証設定時に Bearer／Basic メタデータを受け付け、未設定時
+  のみ従来の信頼された識別子を維持します。トークン失効・有効期限切れ・CRL 失効後の
+  リクエストは拒否されます。
+
 ## 設定履歴・監査ログ・RBAC・gRPC（v0.19）
 
 - `Engine` は設定 `Revision` と `AuditEntry` をデーモン状態ファイルへ永続化します。

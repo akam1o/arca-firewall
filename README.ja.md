@@ -161,6 +161,25 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### 外部認証・権限限定 API トークン・mTLS（v0.31）
+
+- RBAC ロールへ対応付ける外部認証の `system auth` 設定を追加しました:
+  - RADIUS サーバー（PAP、Filter-Id／Class グループ）と TACACS+ サーバー
+    （ASCII ログイン）のユーザー／グループロール対応付け
+  - OIDC プロバイダの JWKS／JWT 検証（issuer、audience、有効期限、ユーザー名／
+    グループクレーム）とロール対応付け
+  - mTLS クライアント CA／CRL と CN／グループのロール対応付け。失効シリアルは
+    リクエストごとに拒否
+  - `read`／`configure`／`commit`／`restore` スコープ、任意の RFC3339 有効期限、
+    即時失効を持つ権限限定 API Bearer トークン
+- REST／Web／gRPC API 認証がローカル資格情報、外部 RADIUS／TACACS+、API トークン、
+  OIDC JWT、（HTTPS の REST／Web では）mTLS クライアント証明書を受け付けます。
+  スコープ付きトークンは表示に read、変更操作に各スコープを要求し、失効したトークン／
+  CRL は即時拒否します。
+- 設定の JSON／NETCONF XML 往復、シークレット伏せ字、英語・日本語の履歴／RBAC、
+  REST／Web UI、アーキテクチャ、互換性、運用、README、ロードマップを更新し、
+  バージョン情報を 0.31.0 に更新しました。
+
 ### 冗長 Witness・メンテナンスモード・ローリング更新（v0.30）
 
 - `ARCA_HA_WITNESS` に独立した Witness のベース URL をカンマ区切りで指定できます。
@@ -463,7 +482,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.30.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.31.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -750,11 +769,13 @@ arca-fw# show security nat
   ブロックリストでローカル状態キャッシュを持ち HA 同期はありません
   （[docs/suricata.ja.md](docs/suricata.ja.md)、
   [docs/threat-feeds.ja.md](docs/threat-feeds.ja.md) 参照）。
-- Web UI／REST API は既定で無効で、HTTPS と HTTP Basic 認証が必要、変更には RBAC
-  有効が必要です（Web UI は CSRF トークンと共有設定ロックも使用）。Bearer トークン／
-  OAuth／mTLS は未実装で、Web UI にはポリシー順序などのインライン編集機能はまだ
-  ありません（v0.40 予定）。REST は完全設定の宣言的 API です
-  （[docs/web-ui.ja.md](docs/web-ui.ja.md)、
+- Web UI／REST API は既定で無効で、HTTPS と認証（ローカル Basic ユーザー、外部
+  RADIUS／TACACS+ Basic、Bearer API トークン／OIDC、任意の mTLS クライアント証明書）
+  が必要、変更には RBAC 有効が必要です（Web UI は CSRF トークンと共有設定ロックも
+  使用）。OIDC の対話的ブラウザログインは未実装で、Web UI にはポリシー順序などの
+  インライン編集機能はまだありません（v0.40 予定）。REST は完全設定の宣言的 API です
+  （[docs/history-rbac.ja.md](docs/history-rbac.ja.md)、
+  [docs/web-ui.ja.md](docs/web-ui.ja.md)、
   [docs/rest-api.ja.md](docs/rest-api.ja.md) 参照）。
 - NETCONF は独自 XML スキーマ（`urn:arca-firewall:config:1.0`）を使用し、
   `edit-config` は候補設定全体の置換のみです。startup データストア、

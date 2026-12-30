@@ -172,8 +172,9 @@ See `integrations/ansible/README.md` and `playbooks/example.yml`.
 - REST API is full-configuration declarative (`PUT /api/v1/config`), not a
   per-object CRUD API; candidate lock/edit/commit-confirmed workflows remain in
   CLI/NETCONF/Web UI/gRPC.
-- REST API uses HTTP Basic auth over mandatory HTTPS; bearer tokens/OAuth/mTLS
-  and server-side sessions are not implemented.
+- REST API uses HTTPS with local/external Basic auth, Bearer API tokens/OIDC and
+  optional mTLS; interactive OAuth login and server-side sessions are not
+  implemented. Token scope/role and CRL revocation are enforced per request.
 - Terraform provider requires an RBAC admin credential for reads with secrets
   and writes; `destroy` does not reset firewall configuration.
 - Ansible modules require Python Ansible runtime and the REST API enabled; no

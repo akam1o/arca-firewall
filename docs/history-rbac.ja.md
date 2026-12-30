@@ -1,9 +1,11 @@
-# 設定履歴・監査ログ・RBAC・gRPC（v0.19）
+# 設定履歴・監査ログ・RBAC・gRPC（v0.19、v0.31 更新）
 
 [English](history-rbac.md) | 日本語
 
 v0.19 では設定リビジョン履歴、シークレットを伏せた監査ログ、管理インターフェース共通の
-ロールベースアクセス制御（RBAC）、gRPC 管理 API を追加しました。
+ロールベースアクセス制御（RBAC）、gRPC 管理 API を追加しました。v0.31 では外部認証
+（RADIUS、TACACS+、OIDC）、権限を限定した API トークン、mTLS クライアント証明書と
+失効確認を追加し、RBAC ロールへ対応付けます。
 
 ## 設定履歴
 
@@ -72,6 +74,66 @@ RBAC が無効（既定）の場合は全ユーザーを許可します。有効
 RPC、gRPC API、Web UI で検査します（Web UI は RBAC 無効時に Web からの変更をすべて
 拒否します）。
 
+## 外部認証・API トークン・mTLS（v0.31）
+
+外部認証は `system auth` 配下に設定し、RBAC ロール（`read-only`、`operator`、
+`admin`）へ対応付けます。ユーザー個別の対応付けがグループ対応付けより優先され、
+グループ対応付けがない場合は `system rbac user` と `default-role` にフォールバック
+します。
+
+```
+set system auth radius server 192.0.2.10 port 1812 secret <secret> timeout 3
+set system auth radius group-role netops role operator
+set system auth radius user-role alice role admin
+
+set system auth tacacs server 192.0.2.11 port 49 secret <secret> timeout 3
+set system auth tacacs group-role netops role operator
+
+set system auth oidc provider corp issuer https://idp.example.com \
+    client-id arca-fw client-secret <secret> jwks-url https://idp.example.com/jwks \
+    username-claim preferred_username groups-claim groups
+set system auth oidc provider corp group-role netops role operator
+
+set system auth mtls ca /etc/arca-firewall/client-ca.pem crl /etc/arca-firewall/client-ca.crl
+set system auth mtls group-role netops role operator
+
+set system auth api-token ci token <secret> role operator scope read scope configure \
+    expires-at 2030-01-01T00:00:00Z
+set system auth api-token ci revoked
+```
+
+- **RADIUS**（`system auth radius server ...`）: UDP の PAP Access-Request
+  （既定ポート 1812）。`Filter-Id` と `Class` 属性をグループ名として扱い
+  `group-role` で対応付け、`user-role` はユーザー名を直接対応付けます。
+- **TACACS+**（`system auth tacacs server ...`）: TCP の ASCII ログイン（既定
+  ポート 49）で GETDATA のパスワード継続にも対応します。応答メッセージのトークンと
+  設定した `user-role`／`group-role` を RBAC ロールへ対応付けます。
+- **OIDC**（`system auth oidc provider <name> ...`）: Bearer JWT を RS256/RS384/
+  RS512 とプロバイダ JWKS（`jwks-url` または OpenID discovery）で検証します。
+  issuer、audience（`client-id`）、expiry/not-before、ユーザー名クレーム、グループ
+  クレームを確認し、ユーザー／グループをロールへ対応付けます。
+- **mTLS**（`system auth mtls ca <file> [crl <file>]`）: HTTPS サーバは
+  `VerifyClientCertIfGiven` でクライアント証明書を要求し、提示された証明書が設定 CA
+  に対してクライアント認証用途で検証できる必要があります。CN（なければ email／
+  serial）をユーザー名、Organization／OrganizationalUnit／URI ホストをグループと
+  します。`crl` 設定時はリクエストごとに CRL を再読み込みし、失効シリアルを拒否します
+  （CRL が読めない場合はフェイルクローズ）。
+- **権限限定 API トークン**（`system auth api-token <name> ...`）: Bearer トークンを
+  定数時間比較します。`role` で RBAC ロールを設定し、任意の `scope`（`read`、
+  `configure`、`commit`、`restore`、`*`）で操作をさらに制限します（例:
+  `role admin` でも `scope read configure` のみなら commit／restore 不可）。
+  `expires-at` で RFC3339 期限を適用し、`set ... revoked` または
+  `delete system auth api-token <name>` で即時拒否します。
+- **API サーバ**: REST／Web UI はローカルユーザーファイルの Basic 認証、外部
+  RADIUS／TACACS+ の Basic 認証、Bearer API トークン／OIDC、mTLS 設定時の
+  クライアント証明書を受け付けます。gRPC は外部認証設定時に
+  `authorization: Bearer <token>` と `authorization: Basic <base64>` メタデータを
+  受け付け、外部認証未設定時は互換性のため従来の `user`／`x-arca-user` を維持します。
+  スコープ付きトークンは GET／Web 表示に `read` スコープを要求し、変更操作は
+  エンジン側で残りのスコープを検査します。
+- `show configuration | display set` と NETCONF XML は `auth` 設定を往復し、
+  人間向け表示・API・監査ログではシークレットとトークンを伏せます。
+
 ## gRPC API
 
 `arca-firewalld --grpc-addr 127.0.0.1:9444`（既定。空で無効）で gRPC サービスを公開
@@ -102,7 +164,14 @@ RPC、gRPC API、Web UI で検査します（Web UI は RBAC 無効時に Web �
 - リビジョン履歴と監査ログはノードローカルで、HA 同期されません。
 - RBAC 設定はファイアウォール設定の一部として commit されます。有効化する場合は
   admin ユーザーを設定してから commit してください。
-- gRPC は平文 HTTP/2 で、呼び出し元が指定するユーザー識別子を信頼します。既定の
-  ループバックまたは保護された管理ネットワーク／プロキシに限定してください。TLS、
-  認証トークン、リフレクション、ストリーミング RPC は未実装です。
+- gRPC は平文 HTTP/2 です。外部認証設定時は Bearer／Basic 認証を利用できますが、
+  gRPC の TLS／mTLS、リフレクション、ストリーミング RPC は未実装です。既定の
+  ループバックまたは保護された管理ネットワーク／プロキシに限定してください。
+  外部認証未設定時は互換性のため呼び出し元のユーザー識別子を信頼します。
+- OIDC は Bearer JWT 検証のみで、対話的なブラウザ／認可コードフローやトークン
+  イントロスペクションは行いません。失効は短いトークン有効期限に依存します。
+  API トークンの失効と mTLS CRL の失効はリクエストごとに確認します。mTLS の CA
+  ファイルはサーバ起動時に読み込み、CRL ファイルはリクエストごとに再読み込みします。
+- 外部認証は REST、Web UI、gRPC API の認証に適用されます。CLI Unix ソケットと
+  NETCONF は従来のローカル／SSH 資格情報モデルを維持します。
 - NETCONF の実行者は SSH ユーザー名です。認証は従来の単一資格情報設定を維持します。

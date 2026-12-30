@@ -169,11 +169,12 @@ VPP を再起動し、サービス／status を待って `/etc/arca-firewall/con
   同期されません。脅威情報フィードはプレーンテキストの IP／CIDR ブロックリストで
   ローカル状態キャッシュを持ち HA 同期はありません（[suricata.ja.md](suricata.ja.md)、
   [threat-feeds.ja.md](threat-feeds.ja.md) 参照）。
-- Web UI／REST API は既定で無効で、HTTPS と HTTP Basic 認証が必要、変更には RBAC
-  有効が必要です（Web UI は CSRF トークンと共有設定ロックも使用）。Bearer トークン／
-  OAuth／mTLS はなく、Web UI にはポリシー順序などのインライン編集機能はまだありません
-  （v0.40 予定）。REST は完全設定の宣言的 API です（[web-ui.ja.md](web-ui.ja.md)、
-  [rest-api.ja.md](rest-api.ja.md) 参照）。
+- Web UI／REST API は既定で無効で、HTTPS と認証（ローカル／外部 Basic、Bearer API
+  トークン／OIDC、任意の mTLS）および変更時の RBAC 有効化が必要です（Web UI は CSRF
+  トークンと共有設定ロックも使用）。OIDC の対話的ブラウザログインは未実装で、Web UI
+  にはポリシー順序などのインライン編集機能はまだありません（v0.40 予定）。REST は
+  完全設定の宣言的 API です（[history-rbac.ja.md](history-rbac.ja.md)、
+  [web-ui.ja.md](web-ui.ja.md)、[rest-api.ja.md](rest-api.ja.md) 参照）。
 - NETCONF は独自 XML スキーマ（`urn:arca-firewall:config:1.0`）、`edit-config` は
   候補全体の置換で、startup データストア、`<copy-config>`、kill-session、サブツリー
   フィルタは未対応です。候補の `<lock>`／`<unlock>` は CLI と共有され切断時に解放

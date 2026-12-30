@@ -123,6 +123,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.31 では `auth` 設定（`system auth radius|tacacs|oidc|mtls|api-token`）と
+  JSON／NETCONF XML の `auth` フィールドを追加します。REST／Web／gRPC 認証は外部
+  RADIUS／TACACS+／OIDC、権限限定 API トークン、任意の mTLS を受け付け、従来の
+  ローカルユーザーファイル Basic 認証や外部認証未設定時の gRPC 互換モードを壊しません。
+  人間向け表示・API・監査ログでは認証シークレットとトークンを伏せます。
 - v0.30 はノード固有の HA 設定を拡張します。`ARCA_HA_WITNESS` は Witness の
   カンマ区切りリストを受け付け（単一 URL も有効）、
   `ARCA_HA_MAINTENANCE_FILE`／`ARCA_HA_MAINTENANCE` でメンテナンスモードを制御します。
@@ -253,8 +258,10 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   ついて next-hop IP、出力インターフェース、ECMP パス、VRF テーブル ID を VPP FIB へ
   反映します。prefix-list／policy-statement は arca-firewall 設定で定義し FRR の
   route-map へ描画します（[routing.ja.md](routing.ja.md) 参照）。
-- Web UI／REST API は HTTPS／Basic 認証と変更時の RBAC 有効化が必要で、Bearer
-  トークン／OAuth／mTLS は未実装です。REST は完全設定の宣言的 API です
-  （[web-ui.ja.md](web-ui.ja.md)、[rest-api.ja.md](rest-api.ja.md) 参照）。
+- Web UI／REST API は HTTPS と認証（ローカル Basic ユーザー、外部 RADIUS／TACACS+
+  Basic、Bearer API トークン／OIDC、任意の mTLS）および変更時の RBAC 有効化が
+  必要です。OIDC の対話的ブラウザログインは未実装で、REST は完全設定の宣言的 API です
+  （[history-rbac.ja.md](history-rbac.ja.md)、[web-ui.ja.md](web-ui.ja.md)、
+  [rest-api.ja.md](rest-api.ja.md) 参照）。
 - [operations.ja.md](operations.ja.md) の運用ベースライン値は短時間の VM 観測値で
   あり性能保証ではありません。

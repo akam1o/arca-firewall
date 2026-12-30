@@ -133,6 +133,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.31 adds additive `auth` configuration (`system auth radius|tacacs|oidc|mtls|
+  api-token`) and JSON/NETCONF XML fields (`auth`). REST/Web/gRPC authentication
+  accepts external RADIUS/TACACS+/OIDC, scoped API tokens and optional mTLS
+  without breaking existing local users-file Basic auth or the legacy gRPC
+  trusted-user mode when external auth is not configured. Human/API/audit
+  output masks auth secrets and tokens.
 - v0.30 extends node-local HA settings: `ARCA_HA_WITNESS` accepts a
   comma-separated witness list (single URL remains valid), and
   `ARCA_HA_MAINTENANCE_FILE`/`ARCA_HA_MAINTENANCE` control maintenance mode.
@@ -272,8 +278,10 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   ECMP paths and VRF table IDs in the VPP FIB for BGP/OSPF/IS-IS dynamic routes
   and configured static routes; prefix lists/policy statements are defined by
   arca-firewall and rendered as FRR route maps. See [routing.md](routing.md).
-- Web UI/REST API require HTTPS/Basic auth and RBAC enabled for changes; bearer
-  tokens/OAuth/mTLS are not implemented, and REST is a full-configuration
-  declarative API. See [web-ui.md](web-ui.md) and [rest-api.md](rest-api.md).
+- Web UI/REST API require HTTPS and authentication (local Basic users, external
+  RADIUS/TACACS+ Basic, Bearer API tokens/OIDC and optional mTLS) and RBAC
+  enabled for changes; interactive OIDC browser login is not implemented, and
+  REST is a full-configuration declarative API. See [history-rbac.md](history-rbac.md),
+  [web-ui.md](web-ui.md) and [rest-api.md](rest-api.md).
 - Operational baseline results in [operations.md](operations.md) are short VM
   observations, not performance guarantees.
