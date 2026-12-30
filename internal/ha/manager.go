@@ -2,12 +2,16 @@ package ha
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,18 +23,23 @@ import (
 
 // Config holds node-local HA settings, normally read from the environment.
 type Config struct {
-	Enabled        bool
-	NodeID         string
-	Preferred      string // active or standby
-	ListenAddr     string
-	PeerURL        string
-	WitnessURL     string
-	Token          string
-	IfacesConf     string
-	Heartbeat      time.Duration
-	StandbyTimeout time.Duration
-	LeaseTTL       time.Duration
-	PluginLease    int
+	Enabled          bool
+	NodeID           string
+	Preferred        string // active or standby
+	ListenAddr       string
+	PeerURL          string
+	WitnessURL       string
+	Token            string
+	IfacesConf       string
+	Heartbeat        time.Duration
+	StandbyTimeout   time.Duration
+	LeaseTTL         time.Duration
+	PluginLease      int
+	FullSyncInterval time.Duration
+	PathTargets      []string
+	PathInterval     time.Duration
+	PathFailures     int
+	VirtualMAC       string
 }
 
 func envDurationMS(name string, def time.Duration) time.Duration {
@@ -54,18 +63,30 @@ func envInt(name string, def int) int {
 // ConfigFromEnv reads ARCA_HA_* environment variables.
 func ConfigFromEnv() Config {
 	cfg := Config{
-		Enabled:        strings.TrimSpace(os.Getenv("ARCA_HA_ENABLED")) == "1",
-		NodeID:         strings.TrimSpace(os.Getenv("ARCA_HA_NODE_ID")),
-		Preferred:      strings.ToLower(strings.TrimSpace(os.Getenv("ARCA_HA_PREFERRED"))),
-		ListenAddr:     strings.TrimSpace(os.Getenv("ARCA_HA_LISTEN")),
-		PeerURL:        strings.TrimRight(strings.TrimSpace(os.Getenv("ARCA_HA_PEER")), "/"),
-		WitnessURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("ARCA_HA_WITNESS")), "/"),
-		Token:          os.Getenv("ARCA_HA_TOKEN"),
-		IfacesConf:     os.Getenv("ARCA_HA_IFACES_CONF"),
-		Heartbeat:      envDurationMS("ARCA_HA_HEARTBEAT_MS", time.Second),
-		StandbyTimeout: envDurationMS("ARCA_HA_STANDBY_TIMEOUT_MS", 3*time.Second),
-		LeaseTTL:       time.Duration(envInt("ARCA_HA_LEASE_TTL_SECONDS", 5)) * time.Second,
-		PluginLease:    envInt("ARCA_HA_PLUGIN_LEASE_SECONDS", 3),
+		Enabled:          strings.TrimSpace(os.Getenv("ARCA_HA_ENABLED")) == "1",
+		NodeID:           strings.TrimSpace(os.Getenv("ARCA_HA_NODE_ID")),
+		Preferred:        strings.ToLower(strings.TrimSpace(os.Getenv("ARCA_HA_PREFERRED"))),
+		ListenAddr:       strings.TrimSpace(os.Getenv("ARCA_HA_LISTEN")),
+		PeerURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("ARCA_HA_PEER")), "/"),
+		WitnessURL:       strings.TrimRight(strings.TrimSpace(os.Getenv("ARCA_HA_WITNESS")), "/"),
+		Token:            os.Getenv("ARCA_HA_TOKEN"),
+		IfacesConf:       os.Getenv("ARCA_HA_IFACES_CONF"),
+		Heartbeat:        envDurationMS("ARCA_HA_HEARTBEAT_MS", time.Second),
+		StandbyTimeout:   envDurationMS("ARCA_HA_STANDBY_TIMEOUT_MS", 3*time.Second),
+		LeaseTTL:         time.Duration(envInt("ARCA_HA_LEASE_TTL_SECONDS", 5)) * time.Second,
+		PluginLease:      envInt("ARCA_HA_PLUGIN_LEASE_SECONDS", 3),
+		FullSyncInterval: time.Duration(envInt("ARCA_HA_FULL_SYNC_SECONDS", 30)) * time.Second,
+		PathInterval:     envDurationMS("ARCA_HA_PATH_INTERVAL_MS", time.Second),
+		PathFailures:     envInt("ARCA_HA_PATH_FAILURES", 3),
+		VirtualMAC:       strings.TrimSpace(os.Getenv("ARCA_HA_VIRTUAL_MAC")),
+	}
+	if raw := strings.TrimSpace(os.Getenv("ARCA_HA_PATH_TARGETS")); raw != "" {
+		for _, t := range strings.Split(raw, ",") {
+			t = strings.TrimSpace(t)
+			if t != "" {
+				cfg.PathTargets = append(cfg.PathTargets, t)
+			}
+		}
 	}
 	if cfg.NodeID == "" {
 		cfg.NodeID = "fw"
@@ -90,9 +111,11 @@ type leaseResponse struct {
 }
 
 type syncPayload struct {
-	Node     string        `json:"node"`
-	Config   config.Config `json:"config"`
-	Sessions string        `json:"sessions"`
+	Node          string         `json:"node"`
+	Config        *config.Config `json:"config,omitempty"`
+	Sessions      string         `json:"sessions,omitempty"`
+	SessionsDelta string         `json:"sessions_delta,omitempty"`
+	Full          bool           `json:"full,omitempty"`
 }
 
 // Manager runs the HA state machine and peer synchronization HTTP server.
@@ -110,6 +133,18 @@ type Manager struct {
 	leaseExp time.Time
 	stopCh   chan struct{}
 	server   *http.Server
+
+	lastSent         map[string]sessionSyncRecord
+	lastConfigHash   string
+	needsFull        bool
+	lastFullSync     time.Time
+	lastDown         time.Time
+	lastInterruption time.Duration
+	pathFails        int
+	pathHealthy      bool
+	pathLastError    string
+	lastPathCheck    time.Time
+	Probe            func(target string) error
 }
 
 // NewManager creates an HA manager.
@@ -117,14 +152,87 @@ func NewManager(cfg Config, engine *daemon.Engine, ifaces InterfaceController, l
 	if logger == nil {
 		logger = log.New(os.Stderr, "arca-fw-ha: ", log.LstdFlags)
 	}
-	return &Manager{
-		cfg:    cfg,
-		engine: engine,
-		ifaces: ifaces,
-		logger: logger,
-		client: &http.Client{Timeout: 2 * time.Second},
-		stopCh: make(chan struct{}),
+	if cfg.FullSyncInterval <= 0 {
+		cfg.FullSyncInterval = 30 * time.Second
 	}
+	if cfg.PathInterval <= 0 {
+		cfg.PathInterval = time.Second
+	}
+	if cfg.PathFailures <= 0 {
+		cfg.PathFailures = 3
+	}
+	if v, ok := ifaces.(*VPPInterfaceController); ok && cfg.VirtualMAC != "" && v.VirtualMAC == "" {
+		v.VirtualMAC = cfg.VirtualMAC
+	}
+	return &Manager{
+		cfg:         cfg,
+		engine:      engine,
+		ifaces:      ifaces,
+		logger:      logger,
+		client:      &http.Client{Timeout: 2 * time.Second},
+		stopCh:      make(chan struct{}),
+		lastSent:    map[string]sessionSyncRecord{},
+		needsFull:   true,
+		pathHealthy: true,
+		Probe:       defaultPathProbe,
+	}
+}
+
+func defaultPathProbe(target string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	args := []string{"-c", "1", "-W", "1", target}
+	cmdName := "ping"
+	if strings.Contains(target, ":") {
+		cmdName = "ping"
+		args = []string{"-6", "-c", "1", "-W", "1", target}
+	}
+	if err := exec.CommandContext(ctx, cmdName, args...).Run(); err != nil {
+		return fmt.Errorf("ping %s: %w", target, err)
+	}
+	return nil
+}
+
+type sessionSyncRecord struct {
+	key    string
+	line   string
+	del    string
+	stable string
+}
+
+func parseSessionSnapshot(text string) map[string]sessionSyncRecord {
+	out := map[string]sessionSyncRecord{}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line == "END" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 13 || fields[0] != "SYNC" {
+			continue
+		}
+		fromVRF := "0"
+		if len(fields) >= 15 {
+			fromVRF = fields[13]
+		}
+		key := strings.Join([]string{fields[1], fields[2], fields[3], fields[4], fields[5], fromVRF}, "|")
+		stableParts := make([]string, 0, len(fields))
+		for i, f := range fields {
+			if i == 11 { // remaining timeout decreases naturally on the standby
+				continue
+			}
+			stableParts = append(stableParts, f)
+		}
+		del := "DEL " + strings.Join([]string{fields[1], fields[2], fields[3], fields[4], fields[5], fromVRF}, " ")
+		out[key] = sessionSyncRecord{key: key, line: line, del: del, stable: strings.Join(stableParts, " ")}
+	}
+	return out
+}
+
+func configHash(cfg config.Config) string {
+	data, _ := cfg.Marshal()
+	sum := sha256.Sum256(data)
+	return fmt.Sprintf("%x", sum[:])
 }
 
 func (m *Manager) authOK(r *http.Request) bool {
@@ -217,13 +325,28 @@ func (m *Manager) handleSync(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "node is active", http.StatusConflict)
 		return
 	}
-	if err := m.engine.SyncConfig(payload.Config); err != nil {
-		http.Error(w, "sync config: "+err.Error(), http.StatusInternalServerError)
-		return
+	if payload.Config != nil {
+		if err := m.engine.SyncConfig(*payload.Config); err != nil {
+			http.Error(w, "sync config: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
-	if err := m.engine.ImportSessions(payload.Sessions); err != nil {
-		http.Error(w, "sync sessions: "+err.Error(), http.StatusInternalServerError)
-		return
+	if payload.Full {
+		if err := m.engine.ImportSessions(payload.Sessions); err != nil {
+			http.Error(w, "sync sessions: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+	} else if payload.SessionsDelta != "" {
+		if err := m.engine.SyncSessions(payload.SessionsDelta); err != nil {
+			http.Error(w, "sync session delta: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+	} else if payload.Sessions != "" {
+		// Backward compatibility with older active nodes that always send a full snapshot.
+		if err := m.engine.ImportSessions(payload.Sessions); err != nil {
+			http.Error(w, "sync sessions: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	m.mu.Lock()
 	m.lastHB = time.Now()
@@ -271,12 +394,19 @@ func (m *Manager) tryAcquire() bool {
 		m.logger.Printf("witness acquire failed: %v", err)
 		return false
 	}
+	now := time.Now()
 	m.mu.Lock()
 	m.active = true
+	if !m.lastDown.IsZero() {
+		m.lastInterruption = now.Sub(m.lastDown)
+		m.lastDown = time.Time{}
+	} else if !m.lastHB.IsZero() {
+		m.lastInterruption = now.Sub(m.lastHB)
+	}
 	if lr.ExpiresUnix > 0 {
 		m.leaseExp = time.UnixMilli(lr.ExpiresUnix)
 	} else {
-		m.leaseExp = time.Now().Add(m.cfg.LeaseTTL)
+		m.leaseExp = now.Add(m.cfg.LeaseTTL)
 	}
 	m.mu.Unlock()
 	if err := m.ifaces.Promote(); err != nil {
@@ -299,6 +429,9 @@ func (m *Manager) demote(reason string) {
 	wasActive := m.active
 	m.active = false
 	m.lastHB = time.Now()
+	if wasActive {
+		m.lastDown = m.lastHB
+	}
 	m.mu.Unlock()
 	if wasActive {
 		m.logger.Printf("demoting from ACTIVE: %s", reason)
@@ -331,13 +464,51 @@ func (m *Manager) sendSync() {
 	sessions, err := m.engine.ExportSessions()
 	if err != nil {
 		m.logger.Printf("export sessions: %v", err)
+		m.mu.Lock()
+		m.needsFull = true
+		m.mu.Unlock()
 		return
 	}
-	payload := syncPayload{
-		Node:     m.cfg.NodeID,
-		Config:   m.engine.ConfigForSync(),
-		Sessions: sessions,
+	cfg := m.engine.ConfigForSync()
+	now := time.Now()
+	m.mu.Lock()
+	full := m.needsFull || len(m.lastSent) == 0 || (m.cfg.FullSyncInterval > 0 && now.Sub(m.lastFullSync) >= m.cfg.FullSyncInterval)
+	payload := syncPayload{Node: m.cfg.NodeID}
+	if full {
+		payload.Full = true
+		payload.Sessions = sessions
+		payload.Config = &cfg
+		m.lastConfigHash = configHash(cfg)
+		m.lastSent = parseSessionSnapshot(sessions)
+		m.lastFullSync = now
+	} else {
+		cur := parseSessionSnapshot(sessions)
+		var lines []string
+		for key, rec := range cur {
+			old, ok := m.lastSent[key]
+			if !ok || old.stable != rec.stable {
+				lines = append(lines, rec.line)
+			}
+		}
+		var dels []string
+		for key, old := range m.lastSent {
+			if _, ok := cur[key]; !ok {
+				dels = append(dels, old.del)
+			}
+		}
+		sort.Strings(lines)
+		sort.Strings(dels)
+		if len(lines)+len(dels) > 0 {
+			payload.SessionsDelta = strings.Join(append(lines, dels...), "\n") + "\n"
+		}
+		hash := configHash(cfg)
+		if hash != m.lastConfigHash {
+			payload.Config = &cfg
+			m.lastConfigHash = hash
+		}
+		m.lastSent = cur
 	}
+	m.mu.Unlock()
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return
@@ -352,10 +523,22 @@ func (m *Manager) sendSync() {
 	}
 	resp, err := m.client.Do(req)
 	if err != nil {
+		m.mu.Lock()
+		m.needsFull = true
+		m.mu.Unlock()
 		return
 	}
 	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		m.mu.Lock()
+		m.needsFull = true
+		m.mu.Unlock()
+		return
+	}
+	m.mu.Lock()
+	m.needsFull = false
+	m.mu.Unlock()
 }
 
 // Status returns a human-readable HA status block plus enabled/active flags.
@@ -367,6 +550,10 @@ func (m *Manager) Status() (string, bool, bool) {
 	active := m.active
 	leaseExp := m.leaseExp
 	lastHB := m.lastHB
+	pathHealthy := m.pathHealthy
+	pathFails := m.pathFails
+	pathErr := m.pathLastError
+	lastInterruption := m.lastInterruption
 	m.mu.Unlock()
 	role := "standby"
 	if active {
@@ -381,7 +568,57 @@ func (m *Manager) Status() (string, bool, bool) {
 	} else {
 		b.WriteString("HA last peer sync: never\n")
 	}
+	if len(m.cfg.PathTargets) > 0 {
+		state := "healthy"
+		if !pathHealthy {
+			state = fmt.Sprintf("unhealthy (%d/%d failures", pathFails, m.cfg.PathFailures)
+			if pathErr != "" {
+				state += ": " + pathErr
+			}
+			state += ")"
+		}
+		fmt.Fprintf(&b, "HA path monitor: %s targets=%s\n", state, strings.Join(m.cfg.PathTargets, ","))
+	}
+	if lastInterruption > 0 {
+		fmt.Fprintf(&b, "HA last interruption: %s\n", lastInterruption.Round(time.Millisecond))
+	}
 	return b.String(), true, active
+}
+
+func (m *Manager) probePath(now time.Time) {
+	if len(m.cfg.PathTargets) == 0 {
+		return
+	}
+	healthy := false
+	var lastErr error
+	for _, target := range m.cfg.PathTargets {
+		if err := m.Probe(target); err == nil {
+			healthy = true
+			break
+		} else {
+			lastErr = err
+		}
+	}
+	m.mu.Lock()
+	m.lastPathCheck = now
+	m.pathHealthy = healthy
+	if healthy {
+		m.pathFails = 0
+		m.pathLastError = ""
+	} else {
+		m.pathFails++
+		if lastErr != nil {
+			m.pathLastError = lastErr.Error()
+		}
+	}
+	fails := m.pathFails
+	active := m.active
+	m.mu.Unlock()
+	if !healthy && fails >= m.cfg.PathFailures && active {
+		m.logger.Printf("path monitor failed (%d consecutive failures): releasing lease and demoting", fails)
+		_ = m.witnessCall("/lease/release", map[string]any{"node": m.cfg.NodeID}, nil)
+		m.demote("path monitor failed")
+	}
 }
 
 func (m *Manager) loop() {
@@ -393,10 +630,18 @@ func (m *Manager) loop() {
 			return
 		case now := <-ticker.C:
 			m.mu.Lock()
+			lastPathCheck := m.lastPathCheck
+			m.mu.Unlock()
+			if len(m.cfg.PathTargets) > 0 && (lastPathCheck.IsZero() || now.Sub(lastPathCheck) >= m.cfg.PathInterval) {
+				m.probePath(now)
+			}
+			m.mu.Lock()
 			active := m.active
 			leaseExp := m.leaseExp
 			lastHB := m.lastHB
 			lastTry := m.lastTry
+			pathHealthy := m.pathHealthy
+			pathFails := m.pathFails
 			m.mu.Unlock()
 
 			if active {
@@ -428,6 +673,9 @@ func (m *Manager) loop() {
 				}
 			} else if now.Sub(lastHB) >= m.cfg.StandbyTimeout {
 				shouldTry = true
+			}
+			if len(m.cfg.PathTargets) > 0 && (!pathHealthy || pathFails >= m.cfg.PathFailures) {
+				shouldTry = false
 			}
 			if shouldTry && now.Sub(lastTry) >= m.cfg.Heartbeat {
 				m.mu.Lock()

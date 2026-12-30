@@ -131,3 +131,38 @@ ens21 host-ens21 vlan 100 10.0.100.1/24
 		}
 	}
 }
+
+func TestVirtualMACInIfacesAndPromote(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "vpp-ifaces.conf")
+	data := `ens19 host-ens19 mac 02:00:00:00:00:19 virtual-mac 02:00:00:00:aa:19 10.0.0.1/24
+`
+	if err := os.WriteFile(p, []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+	specs, err := ParseIfacesConf(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if specs[0].MAC != "02:00:00:00:00:19" || specs[0].VirtualMAC != "02:00:00:00:aa:19" {
+		t.Fatalf("unexpected spec: %+v", specs[0])
+	}
+	var calls []string
+	c := &VPPInterfaceController{
+		ConfPath: p,
+		Runner: func(name string, args ...string) ([]byte, error) {
+			calls = append(calls, name+" "+strings.Join(args, " "))
+			return []byte("ok"), nil
+		},
+	}
+	if err := c.Promote(); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(calls, "\n")
+	if !strings.Contains(joined, "vppctl set interface mac address host-ens19 02:00:00:00:aa:19") {
+		t.Fatalf("virtual MAC not applied:\n%s", joined)
+	}
+	if strings.Contains(joined, "02:00:00:00:00:19") {
+		t.Fatalf("base MAC used instead of virtual MAC:\n%s", joined)
+	}
+}

@@ -14,15 +14,16 @@ import (
 
 // InterfaceSpec describes one VPP host interface and its addresses.
 type InterfaceSpec struct {
-	LinuxIf  string
-	VPPIf    string
-	MAC      string
-	RxQueues int
-	VLAN     int
-	Bond     string
-	IsBond   bool
-	Mode     string
-	Addrs    []string
+	LinuxIf    string
+	VPPIf      string
+	MAC        string
+	VirtualMAC string
+	RxQueues   int
+	VLAN       int
+	Bond       string
+	IsBond     bool
+	Mode       string
+	Addrs      []string
 }
 
 // InterfaceController promotes/demotes the VPP data interfaces.
@@ -73,6 +74,11 @@ func ParseIfacesConf(path string) ([]InterfaceSpec, error) {
 					spec.MAC = fields[i+1]
 					i++
 				}
+			case "virtual-mac":
+				if i+1 < len(fields) {
+					spec.VirtualMAC = fields[i+1]
+					i++
+				}
 			case "rx-queues":
 				if i+1 < len(fields) {
 					spec.RxQueues, _ = strconv.Atoi(fields[i+1])
@@ -109,6 +115,7 @@ func ParseIfacesConf(path string) ([]InterfaceSpec, error) {
 type VPPInterfaceController struct {
 	VppctlPath string
 	ConfPath   string
+	VirtualMAC string
 	Runner     func(name string, args ...string) ([]byte, error)
 }
 
@@ -131,6 +138,19 @@ func (c *VPPInterfaceController) vppctlPath() string {
 		return "vppctl"
 	}
 	return c.VppctlPath
+}
+
+func (c *VPPInterfaceController) effectiveMAC(s InterfaceSpec) string {
+	if s.VirtualMAC != "" {
+		return s.VirtualMAC
+	}
+	if c.VirtualMAC != "" {
+		return c.VirtualMAC
+	}
+	if v := strings.TrimSpace(os.Getenv("ARCA_HA_VIRTUAL_MAC")); v != "" {
+		return v
+	}
+	return s.MAC
 }
 
 // Promote creates/sets up the VPP interfaces and assigns addresses.
@@ -165,8 +185,8 @@ func (c *VPPInterfaceController) Promote() error {
 	// Then wire bonds/members, addresses and states.
 	for _, s := range specs {
 		if s.IsBond {
-			if s.MAC != "" {
-				_, _ = c.run(c.vppctlPath(), "set", "interface", "mac", "address", s.VPPIf, s.MAC)
+			if mac := c.effectiveMAC(s); mac != "" {
+				_, _ = c.run(c.vppctlPath(), "set", "interface", "mac", "address", s.VPPIf, mac)
 			}
 			if _, err := c.run(c.vppctlPath(), "set", "interface", "state", s.VPPIf, "up"); err != nil {
 				return fmt.Errorf("promote %s: %w", s.VPPIf, err)
@@ -180,8 +200,8 @@ func (c *VPPInterfaceController) Promote() error {
 		if s.VLAN > 0 {
 			target = s.VPPIf + "." + strconv.Itoa(s.VLAN)
 		}
-		if s.MAC != "" {
-			_, _ = c.run(c.vppctlPath(), "set", "interface", "mac", "address", target, s.MAC)
+		if mac := c.effectiveMAC(s); mac != "" {
+			_, _ = c.run(c.vppctlPath(), "set", "interface", "mac", "address", target, mac)
 		}
 		if s.Bond != "" {
 			_, _ = c.run(c.vppctlPath(), "bond", "add", s.Bond, s.VPPIf)

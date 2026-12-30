@@ -3,8 +3,8 @@
 # addresses from /etc/arca-firewall/vpp-ifaces.conf.
 #
 # Format (one interface or bond per line):
-#   <linux-if> <vpp-if> [mac <mac>] [rx-queues <n>] [vlan <id>] [bond <bond-if>] <address/prefix> [...]
-#   bond <bond-if> [mode <active|passive|on>] [mac <mac>] <address/prefix> [...]
+#   <linux-if> <vpp-if> [mac <mac>] [virtual-mac <mac>] [rx-queues <n>] [vlan <id>] [bond <bond-if>] <address/prefix> [...]
+#   bond <bond-if> [mode <active|passive|on>] [mac <mac>] [virtual-mac <mac>] <address/prefix> [...]
 # Example:
 #   ens19 host-ens19 192.0.2.1/24 2001:db8:1::1/64
 #   ens20 host-ens20 vlan 100 bond bond0 198.51.100.1/24
@@ -44,6 +44,7 @@ parse_line() {
   linux_if=""
   vpp_if=""
   mac=""
+  virtual_mac=""
   rx_queues=""
   vlan=""
   bond=""
@@ -63,6 +64,7 @@ parse_line() {
   while [ $# -gt 0 ]; do
     case "$1" in
       mac) mac=$2; shift 2 ;;
+      virtual-mac) virtual_mac=$2; shift 2 ;;
       rx-queues) rx_queues=$2; shift 2 ;;
       vlan) vlan=$2; shift 2 ;;
       bond) bond=$2; shift 2 ;;
@@ -100,8 +102,14 @@ while IFS= read -r line; do
   esac
   parse_line "$line"
   if [ "$is_bond" = "1" ]; then
-    if [ -n "$mac" ]; then
-      "$VPPCTL" set interface mac address "$vpp_if" "$mac" >/dev/null 2>&1 || true
+    use_mac=$mac
+    if [ -n "$virtual_mac" ]; then
+      use_mac=$virtual_mac
+    elif [ -n "${ARCA_HA_VIRTUAL_MAC:-}" ]; then
+      use_mac=$ARCA_HA_VIRTUAL_MAC
+    fi
+    if [ -n "$use_mac" ]; then
+      "$VPPCTL" set interface mac address "$vpp_if" "$use_mac" >/dev/null 2>&1 || true
     fi
     if [ "$HA_MODE" = "1" ]; then
       "$VPPCTL" set interface state "$vpp_if" down >/dev/null 2>&1 || true
@@ -117,8 +125,14 @@ while IFS= read -r line; do
   if [ -n "$vlan" ]; then
     target="$vpp_if.$vlan"
   fi
-  if [ -n "$mac" ]; then
-    "$VPPCTL" set interface mac address "$target" "$mac" >/dev/null 2>&1 || true
+  use_mac=$mac
+  if [ -n "$virtual_mac" ]; then
+    use_mac=$virtual_mac
+  elif [ -n "${ARCA_HA_VIRTUAL_MAC:-}" ]; then
+    use_mac=$ARCA_HA_VIRTUAL_MAC
+  fi
+  if [ -n "$use_mac" ]; then
+    "$VPPCTL" set interface mac address "$target" "$use_mac" >/dev/null 2>&1 || true
   fi
   if [ -n "$bond" ]; then
     "$VPPCTL" bond add "$bond" "$vpp_if" >/dev/null 2>&1 || true
