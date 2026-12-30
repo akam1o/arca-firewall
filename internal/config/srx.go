@@ -1022,6 +1022,7 @@ func (c Config) RenderSet() string {
 	if c.Hostname != "" {
 		fmt.Fprintf(&b, "set system hostname %s\n", c.Hostname)
 	}
+	b.WriteString(c.RenderRBACSet())
 	zones := append([]string(nil), c.Zones...)
 	sort.Strings(zones)
 	for _, z := range zones {

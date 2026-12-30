@@ -24,6 +24,7 @@ type XMLConfig struct {
 	InterfaceVRFs   XMLInterfaceVRFs   `xml:"interface-vrfs"`
 	ZoneProtections XMLZoneProtections `xml:"zone-protections"`
 	Telemetry       *XMLTelemetry      `xml:"telemetry,omitempty"`
+	RBAC            *XMLRBAC           `xml:"rbac,omitempty"`
 	Applications    XMLApplications    `xml:"applications"`
 	AppSets         XMLApplicationSets `xml:"application-sets"`
 	NATRules        XMLNATRules        `xml:"nat-rules"`
@@ -156,6 +157,16 @@ type XMLSyslog struct {
 type XMLTelemetry struct {
 	IPFIX  *XMLIPFIX  `xml:"ipfix,omitempty"`
 	Syslog *XMLSyslog `xml:"syslog,omitempty"`
+}
+
+type XMLRBACUser struct {
+	Name string `xml:"name,attr"`
+	Role string `xml:"role,attr"`
+}
+type XMLRBAC struct {
+	Enabled     bool          `xml:"enabled,attr"`
+	DefaultRole string        `xml:"default-role,attr,omitempty"`
+	Users       []XMLRBACUser `xml:"user"`
 }
 
 type XMLApplication struct {
@@ -387,6 +398,19 @@ func ConfigToXML(c config.Config) XMLConfig {
 		x.Telemetry = xt
 	}
 
+	if c.RBAC != nil {
+		xr := &XMLRBAC{Enabled: c.RBAC.Enabled, DefaultRole: c.RBAC.DefaultRole}
+		keys = keys[:0]
+		for u := range c.RBAC.Users {
+			keys = append(keys, u)
+		}
+		sort.Strings(keys)
+		for _, u := range keys {
+			xr.Users = append(xr.Users, XMLRBACUser{Name: u, Role: c.RBAC.Users[u]})
+		}
+		x.RBAC = xr
+	}
+
 	keys = keys[:0]
 	for k := range c.Applications {
 		keys = append(keys, k)
@@ -498,6 +522,12 @@ func ConfigFromXML(x XMLConfig) config.Config {
 			t.Syslog = &config.SyslogConfig{Host: s.Host, Port: s.Port, Protocol: s.Protocol, Facility: s.Facility}
 		}
 		c.Telemetry = t
+	}
+	if x.RBAC != nil {
+		c.RBAC = &config.RBACConfig{Enabled: x.RBAC.Enabled, DefaultRole: x.RBAC.DefaultRole, Users: map[string]string{}}
+		for _, u := range x.RBAC.Users {
+			c.RBAC.Users[u.Name] = u.Role
+		}
 	}
 	for _, a := range x.Applications.Application {
 		c.Applications[a.Name] = config.Application{Protocol: a.Protocol, DestinationPort: a.DestinationPort}

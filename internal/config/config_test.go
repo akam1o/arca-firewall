@@ -1195,3 +1195,58 @@ func TestTraceFlowPrediction(t *testing.T) {
 		t.Fatalf("spoof trace not blocked: %+v", res)
 	}
 }
+
+func TestRBACConfig(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c,
+		"set system rbac enabled true",
+		"set system rbac default-role read-only",
+		"set system rbac user alice role admin",
+		"set system rbac user bob role operator",
+		"set system rbac user carol role read-only",
+	)
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if c.RBAC == nil || !c.RBAC.Enabled || c.RBAC.Users["alice"] != "admin" || c.RBAC.Users["bob"] != "operator" {
+		t.Fatalf("unexpected rbac: %+v", c.RBAC)
+	}
+	text := c.RenderSet()
+	for _, want := range []string{
+		"set system rbac enabled true",
+		"set system rbac default-role read-only",
+		"set system rbac user alice role admin",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("RenderSet missing %q:\n%s", want, text)
+		}
+	}
+	loaded := NewDefault()
+	applyLines(t, &loaded, strings.Split(strings.TrimSpace(text), "\n")...)
+	loaded.Normalize()
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("round-trip validate: %v", err)
+	}
+	if loaded.RenderSet() != text {
+		t.Fatalf("round-trip changed RenderSet")
+	}
+	bad := c.Clone()
+	bad.RBAC.Users["bob"] = "root"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("invalid role should fail")
+	}
+	bad = c.Clone()
+	bad.RBAC.DefaultRole = "bogus"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("invalid default-role should fail")
+	}
+	applyLines(t, &c, "delete system rbac user bob")
+	if _, ok := c.RBAC.Users["bob"]; ok {
+		t.Fatal("delete rbac user failed")
+	}
+	applyLines(t, &c, "delete system rbac")
+	if c.RBAC != nil {
+		t.Fatalf("delete rbac failed: %+v", c.RBAC)
+	}
+}

@@ -39,6 +39,7 @@ type Config struct {
 	VRFs            map[string]VRFSpec        `json:"vrfs,omitempty"`
 	ZoneProtections map[string]ZoneProtection `json:"zone_protections,omitempty"`
 	Telemetry       *TelemetryConfig          `json:"telemetry,omitempty"`
+	RBAC            *RBACConfig               `json:"rbac,omitempty"`
 	DNSResolved     map[string][]string       `json:"-"`
 	Applications    map[string]Application    `json:"applications,omitempty"`
 	ApplicationSets map[string]ApplicationSet `json:"application_sets,omitempty"`
@@ -322,6 +323,13 @@ func (c Config) Clone() Config {
 		v.AllowedSources = append([]string(nil), v.AllowedSources...)
 		out.ZoneProtections[k] = v
 	}
+	if c.RBAC != nil {
+		r := &RBACConfig{Enabled: c.RBAC.Enabled, DefaultRole: c.RBAC.DefaultRole, Users: map[string]string{}}
+		for k, v := range c.RBAC.Users {
+			r.Users[k] = v
+		}
+		out.RBAC = r
+	}
 	if c.Telemetry != nil {
 		t := &TelemetryConfig{}
 		if c.Telemetry.IPFIX != nil {
@@ -414,6 +422,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validateTelemetry(); err != nil {
+		return err
+	}
+	if err := c.validateRBAC(); err != nil {
 		return err
 	}
 	for i := range c.IPsecProfiles {
@@ -922,6 +933,7 @@ func (c *Config) Normalize() {
 		c.ZoneProtections[zone] = p
 	}
 	c.NormalizeTelemetry()
+	c.NormalizeRBAC()
 	for i := range c.Policies {
 		c.Policies[i].SourceAddress = normalizeCIDR(c.Policies[i].SourceAddress)
 		c.Policies[i].DestinationAddress = normalizeCIDR(c.Policies[i].DestinationAddress)
@@ -1111,13 +1123,17 @@ func (c *Config) Set(args []string) error {
 	case "telemetry":
 		return c.setTelemetry(args[1:])
 	case "system":
-		if len(args) == 3 {
-			if kw, err := resolveKeyword(args[1], "hostname"); err == nil && kw == "hostname" {
+		if len(args) >= 2 {
+			kw, err := resolveKeyword(args[1], "hostname", "rbac")
+			if err == nil && kw == "rbac" {
+				return c.setSystemRBAC(args[2:])
+			}
+			if len(args) == 3 && kw == "hostname" {
 				c.Hostname = args[2]
 				return nil
 			}
 		}
-		return fmt.Errorf("usage: set system hostname <name>")
+		return fmt.Errorf("usage: set system hostname <name> | rbac ...")
 	case "zone":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: set zone <zone>")
@@ -1607,11 +1623,17 @@ func (c *Config) Delete(args []string) error {
 	case "telemetry":
 		return c.deleteTelemetry(args[1:])
 	case "system":
-		if len(args) == 2 && args[1] == "hostname" {
-			c.Hostname = ""
-			return nil
+		if len(args) >= 2 {
+			kw, err := resolveKeyword(args[1], "hostname", "rbac")
+			if err == nil && kw == "rbac" {
+				return c.deleteSystemRBAC(args[2:])
+			}
+			if len(args) == 2 && kw == "hostname" {
+				c.Hostname = ""
+				return nil
+			}
 		}
-		return fmt.Errorf("usage: delete system hostname")
+		return fmt.Errorf("usage: delete system hostname | rbac ...")
 	case "zone":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: delete zone <zone>")
@@ -1810,6 +1832,18 @@ func (c Config) Render() string {
 	b.WriteString("system {\n")
 	if c.Hostname != "" {
 		fmt.Fprintf(&b, "    hostname %s;\n", c.Hostname)
+	}
+	if c.RBAC != nil {
+		fmt.Fprintf(&b, "    rbac {\n        enabled %v;\n        default-role %s;\n", c.RBAC.Enabled, c.RBAC.DefaultRole)
+		users := make([]string, 0, len(c.RBAC.Users))
+		for u := range c.RBAC.Users {
+			users = append(users, u)
+		}
+		sort.Strings(users)
+		for _, u := range users {
+			fmt.Fprintf(&b, "        user %s role %s;\n", u, c.RBAC.Users[u])
+		}
+		b.WriteString("    }\n")
 	}
 	b.WriteString("}\n")
 	if c.Management != nil && len(c.Management.AllowedSources) > 0 {
