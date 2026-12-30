@@ -5,6 +5,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // AppMatch is one concrete protocol/port match contributed by a policy.
@@ -34,7 +35,7 @@ func (c Config) resolveAppMatches(application, protocol string, port int) []AppM
 	if set, ok := c.ApplicationSets[application]; ok {
 		out := make([]AppMatch, 0, len(set.Members))
 		for _, member := range set.Members {
-			if app, ok := c.Applications[member]; ok {
+			if app, ok := c.LookupApplication(member); ok {
 				out = append(out, AppMatch{
 					Protocol:        app.Protocol,
 					DestinationPort: app.DestinationPort,
@@ -45,7 +46,7 @@ func (c Config) resolveAppMatches(application, protocol string, port int) []AppM
 		}
 		return out
 	}
-	if app, ok := c.Applications[application]; ok {
+	if app, ok := c.LookupApplication(application); ok {
 		return []AppMatch{{
 			Protocol:        app.Protocol,
 			DestinationPort: app.DestinationPort,
@@ -158,11 +159,17 @@ func (c Config) PolicyMatchText(p Policy) string {
 	if p.SourceAddressBook != "" {
 		parts = append(parts, "src book:"+p.SourceAddressBook)
 	}
+	if len(p.SourceAddressRefs) > 0 {
+		parts = append(parts, "src ["+strings.Join(p.SourceAddressRefs, " ")+"]")
+	}
 	if p.DestinationAddress != "" {
 		parts = append(parts, "dst "+p.DestinationAddress)
 	}
 	if p.DestinationAddressBook != "" {
 		parts = append(parts, "dst book:"+p.DestinationAddressBook)
+	}
+	if len(p.DestinationAddressRefs) > 0 {
+		parts = append(parts, "dst ["+strings.Join(p.DestinationAddressRefs, " ")+"]")
 	}
 	return strings.Join(parts, " ")
 }
@@ -175,6 +182,7 @@ type FlowQuery struct {
 	Source          string
 	Destination     string
 	DestinationPort int
+	Time            time.Time
 }
 
 // RuleMatch is one policy that matched a flow query.
@@ -212,8 +220,12 @@ func (r MatchResult) Summary() string {
 func (c Config) MatchFlow(q FlowQuery) MatchResult {
 	res := MatchResult{Action: "deny"}
 	position := 0
+	now := q.Time
+	if now.IsZero() {
+		now = time.Now()
+	}
 	for _, p := range c.Policies {
-		if p.Inactive || p.FromZone != q.FromZone || p.ToZone != q.ToZone {
+		if !c.PolicyActiveAt(p, now) || p.FromZone != q.FromZone || p.ToZone != q.ToZone {
 			continue
 		}
 		position++
@@ -249,23 +261,13 @@ func (c Config) MatchFlow(q FlowQuery) MatchResult {
 func (c Config) policyMatchesFlow(p Policy, q FlowQuery) (bool, string) {
 	srcIP := net.ParseIP(q.Source)
 	dstIP := net.ParseIP(q.Destination)
-	if p.SourceAddressBook != "" {
-		if !ipInEntries(srcIP, c.AddressBooks[p.SourceAddressBook]) {
-			return false, ""
-		}
-	} else if p.SourceAddress != "" {
-		if !ipInCIDR(srcIP, p.SourceAddress) {
-			return false, ""
-		}
+	srcEntries, srcConstrained := c.PolicySourceCIDRs(p)
+	if srcConstrained && !ipInEntries(srcIP, srcEntries) {
+		return false, ""
 	}
-	if p.DestinationAddressBook != "" {
-		if !ipInEntries(dstIP, c.AddressBooks[p.DestinationAddressBook]) {
-			return false, ""
-		}
-	} else if p.DestinationAddress != "" {
-		if !ipInCIDR(dstIP, p.DestinationAddress) {
-			return false, ""
-		}
+	dstEntries, dstConstrained := c.PolicyDestinationCIDRs(p)
+	if dstConstrained && !ipInEntries(dstIP, dstEntries) {
+		return false, ""
 	}
 	var matchedApp *AppMatch
 	for _, app := range c.PolicyAppMatches(p) {
@@ -281,6 +283,8 @@ func (c Config) policyMatchesFlow(p Policy, q FlowQuery) (bool, string) {
 	parts := []string{}
 	if p.SourceAddressBook != "" {
 		parts = append(parts, fmt.Sprintf("source %s in address-book %s", q.Source, p.SourceAddressBook))
+	} else if len(p.SourceAddressRefs) > 0 {
+		parts = append(parts, fmt.Sprintf("source %s in [%s]", q.Source, strings.Join(p.SourceAddressRefs, " ")))
 	} else if p.SourceAddress != "" {
 		parts = append(parts, fmt.Sprintf("source %s in %s", q.Source, p.SourceAddress))
 	} else {
@@ -288,6 +292,8 @@ func (c Config) policyMatchesFlow(p Policy, q FlowQuery) (bool, string) {
 	}
 	if p.DestinationAddressBook != "" {
 		parts = append(parts, fmt.Sprintf("destination %s in address-book %s", q.Destination, p.DestinationAddressBook))
+	} else if len(p.DestinationAddressRefs) > 0 {
+		parts = append(parts, fmt.Sprintf("destination %s in [%s]", q.Destination, strings.Join(p.DestinationAddressRefs, " ")))
 	} else if p.DestinationAddress != "" {
 		parts = append(parts, fmt.Sprintf("destination %s in %s", q.Destination, p.DestinationAddress))
 	} else {

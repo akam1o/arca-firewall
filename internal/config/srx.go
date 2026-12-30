@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	securityTargets     = []string{"zones", "policies", "address-book", "nat", "ipsec", "flow"}
+	securityTargets     = []string{"zones", "policies", "address-book", "nat", "ipsec", "flow", "schedules"}
 	securityZoneTargets = []string{"security-zone"}
 	interfaceKeywords   = []string{"interfaces", "interface"}
 	matchKeywords       = []string{
@@ -60,6 +60,9 @@ func (c *Config) setSecurity(args []string) error {
 	case "policies":
 		return c.setPolicySRX(args[1:])
 	case "address-book":
+		if len(args) >= 3 && args[1] == "global" {
+			return c.setAddressBookGlobal(args[2:])
+		}
 		if len(args) == 4 {
 			kw, err := resolveKeyword(args[2], "address")
 			if err != nil {
@@ -69,13 +72,15 @@ func (c *Config) setSecurity(args []string) error {
 				return c.Set([]string{"address-book", args[1], "address", args[3]})
 			}
 		}
-		return fmt.Errorf("usage: set security address-book <name> address <ip-or-cidr>")
+		return fmt.Errorf("usage: set security address-book <name> address <ip-or-cidr> | set security address-book global address <name> <ip-or-cidr|dns-name <fqdn>> | set security address-book global address-set <name> address <member>")
 	case "nat":
 		return c.setNAT(args[1:])
 	case "ipsec":
 		return c.setIPsec(args[1:])
 	case "flow":
 		return c.Set(append([]string{"flow"}, args[1:]...))
+	case "schedules":
+		return c.setSchedules(args[1:])
 	}
 	return fmt.Errorf("unknown security set target %q", args[0])
 }
@@ -192,6 +197,9 @@ func (c *Config) deleteSecurity(args []string) error {
 	case "policies":
 		return c.deletePolicySRX(args[1:])
 	case "address-book":
+		if len(args) >= 3 && args[1] == "global" {
+			return c.deleteAddressBookGlobal(args[2:])
+		}
 		if len(args) == 2 {
 			return c.Delete([]string{"address-book", args[1]})
 		}
@@ -208,6 +216,15 @@ func (c *Config) deleteSecurity(args []string) error {
 		return c.Delete(append([]string{"ipsec"}, args[1:]...))
 	case "flow":
 		return c.Delete(append([]string{"flow"}, args[1:]...))
+	case "schedules":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: delete security schedules <name>")
+		}
+		if _, ok := c.Schedules[args[1]]; !ok {
+			return fmt.Errorf("schedule %q not found", args[1])
+		}
+		delete(c.Schedules, args[1])
+		return nil
 	}
 	return fmt.Errorf("unknown security delete target %q", args[0])
 }
@@ -289,97 +306,203 @@ func (c *Config) setPolicySRX(args []string) error {
 	if len(rest) == 0 {
 		return nil
 	}
-	kw, err := resolveKeyword(rest[0], "match", "then")
+	kw, err := resolveKeyword(rest[0], "match", "then", "description", "scheduler-name")
 	if err != nil {
-		return fmt.Errorf("expected match or then after policy %q: %v", name, err)
+		return fmt.Errorf("expected match, then, description or scheduler-name after policy %q: %v", name, err)
 	}
 	switch kw {
 	case "match":
-		if err := applyPolicyMatch(p, rest[1:]); err != nil {
+		if err := c.applyPolicyMatch(p, rest[1:]); err != nil {
 			return err
 		}
 	case "then":
+		if len(rest) == 2 {
+			action, err := resolveKeyword(rest[1], policyActions...)
+			if err != nil {
+				return fmt.Errorf("policy action: %v", err)
+			}
+			p.Action = action
+		} else if len(rest) >= 3 && rest[1] == "log" {
+			for _, item := range rest[2:] {
+				what, err := resolveKeyword(item, "session-init", "session-close")
+				if err != nil {
+					return fmt.Errorf("policy log: %v", err)
+				}
+				switch what {
+				case "session-init":
+					p.LogSessionInit = true
+				case "session-close":
+					p.LogSessionClose = true
+				}
+			}
+		} else {
+			return fmt.Errorf("usage: set security policies ... policy <name> then <permit|deny> | then log <session-init|session-close>")
+		}
+	case "description":
+		if len(rest) < 2 {
+			return fmt.Errorf("description requires a value")
+		}
+		p.Description = strings.Join(rest[1:], " ")
+	case "scheduler-name":
 		if len(rest) != 2 {
-			return fmt.Errorf("usage: set security policies ... policy <name> then <permit|deny>")
+			return fmt.Errorf("usage: set security policies ... policy <name> scheduler-name <schedule>")
 		}
-		action, err := resolveKeyword(rest[1], policyActions...)
-		if err != nil {
-			return fmt.Errorf("policy action: %v", err)
-		}
-		p.Action = action
+		p.SchedulerName = rest[1]
 	}
 	return nil
 }
 
-func applyPolicyMatch(p *Policy, terms []string) error {
+func readMatchValue(terms []string, i int) ([]string, int, error) {
+	if i >= len(terms) {
+		return nil, i, fmt.Errorf("missing value")
+	}
+	if terms[i] == "[" {
+		i++
+		var vals []string
+		for i < len(terms) && terms[i] != "]" {
+			vals = append(vals, terms[i])
+			i++
+		}
+		if i >= len(terms) {
+			return nil, i, fmt.Errorf("unterminated [ list")
+		}
+		return vals, i + 1, nil
+	}
+	if strings.HasPrefix(terms[i], "[") {
+		tok := strings.TrimPrefix(terms[i], "[")
+		if strings.HasSuffix(tok, "]") {
+			inner := strings.TrimSuffix(tok, "]")
+			if inner == "" {
+				return nil, i + 1, nil
+			}
+			return []string{inner}, i + 1, nil
+		}
+		var vals []string
+		if tok != "" {
+			vals = append(vals, tok)
+		}
+		i++
+		for i < len(terms) {
+			if terms[i] == "]" {
+				return vals, i + 1, nil
+			}
+			if strings.HasSuffix(terms[i], "]") {
+				v := strings.TrimSuffix(terms[i], "]")
+				if v != "" {
+					vals = append(vals, v)
+				}
+				return vals, i + 1, nil
+			}
+			vals = append(vals, terms[i])
+			i++
+		}
+		return nil, i, fmt.Errorf("unterminated [ list")
+	}
+	return []string{terms[i]}, i + 1, nil
+}
+
+func (c *Config) applyPolicyMatch(p *Policy, terms []string) error {
 	if len(terms) == 0 {
 		return fmt.Errorf("match requires a keyword")
 	}
 	i := 0
 	for i < len(terms) {
 		rawKey := terms[i]
-		if i+1 >= len(terms) {
-			return fmt.Errorf("missing value for %q", rawKey)
-		}
 		key, err := resolveKeyword(rawKey, matchKeywords...)
 		if err != nil {
 			return fmt.Errorf("match: %v", err)
 		}
-		val := terms[i+1]
-		i += 2
+		i++
+		values, next, err := readMatchValue(terms, i)
+		if err != nil {
+			return fmt.Errorf("match %s: %v", key, err)
+		}
+		i = next
+		if len(values) == 0 {
+			return fmt.Errorf("match %s requires a value", key)
+		}
 		switch key {
 		case "protocol":
-			proto, err := resolveProtocol(val)
+			proto, err := resolveProtocol(values[0])
 			if err != nil {
 				return err
 			}
 			p.Protocol = proto
 			p.Application = ""
 		case "destination-port", "port":
-			n, err := strconv.Atoi(val)
+			n, err := strconv.Atoi(values[0])
 			if err != nil {
 				return fmt.Errorf("destination-port must be an integer")
 			}
 			p.DestinationPort = n
 			p.Application = ""
 		case "application", "application-set":
-			p.Application = val
+			p.Application = values[0]
 			p.Protocol = ""
 			p.DestinationPort = 0
 		case "source-address", "source":
-			if val == "any" {
+			if len(values) == 1 && values[0] == "any" {
 				p.SourceAddress = ""
 				p.SourceAddressBook = ""
-			} else if isAddressLiteral(val) {
-				p.SourceAddress = val
+				p.SourceAddressRefs = nil
+			} else if len(values) == 1 && isAddressLiteral(values[0]) {
+				p.SourceAddress = values[0]
 				p.SourceAddressBook = ""
+				p.SourceAddressRefs = nil
+			} else if len(values) == 1 && c.legacyAddressBookOnly(values[0]) {
+				p.SourceAddressBook = values[0]
+				p.SourceAddress = ""
+				p.SourceAddressRefs = nil
 			} else {
-				p.SourceAddressBook = val
+				p.SourceAddressRefs = values
 				p.SourceAddress = ""
+				p.SourceAddressBook = ""
 			}
 		case "source-address-book", "source-book":
-			p.SourceAddressBook = val
+			p.SourceAddressBook = values[0]
 			p.SourceAddress = ""
+			p.SourceAddressRefs = nil
 		case "destination-address", "destination":
-			if val == "any" {
+			if len(values) == 1 && values[0] == "any" {
 				p.DestinationAddress = ""
 				p.DestinationAddressBook = ""
-			} else if isAddressLiteral(val) {
-				p.DestinationAddress = val
+				p.DestinationAddressRefs = nil
+			} else if len(values) == 1 && isAddressLiteral(values[0]) {
+				p.DestinationAddress = values[0]
 				p.DestinationAddressBook = ""
+				p.DestinationAddressRefs = nil
+			} else if len(values) == 1 && c.legacyAddressBookOnly(values[0]) {
+				p.DestinationAddressBook = values[0]
+				p.DestinationAddress = ""
+				p.DestinationAddressRefs = nil
 			} else {
-				p.DestinationAddressBook = val
+				p.DestinationAddressRefs = values
 				p.DestinationAddress = ""
+				p.DestinationAddressBook = ""
 			}
 		case "destination-address-book", "destination-book":
-			p.DestinationAddressBook = val
+			p.DestinationAddressBook = values[0]
 			p.DestinationAddress = ""
+			p.DestinationAddressRefs = nil
 		}
 	}
 	if p.Application == "" && p.Protocol == "" {
 		p.Protocol = "any"
 	}
 	return nil
+}
+
+func (c Config) legacyAddressBookOnly(name string) bool {
+	if _, ok := c.AddressBooks[name]; !ok {
+		return false
+	}
+	if _, ok := c.NamedAddresses[name]; ok {
+		return false
+	}
+	if _, ok := c.AddressSets[name]; ok {
+		return false
+	}
+	return true
 }
 
 func isMatchKeyword(key string) bool {
@@ -403,17 +526,21 @@ func clearPolicyMatchField(p *Policy, key string) {
 	case "source-address", "source", "source-address-book", "source-book":
 		p.SourceAddress = ""
 		p.SourceAddressBook = ""
+		p.SourceAddressRefs = nil
 	case "destination-address", "destination", "destination-address-book", "destination-book":
 		p.DestinationAddress = ""
 		p.DestinationAddressBook = ""
+		p.DestinationAddressRefs = nil
 	default:
 		p.Application = ""
 		p.Protocol = "any"
 		p.DestinationPort = 0
 		p.SourceAddress = ""
 		p.SourceAddressBook = ""
+		p.SourceAddressRefs = nil
 		p.DestinationAddress = ""
 		p.DestinationAddressBook = ""
+		p.DestinationAddressRefs = nil
 	}
 }
 
@@ -431,16 +558,50 @@ func (c *Config) deletePolicySRX(args []string) error {
 		return nil
 	}
 	p := &c.Policies[idx]
-	kw, err := resolveKeyword(rest[0], "match", "then")
+	kw, err := resolveKeyword(rest[0], "match", "then", "description", "scheduler-name")
 	if err != nil {
-		return fmt.Errorf("expected match or then in policy delete: %v", err)
+		return fmt.Errorf("expected match, then, description or scheduler-name in policy delete: %v", err)
 	}
 	switch kw {
 	case "then":
-		if len(rest) != 1 {
-			return fmt.Errorf("usage: delete security policies ... policy <name> then")
+		if len(rest) == 1 {
+			p.Action = ""
+			p.LogSessionInit = false
+			p.LogSessionClose = false
+			return nil
 		}
-		p.Action = ""
+		if len(rest) >= 2 && rest[1] == "log" {
+			if len(rest) == 2 {
+				p.LogSessionInit = false
+				p.LogSessionClose = false
+				return nil
+			}
+			for _, item := range rest[2:] {
+				what, err := resolveKeyword(item, "session-init", "session-close")
+				if err != nil {
+					return fmt.Errorf("policy log: %v", err)
+				}
+				switch what {
+				case "session-init":
+					p.LogSessionInit = false
+				case "session-close":
+					p.LogSessionClose = false
+				}
+			}
+			return nil
+		}
+		return fmt.Errorf("usage: delete security policies ... policy <name> then [log [session-init|session-close]]")
+	case "description":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: delete security policies ... policy <name> description")
+		}
+		p.Description = ""
+		return nil
+	case "scheduler-name":
+		if len(rest) != 1 {
+			return fmt.Errorf("usage: delete security policies ... policy <name> scheduler-name")
+		}
+		p.SchedulerName = ""
 		return nil
 	case "match":
 		if len(rest) == 1 {
@@ -602,6 +763,252 @@ func (c *Config) ApplyConfigContent(content string) error {
 	return nil
 }
 
+func (c *Config) setAddressBookGlobal(args []string) error {
+	if len(args) < 3 {
+		return fmt.Errorf("usage: set security address-book global address <name> <ip-or-cidr|dns-name <fqdn>> | address-set <name> address <member>")
+	}
+	kind, err := resolveKeyword(args[0], "address", "address-set")
+	if err != nil {
+		return err
+	}
+	name := args[1]
+	rest := args[2:]
+	if kind == "address" {
+		if len(rest) == 1 {
+			if validateCIDR(rest[0]) != nil {
+				return fmt.Errorf("invalid address %q", rest[0])
+			}
+			if c.NamedAddresses == nil {
+				c.NamedAddresses = map[string]NamedAddress{}
+			}
+			entry := c.NamedAddresses[name]
+			norm := normalizeCIDR(rest[0])
+			found := false
+			for _, a := range entry.Addresses {
+				if a == norm {
+					found = true
+				}
+			}
+			if !found {
+				entry.Addresses = append(entry.Addresses, norm)
+				sort.Strings(entry.Addresses)
+			}
+			c.NamedAddresses[name] = entry
+			return nil
+		}
+		if len(rest) != 2 {
+			return fmt.Errorf("usage: set security address-book global address <name> <ip-or-cidr|dns-name <fqdn>>")
+		}
+		sub, err := resolveKeyword(rest[0], "address", "dns-name")
+		if err != nil {
+			return err
+		}
+		if c.NamedAddresses == nil {
+			c.NamedAddresses = map[string]NamedAddress{}
+		}
+		entry := c.NamedAddresses[name]
+		if sub == "address" {
+			if validateCIDR(rest[1]) != nil {
+				return fmt.Errorf("invalid address %q", rest[1])
+			}
+			norm := normalizeCIDR(rest[1])
+			found := false
+			for _, a := range entry.Addresses {
+				if a == norm {
+					found = true
+				}
+			}
+			if !found {
+				entry.Addresses = append(entry.Addresses, norm)
+				sort.Strings(entry.Addresses)
+			}
+		} else {
+			if !validDNSName(rest[1]) {
+				return fmt.Errorf("invalid dns-name %q", rest[1])
+			}
+			dns := strings.ToLower(strings.TrimSuffix(rest[1], "."))
+			found := false
+			for _, d := range entry.DNSNames {
+				if d == dns {
+					found = true
+				}
+			}
+			if !found {
+				entry.DNSNames = append(entry.DNSNames, dns)
+				sort.Strings(entry.DNSNames)
+			}
+		}
+		c.NamedAddresses[name] = entry
+		return nil
+	}
+	// address-set
+	if len(rest) < 2 {
+		return fmt.Errorf("usage: set security address-book global address-set <name> address <member>")
+	}
+	if _, err := resolveKeyword(rest[0], "address", "address-set"); err != nil {
+		return err
+	}
+	if c.AddressSets == nil {
+		c.AddressSets = map[string]AddressSet{}
+	}
+	set := c.AddressSets[name]
+	for _, member := range rest[1:] {
+		found := false
+		for _, m := range set.Members {
+			if m == member {
+				found = true
+			}
+		}
+		if !found {
+			set.Members = append(set.Members, member)
+		}
+	}
+	sort.Strings(set.Members)
+	c.AddressSets[name] = set
+	return nil
+}
+
+func (c *Config) deleteAddressBookGlobal(args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: delete security address-book global address <name> [...] | address-set <name> [...]")
+	}
+	kind, err := resolveKeyword(args[0], "address", "address-set")
+	if err != nil {
+		return err
+	}
+	name := args[1]
+	rest := args[2:]
+	if kind == "address" {
+		entry, ok := c.NamedAddresses[name]
+		if !ok {
+			return fmt.Errorf("address %q not found", name)
+		}
+		if len(rest) == 0 {
+			delete(c.NamedAddresses, name)
+			return nil
+		}
+		if len(rest) != 2 {
+			return fmt.Errorf("usage: delete security address-book global address <name> [address <cidr> | dns-name <fqdn>]")
+		}
+		sub, err := resolveKeyword(rest[0], "address", "dns-name")
+		if err != nil {
+			return err
+		}
+		if sub == "address" {
+			target := normalizeCIDR(rest[1])
+			var out []string
+			for _, a := range entry.Addresses {
+				if normalizeCIDR(a) != target {
+					out = append(out, a)
+				}
+			}
+			entry.Addresses = out
+		} else {
+			target := strings.ToLower(strings.TrimSuffix(rest[1], "."))
+			var out []string
+			for _, d := range entry.DNSNames {
+				if d != target {
+					out = append(out, d)
+				}
+			}
+			entry.DNSNames = out
+		}
+		if len(entry.Addresses) == 0 && len(entry.DNSNames) == 0 {
+			delete(c.NamedAddresses, name)
+		} else {
+			c.NamedAddresses[name] = entry
+		}
+		return nil
+	}
+	set, ok := c.AddressSets[name]
+	if !ok {
+		return fmt.Errorf("address-set %q not found", name)
+	}
+	if len(rest) == 0 {
+		delete(c.AddressSets, name)
+		return nil
+	}
+	if len(rest) < 2 {
+		return fmt.Errorf("usage: delete security address-book global address-set <name> [address <member>]")
+	}
+	if _, err := resolveKeyword(rest[0], "address", "address-set"); err != nil {
+		return err
+	}
+	remove := map[string]bool{}
+	for _, m := range rest[1:] {
+		remove[m] = true
+	}
+	var out []string
+	for _, m := range set.Members {
+		if !remove[m] {
+			out = append(out, m)
+		}
+	}
+	if len(out) == 0 {
+		delete(c.AddressSets, name)
+	} else {
+		c.AddressSets[name] = AddressSet{Members: out}
+	}
+	return nil
+}
+
+func (c *Config) setSchedules(args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("usage: set security schedules <name> daily start-time <HH:MM> end-time <HH:MM> [days <day>...]")
+	}
+	name := args[0]
+	rest := args[1:]
+	if c.Schedules == nil {
+		c.Schedules = map[string]Schedule{}
+	}
+	sch := c.Schedules[name]
+	i := 0
+	if rest[0] == "daily" {
+		i = 1
+	}
+	if i >= len(rest) {
+		return fmt.Errorf("usage: set security schedules <name> daily start-time <HH:MM> end-time <HH:MM> [days <day>...]")
+	}
+	for i < len(rest) {
+		key, err := resolveKeyword(rest[i], "start-time", "end-time", "days", "day")
+		if err != nil {
+			return err
+		}
+		i++
+		switch key {
+		case "start-time", "end-time":
+			if i >= len(rest) {
+				return fmt.Errorf("missing value for %s", key)
+			}
+			if _, err := ParseClock(rest[i]); err != nil {
+				return err
+			}
+			if key == "start-time" {
+				sch.StartTime = rest[i]
+			} else {
+				sch.EndTime = rest[i]
+			}
+			i++
+		case "days", "day":
+			if i >= len(rest) {
+				return fmt.Errorf("missing day for %s", key)
+			}
+			var days []string
+			for i < len(rest) {
+				day, err := parseDay(rest[i])
+				if err != nil {
+					return err
+				}
+				days = append(days, day)
+				i++
+			}
+			sch.Days = days
+		}
+	}
+	c.Schedules[name] = sch
+	return nil
+}
+
 // RenderSet renders the configuration as set/deactivate commands suitable for
 // "show configuration | display set" and load set/merge/override.
 func (c Config) RenderSet() string {
@@ -621,6 +1028,36 @@ func (c Config) RenderSet() string {
 	sort.Strings(ifaces)
 	for _, iface := range ifaces {
 		fmt.Fprintf(&b, "set security zones security-zone %s interfaces %s\n", c.Interfaces[iface], iface)
+	}
+	namedNames := make([]string, 0, len(c.NamedAddresses))
+	for name := range c.NamedAddresses {
+		namedNames = append(namedNames, name)
+	}
+	sort.Strings(namedNames)
+	for _, name := range namedNames {
+		addr := c.NamedAddresses[name]
+		addresses := append([]string(nil), addr.Addresses...)
+		sort.Strings(addresses)
+		for _, entry := range addresses {
+			fmt.Fprintf(&b, "set security address-book global address %s %s\n", name, entry)
+		}
+		dnsNames := append([]string(nil), addr.DNSNames...)
+		sort.Strings(dnsNames)
+		for _, dns := range dnsNames {
+			fmt.Fprintf(&b, "set security address-book global address %s dns-name %s\n", name, dns)
+		}
+	}
+	addressSetNames := make([]string, 0, len(c.AddressSets))
+	for name := range c.AddressSets {
+		addressSetNames = append(addressSetNames, name)
+	}
+	sort.Strings(addressSetNames)
+	for _, name := range addressSetNames {
+		members := append([]string(nil), c.AddressSets[name].Members...)
+		sort.Strings(members)
+		for _, member := range members {
+			fmt.Fprintf(&b, "set security address-book global address-set %s address %s\n", name, member)
+		}
 	}
 	bookNames := make([]string, 0, len(c.AddressBooks))
 	for name := range c.AddressBooks {
@@ -682,6 +1119,18 @@ func (c Config) RenderSet() string {
 		}
 		b.WriteString("\n")
 	}
+	scheduleNames := make([]string, 0, len(c.Schedules))
+	for name := range c.Schedules {
+		scheduleNames = append(scheduleNames, name)
+	}
+	sort.Strings(scheduleNames)
+	for _, name := range scheduleNames {
+		sch := c.Schedules[name]
+		fmt.Fprintf(&b, "set security schedules %s daily start-time %s end-time %s\n", name, sch.StartTime, sch.EndTime)
+		if len(sch.Days) > 0 {
+			fmt.Fprintf(&b, "set security schedules %s days %s\n", name, strings.Join(sch.Days, " "))
+		}
+	}
 	fmt.Fprintf(&b, "set suricata enabled %v\n", c.Suricata.Enabled)
 	fmt.Fprintf(&b, "set suricata eve-log %s\n", c.Suricata.EveLog)
 	fmt.Fprintf(&b, "set suricata block-alerts %v\n", c.Suricata.BlockAlerts)
@@ -721,15 +1170,41 @@ func (c Config) RenderSet() string {
 		if p.SourceAddressBook != "" {
 			match = append(match, "source-address-book", p.SourceAddressBook)
 		}
+		if len(p.SourceAddressRefs) > 0 {
+			if len(p.SourceAddressRefs) == 1 {
+				match = append(match, "source-address", p.SourceAddressRefs[0])
+			} else {
+				match = append(match, "source-address", "["+strings.Join(p.SourceAddressRefs, " ")+"]")
+			}
+		}
 		if p.DestinationAddress != "" {
 			match = append(match, "destination-address", p.DestinationAddress)
 		}
 		if p.DestinationAddressBook != "" {
 			match = append(match, "destination-address-book", p.DestinationAddressBook)
 		}
+		if len(p.DestinationAddressRefs) > 0 {
+			if len(p.DestinationAddressRefs) == 1 {
+				match = append(match, "destination-address", p.DestinationAddressRefs[0])
+			} else {
+				match = append(match, "destination-address", "["+strings.Join(p.DestinationAddressRefs, " ")+"]")
+			}
+		}
 		fmt.Fprintf(&b, "set security policies from-zone %s to-zone %s policy %s match %s\n", p.FromZone, p.ToZone, p.Name, strings.Join(match, " "))
+		if p.Description != "" {
+			fmt.Fprintf(&b, "set security policies from-zone %s to-zone %s policy %s description %s\n", p.FromZone, p.ToZone, p.Name, p.Description)
+		}
+		if p.SchedulerName != "" {
+			fmt.Fprintf(&b, "set security policies from-zone %s to-zone %s policy %s scheduler-name %s\n", p.FromZone, p.ToZone, p.Name, p.SchedulerName)
+		}
 		if p.Action != "" {
 			fmt.Fprintf(&b, "set security policies from-zone %s to-zone %s policy %s then %s\n", p.FromZone, p.ToZone, p.Name, p.Action)
+		}
+		if p.LogSessionInit {
+			fmt.Fprintf(&b, "set security policies from-zone %s to-zone %s policy %s then log session-init\n", p.FromZone, p.ToZone, p.Name)
+		}
+		if p.LogSessionClose {
+			fmt.Fprintf(&b, "set security policies from-zone %s to-zone %s policy %s then log session-close\n", p.FromZone, p.ToZone, p.Name)
 		}
 		if p.Inactive {
 			fmt.Fprintf(&b, "deactivate security policies from-zone %s to-zone %s policy %s\n", p.FromZone, p.ToZone, p.Name)

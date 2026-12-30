@@ -3,6 +3,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func baseConfig(t *testing.T) Config {
@@ -706,5 +707,206 @@ func TestRenderSubtreeScopesShow(t *testing.T) {
 	pol := c.RenderSubtree([]string{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-web"})
 	if !strings.Contains(pol, "policy allow-web") || strings.Contains(pol, "deny-http") || strings.Contains(pol, "address-book") {
 		t.Fatalf("unexpected policy subtree:\n%s", pol)
+	}
+}
+
+func TestSRXGlobalAddressBookDNSBuiltinsAndPolicyLists(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone trust interfaces eth1",
+		"set security zones security-zone untrust interfaces eth2",
+		"set security address-book global address office-a 192.0.2.0/24",
+		"set security address-book global address office-b 198.51.100.0/24",
+		"set security address-book global address web dns-name app.example.com",
+		"set security address-book global address-set office address office-a",
+		"set security address-book global address-set office address office-b",
+		"set security policies from-zone trust to-zone untrust policy allow-office match protocol tcp destination-port 443 source-address [ office-a office-b ]",
+		"set security policies from-zone trust to-zone untrust policy allow-office then permit",
+		"set security policies from-zone trust to-zone untrust policy allow-web match application arca-https source-address web",
+		"set security policies from-zone trust to-zone untrust policy allow-web then permit",
+		"set security policies from-zone trust to-zone untrust policy allow-set match protocol tcp destination-port 80 source-address [ office ]",
+		"set security policies from-zone trust to-zone untrust policy allow-set then permit",
+	)
+	c.DNSResolved = map[string][]string{"app.example.com": {"203.0.113.10"}}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if c.NamedAddresses["web"].DNSNames[0] != "app.example.com" {
+		t.Fatalf("dns-name not stored: %+v", c.NamedAddresses["web"])
+	}
+	if strings.Join(c.Policies[0].SourceAddressRefs, " ") != "office-a office-b" {
+		t.Fatalf("source list not stored: %+v", c.Policies[0])
+	}
+	if c.Policies[1].Application != "arca-https" {
+		t.Fatalf("builtin application not stored: %+v", c.Policies[1])
+	}
+	q := FlowQuery{FromZone: "trust", ToZone: "untrust", Protocol: "tcp", Source: "192.0.2.10", Destination: "203.0.113.5", DestinationPort: 443}
+	q.Protocol = "tcp"
+	res := c.MatchFlow(q)
+	if res.Action != "permit" || res.Winner == nil || res.Winner.Name != "allow-office" {
+		t.Fatalf("office list match failed: %+v", res)
+	}
+	q.Source = "203.0.113.10"
+	res = c.MatchFlow(q)
+	if res.Action != "permit" || res.Winner == nil || res.Winner.Name != "allow-web" {
+		t.Fatalf("dns/builtin match failed: %+v", res)
+	}
+	q.Source = "198.51.100.20"
+	q.DestinationPort = 80
+	res = c.MatchFlow(q)
+	if res.Action != "permit" || res.Winner == nil || res.Winner.Name != "allow-set" {
+		t.Fatalf("address-set match failed: %+v", res)
+	}
+	// DNS change reflected in decisions.
+	c.DNSResolved["app.example.com"] = []string{"203.0.113.99"}
+	q = FlowQuery{FromZone: "trust", ToZone: "untrust", Protocol: "tcp", Source: "203.0.113.10", Destination: "203.0.113.5", DestinationPort: 443}
+	if res := c.MatchFlow(q); res.Winner != nil {
+		t.Fatalf("stale DNS still matched: %+v", res)
+	}
+	// RenderSet round-trip.
+	text := c.RenderSet()
+	for _, want := range []string{
+		"set security address-book global address office-a 192.0.2.0/24",
+		"set security address-book global address web dns-name app.example.com",
+		"set security address-book global address-set office address office-a",
+		"source-address [office-a office-b]",
+		"application arca-https",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("RenderSet missing %q:\n%s", want, text)
+		}
+	}
+	loaded := NewDefault()
+	applyLines(t, &loaded, strings.Split(strings.TrimSpace(text), "\n")...)
+	loaded.DNSResolved = map[string][]string{"app.example.com": {"203.0.113.10"}}
+	loaded.Normalize()
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("round-trip validate: %v\n%s", err, text)
+	}
+	if loaded.RenderSet() != text {
+		t.Fatalf("round-trip changed RenderSet:\noriginal:\n%s\nloaded:\n%s", text, loaded.RenderSet())
+	}
+}
+
+func TestSchedulesPolicyFieldsAndDiagnostics(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security schedules work daily start-time 09:00 end-time 17:00 days mon tue wed thu fri",
+		"set security address-book global address office-a 192.0.2.0/24",
+		"set security policies from-zone trust to-zone untrust policy allow-office match protocol tcp destination-port 443 source-address office-a",
+		"set security policies from-zone trust to-zone untrust policy allow-office description allow office hours",
+		"set security policies from-zone trust to-zone untrust policy allow-office scheduler-name work",
+		"set security policies from-zone trust to-zone untrust policy allow-office then permit",
+		"set security policies from-zone trust to-zone untrust policy allow-office then log session-init",
+		"set security policies from-zone trust to-zone untrust policy allow-office then log session-close",
+		"set security policies from-zone trust to-zone untrust policy allow-all match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-all then permit",
+		"set security policies from-zone trust to-zone untrust policy shadowed match protocol tcp destination-port 443 source-address office-a",
+		"set security policies from-zone trust to-zone untrust policy shadowed then deny",
+		"set security policies from-zone trust to-zone untrust policy unused match protocol tcp destination-port 80",
+		"set security policies from-zone trust to-zone untrust policy unused then deny",
+		"deactivate security policies from-zone trust to-zone untrust policy shadowed",
+	)
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	p, ok := c.FindPolicy("trust/untrust/allow-office")
+	if !ok || p.Description != "allow office hours" || p.SchedulerName != "work" || !p.LogSessionInit || !p.LogSessionClose {
+		t.Fatalf("policy fields not set: %+v", p)
+	}
+	// Delete one log flag independently and description/scheduler.
+	applyLines(t, &c,
+		"delete security policies from-zone trust to-zone untrust policy allow-office then log session-close",
+	)
+	p, _ = c.FindPolicy("trust/untrust/allow-office")
+	if !p.LogSessionInit || p.LogSessionClose {
+		t.Fatalf("log flags not independent: %+v", p)
+	}
+	applyLines(t, &c,
+		"set security policies from-zone trust to-zone untrust policy allow-office then log session-close",
+		"delete security policies from-zone trust to-zone untrust policy allow-office description",
+		"delete security policies from-zone trust to-zone untrust policy allow-office scheduler-name",
+	)
+	p, _ = c.FindPolicy("trust/untrust/allow-office")
+	if p.Description != "" || p.SchedulerName != "" {
+		t.Fatalf("delete description/scheduler failed: %+v", p)
+	}
+	applyLines(t, &c,
+		"set security policies from-zone trust to-zone untrust policy allow-office description allow office hours",
+		"set security policies from-zone trust to-zone untrust policy allow-office scheduler-name work",
+	)
+	// Schedule decisions.
+	loc := time.FixedZone("test", 9*3600)
+	monday10 := time.Date(2026, 12, 28, 10, 0, 0, 0, loc)
+	monday18 := time.Date(2026, 12, 28, 18, 0, 0, 0, loc)
+	saturday10 := time.Date(2026, 12, 26, 10, 0, 0, 0, loc)
+	q := FlowQuery{FromZone: "trust", ToZone: "untrust", Protocol: "tcp", Source: "192.0.2.10", Destination: "198.51.100.10", DestinationPort: 443}
+	q.Time = monday10
+	if res := c.MatchFlow(q); res.Winner == nil || res.Winner.Name != "allow-office" {
+		t.Fatalf("schedule active match failed: %+v", res)
+	}
+	q.Time = monday18
+	if res := c.MatchFlow(q); res.Winner == nil || res.Winner.Name != "allow-all" {
+		t.Fatalf("schedule inactive should fall through: %+v", res)
+	}
+	q.Time = saturday10
+	if res := c.MatchFlow(q); res.Winner == nil || res.Winner.Name != "allow-all" {
+		t.Fatalf("weekend should fall through: %+v", res)
+	}
+	// Diagnostics: shadowed vs unused vs inactive.
+	// Activate shadowed so it is structurally shadowed by allow-all.
+	applyLines(t, &c, "activate security policies from-zone trust to-zone untrust policy shadowed")
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	hits := map[string]uint64{
+		"trust/untrust/allow-office": 3,
+		"trust/untrust/allow-all":    5,
+		"trust/untrust/shadowed":     0,
+		"trust/untrust/unused":       0,
+	}
+	diags := c.PolicyDiagnostics(hits, monday10)
+	byKey := map[string]PolicyDiagnostic{}
+	for _, d := range diags {
+		byKey[d.Key] = d
+	}
+	if byKey["trust/untrust/allow-office"].Status != "used" {
+		t.Fatalf("allow-office diagnostic: %+v", byKey["trust/untrust/allow-office"])
+	}
+	if d := byKey["trust/untrust/shadowed"]; d.Status != "shadowed" || d.ShadowedBy == "" {
+		t.Fatalf("shadowed diagnostic: %+v", d)
+	}
+	if byKey["trust/untrust/unused"].Status != "unused" {
+		t.Fatalf("unused diagnostic: %+v", byKey["trust/untrust/unused"])
+	}
+	// RenderSet round-trip preserves fields and schedules.
+	text := c.RenderSet()
+	for _, want := range []string{
+		"set security schedules work daily start-time 09:00 end-time 17:00",
+		"set security schedules work days fri mon thu tue wed",
+		"policy allow-office description allow office hours",
+		"policy allow-office scheduler-name work",
+		"policy allow-office then log session-init",
+		"policy allow-office then log session-close",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("RenderSet missing %q:\n%s", want, text)
+		}
+	}
+	loaded := NewDefault()
+	applyLines(t, &loaded, strings.Split(strings.TrimSpace(text), "\n")...)
+	loaded.Normalize()
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("round-trip validate: %v\n%s", err, text)
+	}
+	if loaded.RenderSet() != text {
+		t.Fatalf("round-trip changed RenderSet:\noriginal:\n%s\nloaded:\n%s", text, loaded.RenderSet())
 	}
 }

@@ -10,19 +10,22 @@ import (
 const ConfigNamespace = "urn:arca-firewall:config:1.0"
 
 type XMLConfig struct {
-	XMLName       xml.Name           `xml:"config"`
-	Hostname      string             `xml:"hostname,omitempty"`
-	Zones         XMLZones           `xml:"zones"`
-	Interfaces    XMLInterfaces      `xml:"interfaces"`
-	AddressBooks  XMLAddressBooks    `xml:"address-books"`
-	Applications  XMLApplications    `xml:"applications"`
-	AppSets       XMLApplicationSets `xml:"application-sets"`
-	NATRules      XMLNATRules        `xml:"nat-rules"`
-	IPsecProfiles XMLIPsecProfiles   `xml:"ipsec-profiles"`
-	Policies      XMLPolicies        `xml:"policies"`
-	Suricata      XMLSuricata        `xml:"suricata"`
-	Management    *XMLManagement     `xml:"management,omitempty"`
-	Flow          XMLFlow            `xml:"flow"`
+	XMLName        xml.Name           `xml:"config"`
+	Hostname       string             `xml:"hostname,omitempty"`
+	Zones          XMLZones           `xml:"zones"`
+	Interfaces     XMLInterfaces      `xml:"interfaces"`
+	AddressBooks   XMLAddressBooks    `xml:"address-books"`
+	NamedAddresses XMLNamedAddresses  `xml:"named-addresses"`
+	AddressSets    XMLAddressSets     `xml:"address-sets"`
+	Schedules      XMLSchedules       `xml:"schedules"`
+	Applications   XMLApplications    `xml:"applications"`
+	AppSets        XMLApplicationSets `xml:"application-sets"`
+	NATRules       XMLNATRules        `xml:"nat-rules"`
+	IPsecProfiles  XMLIPsecProfiles   `xml:"ipsec-profiles"`
+	Policies       XMLPolicies        `xml:"policies"`
+	Suricata       XMLSuricata        `xml:"suricata"`
+	Management     *XMLManagement     `xml:"management,omitempty"`
+	Flow           XMLFlow            `xml:"flow"`
 }
 
 type XMLManagement struct {
@@ -54,6 +57,33 @@ type XMLAddressBook struct {
 }
 type XMLAddressBooks struct {
 	Book []XMLAddressBook `xml:"address-book"`
+}
+
+type XMLNamedAddress struct {
+	Name      string   `xml:"name,attr"`
+	Addresses []string `xml:"address"`
+	DNSNames  []string `xml:"dns-name"`
+}
+type XMLNamedAddresses struct {
+	Address []XMLNamedAddress `xml:"address"`
+}
+
+type XMLAddressSet struct {
+	Name    string   `xml:"name,attr"`
+	Members []string `xml:"member"`
+}
+type XMLAddressSets struct {
+	Set []XMLAddressSet `xml:"address-set"`
+}
+
+type XMLSchedule struct {
+	Name      string   `xml:"name,attr"`
+	StartTime string   `xml:"start-time,attr"`
+	EndTime   string   `xml:"end-time,attr"`
+	Days      []string `xml:"day"`
+}
+type XMLSchedules struct {
+	Schedule []XMLSchedule `xml:"schedule"`
 }
 
 type XMLApplication struct {
@@ -120,18 +150,24 @@ type XMLIPsecProfiles struct {
 }
 
 type XMLPolicy struct {
-	Name                   string `xml:"name,attr"`
-	FromZone               string `xml:"from-zone,attr"`
-	ToZone                 string `xml:"to-zone,attr"`
-	Protocol               string `xml:"protocol,attr,omitempty"`
-	DestinationPort        int    `xml:"destination-port,attr,omitempty"`
-	Application            string `xml:"application,attr,omitempty"`
-	SourceAddress          string `xml:"source-address,attr,omitempty"`
-	SourceAddressBook      string `xml:"source-address-book,attr,omitempty"`
-	DestinationAddress     string `xml:"destination-address,attr,omitempty"`
-	DestinationAddressBook string `xml:"destination-address-book,attr,omitempty"`
-	Action                 string `xml:"action,attr"`
-	Inactive               bool   `xml:"inactive,attr,omitempty"`
+	Name                   string   `xml:"name,attr"`
+	FromZone               string   `xml:"from-zone,attr"`
+	ToZone                 string   `xml:"to-zone,attr"`
+	Protocol               string   `xml:"protocol,attr,omitempty"`
+	DestinationPort        int      `xml:"destination-port,attr,omitempty"`
+	Application            string   `xml:"application,attr,omitempty"`
+	SourceAddress          string   `xml:"source-address,attr,omitempty"`
+	SourceAddressBook      string   `xml:"source-address-book,attr,omitempty"`
+	DestinationAddress     string   `xml:"destination-address,attr,omitempty"`
+	DestinationAddressBook string   `xml:"destination-address-book,attr,omitempty"`
+	SourceAddressRefs      []string `xml:"source-address-ref"`
+	DestinationAddressRefs []string `xml:"destination-address-ref"`
+	Description            string   `xml:"description,attr,omitempty"`
+	SchedulerName          string   `xml:"scheduler-name,attr,omitempty"`
+	LogSessionInit         bool     `xml:"log-session-init,attr,omitempty"`
+	LogSessionClose        bool     `xml:"log-session-close,attr,omitempty"`
+	Action                 string   `xml:"action,attr"`
+	Inactive               bool     `xml:"inactive,attr,omitempty"`
 }
 type XMLPolicies struct {
 	Policy []XMLPolicy `xml:"policy"`
@@ -189,6 +225,37 @@ func ConfigToXML(c config.Config) XMLConfig {
 	}
 
 	keys = keys[:0]
+	for k := range c.NamedAddresses {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		a := c.NamedAddresses[k]
+		x.NamedAddresses.Address = append(x.NamedAddresses.Address, XMLNamedAddress{
+			Name: k, Addresses: append([]string(nil), a.Addresses...), DNSNames: append([]string(nil), a.DNSNames...),
+		})
+	}
+	keys = keys[:0]
+	for k := range c.AddressSets {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		x.AddressSets.Set = append(x.AddressSets.Set, XMLAddressSet{Name: k, Members: append([]string(nil), c.AddressSets[k].Members...)})
+	}
+	keys = keys[:0]
+	for k := range c.Schedules {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		sch := c.Schedules[k]
+		x.Schedules.Schedule = append(x.Schedules.Schedule, XMLSchedule{
+			Name: k, StartTime: sch.StartTime, EndTime: sch.EndTime, Days: append([]string(nil), sch.Days...),
+		})
+	}
+
+	keys = keys[:0]
 	for k := range c.Applications {
 		keys = append(keys, k)
 	}
@@ -238,6 +305,10 @@ func ConfigToXML(c config.Config) XMLConfig {
 			Protocol: p.Protocol, DestinationPort: p.DestinationPort, Application: p.Application,
 			SourceAddress: p.SourceAddress, SourceAddressBook: p.SourceAddressBook,
 			DestinationAddress: p.DestinationAddress, DestinationAddressBook: p.DestinationAddressBook,
+			SourceAddressRefs:      append([]string(nil), p.SourceAddressRefs...),
+			DestinationAddressRefs: append([]string(nil), p.DestinationAddressRefs...),
+			Description:            p.Description, SchedulerName: p.SchedulerName,
+			LogSessionInit: p.LogSessionInit, LogSessionClose: p.LogSessionClose,
 			Action: p.Action, Inactive: p.Inactive,
 		})
 	}
@@ -254,6 +325,18 @@ func ConfigFromXML(x XMLConfig) config.Config {
 	}
 	for _, b := range x.AddressBooks.Book {
 		c.AddressBooks[b.Name] = append([]string(nil), b.Addresses...)
+	}
+	for _, a := range x.NamedAddresses.Address {
+		c.NamedAddresses[a.Name] = config.NamedAddress{
+			Addresses: append([]string(nil), a.Addresses...),
+			DNSNames:  append([]string(nil), a.DNSNames...),
+		}
+	}
+	for _, a := range x.AddressSets.Set {
+		c.AddressSets[a.Name] = config.AddressSet{Members: append([]string(nil), a.Members...)}
+	}
+	for _, s := range x.Schedules.Schedule {
+		c.Schedules[s.Name] = config.Schedule{StartTime: s.StartTime, EndTime: s.EndTime, Days: append([]string(nil), s.Days...)}
 	}
 	for _, a := range x.Applications.Application {
 		c.Applications[a.Name] = config.Application{Protocol: a.Protocol, DestinationPort: a.DestinationPort}
@@ -289,6 +372,10 @@ func ConfigFromXML(x XMLConfig) config.Config {
 			Protocol: p.Protocol, DestinationPort: p.DestinationPort, Application: p.Application,
 			SourceAddress: p.SourceAddress, SourceAddressBook: p.SourceAddressBook,
 			DestinationAddress: p.DestinationAddress, DestinationAddressBook: p.DestinationAddressBook,
+			SourceAddressRefs:      append([]string(nil), p.SourceAddressRefs...),
+			DestinationAddressRefs: append([]string(nil), p.DestinationAddressRefs...),
+			Description:            p.Description, SchedulerName: p.SchedulerName,
+			LogSessionInit: p.LogSessionInit, LogSessionClose: p.LogSessionClose,
 			Action: p.Action, Inactive: p.Inactive,
 		})
 	}

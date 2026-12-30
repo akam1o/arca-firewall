@@ -30,6 +30,10 @@ type Config struct {
 	SchemaVersion   int                       `json:"schema_version,omitempty"`
 	Hostname        string                    `json:"hostname,omitempty"`
 	AddressBooks    map[string][]string       `json:"address_books,omitempty"`
+	NamedAddresses  map[string]NamedAddress   `json:"named_addresses,omitempty"`
+	AddressSets     map[string]AddressSet     `json:"address_sets,omitempty"`
+	Schedules       map[string]Schedule       `json:"schedules,omitempty"`
+	DNSResolved     map[string][]string       `json:"-"`
 	Applications    map[string]Application    `json:"applications,omitempty"`
 	ApplicationSets map[string]ApplicationSet `json:"application_sets,omitempty"`
 	Zones           []string                  `json:"zones,omitempty"`
@@ -131,18 +135,24 @@ type Flow struct {
 
 // Policy is a single first-match policy rule.
 type Policy struct {
-	Name                   string `json:"name"`
-	FromZone               string `json:"from_zone"`
-	ToZone                 string `json:"to_zone"`
-	Protocol               string `json:"protocol,omitempty"` // tcp, udp, icmp, any
-	DestinationPort        int    `json:"destination_port,omitempty"`
-	Application            string `json:"application,omitempty"`
-	SourceAddress          string `json:"source_address,omitempty"`
-	SourceAddressBook      string `json:"source_address_book,omitempty"`
-	DestinationAddress     string `json:"destination_address,omitempty"`
-	DestinationAddressBook string `json:"destination_address_book,omitempty"`
-	Action                 string `json:"action"` // permit, deny
-	Inactive               bool   `json:"inactive,omitempty"`
+	Name                   string   `json:"name"`
+	FromZone               string   `json:"from_zone"`
+	ToZone                 string   `json:"to_zone"`
+	Protocol               string   `json:"protocol,omitempty"` // tcp, udp, icmp, any
+	DestinationPort        int      `json:"destination_port,omitempty"`
+	Application            string   `json:"application,omitempty"`
+	SourceAddress          string   `json:"source_address,omitempty"`
+	SourceAddressBook      string   `json:"source_address_book,omitempty"`
+	SourceAddressRefs      []string `json:"source_address_refs,omitempty"`
+	DestinationAddress     string   `json:"destination_address,omitempty"`
+	DestinationAddressBook string   `json:"destination_address_book,omitempty"`
+	DestinationAddressRefs []string `json:"destination_address_refs,omitempty"`
+	Description            string   `json:"description,omitempty"`
+	SchedulerName          string   `json:"scheduler_name,omitempty"`
+	LogSessionInit         bool     `json:"log_session_init,omitempty"`
+	LogSessionClose        bool     `json:"log_session_close,omitempty"`
+	Action                 string   `json:"action"` // permit, deny
+	Inactive               bool     `json:"inactive,omitempty"`
 }
 
 // NewDefault returns an empty configuration with default flow settings.
@@ -150,6 +160,9 @@ func NewDefault() Config {
 	return Config{
 		SchemaVersion:   1,
 		AddressBooks:    map[string][]string{},
+		NamedAddresses:  map[string]NamedAddress{},
+		AddressSets:     map[string]AddressSet{},
+		Schedules:       map[string]Schedule{},
 		Applications:    map[string]Application{},
 		ApplicationSets: map[string]ApplicationSet{},
 		Interfaces:      map[string]string{},
@@ -193,6 +206,15 @@ func (c *Config) EnsureDefaults() {
 	if c.AddressBooks == nil {
 		c.AddressBooks = map[string][]string{}
 	}
+	if c.NamedAddresses == nil {
+		c.NamedAddresses = map[string]NamedAddress{}
+	}
+	if c.AddressSets == nil {
+		c.AddressSets = map[string]AddressSet{}
+	}
+	if c.Schedules == nil {
+		c.Schedules = map[string]Schedule{}
+	}
 	if c.Applications == nil {
 		c.Applications = map[string]Application{}
 	}
@@ -215,7 +237,16 @@ func (c *Config) EnsureDefaults() {
 func (c Config) Clone() Config {
 	out := c
 	out.Zones = append([]string(nil), c.Zones...)
-	out.Policies = append([]Policy(nil), c.Policies...)
+	if len(c.Policies) > 0 {
+		out.Policies = make([]Policy, len(c.Policies))
+		for i, p := range c.Policies {
+			p.SourceAddressRefs = append([]string(nil), p.SourceAddressRefs...)
+			p.DestinationAddressRefs = append([]string(nil), p.DestinationAddressRefs...)
+			out.Policies[i] = p
+		}
+	} else {
+		out.Policies = nil
+	}
 	out.NATRules = append([]NATRule(nil), c.NATRules...)
 	out.IPsecProfiles = append([]IPsecProfile(nil), c.IPsecProfiles...)
 	if c.Management != nil {
@@ -228,6 +259,25 @@ func (c Config) Clone() Config {
 	out.AddressBooks = make(map[string][]string, len(c.AddressBooks))
 	for k, v := range c.AddressBooks {
 		out.AddressBooks[k] = append([]string(nil), v...)
+	}
+	out.NamedAddresses = make(map[string]NamedAddress, len(c.NamedAddresses))
+	for k, v := range c.NamedAddresses {
+		out.NamedAddresses[k] = NamedAddress{
+			Addresses: append([]string(nil), v.Addresses...),
+			DNSNames:  append([]string(nil), v.DNSNames...),
+		}
+	}
+	out.AddressSets = make(map[string]AddressSet, len(c.AddressSets))
+	for k, v := range c.AddressSets {
+		out.AddressSets[k] = AddressSet{Members: append([]string(nil), v.Members...)}
+	}
+	out.Schedules = make(map[string]Schedule, len(c.Schedules))
+	for k, v := range c.Schedules {
+		out.Schedules[k] = Schedule{StartTime: v.StartTime, EndTime: v.EndTime, Days: append([]string(nil), v.Days...)}
+	}
+	out.DNSResolved = make(map[string][]string, len(c.DNSResolved))
+	for k, v := range c.DNSResolved {
+		out.DNSResolved[k] = append([]string(nil), v...)
 	}
 	out.Applications = make(map[string]Application, len(c.Applications))
 	for k, v := range c.Applications {
@@ -295,6 +345,9 @@ func (c Config) Validate() error {
 			return fmt.Errorf("interface %q references undefined zone %q", iface, zone)
 		}
 	}
+	if err := c.validateAdvanced(); err != nil {
+		return err
+	}
 	for i := range c.IPsecProfiles {
 		p := &c.IPsecProfiles[i]
 		p.LocalAddress = normalizeIP(p.LocalAddress)
@@ -338,7 +391,7 @@ func (c Config) Validate() error {
 			if !identRe.MatchString(member) {
 				return fmt.Errorf("application-set %q: invalid member %q", name, member)
 			}
-			if _, ok := c.Applications[member]; !ok {
+			if _, ok := c.Applications[member]; !ok && !IsBuiltinApplication(member) {
 				return fmt.Errorf("application-set %q references undefined application %q", name, member)
 			}
 		}
@@ -515,7 +568,7 @@ func (c Config) Validate() error {
 			}
 			_, isApp := c.Applications[p.Application]
 			_, isSet := c.ApplicationSets[p.Application]
-			if !isApp && !isSet {
+			if !isApp && !isSet && !IsBuiltinApplication(p.Application) {
 				return fmt.Errorf("%s: references undefined application or application-set %q", where, p.Application)
 			}
 		} else {
@@ -598,7 +651,7 @@ func (c Config) validateNATMatch(where string, n NATRule) error {
 		}
 		_, isApp := c.Applications[n.Application]
 		_, isSet := c.ApplicationSets[n.Application]
-		if !isApp && !isSet {
+		if !isApp && !isSet && !IsBuiltinApplication(n.Application) {
 			return fmt.Errorf("%s: references undefined application or application-set %q", where, n.Application)
 		}
 	} else {
@@ -729,9 +782,52 @@ func normalizeCIDR(s string) string {
 
 // Normalize canonicalizes CIDR fields and de-duplicates zones.
 func (c *Config) Normalize() {
+	for name, addr := range c.NamedAddresses {
+		addr.Addresses = normalizeAndDedupeCIDRs(addr.Addresses)
+		seen := map[string]bool{}
+		var dns []string
+		for _, d := range addr.DNSNames {
+			n := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(d, ".")))
+			if n != "" && !seen[n] {
+				seen[n] = true
+				dns = append(dns, n)
+			}
+		}
+		sort.Strings(dns)
+		addr.DNSNames = dns
+		c.NamedAddresses[name] = addr
+	}
+	for name, set := range c.AddressSets {
+		seen := map[string]bool{}
+		var members []string
+		for _, m := range set.Members {
+			if m != "" && !seen[m] {
+				seen[m] = true
+				members = append(members, m)
+			}
+		}
+		sort.Strings(members)
+		c.AddressSets[name] = AddressSet{Members: members}
+	}
+	for name, sch := range c.Schedules {
+		seen := map[string]bool{}
+		var days []string
+		for _, d := range sch.Days {
+			d = strings.ToLower(strings.TrimSpace(d))
+			if d != "" && !seen[d] {
+				seen[d] = true
+				days = append(days, d)
+			}
+		}
+		sort.Strings(days)
+		sch.Days = days
+		c.Schedules[name] = sch
+	}
 	for i := range c.Policies {
 		c.Policies[i].SourceAddress = normalizeCIDR(c.Policies[i].SourceAddress)
 		c.Policies[i].DestinationAddress = normalizeCIDR(c.Policies[i].DestinationAddress)
+		c.Policies[i].SourceAddressRefs = normalizeUniqueStrings(c.Policies[i].SourceAddressRefs)
+		c.Policies[i].DestinationAddressRefs = normalizeUniqueStrings(c.Policies[i].DestinationAddressRefs)
 	}
 	for i := range c.NATRules {
 		n := &c.NATRules[i]
@@ -1613,6 +1709,44 @@ func (c Config) Render() string {
 		b.WriteString("}\n")
 	}
 	b.WriteString("security {\n    address-book {\n")
+	if len(c.NamedAddresses) > 0 || len(c.AddressSets) > 0 {
+		b.WriteString("        global {\n")
+		namedNames := make([]string, 0, len(c.NamedAddresses))
+		for name := range c.NamedAddresses {
+			namedNames = append(namedNames, name)
+		}
+		sort.Strings(namedNames)
+		for _, name := range namedNames {
+			addr := c.NamedAddresses[name]
+			fmt.Fprintf(&b, "            address %s {\n", name)
+			entries := append([]string(nil), addr.Addresses...)
+			sort.Strings(entries)
+			for _, entry := range entries {
+				fmt.Fprintf(&b, "                address %s;\n", entry)
+			}
+			dnsNames := append([]string(nil), addr.DNSNames...)
+			sort.Strings(dnsNames)
+			for _, dns := range dnsNames {
+				fmt.Fprintf(&b, "                dns-name %s;\n", dns)
+			}
+			b.WriteString("            }\n")
+		}
+		setNames := make([]string, 0, len(c.AddressSets))
+		for name := range c.AddressSets {
+			setNames = append(setNames, name)
+		}
+		sort.Strings(setNames)
+		for _, name := range setNames {
+			fmt.Fprintf(&b, "            address-set %s {\n", name)
+			members := append([]string(nil), c.AddressSets[name].Members...)
+			sort.Strings(members)
+			for _, member := range members {
+				fmt.Fprintf(&b, "                address %s;\n", member)
+			}
+			b.WriteString("            }\n")
+		}
+		b.WriteString("        }\n")
+	}
 	bookNames := make([]string, 0, len(c.AddressBooks))
 	for name := range c.AddressBooks {
 		bookNames = append(bookNames, name)
@@ -1743,7 +1877,25 @@ func (c Config) Render() string {
 	}
 	b.WriteString("    }\n    suricata {\n")
 	fmt.Fprintf(&b, "        enabled %v;\n        eve-log %s;\n        block-alerts %v;\n        block-timeout %d;\n", c.Suricata.Enabled, c.Suricata.EveLog, c.Suricata.BlockAlerts, c.Suricata.BlockTimeout)
-	b.WriteString("    }\n    policies {\n")
+	b.WriteString("    }\n")
+	if len(c.Schedules) > 0 {
+		b.WriteString("    schedules {\n")
+		scheduleNames := make([]string, 0, len(c.Schedules))
+		for name := range c.Schedules {
+			scheduleNames = append(scheduleNames, name)
+		}
+		sort.Strings(scheduleNames)
+		for _, name := range scheduleNames {
+			sch := c.Schedules[name]
+			fmt.Fprintf(&b, "        %s {\n            daily start-time %s end-time %s;\n", name, sch.StartTime, sch.EndTime)
+			if len(sch.Days) > 0 {
+				fmt.Fprintf(&b, "            days %s;\n", strings.Join(sch.Days, " "))
+			}
+			b.WriteString("        }\n")
+		}
+		b.WriteString("    }\n")
+	}
+	b.WriteString("    policies {\n")
 	type pair struct{ from, to string }
 	pairs := []pair{}
 	seen := map[pair]bool{}
@@ -1779,17 +1931,36 @@ func (c Config) Render() string {
 			if p.SourceAddressBook != "" {
 				fmt.Fprintf(&b, "                    source-address-book %s;\n", p.SourceAddressBook)
 			}
+			if len(p.SourceAddressRefs) > 0 {
+				fmt.Fprintf(&b, "                    source-address [ %s ];\n", strings.Join(p.SourceAddressRefs, " "))
+			}
 			if p.DestinationAddress != "" {
 				fmt.Fprintf(&b, "                    destination-address %s;\n", p.DestinationAddress)
 			}
 			if p.DestinationAddressBook != "" {
 				fmt.Fprintf(&b, "                    destination-address-book %s;\n", p.DestinationAddressBook)
 			}
+			if len(p.DestinationAddressRefs) > 0 {
+				fmt.Fprintf(&b, "                    destination-address [ %s ];\n", strings.Join(p.DestinationAddressRefs, " "))
+			}
 			b.WriteString("                }\n")
+			if p.Description != "" {
+				fmt.Fprintf(&b, "                description \"%s\";\n", p.Description)
+			}
+			if p.SchedulerName != "" {
+				fmt.Fprintf(&b, "                scheduler-name %s;\n", p.SchedulerName)
+			}
 			if p.Inactive {
 				b.WriteString("                inactive;\n")
 			}
-			fmt.Fprintf(&b, "                then %s;\n            }\n", p.Action)
+			fmt.Fprintf(&b, "                then %s;\n", p.Action)
+			if p.LogSessionInit {
+				b.WriteString("                then log session-init;\n")
+			}
+			if p.LogSessionClose {
+				b.WriteString("                then log session-close;\n")
+			}
+			b.WriteString("            }\n")
 		}
 		b.WriteString("        }\n")
 	}
@@ -1850,4 +2021,18 @@ func Diff(committed, candidate Config) string {
 		}
 	}
 	return out.String()
+}
+
+func normalizeUniqueStrings(values []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out
 }
