@@ -329,22 +329,34 @@ touching the data plane.
   startup datastore and subtree filtering are not implemented. Candidate
   `<lock>`/`<unlock>` shares the CLI configuration lock (v0.11).
 
-## IPsec (v0.8)
+## IPsec (v0.8, extended v0.21)
 
 - Each configured IPsec profile is applied through the VPP IKEv2 plugin and the
-  VPP IPsec plugin. The daemon creates an IPIP tunnel, renames it to
-  `ipsec-<profile>`, assigns a deterministic link-local `/32` (to enable IPv4
-  input on the tunnel interface), maps it to the profile zone in the `arca_fw`
-  plugin, configures the IKEv2 profile (PSK, IDs, traffic selectors, responder,
-  transforms) and adds a route for the remote traffic selector via the tunnel.
-- Fixed v0.8 transforms are AES-CBC-256 + HMAC-SHA2-256-128 (IKE also
-  modp-2048). `vpp-crypto-engines` is required by the package.
+  VPP IPsec plugin. The daemon creates an IPIP tunnel (IPv4 or IPv6 endpoints),
+  renames it to `ipsec-<profile>`, assigns a deterministic address (`169.254/16`
+  for IPv4 inner selectors or `fd00::/8` for IPv6 inner selectors), maps it to
+  the profile zone in the `arca_fw` plugin, configures the IKEv2 profile (PSK
+  or RSA signature/certificate, IPv4/IPv6 IDs and traffic selectors, responder,
+  transforms, optional `disable natt`/`udp-encap`) and adds a route for each
+  remote selector via the tunnel.
+- `set ipsec local-key <file>` sets VPP's global local private key
+  (`set ikev2 local key`). Certificate profiles configure the peer PEM
+  certificate with `auth rsa-sig cert-file`; VPP 26.10 verifies the peer's RSA
+  signature against that key.
+- VPP 26.10 profiles hold one local and one remote TS range. Multiple
+  `local-subnet`/`remote-subnet` pairs are normalized into the smallest
+  covering CIDR for the profile, while routes are added for each configured
+  remote selector.
+- Fixed transforms are AES-CBC-256 + HMAC-SHA2-256-128 (IKE also modp-2048).
+  `vpp-crypto-engines` is required by the package.
 - On commit, unchanged IPsec profiles keep their IKEv2 SAs; changed/removed
   profiles are deleted and recreated. The plugin configuration includes
-  `IFACE ipsec-<profile> <zone>` so zone policies evaluate protected traffic.
+  `IFACE ipsec-<profile> <zone>` and `IPSEC_LOCAL <local> <remote>` (IPv4 or
+  IPv6) so zone policies evaluate protected traffic.
 - The `arca_fw` plugin bypasses locally originated packets, same-interface IKE
-  UDP 500/4500 responses, and IP protocol 50 (ESP) in postrouting so locally
-  terminated IPsec traffic works while the inner packets still pass zone policy.
+  UDP 500/4500 responses, and local endpoint ESP (protocol 50) / ESP-in-UDP
+  (UDP 4500) pairs in IPv4 and IPv6 postrouting so locally terminated IPsec
+  traffic works while the inner packets still pass zone policy.
 
 ## HA (v0.7)
 

@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.20)
+## Supported platforms (v0.21)
 
 | Component | Supported |
 | --- | --- |
@@ -137,6 +137,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   `hairpin`, SNAT `translate_source_pool`, VPP directives `SNAT_POOL` and
   `TWICE`, and XML NAT pool fields. Existing SNAT/DNAT/static configurations
   remain valid. See [nat.md](nat.md).
+- v0.21 extends IPsec profiles with additive `traffic_selectors`, `auth_method`,
+  `certificate_file`, `disable_nat_traversal`, `udp_encapsulation` and global
+  `ipsec_local_key` fields; IPv6 endpoints/selectors are now accepted, and
+  `set ipsec local-key` / `delete ipsec local-key` are added. Existing IPv4 PSK
+  profiles remain valid. See [ipsec.md](ipsec.md).
 
 ## Known limitations
 
@@ -148,11 +153,14 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   preemption, and no VRRP/shared-MAC support. Management-plane filtering is
   node-local, so both nodes need the `tcp/9443` management permit rule. See
   [ha.md](ha.md) for HA limitations.
-- IPsec is IPv4 site-to-site IKEv2 with PSK and fixed transforms; IPv6 IPsec,
-  certificate authentication, NAT-T and multiple traffic selectors per profile
-  are not supported. Transit ESP is filtered by zone policy (`protocol esp`);
-  only local IPsec endpoint pairs bypass transit policy. See
-  [ipsec.md](ipsec.md) and [management.md](management.md).
+- IPsec is site-to-site IKEv2 with fixed transforms; IKEv2 client profiles,
+  per-profile transforms, CA-chain/CRL validation, multiple local keys and
+  custom `ipsec-over-udp` ports are not supported. VPP 26.10 negotiates one
+  traffic-selector range per side, so multiple selector pairs use a covering
+  CIDR while only configured remote selectors are routed. Transit ESP is
+  filtered by zone policy (`protocol esp`); local IPsec endpoint pairs bypass
+  transit policy for IPv4/IPv6 ESP and ESP-in-UDP. See [ipsec.md](ipsec.md) and
+  [management.md](management.md).
 - NETCONF uses a custom XML schema (`urn:arca-firewall:config:1.0`), full
   candidate replacement in `edit-config`, and does not implement startup
   datastore or subtree filtering. Candidate `<lock>`/`<unlock>` is shared with

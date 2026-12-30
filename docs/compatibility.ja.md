@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.20）
+## 対応環境（v0.21）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -122,7 +122,12 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 - v0.20 では追加任意の `nat_pools` 設定、NAT ルール種別 `twice`／`hairpin`、
   SNAT の `translate_source_pool`、VPP ディレクティブ `SNAT_POOL`／`TWICE`、XML の
   NAT プールフィールドを追加しました。既存の SNAT／DNAT／static 設定は引き続き有効
-  です（[nat.ja.md](nat.ja.md) 参照）。、`SESSION` 出力へ追加したセッション別
+  です（[nat.ja.md](nat.ja.md) 参照）。
+- v0.21 では IPsec プロファイルに追加任意の `traffic_selectors`、`auth_method`、
+  `certificate_file`、`disable_nat_traversal`、`udp_encapsulation` とグローバル
+  `ipsec_local_key` フィールドを追加し、IPv6 端点・セレクタを受け付けるようにしました。
+  `set ipsec local-key`／`delete ipsec local-key` を追加しています。既存の IPv4 PSK
+  プロファイルは引き続き有効です（[ipsec.ja.md](ipsec.ja.md) 参照）。、`SESSION` 出力へ追加したセッション別
   パケット／バイトカウンタ（パーサは旧 12 フィールドと新 14 フィールドの両方を受理）、
   追加 CLI コマンド／出力形式（`show system telemetry`、`show security packet-trace`、
   `show security flow trace`、セッション絞り込み／summary／top-talkers、ポリシー
@@ -139,10 +144,13 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   VRRP・共通 MAC 対応はありません。管理プレーンのフィルタはノードローカルのため、
   両ノードに `tcp/9443` の管理許可ルールが必要です。HA の制約は
   [ha.ja.md](ha.ja.md) を参照してください。
-- IPsec は IPv4 サイト間 IKEv2 の事前共有鍵認証・固定変換方式のみです。IPv6 IPsec、
-  証明書認証、NAT-T、1 プロファイル複数トラフィックセレクタは未対応です。通過 ESP は
-  ゾーンポリシー（`protocol esp`）で評価され、ローカル IPsec 端点ペアのみバイパス
-  します（[ipsec.ja.md](ipsec.ja.md)、[management.ja.md](management.ja.md) 参照）。
+- IPsec はサイト間 IKEv2 の固定変換方式のみです。IKEv2 クライアント、プロファイル別
+  変換方式、CA チェーン／CRL 検証、複数ローカル鍵、カスタム `ipsec-over-udp` ポートは
+  未対応です。VPP 26.10 は各側 1 範囲のトラフィックセレクタのみ交渉するため、複数
+  セレクタペアでは包含 CIDR を使い、設定されたリモートセレクタだけをルーティング
+  します。通過 ESP はゾーンポリシー（`protocol esp`）で評価され、ローカル IPsec 端点
+  ペアは IPv4/IPv6 の ESP と ESP-in-UDP をバイパスします
+  （[ipsec.ja.md](ipsec.ja.md)、[management.ja.md](management.ja.md) 参照）。
 - NETCONF は独自 XML スキーマ（`urn:arca-firewall:config:1.0`）、`edit-config` は
   候補全体の置換で、startup データストア・サブツリーフィルタは未対応です。候補の
   `<lock>`/`<unlock>` は CLI と共有され、切断時に解放されます（v0.11、

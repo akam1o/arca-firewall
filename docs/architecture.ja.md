@@ -301,22 +301,31 @@ arca-firewalld
   `edit-config` は候補全体を置換し、startup データストア、サブツリーフィルタは
   未実装です。候補の `<lock>`/`<unlock>` は CLI の設定ロックと共有されます（v0.11）。
 
-## IPsec（v0.8）
+## IPsec（v0.8、v0.21 拡張）
 
 - 各 IPsec プロファイルは VPP の IKEv2 プラグインと IPsec プラグインで適用します。
-  デーモンは IPIP トンネルを作成して `ipsec-<profile>` にリネームし、IPv4 入力を
-  有効にするための決定的なリンクローカル `/32` を割り当て、`arca_fw` プラグインで
-  プロファイルのゾーンへ割り当て、IKEv2 プロファイル（PSK、ID、トラフィックセレクタ、
-  responder、変換方式）を設定し、リモート側トラフィックセレクタのルートをトンネル経由で
-  追加します。
-- v0.8 の固定変換方式は AES-CBC-256 + HMAC-SHA2-256-128（IKE は modp-2048 も）です。
+  デーモンは IPIP トンネル（IPv4 または IPv6 端点）を作成して `ipsec-<profile>` に
+  リネームし、決定的なアドレス（IPv4 内側セレクタは `169.254/16`、IPv6 内側セレクタは
+  `fd00::/8`）を割り当て、`arca_fw` プラグインでプロファイルのゾーンへ割り当て、
+  IKEv2 プロファイル（PSK または RSA 署名／証明書、IPv4/IPv6 ID・トラフィック
+  セレクタ、responder、変換方式、任意の `disable natt`／`udp-encap`）を設定し、
+  各リモートセレクタのルートをトンネル経由で追加します。
+- `set ipsec local-key <file>` は VPP のグローバルローカル秘密鍵を設定します
+  （`set ikev2 local key`）。証明書プロファイルは `auth rsa-sig cert-file` で相手の
+  PEM 証明書を設定し、VPP 26.10 はその公開鍵で相手の RSA 署名を検証します。
+- VPP 26.10 のプロファイルはローカル／リモート各 1 範囲の TS のみ保持します。複数の
+  `local-subnet`/`remote-subnet` ペアはプロファイル用の最小包含 CIDR に正規化し、
+  設定された各リモートセレクタのルートを追加します。
+- 固定変換方式は AES-CBC-256 + HMAC-SHA2-256-128（IKE は modp-2048 も）です。
   パッケージは `vpp-crypto-engines` に依存します。
 - コミット時、変更のない IPsec プロファイルの IKEv2 SA は維持し、変更・削除された
   プロファイルは削除して再作成します。プラグイン設定に
-  `IFACE ipsec-<profile> <zone>` を含め、保護対象通信にゾーンポリシーを適用します。
+  `IFACE ipsec-<profile> <zone>` と `IPSEC_LOCAL <local> <remote>`（IPv4 または IPv6）
+  を含め、保護対象通信にゾーンポリシーを適用します。
 - `arca_fw` プラグインはローカル生成パケット、同一インターフェースの IKE UDP
-  500/4500 レスポンス、IP プロトコル 50（ESP）を postrouting でバイパスし、ローカル
-  終端の IPsec 通信を可能にします（内側パケットはゾーンポリシーを通ります）。
+  500/4500 レスポンス、ローカル端点ペアの ESP（プロトコル 50）／ESP-in-UDP
+  （UDP 4500）を IPv4／IPv6 の postrouting でバイパスし、ローカル終端の IPsec 通信を
+  可能にします（内側パケットはゾーンポリシーを通ります）。
 
 ## HA（v0.7）
 

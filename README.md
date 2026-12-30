@@ -182,6 +182,19 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### IPsec NAT-T, certificate authentication, IPv6 and multiple traffic selectors (v0.21)
+
+- IPv4/IPv6 IKEv2 endpoints and traffic selectors, including IPv4-in-IPv6 and
+  IPv6-in-IPv4 via the IPIP tunnel.
+- NAT traversal (NAT-T) enabled by default with `nat-traversal false` to
+  disable and `udp-encap` for ESP over UDP 4500; the plugin bypasses local
+  IPv4/IPv6 ESP and ESP-in-UDP endpoint pairs.
+- Certificate (RSA signature) authentication with `set ipsec local-key <file>`
+  and per-profile `auth-method rsa-sig certificate <peer-cert>`.
+- Multiple `local-subnet`/`remote-subnet` pairs per profile; each remote
+  selector is routed through the tunnel.
+- See [docs/ipsec.md](docs/ipsec.md) for syntax and limitations.
+
 ### VPP multi-worker support (v0.12)
 
 - Thread-safe `arca_fw` plugin state under VPP worker threads, with a shared
@@ -224,12 +237,13 @@ implementation structure.
 - See [docs/netconf.md](docs/netconf.md) for deployment, supported RPCs,
   configuration XML and limitations.
 
-### Site-to-site IPsec VPN (v0.8)
+### Site-to-site IPsec VPN (v0.8, updated v0.21)
 
-- IPv4 IKEv2 site-to-site VPN profiles with pre-shared keys applied through
-  the VPP IKEv2/IPsec plugins.
+- IKEv2 site-to-site VPN profiles applied through the VPP IKEv2/IPsec plugins,
+  with PSK or certificate (RSA signature) authentication, IPv4/IPv6 endpoints
+  and selectors, NAT-T/UDP encapsulation and multiple traffic-selector pairs.
 - Each profile creates a zone-assigned tunnel interface (`ipsec-<name>`) and
-  routes the remote traffic selector through it; zone policies still apply to
+  routes the remote traffic selectors through it; zone policies still apply to
   the protected traffic.
 - `arcafwctl show security ipsec` / `show security ipsec sa` display profiles
   and IKEv2 SA status; see [docs/ipsec.md](docs/ipsec.md) for configuration,
@@ -277,7 +291,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.20.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.21.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -432,6 +446,13 @@ arca-fw# set security nat twice twice-web from-zone trust to-zone untrust protoc
 arca-fw# set security nat hairpin hairpin-web from-zone trust to-zone trust protocol tcp destination-port 443 destination-address 198.51.100.10 translate source 192.0.2.1 translate destination 10.0.0.30 translate-port 443
 ```
 
+### IPsec IPv6, NAT-T, certificate auth and multiple selectors (v0.21)
+
+```
+arca-fw# set ipsec local-key /etc/arca-firewall/ipsec/local.key
+arca-fw# set security ipsec profile site6 zone untrust interface host-ens20 local-address 2001:db8:1::1 remote-address 2001:db8:2::1 local-subnet 2001:db8:10::/64 remote-subnet 2001:db8:20::/64 local-subnet 2001:db8:11::/64 remote-subnet 2001:db8:21::/64 auth-method rsa-sig certificate /etc/arca-firewall/ipsec/peer.pem nat-traversal true udp-encap initiator
+```
+
 Tab completes commands, keywords and configured values; `?` lists candidates.
 Legacy shorthand commands such as
 `set policy trust untrust allow-https match protocol tcp destination-port 443 then permit`
@@ -510,9 +531,11 @@ arca-fw# show security nat
 ## Limitations
 
 - IPv6 NAT/NAPT is not implemented (NAT rules are IPv4 only).
-- IPsec is IPv4 site-to-site IKEv2 with PSK and fixed transforms; IPv6 IPsec,
-  certificate authentication, NAT-T and multiple traffic-selector pairs per
-  profile are not implemented. See [docs/ipsec.md](docs/ipsec.md).
+- IPsec is site-to-site IKEv2 with fixed transforms; IKEv2 client profiles,
+  per-profile transforms, CA-chain/CRL validation and multiple local keys are
+  not implemented. VPP 26.10 negotiates one traffic-selector range per side, so
+  multiple selector pairs use a covering CIDR in the profile while routing only
+  the configured remote selectors. See [docs/ipsec.md](docs/ipsec.md).
 - HA is active/standby for two nodes with a required witness service; there is
   no preemption, and a witness outage stops forwarding on both nodes by design
   (see [docs/ha.md](docs/ha.md)).

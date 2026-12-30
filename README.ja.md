@@ -161,6 +161,19 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### IPsec NAT-T・証明書認証・IPv6・複数トラフィックセレクタ（v0.21）
+
+- IPv4/IPv6 の IKEv2 端点とトラフィックセレクタに対応し、IPIP トンネルで
+  IPv4-in-IPv6／IPv6-in-IPv4 も扱います。
+- NAT トラバーサル（NAT-T）は既定で有効。`nat-traversal false` で無効化し、
+  `udp-encap` で ESP over UDP 4500 を強制できます。プラグインは IPv4/IPv6 の
+  ローカル ESP と ESP-in-UDP 端点ペアをバイパスします。
+- `set ipsec local-key <file>` とプロファイルごとの
+  `auth-method rsa-sig certificate <peer-cert>` による証明書（RSA 署名）認証。
+- 1 プロファイルに複数の `local-subnet`/`remote-subnet` ペアを設定でき、各リモート
+  セレクタをトンネル経由でルーティングします。
+- 構文と制約は [docs/ipsec.ja.md](docs/ipsec.ja.md) を参照。
+
 ### VPP マルチワーカー対応（v0.12）
 
 - VPP ワーカースレッド下で `arca_fw` プラグイン状態を保護。セッション、NAT ポート
@@ -195,10 +208,11 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `ARCA_NETCONF_PASSWORD` で認証。既定の待ち受けは `127.0.0.1:830`。
 - 導入、対応 RPC、設定 XML、制約は [docs/netconf.ja.md](docs/netconf.ja.md) を参照。
 
-### サイト間 IPsec VPN（v0.8）
+### サイト間 IPsec VPN（v0.8、v0.21 更新）
 
-- VPP の IKEv2／IPsec プラグインを使用する、事前共有鍵認証の IPv4 IKEv2
-  サイト間 VPN プロファイル。
+- VPP の IKEv2／IPsec プラグインを使用する IKEv2 サイト間 VPN プロファイル。
+  事前共有鍵または証明書（RSA 署名）認証、IPv4/IPv6 端点・セレクタ、NAT-T／UDP
+  カプセル化、複数トラフィックセレクタペアに対応。
 - プロファイルごとにゾーン割り当て済みのトンネルインターフェース
   （`ipsec-<name>`）を作成し、リモート側トラフィックセレクタをそこへルーティング。
   保護対象通信にも通常のゾーンポリシーを適用。
@@ -246,7 +260,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.20.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.21.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -398,6 +412,13 @@ arca-fw# set security nat twice twice-web from-zone trust to-zone untrust protoc
 arca-fw# set security nat hairpin hairpin-web from-zone trust to-zone trust protocol tcp destination-port 443 destination-address 198.51.100.10 translate source 192.0.2.1 translate destination 10.0.0.30 translate-port 443
 ```
 
+### IPsec IPv6・NAT-T・証明書認証・複数セレクタ（v0.21）
+
+```
+arca-fw# set ipsec local-key /etc/arca-firewall/ipsec/local.key
+arca-fw# set security ipsec profile site6 zone untrust interface host-ens20 local-address 2001:db8:1::1 remote-address 2001:db8:2::1 local-subnet 2001:db8:10::/64 remote-subnet 2001:db8:20::/64 local-subnet 2001:db8:11::/64 remote-subnet 2001:db8:21::/64 auth-method rsa-sig certificate /etc/arca-firewall/ipsec/peer.pem nat-traversal true udp-encap initiator
+```
+
 Tab はコマンド・キーワード・設定済みの値を補完し、`?` は候補を一覧表示します。
 `set policy trust untrust allow-https match protocol tcp destination-port 443 then permit`
 のような従来の短縮構文も互換エイリアスとして利用できます。
@@ -475,8 +496,10 @@ arca-fw# show security nat
 ## 制約
 
 - IPv6 の NAT/NAPT は未対応です（NAT ルールは IPv4 のみ）。
-- IPsec は IPv4 サイト間 IKEv2 の事前共有鍵認証・固定変換方式のみです。IPv6 IPsec、
-  証明書認証、NAT-T、1 プロファイル複数トラフィックセレクタは未対応です
+- IPsec はサイト間 IKEv2 の固定変換方式のみです。IKEv2 クライアント、プロファイル別
+  変換方式、CA チェーン／CRL 検証、複数ローカル鍵は未対応です。VPP 26.10 は各側 1
+  範囲のトラフィックセレクタのみ交渉するため、複数セレクタペアではプロファイルに包含
+  CIDR を使い、設定されたリモートセレクタだけをルーティングします
   （[docs/ipsec.ja.md](docs/ipsec.ja.md) 参照）。
 - HA は Witness 必須の 2 ノードアクティブ／スタンバイ構成です。プリエンプションは
   なく、Witness 障害時は設計上両ノードとも転送を停止します

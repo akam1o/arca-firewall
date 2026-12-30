@@ -52,14 +52,15 @@ arca-fw# commit
   ESP is denied by the default drop policy.
 - Local IPsec traffic is preserved: the daemon passes each configured IPsec
   profile's `local-address`/`remote-address` pair to the plugin
-  (`IPSEC_LOCAL` directives). ESP packets matching a local pair are treated as
+  (`IPSEC_LOCAL` directives, IPv4 or IPv6). ESP packets (protocol 50) and
+  ESP-in-UDP packets (UDP 4500, NAT-T) matching a local pair are treated as
   locally terminated/encapsulated IPsec and bypass transit policy after the
   inner packet has already been evaluated.
 - ESP is not supported in NAT rules (`validate` rejects `protocol esp` for
   NAT).
-- The remote traffic selector route points at the IPsec tunnel interface. When
-  the tunnel/SA is down the route becomes a drop (no fallback to a cleartext
-  path), so protected traffic does not escape in the clear.
+- Every configured remote traffic selector route points at the IPsec tunnel
+  interface. When the tunnel/SA is down the route becomes a drop (no fallback
+  to a cleartext path), so protected traffic does not escape in the clear.
 
 ## Shared configuration lock
 
