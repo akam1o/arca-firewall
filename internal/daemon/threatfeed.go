@@ -144,6 +144,7 @@ func (e *Engine) syncRuntimeLocked() {
 	if err := e.syncFlowBlocksLocked(); err != nil {
 		e.Logger.Printf("suricata sync flow blocks: %v", err)
 	}
+	e.syncSNMPLocked()
 }
 
 // SetSuricataInspectionHealth records whether the Suricata EVE inspection

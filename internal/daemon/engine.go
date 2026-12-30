@@ -5,6 +5,7 @@ package daemon
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -20,9 +21,11 @@ import (
 	"time"
 
 	"github.com/akam1o/arca-firewall/internal/auth"
+	"github.com/akam1o/arca-firewall/internal/capture"
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
 	"github.com/akam1o/arca-firewall/internal/routing"
+	"github.com/akam1o/arca-firewall/internal/snmp"
 	"github.com/akam1o/arca-firewall/internal/suricata"
 	"github.com/akam1o/arca-firewall/internal/telemetry"
 )
@@ -62,6 +65,10 @@ type Engine struct {
 	HAStatus           func() (text string, enabled bool, active bool)
 	authSvc            *auth.Service
 	externalIdentities map[string]externalIdentity
+	snmpAgent          *snmp.Agent
+	IfacesConfPath     string
+	CaptureDir         string
+	CaptureRunner      capture.Runner
 	// Syslog and IPFIX are configured from the active telemetry settings.
 	Syslog          *telemetry.SyslogSender
 	IPFIX           *telemetry.IPFIXExporter
@@ -123,6 +130,9 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 	}
 	e.externalIdentities = map[string]externalIdentity{}
 	e.authSvc = auth.NewService(e.ConfigForSync)
+	e.snmpAgent = snmp.NewAgent(e.SNMPData)
+	e.IfacesConfPath = "/etc/arca-firewall/vpp-ifaces.conf"
+	e.CaptureDir = "/var/lib/arca-firewall/captures"
 	if e.DNSLookup == nil {
 		e.DNSLookup = func(host string) ([]string, error) {
 			return net.DefaultResolver.LookupHost(context.Background(), host)
@@ -1404,7 +1414,7 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 	}
 	cmd, err := resolveToken(tokens[0], "help", "configure", "exit", "show", "run",
 		"set", "delete", "activate", "deactivate", "insert", "rename", "commit",
-		"rollback", "backup")
+		"rollback", "backup", "capture", "support-bundle")
 	if err != nil {
 		return "", fmt.Errorf("unknown command %q (try 'help'): %v", tokens[0], err)
 	}
@@ -1414,7 +1424,7 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 	action := tokens[0]
 	audit := false
 	switch action {
-	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "commit", "rollback":
+	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "commit", "rollback", "capture", "support-bundle":
 		audit = true
 	}
 	if err := e.authorizeLocked(author, action); err != nil {
@@ -1564,6 +1574,31 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 		return e.rollbackCommandLocked(tokens)
 	case "backup":
 		return e.backupLocked()
+	case "capture":
+		return e.captureLocked(tokens[1:])
+	case "support-bundle":
+		opts := SupportBundleOptions{}
+		for _, tok := range tokens[1:] {
+			switch tok {
+			case "include-secrets":
+				opts.IncludeSecrets = true
+			case "include-captures":
+				opts.IncludeCaptures = true
+			default:
+				return "", fmt.Errorf("usage: support-bundle [include-secrets] [include-captures]")
+			}
+		}
+		if opts.IncludeSecrets {
+			role, enabled := e.roleForAuthorLocked(author)
+			if !enabled || config.RoleRank(role) < config.RoleRank("admin") {
+				return "", fmt.Errorf("permission denied: include-secrets requires admin role with RBAC enabled")
+			}
+		}
+		data, err := e.supportBundleLocked(opts)
+		if err != nil {
+			return "", err
+		}
+		return base64.StdEncoding.EncodeToString(data) + "\n", nil
 	default:
 		return "", fmt.Errorf("unknown command %q (try 'help')", tokens[0])
 	}
@@ -3028,6 +3063,8 @@ const helpText = `Commands:
   set system rbac enabled <on|off> | default-role <role> | user <name> role <read-only|operator|admin>
   save <file>                       save configuration as set commands (CLI command)
   backup                            export committed configuration as JSON backup
+  capture interface|zone ... file <name>  export a scoped, size-limited PCAP to the capture directory
+  support-bundle [include-secrets] [include-captures]  export a sanitized support bundle (base64 tar.gz)
   restore <file>                    validate and apply a backup file (CLI command)
   show security policies            policy rules, status and hit counters
   show security policies diagnostics  shadowed/unused/inactive policy diagnostics

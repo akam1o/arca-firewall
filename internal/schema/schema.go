@@ -746,10 +746,25 @@ func build() *Node {
 			flag("revoked", "revoke token"),
 		),
 	)
+	snmp := kw("snmp", "SNMPv3 agent",
+		boolLeaf("enabled", "enable SNMP agent"),
+		leaf("listen", "addr", "", "listen address"),
+		leaf("engine-id", "hex", "", "SNMP engine ID"),
+		kw("v3", "SNMPv3 USM users",
+			inst("user", "name", "", "SNMPv3 user",
+				leaf("auth-protocol", "protocol", "", "auth protocol", "SHA", "SHA-256", "NONE"),
+				leaf("auth-password", "secret", "", "auth password"),
+				leaf("priv-protocol", "protocol", "", "privacy protocol", "AES", "NONE"),
+				leaf("priv-password", "secret", "", "privacy password"),
+				leaf("security-level", "level", "", "security level", "noAuthNoPriv", "authNoPriv", "authPriv"),
+			),
+		),
+	)
 	system := kw("system", "system settings",
 		leaf("hostname", "name", "", "system hostname"),
 		rbac,
 		auth,
+		snmp,
 	)
 
 	legacyZone := legacy(inst("zone", "zone", "zones", "legacy zone alias"))

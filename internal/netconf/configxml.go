@@ -27,6 +27,7 @@ type XMLConfig struct {
 	Telemetry        *XMLTelemetry       `xml:"telemetry,omitempty"`
 	RBAC             *XMLRBAC            `xml:"rbac,omitempty"`
 	Auth             *XMLAuth            `xml:"auth,omitempty"`
+	SNMP             *XMLSNMP            `xml:"snmp,omitempty"`
 	Applications     XMLApplications     `xml:"applications"`
 	AppSets          XMLApplicationSets  `xml:"application-sets"`
 	NATRules         XMLNATRules         `xml:"nat-rules"`
@@ -386,6 +387,20 @@ type XMLAuth struct {
 	OIDC      *XMLOIDCAuth   `xml:"oidc,omitempty"`
 	MTLS      *XMLMTLSAuth   `xml:"mtls,omitempty"`
 	APITokens []XMLAPIToken  `xml:"api-token,omitempty"`
+}
+type XMLSNMPUser struct {
+	Name          string `xml:"name,attr"`
+	AuthProtocol  string `xml:"auth-protocol,attr,omitempty"`
+	AuthPassword  string `xml:"auth-password,attr,omitempty"`
+	PrivProtocol  string `xml:"priv-protocol,attr,omitempty"`
+	PrivPassword  string `xml:"priv-password,attr,omitempty"`
+	SecurityLevel string `xml:"security-level,attr,omitempty"`
+}
+type XMLSNMP struct {
+	Enabled  bool          `xml:"enabled,attr,omitempty"`
+	Listen   string        `xml:"listen,attr,omitempty"`
+	EngineID string        `xml:"engine-id,attr,omitempty"`
+	Users    []XMLSNMPUser `xml:"user,omitempty"`
 }
 
 type XMLApplication struct {
@@ -856,6 +871,16 @@ func ConfigToXML(c config.Config) XMLConfig {
 		}
 		x.Auth = xa
 	}
+	if c.SNMP != nil {
+		xs := &XMLSNMP{Enabled: c.SNMP.Enabled, Listen: c.SNMP.Listen, EngineID: c.SNMP.EngineID}
+		for _, name := range sortedMapKeysGeneric(c.SNMP.Users) {
+			u := c.SNMP.Users[name]
+			if u != nil {
+				xs.Users = append(xs.Users, XMLSNMPUser{Name: name, AuthProtocol: u.AuthProtocol, AuthPassword: u.AuthPassword, PrivProtocol: u.PrivProtocol, PrivPassword: u.PrivPassword, SecurityLevel: u.SecurityLevel})
+			}
+		}
+		x.SNMP = xs
+	}
 
 	keys = keys[:0]
 	for k := range c.Applications {
@@ -1204,6 +1229,12 @@ func ConfigFromXML(x XMLConfig) config.Config {
 			}
 		}
 		c.Auth = xa
+	}
+	if x.SNMP != nil {
+		c.SNMP = &config.SNMPConfig{Enabled: x.SNMP.Enabled, Listen: x.SNMP.Listen, EngineID: x.SNMP.EngineID, Users: map[string]*config.SNMPUser{}}
+		for _, u := range x.SNMP.Users {
+			c.SNMP.Users[u.Name] = &config.SNMPUser{AuthProtocol: u.AuthProtocol, AuthPassword: u.AuthPassword, PrivProtocol: u.PrivProtocol, PrivPassword: u.PrivPassword, SecurityLevel: u.SecurityLevel}
+		}
 	}
 	for _, a := range x.Applications.Application {
 		c.Applications[a.Name] = config.Application{Protocol: a.Protocol, DestinationPort: a.DestinationPort}

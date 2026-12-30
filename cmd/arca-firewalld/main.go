@@ -55,6 +55,9 @@ func main() {
 		logger.Fatalf("initialize engine: %v", err)
 	}
 	engine.Version = version
+	haCfgForPaths := ha.ConfigFromEnv()
+	engine.IfacesConfPath = haCfgForPaths.IfacesConf
+	defer engine.Close()
 
 	haCfg := ha.ConfigFromEnv()
 	var haMgr *ha.Manager

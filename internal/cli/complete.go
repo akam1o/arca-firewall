@@ -242,6 +242,8 @@ func operationalCommands() []Candidate {
 		c("show", "show status and configuration"),
 		c("backup", "export configuration backup"),
 		c("restore", "restore configuration backup"),
+		c("capture", "export a scoped, size-limited PCAP"),
+		c("support-bundle", "export a sanitized support bundle"),
 		c("help", "command help"),
 		c("exit", "exit CLI"),
 		c("quit", "exit CLI"),

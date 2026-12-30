@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -141,6 +142,41 @@ func (c *client) handleRestore(args []string) bool {
 	return true
 }
 
+func (c *client) handleSupportBundle(args []string) bool {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "usage: support-bundle <file|-> [include-secrets] [include-captures]")
+		return false
+	}
+	line := "support-bundle"
+	for _, a := range args[1:] {
+		line += " " + a
+	}
+	resp, err := c.exec(line, "operational")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return false
+	}
+	if !resp.OK {
+		fmt.Fprintln(os.Stderr, "error:", resp.Error)
+		return false
+	}
+	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(resp.Output))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error: decode support bundle:", err)
+		return false
+	}
+	if args[0] == "-" {
+		_, _ = os.Stdout.Write(data)
+		return true
+	}
+	if err := os.WriteFile(args[0], data, 0600); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return false
+	}
+	fmt.Printf("support bundle written to %s\n", args[0])
+	return true
+}
+
 func (c *client) handleSave(args []string, mode string) bool {
 	if len(args) != 1 {
 		fmt.Fprintln(os.Stderr, "usage: save <file>")
@@ -189,7 +225,7 @@ func (c *client) loadContent(action, content, mode string, ctx []string) bool {
 var shellCommands = []string{
 	"configure", "exit", "quit", "help", "backup", "restore", "load", "save",
 	"show", "run", "set", "delete", "activate", "deactivate", "insert", "rename",
-	"commit", "rollback", "edit", "up", "top",
+	"commit", "rollback", "edit", "up", "top", "capture", "support-bundle",
 }
 
 type shell struct {
@@ -360,6 +396,8 @@ func (s *shell) runLine(line string) (bool, bool) {
 		return s.c.handleRestore(fields[1:]), true
 	case "save":
 		return s.c.handleSave(fields[1:], s.mode), true
+	case "support-bundle":
+		return s.c.handleSupportBundle(fields[1:]), true
 	case "load":
 		return s.handleLoad(fields[1:]), true
 	case "commit":

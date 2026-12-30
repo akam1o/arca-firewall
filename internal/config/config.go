@@ -43,6 +43,7 @@ type Config struct {
 	Telemetry        *TelemetryConfig              `json:"telemetry,omitempty"`
 	RBAC             *RBACConfig                   `json:"rbac,omitempty"`
 	Auth             *AuthConfig                   `json:"auth,omitempty"`
+	SNMP             *SNMPConfig                   `json:"snmp,omitempty"`
 	DNSResolved      map[string][]string           `json:"-"`
 	Applications     map[string]Application        `json:"applications,omitempty"`
 	ApplicationSets  map[string]ApplicationSet     `json:"application_sets,omitempty"`
@@ -619,6 +620,7 @@ func (c Config) Clone() Config {
 		out.RBAC = r
 	}
 	out.Auth = c.cloneAuth()
+	out.SNMP = c.cloneSNMP()
 	if c.Telemetry != nil {
 		t := &TelemetryConfig{}
 		if c.Telemetry.IPFIX != nil {
@@ -726,6 +728,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validateAuth(); err != nil {
+		return err
+	}
+	if err := c.validateSNMP(); err != nil {
 		return err
 	}
 	for name, entries := range c.AddressBooks {
@@ -1226,6 +1231,7 @@ func (c *Config) Normalize() {
 	c.NormalizeTelemetry()
 	c.NormalizeRBAC()
 	c.normalizeAuth()
+	c.normalizeSNMP()
 	for i := range c.Policies {
 		c.Policies[i].SourceAddress = normalizeCIDR(c.Policies[i].SourceAddress)
 		c.Policies[i].DestinationAddress = normalizeCIDR(c.Policies[i].DestinationAddress)
@@ -1431,12 +1437,15 @@ func (c *Config) Set(args []string) error {
 		return c.setRoutingInstances(args[1:])
 	case "system":
 		if len(args) >= 2 {
-			kw, err := resolveKeyword(args[1], "hostname", "rbac", "auth")
+			kw, err := resolveKeyword(args[1], "hostname", "rbac", "auth", "snmp")
 			if err == nil && kw == "rbac" {
 				return c.setSystemRBAC(args[2:])
 			}
 			if err == nil && kw == "auth" {
 				return c.setSystemAuth(args[2:])
+			}
+			if err == nil && kw == "snmp" {
+				return c.setSystemSNMP(args[2:])
 			}
 			if len(args) == 3 && kw == "hostname" {
 				c.Hostname = args[2]
@@ -2060,12 +2069,15 @@ func (c *Config) Delete(args []string) error {
 		return c.deleteRoutingInstances(args[1:])
 	case "system":
 		if len(args) >= 2 {
-			kw, err := resolveKeyword(args[1], "hostname", "rbac", "auth")
+			kw, err := resolveKeyword(args[1], "hostname", "rbac", "auth", "snmp")
 			if err == nil && kw == "rbac" {
 				return c.deleteSystemRBAC(args[2:])
 			}
 			if err == nil && kw == "auth" {
 				return c.deleteSystemAuth(args[2:])
+			}
+			if err == nil && kw == "snmp" {
+				return c.deleteSystemSNMP(args[2:])
 			}
 			if len(args) == 2 && kw == "hostname" {
 				c.Hostname = ""
@@ -2394,6 +2406,7 @@ func (c Config) Render() string {
 		b.WriteString("    }\n")
 	}
 	c.renderAuthHuman(&b)
+	c.renderSNMPHuman(&b)
 	b.WriteString("}\n")
 	if c.Management != nil && len(c.Management.AllowedSources) > 0 {
 		b.WriteString("management {\n")
