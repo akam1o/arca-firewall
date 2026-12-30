@@ -10,7 +10,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${1:-${VERSION:-0.22.0}}"
+VERSION="${1:-${VERSION:-0.23.0}}"
 DIST_DIR="${DIST_DIR:-$ROOT/dist}"
 PLUGIN_SO="${PLUGIN_SO:-}"
 GO="${GO:-go}"
@@ -56,6 +56,7 @@ install -m644 "$ROOT/packaging/systemd/arcafw-witness.service" "$STAGE/usr/lib/s
 install -m644 "$ROOT/packaging/debian/ha.env.example" "$STAGE/usr/share/doc/arca-firewall/ha.env.example"
 install -m644 "$ROOT/packaging/debian/witness.env.example" "$STAGE/usr/share/doc/arca-firewall/witness.env.example"
 install -m644 "$ROOT/packaging/debian/netconf.env.example" "$STAGE/usr/share/doc/arca-firewall/netconf.env.example"
+install -m644 "$ROOT/packaging/debian/web.env.example" "$STAGE/usr/share/doc/arca-firewall/web.env.example"
 install -m644 "$ROOT/configs/example.json" "$STAGE/usr/share/doc/arca-firewall/config.example.json"
 install -m644 "$ROOT/packaging/debian/config.json" "$STAGE/etc/arca-firewall/config.json"
 cat > "$STAGE/etc/arca-firewall/vpp-ifaces.conf" <<'EOF'
