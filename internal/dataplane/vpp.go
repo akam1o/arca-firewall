@@ -20,19 +20,22 @@ import (
 // management plane.
 type VPPDataPlane struct {
 	VppctlPath           string
+	VtyshPath            string
 	NftPath              string
 	ConntrackPath        string
 	ConfigPath           string
 	FailClosedConfigPath string
 	// Runner is replaceable in tests. If nil, commands are executed directly.
-	Runner     func(name string, args ...string) ([]byte, error)
-	ipsecDirty bool
+	Runner         func(name string, args ...string) ([]byte, error)
+	ipsecDirty     bool
+	routedPrefixes map[string]string
 }
 
 // NewVPPDataPlane returns the production VPP + Linux management data plane.
 func NewVPPDataPlane() *VPPDataPlane {
 	return &VPPDataPlane{
 		VppctlPath:           "vppctl",
+		VtyshPath:            "vtysh",
 		NftPath:              "nft",
 		ConntrackPath:        "conntrack",
 		ConfigPath:           "/run/arca-firewall/vpp.conf",
@@ -103,6 +106,10 @@ func (d *VPPDataPlane) applyLocal(cfg, previous config.Config) error {
 // Apply reconciles IPsec tunnels/profiles, loads the VPP plugin configuration
 // and management-plane rules.
 func (d *VPPDataPlane) Apply(cfg, previous config.Config) error {
+	if err := d.applyRouting(cfg, previous); err != nil {
+		d.ipsecDirty = true
+		return err
+	}
 	if err := d.reconcileIPsec(cfg, previous); err != nil {
 		d.ipsecDirty = true
 		return err

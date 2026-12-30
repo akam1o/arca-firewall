@@ -1,11 +1,14 @@
 package dataplane
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/akam1o/arca-firewall/internal/config"
+	"github.com/akam1o/arca-firewall/internal/routing"
 )
 
 func sampleConfig(t *testing.T) config.Config {
@@ -749,6 +752,92 @@ func TestSetBlockedSourcesCIDRFlowBlocksAndInspectionPolicy(t *testing.T) {
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing call %q in:\n%s", want, joined)
+		}
+	}
+}
+
+func TestRoutingApplyFRRConfigAndSyncRoutes(t *testing.T) {
+	dir := t.TempDir()
+	frrPath := filepath.Join(dir, "frr.conf")
+	reloadPath := filepath.Join(dir, "frr-reload.py")
+	var calls []string
+	d := &VPPDataPlane{
+		VppctlPath: "vppctl",
+		VtyshPath:  "vtysh",
+		Runner: func(name string, args ...string) ([]byte, error) {
+			call := name + " " + strings.Join(args, " ")
+			calls = append(calls, call)
+			if strings.Contains(call, "show ip route json") {
+				return []byte(`{"10.10.1.0/24":[{"protocol":"bgp","selected":true,"metric":20,"nexthops":[{"ip":"203.0.113.2","interface":"eth2","active":true}]}]}`), nil
+			}
+			if strings.Contains(call, "show ipv6 route json") {
+				return []byte(`{}`), nil
+			}
+			return []byte("OK\n"), nil
+		},
+	}
+	c := sampleConfig(t)
+	c.Hostname = "fw-routing"
+	c.Zones = append(c.Zones, "backup")
+	c.Interfaces["eth3"] = "backup"
+	c.Routing = &config.RoutingConfig{
+		FRR: config.FRRConfig{Enabled: true, ConfigFile: frrPath, ReloadCommand: reloadPath},
+		BGP: &config.BGPConfig{LocalAS: 65001, RouterID: "192.0.2.1", Neighbors: []config.BGPNeighbor{{Address: "203.0.113.2", RemoteAS: 65002}}},
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.applyRouting(c, config.NewDefault()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(frrPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "router bgp 65001") || !strings.Contains(string(data), "neighbor 203.0.113.2 remote-as 65002") {
+		t.Fatalf("unexpected FRR config:\n%s", data)
+	}
+	joined := strings.Join(calls, "\n")
+	if !strings.Contains(joined, reloadPath+" --reload "+frrPath) {
+		t.Fatalf("FRR reload not invoked:\n%s", joined)
+	}
+	// Unchanged config skips the reload.
+	calls = nil
+	if err := d.applyRouting(c, c); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("unchanged routing config should not reload: %v", calls)
+	}
+	// ReadRoutes parses vtysh JSON.
+	routes, err := d.ReadRoutes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(routes) != 1 || routes[0].Prefix != "10.10.1.0/24" || routes[0].Interface != "eth2" || routes[0].Protocol != "bgp" {
+		t.Fatalf("unexpected routes: %+v", routes)
+	}
+	// SyncRoutes adds, moves and removes managed routes.
+	calls = nil
+	if err := d.SyncRoutes([]routing.RouteEntry{{Prefix: "10.10.1.0/24", Interface: "eth2"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SyncRoutes([]routing.RouteEntry{{Prefix: "10.10.1.0/24", Interface: "eth3"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SyncRoutes(nil); err != nil {
+		t.Fatal(err)
+	}
+	joined = strings.Join(calls, "\n")
+	for _, want := range []string{
+		"vppctl ip route add 10.10.1.0/24 via eth2",
+		"vppctl ip route del 10.10.1.0/24 via eth2",
+		"vppctl ip route add 10.10.1.0/24 via eth3",
+		"vppctl ip route del 10.10.1.0/24 via eth3",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing route command %q in:\n%s", want, joined)
 		}
 	}
 }

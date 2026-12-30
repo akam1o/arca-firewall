@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/akam1o/arca-firewall/internal/config"
+	"github.com/akam1o/arca-firewall/internal/routing"
 )
 
 const (
@@ -40,6 +41,8 @@ type DataPlane interface {
 	SetBlockedSources(sources []string) error
 	SetFlowBlocks(blocks []FlowBlock) error
 	SetInspectionPolicy(drop bool) error
+	ReadRoutes() ([]routing.RouteEntry, error)
+	SyncRoutes(routes []routing.RouteEntry) error
 }
 
 // FlowBlock identifies a 5-tuple to drop in the data plane.
