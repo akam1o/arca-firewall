@@ -48,7 +48,17 @@ Versions indicate the proposed order of work. Release dates remain open. We aim 
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.41 | Stable release candidate validation | Repeat the v0.26 tests on the release candidate. Publish performance, HA, security and compatibility results along with operations, upgrade and recovery guides. |
+| v0.41 | Production baseline | Repeat the v0.26 short load, upgrade, downgrade and recovery tests. Measure forwarding during monitoring and configuration changes by worker count. Publish interruption times under combined failures and a per-feature HA continuity matrix. |
+| v0.42 | Incremental data plane updates and statistics collection | Preserve unaffected sessions and NAT mappings. Reduce lock contention during statistics collection and compare loss and p99 latency during commits and session listings against v0.41. |
+| v0.43 | Management authorization and rescue configuration | Verify permissions, shared locks and secret redaction across CLI, Web UI and APIs. Save a known-good configuration with `request system configuration rescue save`, stage it with `rollback rescue` and restore management access. |
+| v0.44 | IPS evaluator and Suricata integration validation | Detect missing evaluators at `commit check` and verify alerts and forwarding behavior on failure and timeout. Test with a live Suricata instance and document coverage separately for new-flow decisions and packet and stream inspection. |
+| v0.45 | Policy regression tests | Define flows and expected permit or deny decisions. Run them against the candidate with `commit check detail`. Report the test name, expected and actual decisions and matching rule on mismatch without changing running state. |
+| v0.46 | DHCP and IPv6 addressing | Verify DHCPv4 lease allocation and renewal across server, relay and client roles. Confirm that LAN router advertisements reflect changes to prefixes delegated via DHCPv6-PD. |
+| v0.47 | QoS and traffic control | Configure policing, shaping and DSCP marking. Verify per-class throughput, latency, drops and on-wire DSCP values under congestion. |
+| v0.48 | PKI and certificate management | Validate CA chains and CRLs and reject revoked or expired certificates. Test expiration alerts and reconnection to management services and VPNs after renewal. |
+| v0.49 | Automated builds, distribution and documentation | Run tests, build Debian 12/13 packages and test installation in CI. Verify signatures and checksums. Prepare the SBOM, release notes and installation, operations, upgrade and recovery guides for publication. |
+| v0.50 | Release candidate feature freeze and final validation | Repeat the v0.41 measurements under the same conditions and publish performance, HA, security and compatibility results. Verify upgrades, downgrades and backup restoration with the candidate packages. |
+| v1.0 | Stable release | Meet the release criteria below and publish tested packages with supported scope, known limitations and compatibility policies. |
 
 ### CLI alignment tests with arca-router
 
@@ -105,9 +115,13 @@ Define the supported scope of the stable release. Individual features above may 
 | --- | --- |
 | v1.1 | Virtual firewalls (logical systems) with per-tenant configuration, session, permission and resource isolation |
 | v1.2 | Layer 7 application identification and policy integration |
-| v1.3 | arca-dns integration, DNS security and URL filtering |
+| v1.3 | arca-dns integration, DNS proxy, DNS security and URL filtering |
 | v1.4 | Kubernetes and OpenStack integration and policies referencing arca-lb VIPs |
 | v1.5 | Centralized multi-device management, shared objects and staged configuration rollout |
+| v1.6 | EVPN/VXLAN security gateway with VNI-to-VRF and zone mappings and inter-tenant traffic inspection |
+| v1.7 | Remote access VPN enhancements: IPv6 for WireGuard, dynamic IKEv2 clients and roaming |
+| v1.8 | Multi-WAN and SD-WAN: path selection by latency and loss, and session handling during failover |
+| v1.9 | arca-lake integration for long-term retention and policy-based searches across session, NAT, threat and audit logs |
 | v2.0 | Integrate application control, threat prevention and analytics in a next-generation firewall (NGFW) with arca-router FlowSpec integration |
 
 ## Original milestones and acceptance criteria through v0.10
