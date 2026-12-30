@@ -1172,12 +1172,13 @@ func (e *Engine) Metrics() (string, error) {
 	fmt.Fprintf(&b, "arca_firewall_policy_decisions_total{action=\"deny\"} %d\n", denyTotal)
 	b.WriteString("# TYPE arca_firewall_default_drops_total counter\n")
 	fmt.Fprintf(&b, "arca_firewall_default_drops_total %d\n", counters[dataplane.DefaultDropComment])
-	zoneMetricReasons := []string{"session-limit-drops", "rate-drops", "packet-drops", "spoof-drops"}
+	zoneMetricReasons := []string{"session-limit-drops", "rate-drops", "packet-drops", "spoof-drops", "screen-drops"}
 	zoneMetricNames := map[string]string{
 		"session-limit-drops": "session_limit",
 		"rate-drops":          "rate_limit",
 		"packet-drops":        "packet_rate",
 		"spoof-drops":         "spoof",
+		"screen-drops":        "screen",
 	}
 	for _, reason := range zoneMetricReasons {
 		for _, zone := range sortedZoneCounterZones(counters, reason) {
@@ -1656,7 +1657,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		tokens[1] = kw
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
-		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ipsec", "suricata", "threat-feed", "threat-feeds", "routing", "address-book", "applications", "zones", "packet-trace")
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ipsec", "suricata", "threat-feed", "threat-feeds", "routing", "address-book", "applications", "zones", "screen", "packet-trace")
 		if err != nil {
 			return "", fmt.Errorf("unknown show security command: %v", err)
 		}
@@ -1756,6 +1757,9 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	}
 	if len(tokens) >= 2 && tokens[1] == "interfaces" {
 		return e.showInterfacesLocked(mode, tokens[2:])
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "screen" {
+		return e.showScreensLocked(mode)
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "zones" {
 		return e.showZoneProtectionLocked(mode)
@@ -1967,6 +1971,93 @@ func interfaceUnitAddresses(u *config.InterfaceUnit) []string {
 		out = append(out, addrs...)
 	}
 	return out
+}
+
+func (e *Engine) showScreensLocked(mode string) (string, error) {
+	cfg := e.activeConfigLocked()
+	if mode == "configure" {
+		cfg = e.Candidate
+	}
+	bound := map[string][]string{}
+	for zone, profile := range cfg.ZoneScreens {
+		bound[profile] = append(bound[profile], zone)
+	}
+	for p := range bound {
+		sort.Strings(bound[p])
+	}
+	names := make([]string, 0, len(cfg.ScreenProfiles))
+	for name := range cfg.ScreenProfiles {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "PROFILE\tZONES\tOPTIONS")
+	for _, name := range names {
+		p := cfg.ScreenProfiles[name]
+		if p == nil {
+			continue
+		}
+		var opts []string
+		if p.TCPSynFlood {
+			o := "tcp syn-flood"
+			if p.TCPSynFloodAttack > 0 {
+				o += fmt.Sprintf(" attack-threshold %d", p.TCPSynFloodAttack)
+			}
+			opts = append(opts, o)
+		}
+		if p.TCPLand {
+			opts = append(opts, "tcp land")
+		}
+		if p.TCPWinNuke {
+			opts = append(opts, "tcp winnuke")
+		}
+		if p.TCPSync {
+			opts = append(opts, "tcp tcp-sync")
+		}
+		if p.ICMPPingOfDeath {
+			opts = append(opts, "icmp ping-of-death")
+		}
+		if p.ICMPIPSweep {
+			o := "icmp ip-sweep"
+			if p.ICMPIPSweepThreshold > 0 {
+				o += fmt.Sprintf(" threshold %d", p.ICMPIPSweepThreshold)
+			}
+			opts = append(opts, o)
+		}
+		if p.ICMPFragment {
+			opts = append(opts, "icmp fragment")
+		}
+		if p.ICMPLarge {
+			opts = append(opts, "icmp large")
+		}
+		if p.UDPFlood {
+			o := "udp flood"
+			if p.UDPFloodThreshold > 0 {
+				o += fmt.Sprintf(" threshold %d", p.UDPFloodThreshold)
+			}
+			opts = append(opts, o)
+		}
+		if p.IPSourceRouteOption {
+			opts = append(opts, "ip source-route-option")
+		}
+		if p.IPTearDrop {
+			opts = append(opts, "ip tear-drop")
+		}
+		if p.IPUnknownProtocol {
+			opts = append(opts, "ip unknown-protocol")
+		}
+		if p.IPSpoofing {
+			opts = append(opts, "ip spoofing")
+		}
+		zones := "-"
+		if len(bound[name]) > 0 {
+			zones = strings.Join(bound[name], ",")
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", name, zones, strings.Join(opts, ", "))
+	}
+	w.Flush()
+	return b.String(), nil
 }
 
 func (e *Engine) showZoneProtectionLocked(mode string) (string, error) {
@@ -2241,7 +2332,7 @@ func (e *Engine) showNATLocked() (string, error) {
 			zones = n.ExternalZone + "<->" + n.InternalZone
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\n",
-			n.Name, n.Kind, zones, cfg.NATMatchText(n), config.NATTranslationText(n),
+			n.Name, n.Kind, zones, cfg.NATMatchText(n), cfg.NATTranslationText(n),
 			counters[dataplane.NATCommentPrefix+n.Name])
 	}
 	w.Flush()
@@ -2723,6 +2814,7 @@ const helpText = `Commands:
   show security policies            policy rules, status and hit counters
   show security policies diagnostics  shadowed/unused/inactive policy diagnostics
   show security policy-diagnostics  alias for policy diagnostics
+  show security screen              screen profiles and zone bindings
   show security zones protection    per-zone DoS thresholds and drop counters
   show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp|icmpv6>
       source <ip> destination <ip> [destination-port <port>]

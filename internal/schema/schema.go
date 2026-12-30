@@ -115,6 +115,11 @@ var root = build()
 func build() *Node {
 	securityZone := inst("security-zone", "zone", "zones", "security zone",
 		alias(inst("interfaces", "interface", "interfaces", "zone interfaces"), "interface"),
+		leaf("screen", "profile", "screens", "security screen profile"),
+		kw("host-inbound-traffic", "host inbound traffic",
+			trailingLeaf("system-services", "service...", "", "system services", "all", "ssh", "telnet", "ping", "snmp", "netconf", "https", "http", "dns", "ntp", "dhcp", "traceroute"),
+			trailingLeaf("protocols", "protocol...", "", "protocols", "all", "tcp", "udp", "icmp", "icmpv6", "esp", "gre", "ospf", "bgp"),
+		),
 		kw("protection", "DoS and spoofing protection",
 			leaf("max-sessions", "sessions", "", "per-zone session limit"),
 			leaf("session-rate", "sessions/s", "", "new sessions per second"),
@@ -186,8 +191,20 @@ func build() *Node {
 		trailingLeaf("days", "day...", "", "active days"),
 	)
 
-	natRule := func(kind string) *Node {
-		return inst(kind, "name", "", kind+" NAT rule",
+	natMatchChildren := func() []*Node {
+		return []*Node{
+			leaf("protocol", "protocol", "", "protocol", "tcp", "udp", "icmp", "icmpv6", "esp", "any"),
+			alias(leaf("destination-port", "port", "", "destination port"), "port"),
+			leaf("application", "application", "applications", "application name"),
+			leaf("application-set", "application-set", "application-sets", "application set"),
+			alias(leaf("source-address", "address", "addresses", "source address or address book"), "source"),
+			alias(leaf("source-address-book", "book", "address-books", "source address book"), "source-book"),
+			alias(leaf("destination-address", "address", "addresses", "destination address or address book"), "destination"),
+			alias(leaf("destination-address-book", "book", "address-books", "destination address book"), "destination-book"),
+		}
+	}
+	legacyNATChildren := func() []*Node {
+		return []*Node{
 			kw("match", "NAT match criteria"),
 			alias(leaf("from-zone", "zone", "zones", "source zone"), "from"),
 			alias(leaf("to-zone", "zone", "zones", "destination zone"), "to"),
@@ -210,6 +227,57 @@ func build() *Node {
 				leaf("source-pool", "pool", "nat-pools", "translated source pool"),
 				leaf("destination", "ip", "", "translated destination address"),
 			),
+		}
+	}
+	natRule := func(kind string) *Node {
+		return inst(kind, "name", "", kind+" NAT rule", legacyNATChildren()...)
+	}
+	natRuleSetNode := func(kind string) *Node {
+		var thenChildren []*Node
+		switch kind {
+		case "source":
+			thenChildren = []*Node{
+				kw("source-nat", "source NAT",
+					leaf("pool", "pool", "nat-pools", "source NAT pool"),
+					leaf("address", "ip", "", "source address"),
+					alias(leaf("source", "ip", "", "source address"), "to"),
+					flag("interface", "source interface"),
+				),
+				kw("translate", "translation",
+					leaf("source", "ip", "", "translated source address"),
+					leaf("source-pool", "pool", "nat-pools", "translated source pool"),
+				),
+				leaf("port-range", "start-end", "", "source port range"),
+			}
+		case "destination":
+			thenChildren = []*Node{
+				kw("destination-nat", "destination NAT",
+					leaf("pool", "pool", "nat-pools", "destination NAT pool"),
+					alias(leaf("address", "ip", "", "destination address"), "destination", "to"),
+					leaf("port", "port", "", "destination port"),
+				),
+				kw("translate", "translation",
+					leaf("destination", "ip", "", "translated destination address"),
+				),
+				leaf("port", "port", "", "destination port"),
+			}
+		case "static":
+			thenChildren = []*Node{
+				kw("static-nat", "static NAT",
+					alias(leaf("prefix", "ip", "", "internal address"), "address", "to", "inet"),
+				),
+			}
+		}
+		rule := inst("rule", "name", "", "NAT rule",
+			kw("match", "NAT match criteria", natMatchChildren()...),
+			kw("then", "NAT action", thenChildren...),
+		)
+		return inst("rule-set", "name", "nat-rule-sets", "NAT rule-set",
+			kw("from", "from zone", leaf("zone", "zone", "zones", "from zone")),
+			leaf("from-zone", "zone", "zones", "from zone"),
+			kw("to", "to zone", leaf("zone", "zone", "zones", "to zone")),
+			leaf("to-zone", "zone", "zones", "to zone"),
+			rule,
 		)
 	}
 	natPool := inst("pool", "name", "nat-pools", "NAT pool",
@@ -218,7 +286,25 @@ func build() *Node {
 	)
 	nat := kw("nat", "NAT rules",
 		natPool,
-		natRule("snat"), natRule("dnat"), natRule("static"), natRule("twice"), natRule("hairpin"),
+		natRule("snat"), natRule("dnat"), natRule("twice"), natRule("hairpin"),
+		kw("static", "static NAT",
+			natRuleSetNode("static"),
+			value("", "", legacyNATChildren()...),
+		),
+		kw("source", "source NAT",
+			inst("pool", "name", "nat-pools", "source NAT pool",
+				leaf("address", "ip", "", "pool address"),
+				leaf("port-range", "start-end", "", "pool port range"),
+			),
+			natRuleSetNode("source"),
+		),
+		kw("destination", "destination NAT",
+			inst("pool", "name", "nat-pools", "destination NAT pool",
+				leaf("address", "ip", "", "pool address"),
+				leaf("port-range", "start-end", "", "pool port range"),
+			),
+			natRuleSetNode("destination"),
+		),
 	)
 
 	ipsecProfile := inst("profile", "name", "ipsec-profiles", "IPsec profile",
@@ -261,6 +347,37 @@ func build() *Node {
 		alias(leaf("interval", "seconds", "", "refresh interval seconds"), "refresh-interval"),
 	)
 
+	screenNode := kw("screen", "security screens",
+		inst("ids-option", "name", "screens", "screen profile",
+			kw("tcp", "TCP screen",
+				kw("syn-flood", "SYN flood protection",
+					leaf("attack-threshold", "n", "", "attack threshold"),
+					leaf("source-threshold", "n", "", "source threshold"),
+					leaf("destination-threshold", "n", "", "destination threshold"),
+					leaf("timeout", "seconds", "", "timeout"),
+				),
+				flag("land", "TCP land attack"),
+				flag("winnuke", "TCP WinNuke attack"),
+				flag("tcp-sync", "TCP SYN/FIN attack"),
+			),
+			kw("icmp", "ICMP screen",
+				flag("ping-of-death", "ping of death"),
+				kw("ip-sweep", "ICMP IP sweep", leaf("threshold", "n", "", "sweep threshold")),
+				flag("fragment", "ICMP fragment"),
+				flag("large", "large ICMP"),
+			),
+			kw("udp", "UDP screen",
+				kw("flood", "UDP flood", leaf("threshold", "n", "", "flood threshold")),
+			),
+			kw("ip", "IP screen",
+				flag("source-route-option", "IP source route option"),
+				flag("tear-drop", "IP tear drop"),
+				flag("unknown-protocol", "IP unknown protocol"),
+				flag("spoofing", "IP spoofing"),
+			),
+		),
+	)
+
 	security := kw("security", "security hierarchy",
 		kw("zones", "security zones", securityZone),
 		policies,
@@ -270,6 +387,7 @@ func build() *Node {
 		ipsec,
 		flow,
 		threatFeed,
+		screenNode,
 	)
 
 	application := inst("application", "name", "applications", "application definition",
@@ -663,7 +781,11 @@ func walk(tokens []string, allowPartial, deleteMode bool) (*WalkResult, error) {
 					res.Segments = append(res.Segments, Segment{Node: child, Tokens: seg, Leaf: true})
 					res.Leaf = child
 					res.Current = cur
-					res.Pending = nil
+					if allowPartial && i >= len(tokens) {
+						res.Pending = child
+					} else {
+						res.Pending = nil
+					}
 					return res, nil
 				}
 				if child.NeedsValue() {

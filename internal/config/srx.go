@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	securityTargets     = []string{"zones", "policies", "address-book", "nat", "ipsec", "flow", "schedules", "threat-feed"}
+	securityTargets     = []string{"zones", "policies", "address-book", "nat", "ipsec", "flow", "schedules", "threat-feed", "screen"}
 	securityZoneTargets = []string{"security-zone"}
 	interfaceKeywords   = []string{"interfaces", "interface"}
 	matchKeywords       = []string{
@@ -43,6 +43,12 @@ func (c *Config) setSecurity(args []string) error {
 				}
 				if len(args) >= 5 && args[3] == "protection" {
 					return c.setZoneProtection(args[2], args[4:])
+				}
+				if len(args) == 5 && args[3] == "screen" {
+					return c.setZoneScreen(args[2], args[4])
+				}
+				if len(args) >= 5 && args[3] == "host-inbound-traffic" {
+					return c.setZoneHostInbound(args[2], args[4:])
 				}
 				if len(args) == 5 {
 					ifaceKw, err := resolveKeyword(args[3], interfaceKeywords...)
@@ -86,6 +92,8 @@ func (c *Config) setSecurity(args []string) error {
 		return c.Set(append([]string{"flow"}, args[1:]...))
 	case "schedules":
 		return c.setSchedules(args[1:])
+	case "screen":
+		return c.setScreen(args[1:])
 	}
 	return fmt.Errorf("unknown security set target %q", args[0])
 }
@@ -195,6 +203,13 @@ func (c *Config) deleteSecurity(args []string) error {
 				if len(args) >= 4 && args[3] == "protection" {
 					return c.deleteZoneProtection(args[2], args[4:])
 				}
+				if len(args) == 4 && args[3] == "screen" {
+					delete(c.ZoneScreens, args[2])
+					return nil
+				}
+				if len(args) >= 4 && args[3] == "host-inbound-traffic" {
+					return c.deleteZoneHostInbound(args[2], args[4:])
+				}
 				if len(args) == 5 {
 					ifaceKw, err := resolveKeyword(args[3], interfaceKeywords...)
 					if err != nil {
@@ -243,6 +258,8 @@ func (c *Config) deleteSecurity(args []string) error {
 		}
 		delete(c.Schedules, args[1])
 		return nil
+	case "screen":
+		return c.deleteScreen(args[1:])
 	}
 	return fmt.Errorf("unknown security delete target %q", args[0])
 }
@@ -1052,6 +1069,7 @@ func (c Config) RenderSet() string {
 		fmt.Fprintf(&b, "set security zones security-zone %s interfaces %s\n", c.Interfaces[iface], iface)
 	}
 	b.WriteString(c.RenderZoneProtectionSet())
+	b.WriteString(c.RenderScreenSet())
 	b.WriteString(c.RenderNetworkSet())
 	b.WriteString(c.RenderTelemetrySet())
 	namedNames := make([]string, 0, len(c.NamedAddresses))
@@ -1122,7 +1140,11 @@ func (c Config) RenderSet() string {
 		}
 	}
 	b.WriteString(c.RenderNATPoolSet())
+	b.WriteString(c.RenderNATRuleSetSet())
 	for _, n := range c.NATRules {
+		if n.RuleSet != "" {
+			continue
+		}
 		b.WriteString(renderNATSet(n))
 	}
 	if c.IPsecLocalKey != "" {

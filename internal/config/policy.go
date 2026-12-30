@@ -117,7 +117,7 @@ func (c Config) NATMatchText(n NATRule) string {
 }
 
 // NATTranslationText renders the translation column for show security nat.
-func NATTranslationText(n NATRule) string {
+func (c Config) NATTranslationText(n NATRule) string {
 	switch n.Kind {
 	case "snat":
 		src := n.TranslateSource
@@ -130,7 +130,7 @@ func NATTranslationText(n NATRule) string {
 		}
 		return out
 	case "dnat":
-		out := "destination " + n.TranslateDestination
+		out := "destination " + c.effectiveNATDestination(n)
 		if n.TranslatePort != 0 {
 			out += fmt.Sprintf(":%d", n.TranslatePort)
 		}
@@ -149,6 +149,11 @@ func NATTranslationText(n NATRule) string {
 		return fmt.Sprintf("%s <-> %s", n.ExternalAddress, n.InternalAddress)
 	}
 	return ""
+}
+
+// NATTranslationText is a compatibility wrapper using explicit fields only.
+func NATTranslationText(n NATRule) string {
+	return Config{}.NATTranslationText(n)
 }
 
 // PolicyMatchText renders the match column for show security policies.

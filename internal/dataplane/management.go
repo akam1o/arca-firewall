@@ -181,13 +181,23 @@ func RenderLocalRulesetAt(cfg config.Config, now time.Time) string {
 			continue
 		}
 		for _, app := range cfg.UniquePolicyAppMatches(p) {
-			for _, family := range policyFamilies(cfg, p, app) {
-				cond := fmt.Sprintf("meta nfproto ipv%d iifname @zone_%s", family, p.FromZone)
-				cond += matchConditionFamily(cfg, p, app, family, ensureRefSet)
-				if p.Action == "permit" {
-					fmt.Fprintf(&b, "    %s ct state new counter ct mark set 0x%x accept comment %q\n", cond, p.Mark(), RuleCommentPrefix+p.CommentKey())
-				} else {
-					fmt.Fprintf(&b, "    %s ct state new counter drop comment %q\n", cond, DenyCommentPrefix+p.CommentKey())
+			apps := []config.AppMatch{app}
+			if p.Action == "permit" {
+				effective, ok := hostInboundIntersect(cfg, p.FromZone, app)
+				if !ok {
+					continue
+				}
+				apps = effective
+			}
+			for _, effApp := range apps {
+				for _, family := range policyFamilies(cfg, p, effApp) {
+					cond := fmt.Sprintf("meta nfproto ipv%d iifname @zone_%s", family, p.FromZone)
+					cond += matchConditionFamily(cfg, p, effApp, family, ensureRefSet)
+					if p.Action == "permit" {
+						fmt.Fprintf(&b, "    %s ct state new counter ct mark set 0x%x accept comment %q\n", cond, p.Mark(), RuleCommentPrefix+p.CommentKey())
+					} else {
+						fmt.Fprintf(&b, "    %s ct state new counter drop comment %q\n", cond, DenyCommentPrefix+p.CommentKey())
+					}
 				}
 			}
 		}
@@ -291,6 +301,10 @@ func matchConditionFamily(cfg config.Config, p config.Policy, app config.AppMatc
 		b.WriteString(" meta l4proto icmpv6")
 	case "esp":
 		b.WriteString(" meta l4proto esp")
+	default:
+		if app.Protocol != "" && app.Protocol != "any" {
+			fmt.Fprintf(&b, " meta l4proto %s", app.Protocol)
+		}
 	}
 	prefix := "ip"
 	if family == 6 {

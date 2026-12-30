@@ -28,60 +28,66 @@ const (
 // Config is the complete firewall configuration. Policies are evaluated in
 // first-match order within each from-zone/to-zone pair.
 type Config struct {
-	SchemaVersion    int                         `json:"schema_version,omitempty"`
-	Hostname         string                      `json:"hostname,omitempty"`
-	AddressBooks     map[string][]string         `json:"address_books,omitempty"`
-	NamedAddresses   map[string]NamedAddress     `json:"named_addresses,omitempty"`
-	AddressSets      map[string]AddressSet       `json:"address_sets,omitempty"`
-	Schedules        map[string]Schedule         `json:"schedules,omitempty"`
-	VLANs            map[string]VLANSpec         `json:"vlans,omitempty"`
-	InterfaceConfigs map[string]*InterfaceConfig `json:"interface_configs,omitempty"`
-	InterfaceVRFs    map[string]string           `json:"interface_vrfs,omitempty"`
-	Bonds            map[string]BondSpec         `json:"bonds,omitempty"`
-	VRFs             map[string]VRFSpec          `json:"vrfs,omitempty"`
-	ZoneProtections  map[string]ZoneProtection   `json:"zone_protections,omitempty"`
-	Telemetry        *TelemetryConfig            `json:"telemetry,omitempty"`
-	RBAC             *RBACConfig                 `json:"rbac,omitempty"`
-	DNSResolved      map[string][]string         `json:"-"`
-	Applications     map[string]Application      `json:"applications,omitempty"`
-	ApplicationSets  map[string]ApplicationSet   `json:"application_sets,omitempty"`
-	Zones            []string                    `json:"zones,omitempty"`
-	Interfaces       map[string]string           `json:"interfaces,omitempty"`
-	NATRules         []NATRule                   `json:"nat_rules,omitempty"`
-	NATPools         map[string]NATPool          `json:"nat_pools,omitempty"`
-	IPsecProfiles    []IPsecProfile              `json:"ipsec_profiles,omitempty"`
-	IPsecLocalKey    string                      `json:"ipsec_local_key,omitempty"`
-	Suricata         SuricataConfig              `json:"suricata"`
-	ThreatFeeds      map[string]ThreatFeed       `json:"threat_feeds,omitempty"`
-	Routing          *RoutingConfig              `json:"routing,omitempty"`
-	Management       *ManagementConfig           `json:"management,omitempty"`
-	Policies         []Policy                    `json:"policies,omitempty"`
-	Flow             Flow                        `json:"flow"`
+	SchemaVersion    int                           `json:"schema_version,omitempty"`
+	Hostname         string                        `json:"hostname,omitempty"`
+	AddressBooks     map[string][]string           `json:"address_books,omitempty"`
+	NamedAddresses   map[string]NamedAddress       `json:"named_addresses,omitempty"`
+	AddressSets      map[string]AddressSet         `json:"address_sets,omitempty"`
+	Schedules        map[string]Schedule           `json:"schedules,omitempty"`
+	VLANs            map[string]VLANSpec           `json:"vlans,omitempty"`
+	InterfaceConfigs map[string]*InterfaceConfig   `json:"interface_configs,omitempty"`
+	InterfaceVRFs    map[string]string             `json:"interface_vrfs,omitempty"`
+	Bonds            map[string]BondSpec           `json:"bonds,omitempty"`
+	VRFs             map[string]VRFSpec            `json:"vrfs,omitempty"`
+	ZoneProtections  map[string]ZoneProtection     `json:"zone_protections,omitempty"`
+	Telemetry        *TelemetryConfig              `json:"telemetry,omitempty"`
+	RBAC             *RBACConfig                   `json:"rbac,omitempty"`
+	DNSResolved      map[string][]string           `json:"-"`
+	Applications     map[string]Application        `json:"applications,omitempty"`
+	ApplicationSets  map[string]ApplicationSet     `json:"application_sets,omitempty"`
+	Zones            []string                      `json:"zones,omitempty"`
+	Interfaces       map[string]string             `json:"interfaces,omitempty"`
+	NATRules         []NATRule                     `json:"nat_rules,omitempty"`
+	NATRuleSets      map[string]*NATRuleSet        `json:"nat_rule_sets,omitempty"`
+	NATPools         map[string]NATPool            `json:"nat_pools,omitempty"`
+	ScreenProfiles   map[string]*ScreenProfile     `json:"screen_profiles,omitempty"`
+	ZoneScreens      map[string]string             `json:"zone_screens,omitempty"`
+	ZoneHostInbound  map[string]HostInboundTraffic `json:"zone_host_inbound,omitempty"`
+	IPsecProfiles    []IPsecProfile                `json:"ipsec_profiles,omitempty"`
+	IPsecLocalKey    string                        `json:"ipsec_local_key,omitempty"`
+	Suricata         SuricataConfig                `json:"suricata"`
+	ThreatFeeds      map[string]ThreatFeed         `json:"threat_feeds,omitempty"`
+	Routing          *RoutingConfig                `json:"routing,omitempty"`
+	Management       *ManagementConfig             `json:"management,omitempty"`
+	Policies         []Policy                      `json:"policies,omitempty"`
+	Flow             Flow                          `json:"flow"`
 }
 
 // NATRule describes SNAT, DNAT or static NAT.
 type NATRule struct {
-	Name                   string `json:"name"`
-	Kind                   string `json:"kind"` // snat, dnat, static, twice, hairpin
-	FromZone               string `json:"from_zone,omitempty"`
-	ToZone                 string `json:"to_zone,omitempty"`
-	Protocol               string `json:"protocol,omitempty"`
-	DestinationPort        int    `json:"destination_port,omitempty"`
-	Application            string `json:"application,omitempty"`
-	SourceAddress          string `json:"source_address,omitempty"`
-	SourceAddressBook      string `json:"source_address_book,omitempty"`
-	DestinationAddress     string `json:"destination_address,omitempty"`
-	DestinationAddressBook string `json:"destination_address_book,omitempty"`
-	TranslateSource        string `json:"translate_source,omitempty"`
-	TranslateSourcePool    string `json:"translate_source_pool,omitempty"`
-	TranslateDestination   string `json:"translate_destination,omitempty"`
-	TranslatePort          int    `json:"translate_port,omitempty"`
-	PortRangeStart         int    `json:"port_range_start,omitempty"`
-	PortRangeEnd           int    `json:"port_range_end,omitempty"`
-	InternalZone           string `json:"internal_zone,omitempty"`
-	ExternalZone           string `json:"external_zone,omitempty"`
-	InternalAddress        string `json:"internal_address,omitempty"`
-	ExternalAddress        string `json:"external_address,omitempty"`
+	Name                     string `json:"name"`
+	RuleSet                  string `json:"rule_set,omitempty"`
+	Kind                     string `json:"kind"` // snat, dnat, static, twice, hairpin
+	FromZone                 string `json:"from_zone,omitempty"`
+	ToZone                   string `json:"to_zone,omitempty"`
+	Protocol                 string `json:"protocol,omitempty"`
+	DestinationPort          int    `json:"destination_port,omitempty"`
+	Application              string `json:"application,omitempty"`
+	SourceAddress            string `json:"source_address,omitempty"`
+	SourceAddressBook        string `json:"source_address_book,omitempty"`
+	DestinationAddress       string `json:"destination_address,omitempty"`
+	DestinationAddressBook   string `json:"destination_address_book,omitempty"`
+	TranslateSource          string `json:"translate_source,omitempty"`
+	TranslateSourcePool      string `json:"translate_source_pool,omitempty"`
+	TranslateDestination     string `json:"translate_destination,omitempty"`
+	TranslateDestinationPool string `json:"translate_destination_pool,omitempty"`
+	TranslatePort            int    `json:"translate_port,omitempty"`
+	PortRangeStart           int    `json:"port_range_start,omitempty"`
+	PortRangeEnd             int    `json:"port_range_end,omitempty"`
+	InternalZone             string `json:"internal_zone,omitempty"`
+	ExternalZone             string `json:"external_zone,omitempty"`
+	InternalAddress          string `json:"internal_address,omitempty"`
+	ExternalAddress          string `json:"external_address,omitempty"`
 }
 
 // IPsecProfile describes an IKEv2 site-to-site VPN profile applied to the VPP
@@ -186,6 +192,10 @@ func NewDefault() Config {
 		SchemaVersion:    1,
 		AddressBooks:     map[string][]string{},
 		NATPools:         map[string]NATPool{},
+		NATRuleSets:      map[string]*NATRuleSet{},
+		ScreenProfiles:   map[string]*ScreenProfile{},
+		ZoneScreens:      map[string]string{},
+		ZoneHostInbound:  map[string]HostInboundTraffic{},
 		NamedAddresses:   map[string]NamedAddress{},
 		AddressSets:      map[string]AddressSet{},
 		Schedules:        map[string]Schedule{},
@@ -240,6 +250,18 @@ func (c *Config) EnsureDefaults() {
 	}
 	if c.NATPools == nil {
 		c.NATPools = map[string]NATPool{}
+	}
+	if c.NATRuleSets == nil {
+		c.NATRuleSets = map[string]*NATRuleSet{}
+	}
+	if c.ScreenProfiles == nil {
+		c.ScreenProfiles = map[string]*ScreenProfile{}
+	}
+	if c.ZoneScreens == nil {
+		c.ZoneScreens = map[string]string{}
+	}
+	if c.ZoneHostInbound == nil {
+		c.ZoneHostInbound = map[string]HostInboundTraffic{}
 	}
 	if c.NamedAddresses == nil {
 		c.NamedAddresses = map[string]NamedAddress{}
@@ -313,6 +335,35 @@ func (c Config) Clone() Config {
 	out.NATPools = make(map[string]NATPool, len(c.NATPools))
 	for k, v := range c.NATPools {
 		out.NATPools[k] = NATPool{Addresses: append([]string(nil), v.Addresses...), PortRangeStart: v.PortRangeStart, PortRangeEnd: v.PortRangeEnd}
+	}
+	out.NATRuleSets = make(map[string]*NATRuleSet, len(c.NATRuleSets))
+	for k, v := range c.NATRuleSets {
+		if v == nil {
+			out.NATRuleSets[k] = nil
+			continue
+		}
+		rs := *v
+		out.NATRuleSets[k] = &rs
+	}
+	out.ScreenProfiles = make(map[string]*ScreenProfile, len(c.ScreenProfiles))
+	for k, v := range c.ScreenProfiles {
+		if v == nil {
+			out.ScreenProfiles[k] = nil
+			continue
+		}
+		sp := *v
+		out.ScreenProfiles[k] = &sp
+	}
+	out.ZoneScreens = make(map[string]string, len(c.ZoneScreens))
+	for k, v := range c.ZoneScreens {
+		out.ZoneScreens[k] = v
+	}
+	out.ZoneHostInbound = make(map[string]HostInboundTraffic, len(c.ZoneHostInbound))
+	for k, v := range c.ZoneHostInbound {
+		out.ZoneHostInbound[k] = HostInboundTraffic{
+			SystemServices: append([]string(nil), v.SystemServices...),
+			Protocols:      append([]string(nil), v.Protocols...),
+		}
 	}
 	out.IPsecProfiles = make([]IPsecProfile, len(c.IPsecProfiles))
 	for i, p := range c.IPsecProfiles {
@@ -520,6 +571,12 @@ func (c Config) Validate() error {
 	if err := c.validateZoneProtection(); err != nil {
 		return err
 	}
+	if err := c.validateScreens(); err != nil {
+		return err
+	}
+	if err := c.validateNATRuleSets(); err != nil {
+		return err
+	}
 	if err := c.validateTelemetry(); err != nil {
 		return err
 	}
@@ -566,13 +623,26 @@ func (c Config) Validate() error {
 	seenNAT := map[string]bool{}
 	for i, n := range c.NATRules {
 		where := fmt.Sprintf("nat rule %q (index %d)", n.Name, i)
+		if n.RuleSet != "" {
+			where = fmt.Sprintf("nat rule %q/%q (index %d)", n.RuleSet, n.Name, i)
+		}
 		if !identRe.MatchString(n.Name) {
 			return fmt.Errorf("%s: invalid name", where)
 		}
-		if seenNAT[n.Name] {
-			return fmt.Errorf("duplicate nat rule %q", n.Name)
+		key := n.Name
+		if n.RuleSet != "" {
+			key = n.RuleSet + "/" + n.Name
 		}
-		seenNAT[n.Name] = true
+		if seenNAT[key] {
+			return fmt.Errorf("duplicate nat rule %q", key)
+		}
+		seenNAT[key] = true
+		if n.RuleSet != "" {
+			kind := natRuleSetKindForRule(n.Kind)
+			if _, ok := c.NATRuleSets[natRuleSetKey(kind, n.RuleSet)]; !ok {
+				return fmt.Errorf("%s: references undefined rule-set %q", where, n.RuleSet)
+			}
+		}
 		switch n.Kind {
 		case "snat", "dnat", "twice", "hairpin":
 			if !zones[n.FromZone] {
@@ -619,7 +689,18 @@ func (c Config) Validate() error {
 					}
 				}
 			case "dnat":
-				if err := validateSingleIP(n.TranslateDestination); err != nil {
+				if n.TranslateDestination != "" && n.TranslateDestinationPool != "" {
+					return fmt.Errorf("%s: specify either translate destination or destination pool, not both", where)
+				}
+				if n.TranslateDestinationPool != "" {
+					pool, ok := c.NATPools[n.TranslateDestinationPool]
+					if !ok {
+						return fmt.Errorf("%s: references undefined nat destination pool %q", where, n.TranslateDestinationPool)
+					}
+					if len(pool.Addresses) == 0 {
+						return fmt.Errorf("%s: nat destination pool %q is empty", where, n.TranslateDestinationPool)
+					}
+				} else if err := validateSingleIP(n.TranslateDestination); err != nil {
 					return fmt.Errorf("%s: translate destination: %v", where, err)
 				}
 				if n.TranslateSource != "" || n.TranslateSourcePool != "" || n.PortRangeStart != 0 || n.PortRangeEnd != 0 {
@@ -654,6 +735,9 @@ func (c Config) Validate() error {
 				n.TranslateSource != "" || n.TranslateSourcePool != "" || n.TranslateDestination != "" || n.TranslatePort != 0 ||
 				n.PortRangeStart != 0 || n.PortRangeEnd != 0 {
 				return fmt.Errorf("%s: static nat does not accept match or translate fields", where)
+			}
+			if n.InternalZone == "" && n.RuleSet != "" {
+				return fmt.Errorf("%s: static rule-set requires to zone or internal-zone", where)
 			}
 			if !zones[n.InternalZone] || n.InternalZone == LocalZone {
 				return fmt.Errorf("%s: internal-zone %q is undefined", where, n.InternalZone)
@@ -787,8 +871,10 @@ func (c Config) validateNATMatch(where string, n NATRule) error {
 			return fmt.Errorf("%s: references undefined application or application-set %q", where, n.Application)
 		}
 	} else {
-		if err := validateProtocolPort(where, n.Protocol, n.DestinationPort); err != nil {
-			return err
+		if !(n.RuleSet != "" && n.Protocol == "any" && n.DestinationPort != 0) {
+			if err := validateProtocolPort(where, n.Protocol, n.DestinationPort); err != nil {
+				return err
+			}
 		}
 	}
 	if n.SourceAddress != "" && n.SourceAddressBook != "" {
@@ -1007,6 +1093,8 @@ func (c *Config) Normalize() {
 		n.InternalAddress = normalizeIP(n.InternalAddress)
 		n.ExternalAddress = normalizeIP(n.ExternalAddress)
 	}
+	c.normalizeNATRuleSets()
+	c.normalizeScreens()
 	c.normalizeIPsecProfiles()
 	normalizeSuricataConfig(&c.Suricata)
 	c.normalizeThreatFeeds()
@@ -1552,6 +1640,17 @@ func (c *Config) setNAT(args []string) error {
 	if len(args) >= 1 && args[0] == "pool" {
 		return c.setNATPool(args[1:])
 	}
+	if len(args) >= 2 && (args[0] == "source" || args[0] == "destination") {
+		if args[1] == "pool" {
+			return c.setNATPool(args[2:])
+		}
+		if args[1] == "rule-set" {
+			return c.setNATRuleSetCommand(args[0], args[1:])
+		}
+	}
+	if len(args) >= 2 && args[0] == "static" && args[1] == "rule-set" {
+		return c.setNATRuleSetCommand("static", args[1:])
+	}
 	if len(args) < 3 {
 		return fmt.Errorf("usage: set nat <snat|dnat|static|twice|hairpin> <name> ... | set security nat pool <name> address <ip>")
 	}
@@ -1888,6 +1987,12 @@ func (c *Config) Delete(args []string) error {
 		}
 		return fmt.Errorf("usage: delete application-set <name> [application <application-name>]")
 	case "nat":
+		if len(args) >= 3 && (args[1] == "source" || args[1] == "destination" || args[1] == "static") && args[2] == "rule-set" {
+			return c.deleteNATRuleSetCommand(args[1], args[2:])
+		}
+		if len(args) >= 3 && (args[1] == "source" || args[1] == "destination") && args[2] == "pool" {
+			return c.deleteNATPool(args[3:])
+		}
 		if len(args) >= 2 && args[1] == "pool" {
 			return c.deleteNATPool(args[2:])
 		}
@@ -2356,6 +2461,7 @@ func (c Config) Render() string {
 		}
 		b.WriteString("    }\n")
 	}
+	c.renderScreensHuman(&b, "    ")
 	if len(c.Bonds) > 0 {
 		b.WriteString("    bonds {\n")
 		for _, name := range sortedKeys(c.Bonds) {
@@ -2384,7 +2490,11 @@ func (c Config) Render() string {
 		}
 		b.WriteString("        }\n")
 	}
+	c.renderNATRuleSetsHuman(&b, "        ")
 	for _, n := range c.NATRules {
+		if n.RuleSet != "" {
+			continue
+		}
 		fmt.Fprintf(&b, "        rule %s {\n            type %s;\n", n.Name, n.Kind)
 		if n.Kind == "static" {
 			fmt.Fprintf(&b, "            internal-zone %s;\n            external-zone %s;\n            internal-address %s;\n            external-address %s;\n", n.InternalZone, n.ExternalZone, n.InternalAddress, n.ExternalAddress)

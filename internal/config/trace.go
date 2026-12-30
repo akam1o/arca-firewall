@@ -152,7 +152,7 @@ func (c Config) TraceFlow(q TraceQuery) (TraceResult, error) {
 				}
 				res.NATRule = n.Name
 				res.NATKind = n.Kind
-				policyDst = n.TranslateDestination
+				policyDst = c.effectiveNATDestination(n)
 				if n.TranslatePort != 0 {
 					policyDport = n.TranslatePort
 				}

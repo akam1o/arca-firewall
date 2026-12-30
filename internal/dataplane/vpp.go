@@ -183,6 +183,13 @@ func vppZones(cfg config.Config) map[string]bool {
 	return zones
 }
 
+func boolInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
 func cidrCSV(addr, book string, books map[string][]string) string {
 	if addr != "" {
 		return addr
@@ -241,6 +248,53 @@ func RenderVPPConfigAt(cfg config.Config, now time.Time) string {
 		fmt.Fprintf(&b, "ZONE_PROTECT %s %d %d %d %d %d %d %s\n",
 			zone, p.MaxSessions, p.SessionRate, p.SessionBurst,
 			p.PacketRate, p.PacketBurst, anti, allowedCSV)
+	}
+
+	screenZones := make([]string, 0, len(cfg.ZoneScreens))
+	for z := range cfg.ZoneScreens {
+		screenZones = append(screenZones, z)
+	}
+	sort.Strings(screenZones)
+	for _, zone := range screenZones {
+		profile := cfg.ZoneScreens[zone]
+		p := cfg.ScreenProfiles[profile]
+		if p == nil {
+			continue
+		}
+		flags := 0
+		if p.TCPLand {
+			flags |= 1
+		}
+		if p.TCPWinNuke {
+			flags |= 2
+		}
+		if p.TCPSync {
+			flags |= 4
+		}
+		if p.ICMPPingOfDeath {
+			flags |= 8
+		}
+		if p.ICMPFragment {
+			flags |= 16
+		}
+		if p.ICMPLarge {
+			flags |= 32
+		}
+		if p.IPSourceRouteOption {
+			flags |= 64
+		}
+		if p.IPTearDrop {
+			flags |= 128
+		}
+		if p.IPUnknownProtocol {
+			flags |= 256
+		}
+		if p.IPSpoofing {
+			flags |= 512
+		}
+		fmt.Fprintf(&b, "SCREEN %s %s %d %d %d %d %d\n",
+			zone, profile, p.TCPSynFloodAttack, p.ICMPIPSweepThreshold,
+			p.UDPFloodThreshold, flags, boolInt(p.TCPSynFlood || p.UDPFlood || p.ICMPIPSweep))
 	}
 
 	zones := vppZones(cfg)
@@ -324,7 +378,7 @@ func RenderVPPConfigAt(cfg config.Config, now time.Time) string {
 				}
 				fmt.Fprintf(&b, "DNAT %s %s %s %s %d %s %s %s %d\n",
 					n.Name, n.FromZone, n.ToZone, proto, app.DestinationPort,
-					src, dst, n.TranslateDestination, n.TranslatePort)
+					src, dst, cfg.EffectiveNATDestination(n), n.TranslatePort)
 			}
 		case "twice", "hairpin":
 			src := cidrCSV(n.SourceAddress, n.SourceAddressBook, cfg.AddressBooks)
@@ -401,6 +455,15 @@ func parseVPPShowRules(output string) (map[string]uint64, vppStats, bool) {
 			result[ZoneCounterKey(zone, "rate-drops")] = rate
 			result[ZoneCounterKey(zone, "packet-drops")] = pkt
 			result[ZoneCounterKey(zone, "spoof-drops")] = spoof
+		case "SCREEN":
+			if len(fields) != 3 {
+				continue
+			}
+			drops, err := strconv.ParseUint(fields[2], 10, 64)
+			if err != nil {
+				continue
+			}
+			result[ZoneCounterKey(fields[1], "screen-drops")] = drops
 		case "STATS":
 			if len(fields) != 6 {
 				continue

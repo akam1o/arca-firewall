@@ -78,6 +78,21 @@ typedef struct {
 } arca_zone_protect_t;
 
 typedef struct {
+  u32 syn_flood_threshold;
+  u32 ip_sweep_threshold;
+  u32 udp_flood_threshold;
+  u32 flags;
+  u32 active;
+  u64 syn_tokens;
+  u64 sweep_tokens;
+  u64 udp_tokens;
+  u32 syn_last;
+  u32 sweep_last;
+  u32 udp_last;
+  u64 drops;
+} arca_screen_t;
+
+typedef struct {
   char key[ARCA_KEY_RULE];
   u8 from_zone;
   u8 to_zone;
@@ -193,6 +208,7 @@ typedef struct {
   char zone_names[ARCA_MAX_ZONES][ARCA_MAX_ZONE_NAME];
   int n_zones;
   arca_zone_protect_t zone_protect[ARCA_MAX_ZONES + 1];
+  arca_screen_t screen[ARCA_MAX_ZONES + 1];
   u32 zone_active_sessions[ARCA_MAX_ZONES + 1];
 
   arca_rule_t rules[ARCA_MAX_RULES];
@@ -1159,6 +1175,20 @@ load_config_file (const char *path, char *err, int err_len)
         rc = -1;
         break;
       }
+    } else if (strcmp (toks[0], "SCREEN") == 0 && nt == 8) {
+      int z = zone_id (next, toks[1]);
+      if (z <= 0 || z > ARCA_MAX_ZONES) {
+        snprintf (err, err_len, "line %d: invalid screen zone", lineno);
+        rc = -1;
+        break;
+      }
+      arca_screen_t *sc = &next->screen[z];
+      memset (sc, 0, sizeof (*sc));
+      sc->syn_flood_threshold = (u32) strtoul (toks[3], NULL, 10);
+      sc->ip_sweep_threshold = (u32) strtoul (toks[4], NULL, 10);
+      sc->udp_flood_threshold = (u32) strtoul (toks[5], NULL, 10);
+      sc->flags = (u32) strtoul (toks[6], NULL, 10);
+      sc->active = (u32) strtoul (toks[7], NULL, 10);
     } else if (strcmp (toks[0], "IFACE") == 0 && (nt == 3 || nt == 4)) {
       u32 idx;
       if (iface_sw_if_index (toks[1], &idx) != 0) {
@@ -1404,6 +1434,7 @@ load_config_file (const char *path, char *err, int err_len)
   memcpy (fw_main.zone_by_iface, next->zone_by_iface, sizeof (fw_main.zone_by_iface));
   memcpy (fw_main.vrf_by_iface, next->vrf_by_iface, sizeof (fw_main.vrf_by_iface));
   memcpy (fw_main.zone_protect, next->zone_protect, sizeof (fw_main.zone_protect));
+  memcpy (fw_main.screen, next->screen, sizeof (fw_main.screen));
   memset (fw_main.zone_active_sessions, 0, sizeof (fw_main.zone_active_sessions));
   {
     u32 reload_now = arca_now ();
@@ -1413,6 +1444,13 @@ load_config_file (const char *path, char *err, int err_len)
       zp->packet_tokens = zp->packet_burst;
       zp->session_last = reload_now;
       zp->packet_last = reload_now;
+      arca_screen_t *sc = &fw_main.screen[z];
+      sc->syn_tokens = sc->syn_flood_threshold;
+      sc->sweep_tokens = sc->ip_sweep_threshold;
+      sc->udp_tokens = sc->udp_flood_threshold;
+      sc->syn_last = reload_now;
+      sc->sweep_last = reload_now;
+      sc->udp_last = reload_now;
     }
     for (int si = 0; si < ARCA_MAX_SESSIONS; si++) {
       arca_session_t *ss = &fw_main.sessions[si];
@@ -1523,6 +1561,46 @@ zone_session_allow (u8 zone, u32 now)
                          zp->session_rate, zp->session_burst, now)) {
     zp->rate_drops++;
     return 0;
+  }
+  return 1;
+}
+
+static int
+screen_allow (u8 zone, u8 family, const u8 *src, const u8 *dst, u8 proto,
+              u16 sport, u16 dport, u8 tcp_flags, u32 now)
+{
+  if (zone == 0 || zone > ARCA_MAX_ZONES)
+    return 1;
+  arca_screen_t *sc = &fw_main.screen[zone];
+  if (!sc->active)
+    return 1;
+  if ((sc->flags & 1) && proto == 6 && sport == dport) {
+    if ((family == 4 && memcmp (src, dst, 4) == 0) ||
+        (family == 6 && memcmp (src, dst, 16) == 0)) {
+      sc->drops++;
+      return 0;
+    }
+  }
+  if (proto == 6 && (tcp_flags & 0x02) && sc->syn_flood_threshold > 0) {
+    if (!zone_take_tokens (&sc->syn_tokens, &sc->syn_last,
+                           sc->syn_flood_threshold, sc->syn_flood_threshold, now)) {
+      sc->drops++;
+      return 0;
+    }
+  }
+  if (proto == 17 && sc->udp_flood_threshold > 0) {
+    if (!zone_take_tokens (&sc->udp_tokens, &sc->udp_last,
+                           sc->udp_flood_threshold, sc->udp_flood_threshold, now)) {
+      sc->drops++;
+      return 0;
+    }
+  }
+  if (sc->ip_sweep_threshold > 0) {
+    if (!zone_take_tokens (&sc->sweep_tokens, &sc->sweep_last,
+                           sc->ip_sweep_threshold, sc->ip_sweep_threshold, now)) {
+      sc->drops++;
+      return 0;
+    }
   }
   return 1;
 }
@@ -1668,6 +1746,10 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     }
     if (!from_zone || !to_zone) {
       fw_main.default_drops++;
+      nexts[i] = 0;
+      continue;
+    }
+    if (!screen_allow (from_zone, 6, src, dst, proto, sport, dport, tcp_flags, now)) {
       nexts[i] = 0;
       continue;
     }
@@ -2137,6 +2219,15 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
       nexts[i] = 0;
       continue;
     }
+    {
+      u8 sb[4], db[4];
+      u32_to_bytes (src, sb);
+      u32_to_bytes (dst, db);
+      if (!screen_allow (from_zone, 4, sb, db, proto, sport, dport, tcp_flags, now)) {
+        nexts[i] = 0;
+        continue;
+      }
+    }
     if (from_zone && has_ports) {
       u32 new_dst = dst;
       u16 new_dport = dport;
@@ -2487,6 +2578,7 @@ show_rules (vlib_main_t *vm)
     vlib_cli_output (vm, "ZONE %s %llu %llu %llu %llu %u", fw_main.zone_names[z - 1],
                      zp->session_limit_drops, zp->rate_drops, zp->packet_drops,
                      zp->spoof_drops, fw_main.zone_active_sessions[z]);
+    vlib_cli_output (vm, "SCREEN %s %llu", fw_main.zone_names[z - 1], fw_main.screen[z].drops);
   }
   vlib_cli_output (vm, "STATS %llu %llu %llu %d %u", fw_main.default_drops,
                    fw_main.session_limit_drops, fw_main.nat_failures,

@@ -380,6 +380,19 @@ func (c Config) renderSecuritySubtree(full string, ctx []string) string {
 		return security
 	}
 	switch ctx[1] {
+	case "screen":
+		block := extractBlock(security, "screen")
+		if len(ctx) == 2 {
+			return block
+		}
+		if len(ctx) >= 4 && ctx[2] == "ids-option" {
+			profile := extractBlock(block, "ids-option "+ctx[3])
+			if len(ctx) >= 5 {
+				return filterBlockLine(profile, ctx[4]+" ")
+			}
+			return profile
+		}
+		return block
 	case "zones":
 		return c.renderZonesSubtree(full, ctx[2:])
 	case "policies":
@@ -463,6 +476,33 @@ func (c Config) renderSecuritySubtree(full string, ctx []string) string {
 				return pool
 			}
 			return filterBlockLine(pool, ctx[4]+" ")
+		}
+		if (ctx[2] == "source" || ctx[2] == "destination" || ctx[2] == "static") && len(ctx) >= 3 {
+			kindBlock := extractBlock(block, ctx[2])
+			if len(ctx) == 3 || len(ctx) < 4 || ctx[3] != "rule-set" {
+				if len(ctx) == 3 {
+					return kindBlock
+				}
+			} else {
+				rs := extractBlock(kindBlock, "rule-set "+ctx[4])
+				if len(ctx) == 5 {
+					return rs
+				}
+				if len(ctx) >= 7 && ctx[5] == "rule" {
+					rule := extractBlock(rs, "rule "+ctx[6])
+					if len(ctx) == 7 {
+						return rule
+					}
+					if ctx[7] == "match" {
+						return extractBlock(rule, "match")
+					}
+					if ctx[7] == "then" {
+						return filterBlockLines(rule, "then ")
+					}
+					return filterBlockLine(rule, ctx[7]+" ")
+				}
+				return filterBlockLine(rs, ctx[5]+" ")
+			}
 		}
 		if len(ctx) >= 4 {
 			switch ctx[2] {
@@ -584,6 +624,19 @@ func (c Config) renderZonesSubtree(full string, ctx []string) string {
 			security := extractBlock(full, "security")
 			zp := extractBlock(security, "zone-protection")
 			return extractBlock(zp, zone)
+		}
+		if ctx[2] == "screen" || ctx[2] == "host-inbound-traffic" {
+			security := extractBlock(full, "security")
+			zs := extractBlock(security, "zone-screens")
+			zoneBlock := extractBlock(zs, zone)
+			if ctx[2] == "screen" {
+				return filterBlockLine(zoneBlock, "screen ")
+			}
+			hit := extractBlock(zoneBlock, "host-inbound-traffic")
+			if len(ctx) <= 3 {
+				return hit
+			}
+			return filterBlockLine(hit, ctx[3]+" ")
 		}
 		if len(ctx) >= 4 && (ctx[2] == "interfaces" || ctx[2] == "interface") {
 			iface := ctx[3]

@@ -29,7 +29,11 @@ type XMLConfig struct {
 	Applications     XMLApplications     `xml:"applications"`
 	AppSets          XMLApplicationSets  `xml:"application-sets"`
 	NATRules         XMLNATRules         `xml:"nat-rules"`
+	NATRuleSets      XMLNATRuleSets      `xml:"nat-rule-sets"`
 	NATPools         XMLNATPools         `xml:"nat-pools"`
+	ScreenProfiles   XMLScreenProfiles   `xml:"screen-profiles"`
+	ZoneScreens      XMLZoneScreens      `xml:"zone-screens"`
+	ZoneHostInbound  XMLZoneHostInbounds `xml:"zone-host-inbound"`
 	IPsecProfiles    XMLIPsecProfiles    `xml:"ipsec-profiles"`
 	IPsecLocalKey    string              `xml:"ipsec-local-key,attr,omitempty"`
 	Policies         XMLPolicies         `xml:"policies"`
@@ -282,27 +286,29 @@ type XMLApplicationSets struct {
 }
 
 type XMLNATRule struct {
-	Name                   string `xml:"name,attr"`
-	Kind                   string `xml:"kind,attr"`
-	FromZone               string `xml:"from-zone,attr,omitempty"`
-	ToZone                 string `xml:"to-zone,attr,omitempty"`
-	Protocol               string `xml:"protocol,attr,omitempty"`
-	DestinationPort        int    `xml:"destination-port,attr,omitempty"`
-	Application            string `xml:"application,attr,omitempty"`
-	SourceAddress          string `xml:"source-address,attr,omitempty"`
-	SourceAddressBook      string `xml:"source-address-book,attr,omitempty"`
-	DestinationAddress     string `xml:"destination-address,attr,omitempty"`
-	DestinationAddressBook string `xml:"destination-address-book,attr,omitempty"`
-	TranslateSource        string `xml:"translate-source,attr,omitempty"`
-	TranslateSourcePool    string `xml:"translate-source-pool,attr,omitempty"`
-	TranslateDestination   string `xml:"translate-destination,attr,omitempty"`
-	TranslatePort          int    `xml:"translate-port,attr,omitempty"`
-	PortRangeStart         int    `xml:"port-range-start,attr,omitempty"`
-	PortRangeEnd           int    `xml:"port-range-end,attr,omitempty"`
-	InternalZone           string `xml:"internal-zone,attr,omitempty"`
-	ExternalZone           string `xml:"external-zone,attr,omitempty"`
-	InternalAddress        string `xml:"internal-address,attr,omitempty"`
-	ExternalAddress        string `xml:"external-address,attr,omitempty"`
+	Name                     string `xml:"name,attr"`
+	RuleSet                  string `xml:"rule-set,attr,omitempty"`
+	Kind                     string `xml:"kind,attr"`
+	FromZone                 string `xml:"from-zone,attr,omitempty"`
+	ToZone                   string `xml:"to-zone,attr,omitempty"`
+	Protocol                 string `xml:"protocol,attr,omitempty"`
+	DestinationPort          int    `xml:"destination-port,attr,omitempty"`
+	Application              string `xml:"application,attr,omitempty"`
+	SourceAddress            string `xml:"source-address,attr,omitempty"`
+	SourceAddressBook        string `xml:"source-address-book,attr,omitempty"`
+	DestinationAddress       string `xml:"destination-address,attr,omitempty"`
+	DestinationAddressBook   string `xml:"destination-address-book,attr,omitempty"`
+	TranslateSource          string `xml:"translate-source,attr,omitempty"`
+	TranslateSourcePool      string `xml:"translate-source-pool,attr,omitempty"`
+	TranslateDestination     string `xml:"translate-destination,attr,omitempty"`
+	TranslateDestinationPool string `xml:"translate-destination-pool,attr,omitempty"`
+	TranslatePort            int    `xml:"translate-port,attr,omitempty"`
+	PortRangeStart           int    `xml:"port-range-start,attr,omitempty"`
+	PortRangeEnd             int    `xml:"port-range-end,attr,omitempty"`
+	InternalZone             string `xml:"internal-zone,attr,omitempty"`
+	ExternalZone             string `xml:"external-zone,attr,omitempty"`
+	InternalAddress          string `xml:"internal-address,attr,omitempty"`
+	ExternalAddress          string `xml:"external-address,attr,omitempty"`
 }
 type XMLNATRules struct {
 	Rule []XMLNATRule `xml:"nat-rule"`
@@ -315,6 +321,55 @@ type XMLNATPool struct {
 }
 type XMLNATPools struct {
 	Pool []XMLNATPool `xml:"nat-pool"`
+}
+type XMLNATRuleSet struct {
+	Kind     string `xml:"kind,attr"`
+	Name     string `xml:"name,attr"`
+	FromZone string `xml:"from-zone,attr,omitempty"`
+	ToZone   string `xml:"to-zone,attr,omitempty"`
+}
+type XMLNATRuleSets struct {
+	RuleSet []XMLNATRuleSet `xml:"rule-set"`
+}
+type XMLScreenProfile struct {
+	Name                   string `xml:"name,attr"`
+	TCPSynFlood            bool   `xml:"tcp-syn-flood,attr,omitempty"`
+	TCPSynFloodAttack      int    `xml:"tcp-syn-flood-attack,attr,omitempty"`
+	TCPSynFloodSource      int    `xml:"tcp-syn-flood-source,attr,omitempty"`
+	TCPSynFloodDestination int    `xml:"tcp-syn-flood-destination,attr,omitempty"`
+	TCPSynFloodTimeout     int    `xml:"tcp-syn-flood-timeout,attr,omitempty"`
+	TCPLand                bool   `xml:"tcp-land,attr,omitempty"`
+	TCPWinNuke             bool   `xml:"tcp-winnuke,attr,omitempty"`
+	TCPSync                bool   `xml:"tcp-sync,attr,omitempty"`
+	ICMPPingOfDeath        bool   `xml:"icmp-ping-of-death,attr,omitempty"`
+	ICMPIPSweep            bool   `xml:"icmp-ip-sweep,attr,omitempty"`
+	ICMPIPSweepThreshold   int    `xml:"icmp-ip-sweep-threshold,attr,omitempty"`
+	ICMPFragment           bool   `xml:"icmp-fragment,attr,omitempty"`
+	ICMPLarge              bool   `xml:"icmp-large,attr,omitempty"`
+	UDPFlood               bool   `xml:"udp-flood,attr,omitempty"`
+	UDPFloodThreshold      int    `xml:"udp-flood-threshold,attr,omitempty"`
+	IPSourceRouteOption    bool   `xml:"ip-source-route-option,attr,omitempty"`
+	IPTearDrop             bool   `xml:"ip-tear-drop,attr,omitempty"`
+	IPUnknownProtocol      bool   `xml:"ip-unknown-protocol,attr,omitempty"`
+	IPSpoofing             bool   `xml:"ip-spoofing,attr,omitempty"`
+}
+type XMLScreenProfiles struct {
+	Profile []XMLScreenProfile `xml:"profile"`
+}
+type XMLZoneScreen struct {
+	Zone    string `xml:"zone,attr"`
+	Profile string `xml:"profile,attr"`
+}
+type XMLZoneScreens struct {
+	Screen []XMLZoneScreen `xml:"screen"`
+}
+type XMLZoneHostInbound struct {
+	Zone           string   `xml:"zone,attr"`
+	SystemServices []string `xml:"system-service"`
+	Protocols      []string `xml:"protocol"`
+}
+type XMLZoneHostInbounds struct {
+	Zone []XMLZoneHostInbound `xml:"zone-entry"`
 }
 
 type XMLIPsecSelector struct {
@@ -591,16 +646,51 @@ func ConfigToXML(c config.Config) XMLConfig {
 		pool := c.NATPools[name]
 		x.NATPools.Pool = append(x.NATPools.Pool, XMLNATPool{Name: name, Addresses: append([]string(nil), pool.Addresses...), PortRangeStart: pool.PortRangeStart, PortRangeEnd: pool.PortRangeEnd})
 	}
+	for _, name := range sortedMapKeysGeneric(c.NATRuleSets) {
+		rs := c.NATRuleSets[name]
+		if rs == nil {
+			continue
+		}
+		x.NATRuleSets.RuleSet = append(x.NATRuleSets.RuleSet, XMLNATRuleSet{Kind: rs.Kind, Name: rs.Name, FromZone: rs.FromZone, ToZone: rs.ToZone})
+	}
 	for _, n := range c.NATRules {
 		x.NATRules.Rule = append(x.NATRules.Rule, XMLNATRule{
-			Name: n.Name, Kind: n.Kind, FromZone: n.FromZone, ToZone: n.ToZone,
+			Name: n.Name, RuleSet: n.RuleSet, Kind: n.Kind, FromZone: n.FromZone, ToZone: n.ToZone,
 			Protocol: n.Protocol, DestinationPort: n.DestinationPort, Application: n.Application,
 			SourceAddress: n.SourceAddress, SourceAddressBook: n.SourceAddressBook,
 			DestinationAddress: n.DestinationAddress, DestinationAddressBook: n.DestinationAddressBook,
 			TranslateSource: n.TranslateSource, TranslateSourcePool: n.TranslateSourcePool, TranslateDestination: n.TranslateDestination,
-			TranslatePort: n.TranslatePort, PortRangeStart: n.PortRangeStart, PortRangeEnd: n.PortRangeEnd,
+			TranslateDestinationPool: n.TranslateDestinationPool,
+			TranslatePort:            n.TranslatePort, PortRangeStart: n.PortRangeStart, PortRangeEnd: n.PortRangeEnd,
 			InternalZone: n.InternalZone, ExternalZone: n.ExternalZone,
 			InternalAddress: n.InternalAddress, ExternalAddress: n.ExternalAddress,
+		})
+	}
+	for _, name := range sortedMapKeysGeneric(c.ScreenProfiles) {
+		sp := c.ScreenProfiles[name]
+		if sp == nil {
+			continue
+		}
+		x.ScreenProfiles.Profile = append(x.ScreenProfiles.Profile, XMLScreenProfile{
+			Name:        name,
+			TCPSynFlood: sp.TCPSynFlood, TCPSynFloodAttack: sp.TCPSynFloodAttack,
+			TCPSynFloodSource: sp.TCPSynFloodSource, TCPSynFloodDestination: sp.TCPSynFloodDestination,
+			TCPSynFloodTimeout: sp.TCPSynFloodTimeout,
+			TCPLand:            sp.TCPLand, TCPWinNuke: sp.TCPWinNuke, TCPSync: sp.TCPSync,
+			ICMPPingOfDeath: sp.ICMPPingOfDeath, ICMPIPSweep: sp.ICMPIPSweep,
+			ICMPIPSweepThreshold: sp.ICMPIPSweepThreshold, ICMPFragment: sp.ICMPFragment,
+			ICMPLarge: sp.ICMPLarge, UDPFlood: sp.UDPFlood, UDPFloodThreshold: sp.UDPFloodThreshold,
+			IPSourceRouteOption: sp.IPSourceRouteOption, IPTearDrop: sp.IPTearDrop,
+			IPUnknownProtocol: sp.IPUnknownProtocol, IPSpoofing: sp.IPSpoofing,
+		})
+	}
+	for _, zone := range sortedMapKeysGeneric(c.ZoneScreens) {
+		x.ZoneScreens.Screen = append(x.ZoneScreens.Screen, XMLZoneScreen{Zone: zone, Profile: c.ZoneScreens[zone]})
+	}
+	for _, zone := range sortedMapKeysGeneric(c.ZoneHostInbound) {
+		h := c.ZoneHostInbound[zone]
+		x.ZoneHostInbound.Zone = append(x.ZoneHostInbound.Zone, XMLZoneHostInbound{
+			Zone: zone, SystemServices: append([]string(nil), h.SystemServices...), Protocols: append([]string(nil), h.Protocols...),
 		})
 	}
 	x.IPsecLocalKey = c.IPsecLocalKey
@@ -764,17 +854,43 @@ func ConfigFromXML(x XMLConfig) config.Config {
 	for _, p := range x.NATPools.Pool {
 		c.NATPools[p.Name] = config.NATPool{Addresses: append([]string(nil), p.Addresses...), PortRangeStart: p.PortRangeStart, PortRangeEnd: p.PortRangeEnd}
 	}
+	for _, rs := range x.NATRuleSets.RuleSet {
+		c.NATRuleSets[rs.Kind+"/"+rs.Name] = &config.NATRuleSet{Name: rs.Name, Kind: rs.Kind, FromZone: rs.FromZone, ToZone: rs.ToZone}
+	}
 	for _, n := range x.NATRules.Rule {
 		c.NATRules = append(c.NATRules, config.NATRule{
-			Name: n.Name, Kind: n.Kind, FromZone: n.FromZone, ToZone: n.ToZone,
+			Name: n.Name, RuleSet: n.RuleSet, Kind: n.Kind, FromZone: n.FromZone, ToZone: n.ToZone,
 			Protocol: n.Protocol, DestinationPort: n.DestinationPort, Application: n.Application,
 			SourceAddress: n.SourceAddress, SourceAddressBook: n.SourceAddressBook,
 			DestinationAddress: n.DestinationAddress, DestinationAddressBook: n.DestinationAddressBook,
 			TranslateSource: n.TranslateSource, TranslateSourcePool: n.TranslateSourcePool, TranslateDestination: n.TranslateDestination,
-			TranslatePort: n.TranslatePort, PortRangeStart: n.PortRangeStart, PortRangeEnd: n.PortRangeEnd,
+			TranslateDestinationPool: n.TranslateDestinationPool,
+			TranslatePort:            n.TranslatePort, PortRangeStart: n.PortRangeStart, PortRangeEnd: n.PortRangeEnd,
 			InternalZone: n.InternalZone, ExternalZone: n.ExternalZone,
 			InternalAddress: n.InternalAddress, ExternalAddress: n.ExternalAddress,
 		})
+	}
+	for _, sp := range x.ScreenProfiles.Profile {
+		c.ScreenProfiles[sp.Name] = &config.ScreenProfile{
+			TCPSynFlood: sp.TCPSynFlood, TCPSynFloodAttack: sp.TCPSynFloodAttack,
+			TCPSynFloodSource: sp.TCPSynFloodSource, TCPSynFloodDestination: sp.TCPSynFloodDestination,
+			TCPSynFloodTimeout: sp.TCPSynFloodTimeout,
+			TCPLand:            sp.TCPLand, TCPWinNuke: sp.TCPWinNuke, TCPSync: sp.TCPSync,
+			ICMPPingOfDeath: sp.ICMPPingOfDeath, ICMPIPSweep: sp.ICMPIPSweep,
+			ICMPIPSweepThreshold: sp.ICMPIPSweepThreshold, ICMPFragment: sp.ICMPFragment,
+			ICMPLarge: sp.ICMPLarge, UDPFlood: sp.UDPFlood, UDPFloodThreshold: sp.UDPFloodThreshold,
+			IPSourceRouteOption: sp.IPSourceRouteOption, IPTearDrop: sp.IPTearDrop,
+			IPUnknownProtocol: sp.IPUnknownProtocol, IPSpoofing: sp.IPSpoofing,
+		}
+	}
+	for _, zs := range x.ZoneScreens.Screen {
+		c.ZoneScreens[zs.Zone] = zs.Profile
+	}
+	for _, zh := range x.ZoneHostInbound.Zone {
+		c.ZoneHostInbound[zh.Zone] = config.HostInboundTraffic{
+			SystemServices: append([]string(nil), zh.SystemServices...),
+			Protocols:      append([]string(nil), zh.Protocols...),
+		}
 	}
 	if x.IPsecLocalKey != "" {
 		c.IPsecLocalKey = x.IPsecLocalKey

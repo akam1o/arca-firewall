@@ -830,7 +830,7 @@ func (e *Engine) showStructuredLocked(tokens []string, mode string, ctx []string
 			}
 			rows = append(rows, natRow{
 				Name: n.Name, Kind: n.Kind, Zones: zones,
-				Match: cfg.NATMatchText(n), Translation: config.NATTranslationText(n),
+				Match: cfg.NATMatchText(n), Translation: cfg.NATTranslationText(n),
 				Attempts: counters[dataplane.NATCommentPrefix+n.Name],
 			})
 		}

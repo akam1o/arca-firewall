@@ -186,7 +186,7 @@ func (e *Engine) WebSnapshot(author string) (webui.Snapshot, error) {
 		}
 		snap.NATRules = append(snap.NATRules, webui.NATRule{
 			Name: n.Name, Kind: n.Kind, Zones: zones,
-			Match: cfg.NATMatchText(n), Translation: config.NATTranslationText(n),
+			Match: cfg.NATMatchText(n), Translation: cfg.NATTranslationText(n),
 			Attempts: counters[dataplane.NATCommentPrefix+n.Name],
 		})
 	}
@@ -218,7 +218,7 @@ func (e *Engine) WebSnapshot(author string) (webui.Snapshot, error) {
 			row.NATRule = n.Name
 			row.NATKind = n.Kind
 			row.NATMatch = cfg.NATMatchText(*n)
-			row.NATTranslation = config.NATTranslationText(*n)
+			row.NATTranslation = cfg.NATTranslationText(*n)
 		}
 		snap.Sessions = append(snap.Sessions, row)
 		snap.Dashboard.TrafficPackets += s.Packets

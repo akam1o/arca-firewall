@@ -33,6 +33,8 @@ type Dynamic struct {
 	BGPNeighbors    []string
 	OSPFInterfaces  []string
 	Users           []string
+	NATRuleSets     []string
+	Screens         []string
 }
 
 // ParseDynamic extracts names from "show configuration | display set" output.
@@ -74,6 +76,12 @@ func ParseDynamic(text string) Dynamic {
 			add(&d.Schedules, f[3])
 		case f[1] == "security" && f[2] == "nat" && f[3] == "pool":
 			add(&d.NATPools, f[4])
+		case f[1] == "security" && f[2] == "nat" && (f[3] == "source" || f[3] == "destination" || f[3] == "static") && len(f) >= 6 && f[4] == "rule-set":
+			add(&d.NATRuleSets, f[5])
+		case f[1] == "security" && f[2] == "nat" && (f[3] == "source" || f[3] == "destination") && len(f) >= 6 && f[4] == "pool":
+			add(&d.NATPools, f[5])
+		case f[1] == "security" && f[2] == "screen" && f[3] == "ids-option" && len(f) >= 5:
+			add(&d.Screens, f[4])
 		case f[1] == "security" && f[2] == "ipsec" && f[3] == "profile":
 			add(&d.IPsecProfiles, f[4])
 		case f[1] == "security" && f[2] == "threat-feed":
@@ -122,6 +130,8 @@ func ParseDynamic(text string) Dynamic {
 	sort.Strings(d.BGPNeighbors)
 	sort.Strings(d.OSPFInterfaces)
 	sort.Strings(d.Users)
+	sort.Strings(d.NATRuleSets)
+	sort.Strings(d.Screens)
 	for k := range d.Policies {
 		sort.Strings(d.Policies[k])
 	}
@@ -303,6 +313,10 @@ func completeSchema(args []string, verb string, dyn Dynamic) []Candidate {
 			return dyn.BGPNeighbors
 		case "users":
 			return dyn.Users
+		case "nat-rule-sets":
+			return dyn.NATRuleSets
+		case "screens":
+			return dyn.Screens
 		}
 		return nil
 	}
@@ -923,6 +937,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 				c("address-book", "address books"),
 				c("applications", "applications"),
 				c("zones", "zone protection and counters"),
+				c("screen", "security screen profiles"),
 			)
 		}
 		if args[len(args)-1] == "|" {
