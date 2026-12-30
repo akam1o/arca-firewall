@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.24）
+## 対応環境（v0.25）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -150,6 +150,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   （`/api/v1/config`、`/api/v1/validate`、status／監視読み取り）、`integrations/`
   配下の独立した Terraform／Ansible 連携を追加しました。既存の設定スキーマと管理
   インターフェースは互換です（[rest-api.ja.md](rest-api.ja.md) 参照）。
+- v0.25 では任意の `routing` 設定（FRR、BGP、OSPF、BFD）、コミット時の FRR 設定生成／
+  リロード、`vtysh` による学習ルート監視と VPP FIB ルート同期、`show security routing`
+  とルーティングメトリクスを追加しました。既存の設定スキーマと管理インターフェースは
+  互換です。FRR は任意の実行時依存です（`Suggests: frr`、
+  [routing.ja.md](routing.ja.md) 参照）。
 
 ## 既知の制約
 

@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.24)
+## Supported platforms (v0.25)
 
 | Component | Supported |
 | --- | --- |
@@ -159,6 +159,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   `/api/v1/validate`, status/monitoring reads) and standalone Terraform/Ansible
   integrations under `integrations/`. Existing configuration schema and
   management interfaces remain compatible. See [rest-api.md](rest-api.md).
+- v0.25 adds optional `routing` configuration (FRR, BGP, OSPF, BFD), generated
+  FRR config/reload on commit, learned route monitoring via `vtysh` and VPP FIB
+  route synchronization, plus `show security routing` and routing metrics.
+  Existing configuration schema and management interfaces remain compatible.
+  FRR is an optional runtime dependency (`Suggests: frr`). See
+  [routing.md](routing.md).
 
 ## Known limitations
 

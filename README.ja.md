@@ -161,6 +161,21 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### FRR 連携・BGP・OSPF・BFD（v0.25）
+
+- 任意の FRR 連携（`set routing frr ...`）で BGP ネイバー／ネットワーク、OSPF
+  インターフェース／エリア、BFD タイマーの FRR 設定を生成し、0600 で原子的に書き込んで
+  内容変更時のみ設定済みの `frr-reload.py` 互換コマンドでリロードします。
+- デーモン監視ループは `vtysh` の JSON（`show ip route json`／IPv6）から学習した
+  動的ルートを読み、学習／変更／撤回を追跡して VPP FIB（`ip route ... via <interface>`）
+  へ同期します。
+- 出力インターフェースをファイアウォールのゾーンへ対応付けるため、ルート変更・収束後は
+  アクティブな出力ゾーンのゾーンポリシーが適用されます。撤回時は管理対象 VPP ルートを
+  削除し、IPsec／static ルートは維持します。
+- `show security routing` で FRR／BGP／OSPF／BFD 設定、ゾーン付きルート一覧、直近
+  エラーを表示し、メトリクスでルート数／変更回数／ルーティング状態を公開します。
+- 詳細は [docs/routing.ja.md](docs/routing.ja.md) を参照。
+
 ### REST API・Terraform プロバイダー・Ansible モジュール（v0.24）
 
 - 認証付き HTTPS REST API（`--rest-addr`、`--rest-tls-cert`、`--rest-tls-key`、
@@ -310,7 +325,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.24.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.25.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

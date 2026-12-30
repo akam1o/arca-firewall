@@ -303,6 +303,27 @@ arca-firewalld
   `edit-config` は候補全体を置換し、startup データストア、サブツリーフィルタは
   未実装です。候補の `<lock>`/`<unlock>` は CLI の設定ロックと共有されます（v0.11）。
 
+## FRR 連携・BGP・OSPF・BFD（v0.25）
+
+- `config.RoutingConfig` が FRR プロセス設定（設定ファイル、リロードコマンド、ルート
+  同期）、BGP（ローカル AS／ルーター ID／ネイバー／ネットワーク）、OSPF（ルーター ID、
+  ゾーン割り当て済みインターフェース／エリア）、BFD タイマーを保持します。BGP
+  パスワードは描画設定で伏せ字、監査／Web 出力でも伏せ字になります。
+- `internal/routing` が FRR 設定を描画し、`show ip route json`／IPv6 出力を選択された
+  BGP／OSPF／OSPFv3／IS-IS ルートへ解析します。`RouteTable` は学習／変更／撤回ルートを
+  追跡します。
+- `VPPDataPlane.Apply` は生成 FRR 設定を原子的に書き込み（0600）、内容変更時のみ
+  `<reload-command> --reload <config-file>` を実行します（失敗時は既存のフェイルセーフ
+  適用／復元経路を使用）。`ReadRoutes` は `vtysh` へ問い合わせ、`SyncRoutes` は管理
+  プレフィックスを `ip route del/add <prefix> via <interface>` で VPP FIB へ同期し、
+  IPsec／static ルートには触れません。
+- `Engine.PollRouting` はデーモン監視ループで実行され、学習ルートのインターフェースを
+  ファイアウォールゾーンへ対応付け、学習／変更／撤回イベントをログ・集計し、エラーを
+  記録し、ルートテーブルを VPP へ同期します。VPP ルートがアクティブな出力
+  インターフェースを指すため、収束後のゾーンペアポリシーはアクティブルートのゾーンに
+  従います。`show security routing` とルーティング Prometheus メトリクスで状態を
+  公開します。
+
 ## REST API・Terraform・Ansible（v0.24）
 
 - `internal/restapi` が `--rest-addr`（既定で無効）で HTTPS 専用 REST API を提供し、

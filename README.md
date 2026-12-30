@@ -182,6 +182,23 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### FRR integration, BGP, OSPF and BFD (v0.25)
+
+- Optional FRR integration (`set routing frr ...`) generates FRR configuration
+  for BGP neighbors/networks, OSPF interfaces/areas and BFD timers, writes it
+  atomically (0600) and reloads FRR via the configured `frr-reload.py`-compatible
+  command only when content changes.
+- The daemon monitor reads learned dynamic routes from `vtysh` JSON
+  (`show ip route json` / IPv6), tracks learned/changed/withdrawn routes and
+  synchronizes them into the VPP FIB (`ip route ... via <interface>`).
+- Outgoing interfaces map to firewall zones, so route changes/convergence apply
+  the zone policy of the active egress zone; route withdrawal removes managed
+  VPP routes without touching IPsec/static routes.
+- `show security routing` displays FRR/BGP/OSPF/BFD config, route table with
+  zones and last error; metrics expose route counts/changes and routing health.
+- See [docs/routing.md](docs/routing.md) for configuration, verification and
+  limitations.
+
 ### REST API, Terraform provider and Ansible modules (v0.24)
 
 - Authenticated HTTPS REST API (`--rest-addr`, `--rest-tls-cert`,
@@ -345,7 +362,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.24.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.25.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
