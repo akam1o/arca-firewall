@@ -19,18 +19,11 @@ func candidateHashLocked(cfg config.Config) string {
 }
 
 func (e *Engine) roleForAuthorLocked(author string) (string, bool) {
-	cfg := e.activeConfigLocked()
-	if cfg.RBAC == nil || !cfg.RBAC.Enabled {
-		return "read-only", false
+	role, _, enabled, err := e.resolveAuthorLocked(author)
+	if err != nil {
+		return "read-only", true
 	}
-	role := cfg.RBAC.DefaultRole
-	if role == "" {
-		role = "read-only"
-	}
-	if r, ok := cfg.RBAC.Users[author]; ok && r != "" {
-		role = r
-	}
-	return role, true
+	return role, enabled
 }
 
 func sessionWebID(proto, src, sport, dst, dport string) string {

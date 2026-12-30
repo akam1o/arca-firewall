@@ -3,6 +3,7 @@ package grpcapi
 
 import (
 	"context"
+	"encoding/base64"
 	"log"
 	"net"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/structpb"
+
+	"github.com/akam1o/arca-firewall/internal/auth"
 )
 
 // Engine is the daemon interface used by the gRPC server.
@@ -27,6 +30,7 @@ type Server struct {
 	logger     *log.Logger
 	grpcServer *grpc.Server
 	listener   net.Listener
+	authSvc    *auth.Service
 }
 
 // NewServer creates a gRPC API server.
@@ -56,6 +60,9 @@ func (s *Server) Start() error {
 }
 
 // Addr returns the listening address after Start.
+// SetAuthService enables external authentication and scoped API tokens.
+func (s *Server) SetAuthService(svc *auth.Service) { s.authSvc = svc }
+
 func (s *Server) Addr() string {
 	if s.listener == nil {
 		return ""
@@ -139,12 +146,47 @@ func (s *Server) Execute(ctx context.Context, req *structpb.Struct) (*structpb.S
 	content := stringField(req, "content")
 	mode := stringField(req, "mode")
 	user := strings.TrimSpace(stringField(req, "user"))
-	if user == "" {
-		if md, ok := metadata.FromIncomingContext(ctx); ok {
+	authHeader := ""
+	if md, ok := metadata.FromIncomingContext(ctx); ok {
+		if vals := md.Get("authorization"); len(vals) > 0 {
+			authHeader = strings.TrimSpace(vals[0])
+		}
+		if user == "" {
 			if vals := md.Get("x-arca-user"); len(vals) > 0 {
 				user = strings.TrimSpace(vals[0])
 			}
 		}
+	}
+	if s.authSvc != nil && s.authSvc.Configured() {
+		var id auth.Identity
+		var err error
+		switch {
+		case strings.HasPrefix(strings.ToLower(authHeader), "bearer "):
+			id, err = s.authSvc.AuthenticateBearer(auth.BasicHeaderToken(authHeader))
+		case strings.HasPrefix(strings.ToLower(authHeader), "basic "):
+			raw, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(authHeader[6:]))
+			if derr != nil {
+				err = derr
+			} else if parts := strings.SplitN(string(raw), ":", 2); len(parts) == 2 {
+				id, err = s.authSvc.AuthenticateBasic(parts[0], parts[1])
+			} else {
+				err = authError("invalid basic authorization")
+			}
+		default:
+			err = authError("authentication required")
+		}
+		if err != nil {
+			resp := map[string]any{"ok": false, "error": err.Error(), "user": user}
+			return structpb.NewStruct(resp)
+		}
+		if id.Provider != "api-token" {
+			if e, ok := s.engine.(interface {
+				SetExternalIdentity(string, string, []string)
+			}); ok {
+				e.SetExternalIdentity(id.User, id.Role, id.Scopes)
+			}
+		}
+		user = id.User
 	}
 	if user == "" {
 		user = "grpc"
@@ -166,3 +208,7 @@ func (s *Server) Execute(ctx context.Context, req *structpb.Struct) (*structpb.S
 	}
 	return structpb.NewStruct(resp)
 }
+
+type authError string
+
+func (e authError) Error() string { return string(e) }

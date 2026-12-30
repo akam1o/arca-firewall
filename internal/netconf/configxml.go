@@ -26,6 +26,7 @@ type XMLConfig struct {
 	ZoneProtections  XMLZoneProtections  `xml:"zone-protections"`
 	Telemetry        *XMLTelemetry       `xml:"telemetry,omitempty"`
 	RBAC             *XMLRBAC            `xml:"rbac,omitempty"`
+	Auth             *XMLAuth            `xml:"auth,omitempty"`
 	Applications     XMLApplications     `xml:"applications"`
 	AppSets          XMLApplicationSets  `xml:"application-sets"`
 	NATRules         XMLNATRules         `xml:"nat-rules"`
@@ -330,6 +331,61 @@ type XMLRBAC struct {
 	Enabled     bool          `xml:"enabled,attr"`
 	DefaultRole string        `xml:"default-role,attr,omitempty"`
 	Users       []XMLRBACUser `xml:"user"`
+}
+type XMLAuthServer struct {
+	Host    string `xml:"host,attr"`
+	Port    int    `xml:"port,attr,omitempty"`
+	Secret  string `xml:"secret,attr,omitempty"`
+	Timeout int    `xml:"timeout,attr,omitempty"`
+}
+type XMLAuthMapping struct {
+	Name string `xml:"name,attr"`
+	Role string `xml:"role,attr"`
+}
+type XMLRadiusAuth struct {
+	Servers    []XMLAuthServer  `xml:"server,omitempty"`
+	UserRoles  []XMLAuthMapping `xml:"user-role,omitempty"`
+	GroupRoles []XMLAuthMapping `xml:"group-role,omitempty"`
+}
+type XMLTacacsAuth struct {
+	Servers    []XMLAuthServer  `xml:"server,omitempty"`
+	UserRoles  []XMLAuthMapping `xml:"user-role,omitempty"`
+	GroupRoles []XMLAuthMapping `xml:"group-role,omitempty"`
+}
+type XMLOIDCProvider struct {
+	Name          string           `xml:"name,attr"`
+	Issuer        string           `xml:"issuer,attr,omitempty"`
+	ClientID      string           `xml:"client-id,attr,omitempty"`
+	ClientSecret  string           `xml:"client-secret,attr,omitempty"`
+	JWKSURL       string           `xml:"jwks-url,attr,omitempty"`
+	UsernameClaim string           `xml:"username-claim,attr,omitempty"`
+	GroupsClaim   string           `xml:"groups-claim,attr,omitempty"`
+	UserRoles     []XMLAuthMapping `xml:"user-role,omitempty"`
+	GroupRoles    []XMLAuthMapping `xml:"group-role,omitempty"`
+}
+type XMLOIDCAuth struct {
+	Providers []XMLOIDCProvider `xml:"provider,omitempty"`
+}
+type XMLMTLSAuth struct {
+	CAFile     string           `xml:"ca,attr,omitempty"`
+	CRLFile    string           `xml:"crl,attr,omitempty"`
+	UserRoles  []XMLAuthMapping `xml:"user-role,omitempty"`
+	GroupRoles []XMLAuthMapping `xml:"group-role,omitempty"`
+}
+type XMLAPIToken struct {
+	Name      string   `xml:"name,attr"`
+	Token     string   `xml:"token,attr"`
+	Role      string   `xml:"role,attr"`
+	Scopes    []string `xml:"scope,omitempty"`
+	ExpiresAt string   `xml:"expires-at,attr,omitempty"`
+	Revoked   bool     `xml:"revoked,attr,omitempty"`
+}
+type XMLAuth struct {
+	RADIUS    *XMLRadiusAuth `xml:"radius,omitempty"`
+	TACACS    *XMLTacacsAuth `xml:"tacacs,omitempty"`
+	OIDC      *XMLOIDCAuth   `xml:"oidc,omitempty"`
+	MTLS      *XMLMTLSAuth   `xml:"mtls,omitempty"`
+	APITokens []XMLAPIToken  `xml:"api-token,omitempty"`
 }
 
 type XMLApplication struct {
@@ -751,6 +807,55 @@ func ConfigToXML(c config.Config) XMLConfig {
 		}
 		x.RBAC = xr
 	}
+	if c.Auth != nil {
+		xa := &XMLAuth{}
+		serverList := func(list []config.AuthServer) []XMLAuthServer {
+			out := make([]XMLAuthServer, 0, len(list))
+			for _, s := range list {
+				out = append(out, XMLAuthServer{Host: s.Host, Port: s.Port, Secret: s.Secret, Timeout: s.Timeout})
+			}
+			return out
+		}
+		mappingList := func(m map[string]string) []XMLAuthMapping {
+			keys := make([]string, 0, len(m))
+			for k := range m {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			out := make([]XMLAuthMapping, 0, len(keys))
+			for _, k := range keys {
+				out = append(out, XMLAuthMapping{Name: k, Role: m[k]})
+			}
+			return out
+		}
+		if c.Auth.RADIUS != nil {
+			xa.RADIUS = &XMLRadiusAuth{Servers: serverList(c.Auth.RADIUS.Servers), UserRoles: mappingList(c.Auth.RADIUS.UserRoles), GroupRoles: mappingList(c.Auth.RADIUS.GroupRoles)}
+		}
+		if c.Auth.TACACS != nil {
+			xa.TACACS = &XMLTacacsAuth{Servers: serverList(c.Auth.TACACS.Servers), UserRoles: mappingList(c.Auth.TACACS.UserRoles), GroupRoles: mappingList(c.Auth.TACACS.GroupRoles)}
+		}
+		if c.Auth.OIDC != nil {
+			xo := &XMLOIDCAuth{}
+			for _, name := range sortedMapKeysGeneric(c.Auth.OIDC.Providers) {
+				p := c.Auth.OIDC.Providers[name]
+				if p == nil {
+					continue
+				}
+				xo.Providers = append(xo.Providers, XMLOIDCProvider{Name: name, Issuer: p.Issuer, ClientID: p.ClientID, ClientSecret: p.ClientSecret, JWKSURL: p.JWKSURL, UsernameClaim: p.UsernameClaim, GroupsClaim: p.GroupsClaim, UserRoles: mappingList(p.UserRoles), GroupRoles: mappingList(p.GroupRoles)})
+			}
+			xa.OIDC = xo
+		}
+		if c.Auth.MTLS != nil {
+			xa.MTLS = &XMLMTLSAuth{CAFile: c.Auth.MTLS.CAFile, CRLFile: c.Auth.MTLS.CRLFile, UserRoles: mappingList(c.Auth.MTLS.UserRoles), GroupRoles: mappingList(c.Auth.MTLS.GroupRoles)}
+		}
+		for _, name := range sortedMapKeysGeneric(c.Auth.APITokens) {
+			t := c.Auth.APITokens[name]
+			if t != nil {
+				xa.APITokens = append(xa.APITokens, XMLAPIToken{Name: name, Token: t.Token, Role: t.Role, Scopes: append([]string(nil), t.Scopes...), ExpiresAt: t.ExpiresAt, Revoked: t.Revoked})
+			}
+		}
+		x.Auth = xa
+	}
 
 	keys = keys[:0]
 	for k := range c.Applications {
@@ -1057,6 +1162,48 @@ func ConfigFromXML(x XMLConfig) config.Config {
 		for _, u := range x.RBAC.Users {
 			c.RBAC.Users[u.Name] = u.Role
 		}
+	}
+	if x.Auth != nil {
+		xa := &config.AuthConfig{}
+		mappingMap := func(list []XMLAuthMapping) map[string]string {
+			if len(list) == 0 {
+				return nil
+			}
+			m := map[string]string{}
+			for _, item := range list {
+				m[item.Name] = item.Role
+			}
+			return m
+		}
+		serverSlice := func(list []XMLAuthServer) []config.AuthServer {
+			out := make([]config.AuthServer, 0, len(list))
+			for _, s := range list {
+				out = append(out, config.AuthServer{Host: s.Host, Port: s.Port, Secret: s.Secret, Timeout: s.Timeout})
+			}
+			return out
+		}
+		if x.Auth.RADIUS != nil {
+			xa.RADIUS = &config.RadiusAuth{Servers: serverSlice(x.Auth.RADIUS.Servers), UserRoles: mappingMap(x.Auth.RADIUS.UserRoles), GroupRoles: mappingMap(x.Auth.RADIUS.GroupRoles)}
+		}
+		if x.Auth.TACACS != nil {
+			xa.TACACS = &config.TacacsAuth{Servers: serverSlice(x.Auth.TACACS.Servers), UserRoles: mappingMap(x.Auth.TACACS.UserRoles), GroupRoles: mappingMap(x.Auth.TACACS.GroupRoles)}
+		}
+		if x.Auth.OIDC != nil {
+			xa.OIDC = &config.OIDCAuth{Providers: map[string]*config.OIDCProvider{}}
+			for _, p := range x.Auth.OIDC.Providers {
+				xa.OIDC.Providers[p.Name] = &config.OIDCProvider{Issuer: p.Issuer, ClientID: p.ClientID, ClientSecret: p.ClientSecret, JWKSURL: p.JWKSURL, UsernameClaim: p.UsernameClaim, GroupsClaim: p.GroupsClaim, UserRoles: mappingMap(p.UserRoles), GroupRoles: mappingMap(p.GroupRoles)}
+			}
+		}
+		if x.Auth.MTLS != nil {
+			xa.MTLS = &config.MTLSAuth{CAFile: x.Auth.MTLS.CAFile, CRLFile: x.Auth.MTLS.CRLFile, UserRoles: mappingMap(x.Auth.MTLS.UserRoles), GroupRoles: mappingMap(x.Auth.MTLS.GroupRoles)}
+		}
+		if len(x.Auth.APITokens) > 0 {
+			xa.APITokens = map[string]*config.APIToken{}
+			for _, t := range x.Auth.APITokens {
+				xa.APITokens[t.Name] = &config.APIToken{Token: t.Token, Role: t.Role, Scopes: append([]string(nil), t.Scopes...), ExpiresAt: t.ExpiresAt, Revoked: t.Revoked}
+			}
+		}
+		c.Auth = xa
 	}
 	for _, a := range x.Applications.Application {
 		c.Applications[a.Name] = config.Application{Protocol: a.Protocol, DestinationPort: a.DestinationPort}

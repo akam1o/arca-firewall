@@ -19,6 +19,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/akam1o/arca-firewall/internal/auth"
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
 	"github.com/akam1o/arca-firewall/internal/routing"
@@ -58,7 +59,9 @@ type Engine struct {
 	// Now returns the current time; nil uses time.Now.
 	Now func() time.Time
 	// HAStatus optionally reports HA state for status output and metrics.
-	HAStatus func() (text string, enabled bool, active bool)
+	HAStatus           func() (text string, enabled bool, active bool)
+	authSvc            *auth.Service
+	externalIdentities map[string]externalIdentity
 	// Syslog and IPFIX are configured from the active telemetry settings.
 	Syslog          *telemetry.SyslogSender
 	IPFIX           *telemetry.IPFIXExporter
@@ -118,6 +121,8 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 		ThreatFeeds:          map[string]*ThreatFeedState{},
 		RouteTable:           routing.NewRouteTable(),
 	}
+	e.externalIdentities = map[string]externalIdentity{}
+	e.authSvc = auth.NewService(e.ConfigForSync)
 	if e.DNSLookup == nil {
 		e.DNSLookup = func(host string) ([]string, error) {
 			return net.DefaultResolver.LookupHost(context.Background(), host)
@@ -1018,6 +1023,7 @@ func (e *Engine) SyncConfig(cfg config.Config) error {
 		return err
 	}
 	e.Committed = cfg.Clone()
+	e.externalIdentities = map[string]externalIdentity{}
 	e.Candidate = cfg.Clone()
 	if e.timer != nil {
 		e.timer.Stop()
@@ -1105,6 +1111,7 @@ func (e *Engine) RestoreForAuthor(owner, author, content string) (string, error)
 		return "", err
 	}
 	e.Committed = cfg.Clone()
+	e.externalIdentities = map[string]externalIdentity{}
 	e.Candidate = cfg.Clone()
 	if e.timer != nil {
 		e.timer.Stop()
@@ -2897,6 +2904,7 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		return "", err
 	}
 	e.Committed = next.Clone()
+	e.externalIdentities = map[string]externalIdentity{}
 	e.Candidate = e.Committed.Clone()
 	e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
 	e.configureTelemetryLocked()

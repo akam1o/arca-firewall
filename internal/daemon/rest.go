@@ -129,6 +129,7 @@ func (e *Engine) RESTApply(author string, cfg config.Config, comment string) (re
 		return restapi.ApplyResult{}, err
 	}
 	e.Committed = cfg.Clone()
+	e.externalIdentities = map[string]externalIdentity{}
 	e.Candidate = cfg.Clone()
 	if e.timer != nil {
 		e.timer.Stop()

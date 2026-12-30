@@ -94,6 +94,7 @@ func main() {
 	var grpcServer *grpcapi.Server
 	if *grpcAddr != "" {
 		grpcServer = grpcapi.NewServer(*grpcAddr, engine, logger)
+		grpcServer.SetAuthService(engine.AuthService())
 		if err := grpcServer.Start(); err != nil {
 			logger.Fatalf("start gRPC API: %v", err)
 		}
@@ -103,9 +104,14 @@ func main() {
 	if *webAddr != "" {
 		users, err := webui.LoadUsers(*webUsers)
 		if err != nil {
-			logger.Fatalf("load web users: %v", err)
+			if engine.AuthService().Configured() {
+				users = nil
+			} else {
+				logger.Fatalf("load web users: %v", err)
+			}
 		}
 		webServer = webui.NewServer(*webAddr, *webTLSCert, *webTLSKey, users, engine, logger)
+		webServer.SetAuthService(engine.AuthService())
 		if err := webServer.Start(); err != nil {
 			logger.Fatalf("start Web UI: %v", err)
 		}
@@ -115,9 +121,14 @@ func main() {
 	if *restAddr != "" {
 		users, err := webui.LoadUsers(*restUsers)
 		if err != nil {
-			logger.Fatalf("load REST API users: %v", err)
+			if engine.AuthService().Configured() {
+				users = nil
+			} else {
+				logger.Fatalf("load REST API users: %v", err)
+			}
 		}
 		restServer = restapi.NewServer(*restAddr, *restTLSCert, *restTLSKey, users, engine, logger)
+		restServer.SetAuthService(engine.AuthService())
 		if err := restServer.Start(); err != nil {
 			logger.Fatalf("start REST API: %v", err)
 		}

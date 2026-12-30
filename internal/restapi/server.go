@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/akam1o/arca-firewall/internal/auth"
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/webui"
 )
@@ -41,6 +42,7 @@ type Server struct {
 	mux      *http.ServeMux
 	httpSrv  *http.Server
 	listener net.Listener
+	authSvc  *auth.Service
 }
 
 func NewServer(addr, certFile, keyFile string, users map[string]string, engine Engine, logger *log.Logger) *Server {
@@ -54,6 +56,9 @@ func NewServer(addr, certFile, keyFile string, users map[string]string, engine E
 
 func (s *Server) Handler() http.Handler { return s.mux }
 
+// SetAuthService enables external authentication, API tokens and mTLS.
+func (s *Server) SetAuthService(svc *auth.Service) { s.authSvc = svc }
+
 func (s *Server) Start() error {
 	if strings.TrimSpace(s.addr) == "" {
 		return fmt.Errorf("REST API address is empty")
@@ -61,18 +66,28 @@ func (s *Server) Start() error {
 	if strings.TrimSpace(s.certFile) == "" || strings.TrimSpace(s.keyFile) == "" {
 		return fmt.Errorf("REST API TLS certificate and key are required")
 	}
-	if len(s.users) == 0 {
+	if len(s.users) == 0 && (s.authSvc == nil || !s.authSvc.Configured()) {
 		return fmt.Errorf("REST API authentication users are required")
 	}
 	cert, err := tls.LoadX509KeyPair(s.certFile, s.keyFile)
 	if err != nil {
 		return fmt.Errorf("load REST API TLS certificate: %w", err)
 	}
+	tlsCfg := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	if s.authSvc != nil {
+		pool, ok, err := s.authSvc.MTLSClientCAs()
+		if err != nil {
+			return fmt.Errorf("load mTLS CA: %w", err)
+		}
+		if ok {
+			tlsCfg = auth.TLSClientAuthConfig(tlsCfg, pool)
+		}
+	}
 	ln, err := net.Listen("tcp", s.addr)
 	if err != nil {
 		return err
 	}
-	tlsLn := tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+	tlsLn := tls.NewListener(ln, tlsCfg)
 	s.listener = tlsLn
 	s.httpSrv = &http.Server{
 		Handler: s.mux, ReadHeaderTimeout: 10 * time.Second,
@@ -137,12 +152,70 @@ func (s *Server) checkPassword(user, pass string) bool {
 	return subtle.ConstantTimeCompare([]byte(stored), []byte(pass)) == 1
 }
 
+type externalIdentitySetter interface {
+	SetExternalIdentity(author, role string, scopes []string)
+}
+
+func (s *Server) authenticateRequest(r *http.Request) (string, auth.Identity, error) {
+	// mTLS client certificate (when configured and presented).
+	if s.authSvc != nil && r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+		if id, err := s.authSvc.AuthenticateMTLS(r.TLS.PeerCertificates[0]); err == nil {
+			s.registerExternal(id)
+			return id.User, id, nil
+		} else if s.authSvc.Configured() && len(s.users) == 0 {
+			return "", auth.Identity{}, err
+		}
+	}
+	// Bearer API token or OIDC JWT.
+	if token := auth.BasicHeaderToken(r.Header.Get("Authorization")); token != "" {
+		if s.authSvc == nil {
+			return "", auth.Identity{}, fmt.Errorf("bearer authentication not configured")
+		}
+		id, err := s.authSvc.AuthenticateBearer(token)
+		if err != nil {
+			return "", auth.Identity{}, err
+		}
+		if id.Provider != "api-token" {
+			s.registerExternal(id)
+		}
+		return id.User, id, nil
+	}
+	// Local users file, then external RADIUS/TACACS+ Basic auth.
+	if user, pass, ok := r.BasicAuth(); ok && user != "" {
+		if s.checkPassword(user, pass) {
+			return user, auth.Identity{User: user, Provider: "local"}, nil
+		}
+		if s.authSvc != nil && s.authSvc.Configured() {
+			if id, err := s.authSvc.AuthenticateBasic(user, pass); err == nil {
+				s.registerExternal(id)
+				return id.User, id, nil
+			} else if len(s.users) == 0 {
+				return "", auth.Identity{}, err
+			}
+		}
+	}
+	return "", auth.Identity{}, fmt.Errorf("authentication required")
+}
+
+func (s *Server) registerExternal(id auth.Identity) {
+	if id.Provider == "local" || id.Provider == "api-token" {
+		return
+	}
+	if e, ok := s.engine.(externalIdentitySetter); ok {
+		e.SetExternalIdentity(id.User, id.Role, id.Scopes)
+	}
+}
+
 func (s *Server) auth(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		user, pass, ok := r.BasicAuth()
-		if !ok || user == "" || !s.checkPassword(user, pass) {
-			w.Header().Set("WWW-Authenticate", `Basic realm="arca-firewall-rest", charset="UTF-8"`)
+		user, id, err := s.authenticateRequest(r)
+		if err != nil || user == "" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="arca-firewall-rest", charset="UTF-8", Bearer`)
 			s.writeError(w, http.StatusUnauthorized, fmt.Errorf("authentication required"))
+			return
+		}
+		if len(id.Scopes) > 0 && !auth.ScopeAllows(id.Scopes, "show") {
+			s.writeError(w, http.StatusForbidden, fmt.Errorf("permission denied: token scope does not allow read access"))
 			return
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"github.com/akam1o/arca-firewall/internal/auth"
 	"regexp"
 	"sort"
 	"strings"
@@ -110,20 +111,19 @@ func requiredRoleForAction(action string) string {
 }
 
 func (e *Engine) authorizeLocked(author, action string) error {
-	cfg := e.activeConfigLocked()
-	if cfg.RBAC == nil || !cfg.RBAC.Enabled {
+	role, scopes, rbacEnabled, err := e.resolveAuthorLocked(author)
+	if err != nil {
+		return err
+	}
+	if !rbacEnabled {
 		return nil
-	}
-	role := cfg.RBAC.DefaultRole
-	if role == "" {
-		role = "read-only"
-	}
-	if r, ok := cfg.RBAC.Users[author]; ok && r != "" {
-		role = r
 	}
 	required := requiredRoleForAction(action)
 	if config.RoleRank(role) < config.RoleRank(required) {
 		return fmt.Errorf("permission denied: user %q with role %q cannot perform %q (requires %q)", author, role, action, required)
+	}
+	if !auth.ScopeAllows(scopes, action) {
+		return fmt.Errorf("permission denied: user %q token scope does not allow %q", author, action)
 	}
 	return nil
 }
