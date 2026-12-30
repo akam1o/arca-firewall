@@ -1250,3 +1250,89 @@ func TestRBACConfig(t *testing.T) {
 		t.Fatalf("delete rbac failed: %+v", c.RBAC)
 	}
 }
+
+func TestNATPoolsTwiceAndHairpinConfig(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security nat pool web-pool address 198.51.100.1",
+		"set security nat pool web-pool address 198.51.100.2",
+		"set security nat pool web-pool port-range 40000-40100",
+		"set security nat snat snat-pool from-zone trust to-zone untrust protocol tcp destination-port 443 translate source-pool web-pool",
+		"set security nat twice twice-1 from-zone trust to-zone untrust protocol tcp destination-port 8080 destination-address 203.0.113.10 translate source 192.0.2.1 translate destination 10.0.0.20 translate-port 80",
+		"set security nat hairpin hairpin-1 from-zone trust to-zone trust protocol tcp destination-port 443 destination-address 198.51.100.10 translate source 192.0.2.1 translate destination 10.0.0.30 translate-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-web match protocol tcp destination-port 80 destination-address 10.0.0.20",
+		"set security policies from-zone trust to-zone untrust policy allow-web then permit",
+		"set security policies from-zone trust to-zone trust policy allow-hairpin match protocol tcp destination-port 443 destination-address 10.0.0.30",
+		"set security policies from-zone trust to-zone trust policy allow-hairpin then permit",
+	)
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	pool := c.NATPools["web-pool"]
+	if len(pool.Addresses) != 2 || pool.PortRangeStart != 40000 || pool.PortRangeEnd != 40100 {
+		t.Fatalf("unexpected pool: %+v", pool)
+	}
+	if c.NATRules[0].TranslateSourcePool != "web-pool" {
+		t.Fatalf("snat pool not stored: %+v", c.NATRules[0])
+	}
+	if c.NATRules[1].Kind != "twice" || c.NATRules[1].TranslateSource != "192.0.2.1" || c.NATRules[1].TranslateDestination != "10.0.0.20" || c.NATRules[1].TranslatePort != 80 {
+		t.Fatalf("twice nat not stored: %+v", c.NATRules[1])
+	}
+	if c.NATRules[2].Kind != "hairpin" || c.NATRules[2].FromZone != "trust" || c.NATRules[2].ToZone != "trust" {
+		t.Fatalf("hairpin nat not stored: %+v", c.NATRules[2])
+	}
+	text := c.RenderSet()
+	for _, want := range []string{
+		"set security nat pool web-pool address 198.51.100.1",
+		"set security nat pool web-pool port-range 40000-40100",
+		"translate source-pool web-pool",
+		"set security nat twice twice-1",
+		"translate source 192.0.2.1 translate destination 10.0.0.20 translate-port 80",
+		"set security nat hairpin hairpin-1",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("RenderSet missing %q:\n%s", want, text)
+		}
+	}
+	loaded := NewDefault()
+	applyLines(t, &loaded, strings.Split(strings.TrimSpace(text), "\n")...)
+	loaded.Normalize()
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("round-trip validate: %v\n%s", err, text)
+	}
+	if loaded.RenderSet() != text {
+		t.Fatalf("round-trip changed RenderSet:\noriginal:\n%s\nloaded:\n%s", text, loaded.RenderSet())
+	}
+	// Validation failures.
+	bad := c.Clone()
+	bad.NATRules[0].TranslateSourcePool = "missing"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("undefined pool should fail")
+	}
+	bad = c.Clone()
+	bad.NATRules[0].TranslateSource = "198.51.100.9"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("source and source-pool together should fail")
+	}
+	bad = c.Clone()
+	bad.NATRules[1].TranslateSource = ""
+	if err := bad.Validate(); err == nil {
+		t.Fatal("twice nat without source translation should fail")
+	}
+	bad = c.Clone()
+	bad.NATPools["web-pool"] = NATPool{Addresses: []string{"bad"}}
+	if err := bad.Validate(); err == nil {
+		t.Fatal("invalid pool address should fail")
+	}
+	applyLines(t, &c, "delete security nat pool web-pool address 198.51.100.2")
+	if len(c.NATPools["web-pool"].Addresses) != 1 {
+		t.Fatalf("delete pool address failed: %+v", c.NATPools["web-pool"])
+	}
+	applyLines(t, &c, "delete security nat pool web-pool")
+	if _, ok := c.NATPools["web-pool"]; ok {
+		t.Fatal("delete pool failed")
+	}
+}

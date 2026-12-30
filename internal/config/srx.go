@@ -1106,6 +1106,7 @@ func (c Config) RenderSet() string {
 			fmt.Fprintf(&b, "set applications application-set %s application %s\n", name, m)
 		}
 	}
+	b.WriteString(c.RenderNATPoolSet())
 	for _, n := range c.NATRules {
 		b.WriteString(renderNATSet(n))
 	}
@@ -1256,12 +1257,26 @@ func renderNATSet(n NATRule) string {
 	if n.DestinationAddressBook != "" {
 		parts = append(parts, "destination-address-book", n.DestinationAddressBook)
 	}
-	if n.Kind == "snat" {
+	switch n.Kind {
+	case "snat":
+		if n.TranslateSourcePool != "" {
+			parts = append(parts, "translate", "source-pool", n.TranslateSourcePool)
+		} else {
+			parts = append(parts, "translate", "source", n.TranslateSource)
+		}
+		if n.PortRangeStart != 0 {
+			parts = append(parts, "port-range", fmt.Sprintf("%d-%d", n.PortRangeStart, n.PortRangeEnd))
+		}
+	case "dnat":
+		parts = append(parts, "translate", "destination", n.TranslateDestination)
+		if n.TranslatePort != 0 {
+			parts = append(parts, "translate-port", strconv.Itoa(n.TranslatePort))
+		}
+	case "twice", "hairpin":
 		parts = append(parts, "translate", "source", n.TranslateSource)
 		if n.PortRangeStart != 0 {
 			parts = append(parts, "port-range", fmt.Sprintf("%d-%d", n.PortRangeStart, n.PortRangeEnd))
 		}
-	} else {
 		parts = append(parts, "translate", "destination", n.TranslateDestination)
 		if n.TranslatePort != 0 {
 			parts = append(parts, "translate-port", strconv.Itoa(n.TranslatePort))

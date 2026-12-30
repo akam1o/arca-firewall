@@ -120,13 +120,27 @@ func (c Config) NATMatchText(n NATRule) string {
 func NATTranslationText(n NATRule) string {
 	switch n.Kind {
 	case "snat":
-		out := "source " + n.TranslateSource
+		src := n.TranslateSource
+		if n.TranslateSourcePool != "" {
+			src = "pool:" + n.TranslateSourcePool
+		}
+		out := "source " + src
 		if n.PortRangeStart != 0 {
 			out += fmt.Sprintf(":%d-%d", n.PortRangeStart, n.PortRangeEnd)
 		}
 		return out
 	case "dnat":
 		out := "destination " + n.TranslateDestination
+		if n.TranslatePort != 0 {
+			out += fmt.Sprintf(":%d", n.TranslatePort)
+		}
+		return out
+	case "twice", "hairpin":
+		out := "source " + n.TranslateSource
+		if n.PortRangeStart != 0 {
+			out += fmt.Sprintf(":%d-%d", n.PortRangeStart, n.PortRangeEnd)
+		}
+		out += " destination " + n.TranslateDestination
 		if n.TranslatePort != 0 {
 			out += fmt.Sprintf(":%d", n.TranslatePort)
 		}

@@ -146,12 +146,12 @@ func (c Config) TraceFlow(q TraceQuery) (TraceResult, error) {
 	if srcIP.To4() != nil && dstIP.To4() != nil {
 		for _, n := range c.NATRules {
 			switch n.Kind {
-			case "dnat":
+			case "dnat", "twice", "hairpin":
 				if n.FromZone != res.FromZone || !c.natRuleMatchesFlow(n, n.FromZone, n.ToZone, q.Protocol, q.DestinationPort, srcIP, dstIP) {
 					continue
 				}
 				res.NATRule = n.Name
-				res.NATKind = "dnat"
+				res.NATKind = n.Kind
 				policyDst = n.TranslateDestination
 				if n.TranslatePort != 0 {
 					policyDport = n.TranslatePort
@@ -194,6 +194,21 @@ func (c Config) TraceFlow(q TraceQuery) (TraceResult, error) {
 				}
 				res.NATRule = n.Name
 				res.NATKind = "snat"
+				if n.TranslateSourcePool != "" {
+					pool := c.NATPools[n.TranslateSourcePool]
+					if len(pool.Addresses) > 0 {
+						res.TranslatedSource = pool.Addresses[0]
+					}
+				} else {
+					res.TranslatedSource = n.TranslateSource
+				}
+				res.TranslatedSourcePort = 0
+			case "twice", "hairpin":
+				if !c.natRuleMatchesFlow(n, res.FromZone, res.ToZone, q.Protocol, q.DestinationPort, srcIP, dstIP) {
+					continue
+				}
+				res.NATRule = n.Name
+				res.NATKind = n.Kind
 				res.TranslatedSource = n.TranslateSource
 				res.TranslatedSourcePort = 0
 			case "static":

@@ -28,6 +28,7 @@ type XMLConfig struct {
 	Applications    XMLApplications    `xml:"applications"`
 	AppSets         XMLApplicationSets `xml:"application-sets"`
 	NATRules        XMLNATRules        `xml:"nat-rules"`
+	NATPools        XMLNATPools        `xml:"nat-pools"`
 	IPsecProfiles   XMLIPsecProfiles   `xml:"ipsec-profiles"`
 	Policies        XMLPolicies        `xml:"policies"`
 	Suricata        XMLSuricata        `xml:"suricata"`
@@ -199,6 +200,7 @@ type XMLNATRule struct {
 	DestinationAddress     string `xml:"destination-address,attr,omitempty"`
 	DestinationAddressBook string `xml:"destination-address-book,attr,omitempty"`
 	TranslateSource        string `xml:"translate-source,attr,omitempty"`
+	TranslateSourcePool    string `xml:"translate-source-pool,attr,omitempty"`
 	TranslateDestination   string `xml:"translate-destination,attr,omitempty"`
 	TranslatePort          int    `xml:"translate-port,attr,omitempty"`
 	PortRangeStart         int    `xml:"port-range-start,attr,omitempty"`
@@ -210,6 +212,15 @@ type XMLNATRule struct {
 }
 type XMLNATRules struct {
 	Rule []XMLNATRule `xml:"nat-rule"`
+}
+type XMLNATPool struct {
+	Name           string   `xml:"name,attr"`
+	Addresses      []string `xml:"address"`
+	PortRangeStart int      `xml:"port-range-start,attr,omitempty"`
+	PortRangeEnd   int      `xml:"port-range-end,attr,omitempty"`
+}
+type XMLNATPools struct {
+	Pool []XMLNATPool `xml:"nat-pool"`
 }
 
 type XMLIPsecProfile struct {
@@ -433,13 +444,17 @@ func ConfigToXML(c config.Config) XMLConfig {
 		x.AppSets.Set = append(x.AppSets.Set, XMLApplicationSet{Name: k, Members: members})
 	}
 
+	for _, name := range sortedMapKeysGeneric(c.NATPools) {
+		pool := c.NATPools[name]
+		x.NATPools.Pool = append(x.NATPools.Pool, XMLNATPool{Name: name, Addresses: append([]string(nil), pool.Addresses...), PortRangeStart: pool.PortRangeStart, PortRangeEnd: pool.PortRangeEnd})
+	}
 	for _, n := range c.NATRules {
 		x.NATRules.Rule = append(x.NATRules.Rule, XMLNATRule{
 			Name: n.Name, Kind: n.Kind, FromZone: n.FromZone, ToZone: n.ToZone,
 			Protocol: n.Protocol, DestinationPort: n.DestinationPort, Application: n.Application,
 			SourceAddress: n.SourceAddress, SourceAddressBook: n.SourceAddressBook,
 			DestinationAddress: n.DestinationAddress, DestinationAddressBook: n.DestinationAddressBook,
-			TranslateSource: n.TranslateSource, TranslateDestination: n.TranslateDestination,
+			TranslateSource: n.TranslateSource, TranslateSourcePool: n.TranslateSourcePool, TranslateDestination: n.TranslateDestination,
 			TranslatePort: n.TranslatePort, PortRangeStart: n.PortRangeStart, PortRangeEnd: n.PortRangeEnd,
 			InternalZone: n.InternalZone, ExternalZone: n.ExternalZone,
 			InternalAddress: n.InternalAddress, ExternalAddress: n.ExternalAddress,
@@ -535,13 +550,16 @@ func ConfigFromXML(x XMLConfig) config.Config {
 	for _, s := range x.AppSets.Set {
 		c.ApplicationSets[s.Name] = config.ApplicationSet{Members: append([]string(nil), s.Members...)}
 	}
+	for _, p := range x.NATPools.Pool {
+		c.NATPools[p.Name] = config.NATPool{Addresses: append([]string(nil), p.Addresses...), PortRangeStart: p.PortRangeStart, PortRangeEnd: p.PortRangeEnd}
+	}
 	for _, n := range x.NATRules.Rule {
 		c.NATRules = append(c.NATRules, config.NATRule{
 			Name: n.Name, Kind: n.Kind, FromZone: n.FromZone, ToZone: n.ToZone,
 			Protocol: n.Protocol, DestinationPort: n.DestinationPort, Application: n.Application,
 			SourceAddress: n.SourceAddress, SourceAddressBook: n.SourceAddressBook,
 			DestinationAddress: n.DestinationAddress, DestinationAddressBook: n.DestinationAddressBook,
-			TranslateSource: n.TranslateSource, TranslateDestination: n.TranslateDestination,
+			TranslateSource: n.TranslateSource, TranslateSourcePool: n.TranslateSourcePool, TranslateDestination: n.TranslateDestination,
 			TranslatePort: n.TranslatePort, PortRangeStart: n.PortRangeStart, PortRangeEnd: n.PortRangeEnd,
 			InternalZone: n.InternalZone, ExternalZone: n.ExternalZone,
 			InternalAddress: n.InternalAddress, ExternalAddress: n.ExternalAddress,
@@ -587,4 +605,13 @@ func ConfigFromXML(x XMLConfig) config.Config {
 	c.EnsureDefaults()
 	c.Normalize()
 	return c
+}
+
+func sortedMapKeysGeneric[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
