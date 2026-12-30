@@ -332,6 +332,16 @@ func completeConfigTargets(verb string, args []string, dyn Dynamic) []Candidate 
 		}
 	case "nat":
 		return completeLegacyNAT(args[1:], dyn)
+	case "suricata":
+		if len(args) == 1 {
+			return list(c("enabled", ""), c("eve-log", ""), c("block-alerts", ""), c("block-timeout", ""), c("mode", "ids or ips"), c("failure-policy", "pass or drop"))
+		}
+		if len(args) == 2 && args[1] == "mode" {
+			return list(c("ids", "detect/log only"), c("ips", "inline block"))
+		}
+		if len(args) == 2 && args[1] == "failure-policy" {
+			return list(c("pass", "fail open"), c("drop", "fail closed"))
+		}
 	case "flow":
 		if len(args) == 1 {
 			return list(c("session-limit", "session table limit"), c("timeout", "session timeouts"))
@@ -352,6 +362,7 @@ func completeSecurity(verb string, args []string, dyn Dynamic) []Candidate {
 			c("schedules", "schedules"),
 			c("nat", "NAT rules"),
 			c("ipsec", "IPsec profiles"),
+			c("threat-feed", "threat intelligence feed"),
 			c("flow", "flow settings"),
 		)
 	}
@@ -435,6 +446,15 @@ func completeSecurity(verb string, args []string, dyn Dynamic) []Candidate {
 						c("nat-traversal", "true or false"),
 					)
 				}
+			}
+		}
+	case "threat-feed":
+		if len(args) >= 2 {
+			switch args[len(args)-1] {
+			case "url", "source":
+				return nil
+			default:
+				return list(c("url", "feed URL or path"), c("interval", "refresh interval seconds"))
 			}
 		}
 	case "flow":
@@ -756,6 +776,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 				c("nat", "NAT table"),
 				c("ipsec", "IPsec status"),
 				c("suricata", "Suricata status"),
+				c("threat-feed", "threat feed status"),
 				c("address-book", "address books"),
 				c("applications", "applications"),
 				c("zones", "zone protection and counters"),
