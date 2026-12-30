@@ -47,6 +47,9 @@ type XMLConfig struct {
 	IPsecVPNs           XMLIPsecVPNs           `xml:"ipsec-vpns"`
 	IKERemoteAccesses   XMLIKERemoteAccesses   `xml:"ike-remote-accesses"`
 	WireGuardInterfaces XMLWireGuardInterfaces `xml:"wireguard-interfaces"`
+	NAT64               *XMLNAT64              `xml:"nat64,omitempty"`
+	NPTv6Bindings       XMLNPTv6Bindings       `xml:"nptv6-bindings"`
+	CGNATRules          XMLCGNATRules          `xml:"cgnat-rules"`
 	Policies            XMLPolicies            `xml:"policies"`
 	Suricata            XMLSuricata            `xml:"suricata"`
 	ThreatFeeds         XMLThreatFeeds         `xml:"threat-feeds"`
@@ -681,6 +684,47 @@ type XMLWireGuardInterface struct {
 type XMLWireGuardInterfaces struct {
 	Interface []XMLWireGuardInterface `xml:"wireguard-interface"`
 }
+type XMLNAT64Pool struct {
+	Start string `xml:"start,attr"`
+	End   string `xml:"end,attr,omitempty"`
+}
+type XMLNAT64BIB struct {
+	Name     string `xml:"name,attr"`
+	IPv6     string `xml:"ipv6,attr"`
+	IPv6Port int    `xml:"ipv6-port,attr,omitempty"`
+	IPv4     string `xml:"ipv4,attr"`
+	IPv4Port int    `xml:"ipv4-port,attr,omitempty"`
+	Protocol string `xml:"protocol,attr"`
+}
+type XMLNAT64 struct {
+	Prefix           string         `xml:"prefix,attr,omitempty"`
+	Pools            []XMLNAT64Pool `xml:"pool,omitempty"`
+	InsideInterface  string         `xml:"inside-interface,attr,omitempty"`
+	OutsideInterface string         `xml:"outside-interface,attr,omitempty"`
+	StaticBIB        []XMLNAT64BIB  `xml:"static-bib,omitempty"`
+	DNS64            bool           `xml:"dns64,attr,omitempty"`
+}
+type XMLNPTv6Binding struct {
+	Name      string `xml:"name,attr"`
+	Interface string `xml:"interface,attr"`
+	Internal  string `xml:"internal,attr"`
+	External  string `xml:"external,attr"`
+}
+type XMLNPTv6Bindings struct {
+	Binding []XMLNPTv6Binding `xml:"nptv6-binding"`
+}
+type XMLCGNATRule struct {
+	Name         string `xml:"name,attr"`
+	InsidePrefix string `xml:"inside-prefix,attr"`
+	OutsideStart string `xml:"outside-start,attr"`
+	OutsideEnd   string `xml:"outside-end,attr,omitempty"`
+	BlockSize    int    `xml:"block-size,attr"`
+	FromZone     string `xml:"from-zone,attr,omitempty"`
+	ToZone       string `xml:"to-zone,attr,omitempty"`
+}
+type XMLCGNATRules struct {
+	Rule []XMLCGNATRule `xml:"cgnat-rule"`
+}
 
 type XMLPolicy struct {
 	Name                   string   `xml:"name,attr"`
@@ -1117,6 +1161,28 @@ func ConfigToXML(c config.Config) XMLConfig {
 		}
 		x.WireGuardInterfaces.Interface = append(x.WireGuardInterfaces.Interface, xw)
 	}
+	if c.NAT64 != nil {
+		xn := &XMLNAT64{Prefix: c.NAT64.Prefix, InsideInterface: c.NAT64.InsideInterface, OutsideInterface: c.NAT64.OutsideInterface, DNS64: c.NAT64.DNS64}
+		for _, pool := range c.NAT64.Pools {
+			xn.Pools = append(xn.Pools, XMLNAT64Pool{Start: pool.Start, End: pool.End})
+		}
+		for _, bib := range c.NAT64.StaticBIB {
+			xn.StaticBIB = append(xn.StaticBIB, XMLNAT64BIB{Name: bib.Name, IPv6: bib.IPv6, IPv6Port: bib.IPv6Port, IPv4: bib.IPv4, IPv4Port: bib.IPv4Port, Protocol: bib.Protocol})
+		}
+		x.NAT64 = xn
+	}
+	for _, name := range sortedMapKeysGeneric(c.NPTv6Bindings) {
+		b := c.NPTv6Bindings[name]
+		if b != nil {
+			x.NPTv6Bindings.Binding = append(x.NPTv6Bindings.Binding, XMLNPTv6Binding{Name: name, Interface: b.Interface, Internal: b.Internal, External: b.External})
+		}
+	}
+	for _, name := range sortedMapKeysGeneric(c.CGNATRules) {
+		r := c.CGNATRules[name]
+		if r != nil {
+			x.CGNATRules.Rule = append(x.CGNATRules.Rule, XMLCGNATRule{Name: name, InsidePrefix: r.InsidePrefix, OutsideStart: r.OutsideStart, OutsideEnd: r.OutsideEnd, BlockSize: r.BlockSize, FromZone: r.FromZone, ToZone: r.ToZone})
+		}
+	}
 	feedNames := make([]string, 0, len(c.ThreatFeeds))
 	for name := range c.ThreatFeeds {
 		feedNames = append(feedNames, name)
@@ -1447,6 +1513,22 @@ func ConfigFromXML(x XMLConfig) config.Config {
 			out.Peers[peer.Name] = &config.WireGuardPeer{Name: peer.Name, PublicKey: peer.PublicKey, Endpoint: peer.Endpoint, EndpointPort: peer.EndpointPort, AllowedIPs: append([]string(nil), peer.AllowedIPs...), PreSharedKey: peer.PreSharedKey, Keepalive: peer.Keepalive, Revoked: peer.Revoked, Disabled: peer.Disabled}
 		}
 		c.WireGuardInterfaces[wg.Name] = out
+	}
+	if x.NAT64 != nil {
+		n := &config.NAT64Config{Prefix: x.NAT64.Prefix, InsideInterface: x.NAT64.InsideInterface, OutsideInterface: x.NAT64.OutsideInterface, DNS64: x.NAT64.DNS64}
+		for _, pool := range x.NAT64.Pools {
+			n.Pools = append(n.Pools, config.NAT64Pool{Start: pool.Start, End: pool.End})
+		}
+		for _, bib := range x.NAT64.StaticBIB {
+			n.StaticBIB = append(n.StaticBIB, config.NAT64StaticBIB{Name: bib.Name, IPv6: bib.IPv6, IPv6Port: bib.IPv6Port, IPv4: bib.IPv4, IPv4Port: bib.IPv4Port, Protocol: bib.Protocol})
+		}
+		c.NAT64 = n
+	}
+	for _, b := range x.NPTv6Bindings.Binding {
+		c.NPTv6Bindings[b.Name] = &config.NPTv6Binding{Name: b.Name, Interface: b.Interface, Internal: b.Internal, External: b.External}
+	}
+	for _, r := range x.CGNATRules.Rule {
+		c.CGNATRules[r.Name] = &config.CGNATRule{Name: r.Name, InsidePrefix: r.InsidePrefix, OutsideStart: r.OutsideStart, OutsideEnd: r.OutsideEnd, BlockSize: r.BlockSize, FromZone: r.FromZone, ToZone: r.ToZone}
 	}
 	for _, p := range x.Policies.Policy {
 		c.Policies = append(c.Policies, config.Policy{

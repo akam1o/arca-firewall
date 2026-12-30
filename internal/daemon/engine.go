@@ -1237,6 +1237,16 @@ func (e *Engine) Metrics() (string, error) {
 		}
 	}
 	fmt.Fprintf(&b, "arca_firewall_ike_remote_access_clients %d\n", activeRA)
+	b.WriteString("# TYPE arca_firewall_nat64_enabled gauge\n")
+	nat64Enabled := 0
+	if cfg.NAT64 != nil {
+		nat64Enabled = 1
+	}
+	fmt.Fprintf(&b, "arca_firewall_nat64_enabled %d\n", nat64Enabled)
+	b.WriteString("# TYPE arca_firewall_nptv6_bindings gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_nptv6_bindings %d\n", len(cfg.NPTv6Bindings))
+	b.WriteString("# TYPE arca_firewall_cgnat_rules gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_cgnat_rules %d\n", len(cfg.CGNATRules))
 	b.WriteString("# TYPE arca_firewall_suricata_alerts_total counter\n")
 	keys := make([]string, 0, len(e.SuricataAlertCounts))
 	for k := range e.SuricataAlertCounts {
@@ -1791,6 +1801,130 @@ func (e *Engine) showWireGuardLocked() (string, error) {
 	return b.String(), nil
 }
 
+func (e *Engine) showNAT64Locked() (string, error) {
+	cfg := e.activeConfigLocked()
+	if cfg.NAT64 == nil {
+		return "NAT64: disabled\n", nil
+	}
+	n := cfg.NAT64
+	var b strings.Builder
+	fmt.Fprintf(&b, "NAT64: enabled\nPrefix: %s\nInside interface: %s\nOutside interface: %s\nDNS64: ", n.Prefix, n.InsideInterface, n.OutsideInterface)
+	if n.DNS64 {
+		fmt.Fprintf(&b, "enabled (prefix %s)\n", n.Prefix)
+	} else {
+		b.WriteString("disabled\n")
+	}
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "POOL-START\tPOOL-END")
+	for _, pool := range n.Pools {
+		end := pool.End
+		if end == "" {
+			end = pool.Start
+		}
+		fmt.Fprintf(w, "%s\t%s\n", pool.Start, end)
+	}
+	w.Flush()
+	if len(n.StaticBIB) > 0 {
+		w = tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "STATIC-BIB\tIPV6\tIPV6-PORT\tIPV4\tIPV4-PORT\tPROTOCOL")
+		for _, bib := range n.StaticBIB {
+			fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%d\t%s\n", bib.Name, bib.IPv6, bib.IPv6Port, bib.IPv4, bib.IPv4Port, bib.Protocol)
+		}
+		w.Flush()
+	}
+	return b.String(), nil
+}
+
+func (e *Engine) showNPTv6Locked() (string, error) {
+	cfg := e.activeConfigLocked()
+	if len(cfg.NPTv6Bindings) == 0 {
+		return "NPTv6: disabled\n", nil
+	}
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "BINDING\tINTERFACE\tINTERNAL\tEXTERNAL")
+	names := make([]string, 0, len(cfg.NPTv6Bindings))
+	for name := range cfg.NPTv6Bindings {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		x := cfg.NPTv6Bindings[name]
+		if x == nil {
+			continue
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", name, x.Interface, x.Internal, x.External)
+	}
+	w.Flush()
+	return b.String(), nil
+}
+
+func (e *Engine) showCGNATLocked() (string, error) {
+	cfg := e.activeConfigLocked()
+	if len(cfg.CGNATRules) == 0 {
+		return "CGNAT: disabled\n", nil
+	}
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "RULE\tINSIDE-PREFIX\tOUTSIDE-POOL\tBLOCK-SIZE\tBLOCKS/IP\tTOTAL-BLOCKS\tZONES")
+	names := make([]string, 0, len(cfg.CGNATRules))
+	for name := range cfg.CGNATRules {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		r := cfg.CGNATRules[name]
+		if r == nil {
+			continue
+		}
+		_, inEnd, outStart, outEnd, err := r.Ranges()
+		if err != nil {
+			continue
+		}
+		inStartIP, inNet, _ := net.ParseCIDR(r.InsidePrefix)
+		_ = inStartIP
+		_ = inEnd
+		insideCount := uint64(1)
+		if inNet != nil {
+			if ones, bits := inNet.Mask.Size(); bits == 32 && ones < 32 {
+				insideCount = uint64(1) << uint(32-ones)
+			}
+		}
+		blocksPerIP := r.BlocksPerOutsideIP()
+		sIP := net.ParseIP(outStart).To4()
+		eIP := net.ParseIP(outEnd).To4()
+		outsideCount := uint64(1)
+		if sIP != nil && eIP != nil {
+			start := uint32(sIP[0])<<24 | uint32(sIP[1])<<16 | uint32(sIP[2])<<8 | uint32(sIP[3])
+			end := uint32(eIP[0])<<24 | uint32(eIP[1])<<16 | uint32(eIP[2])<<8 | uint32(eIP[3])
+			outsideCount = uint64(end-start) + 1
+		}
+		totalBlocks := outsideCount * blocksPerIP
+		capacity := totalBlocks
+		if insideCount < capacity {
+			capacity = insideCount
+		}
+		pool := outStart
+		if outEnd != "" && outEnd != outStart {
+			pool += "-" + outEnd
+		}
+		zones := "any->any"
+		if r.FromZone != "" || r.ToZone != "" {
+			from, to := r.FromZone, r.ToZone
+			if from == "" {
+				from = "any"
+			}
+			if to == "" {
+				to = "any"
+			}
+			zones = from + "->" + to
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d (capacity=%d)\t%s\n", name, r.InsidePrefix, pool, r.BlockSize, blocksPerIP, totalBlocks, capacity, zones)
+	}
+	w.Flush()
+	return b.String(), nil
+}
+
 func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string, error) {
 	tokens = append([]string(nil), tokens...)
 	if len(tokens) >= 2 && tokens[1] != "|" {
@@ -1801,7 +1935,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		tokens[1] = kw
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
-		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ike", "ipsec", "wireguard", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace")
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "nat64", "nptv6", "cgnat", "ike", "ipsec", "wireguard", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace")
 		if err != nil {
 			return "", fmt.Errorf("unknown show security command: %v", err)
 		}
@@ -1952,6 +2086,15 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "wireguard" {
 		return e.showWireGuardLocked()
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "nat64" {
+		return e.showNAT64Locked()
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "nptv6" {
+		return e.showNPTv6Locked()
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "cgnat" {
+		return e.showCGNATLocked()
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "suricata" {
 		return e.showSuricataLocked()
@@ -3203,6 +3346,10 @@ const helpText = `Commands:
   set security wireguard interface <name> listen-port <port> private-key <key> source-address <ip> address <cidr> zone <zone> [mtu <n>] [disabled]
   set security wireguard peer <iface> <peer> public-key <key> endpoint <ip> port <port> allowed-ip <cidr>... [preshared-key <key>] [keepalive <n>] [revoked] [disabled]
   delete security wireguard interface|peer <name> [...]
+  set security nat64 prefix <ipv6-prefix> | pool <ip4-range> | inside-interface <iface> | outside-interface <iface> | static-bib <name> ipv6 <addr> ipv6-port <p> ipv4 <addr> ipv4-port <p> protocol <tcp|udp|icmp> | dns64
+  set security nptv6 binding <name> interface <iface> internal <ipv6-prefix> external <ipv6-prefix>
+  set security cgnat rule <name> inside-prefix <ipv4-cidr> outside-pool <ip4-range> block-size <n> [from-zone <zone>] [to-zone <zone>]
+  delete security nat64|nptv6|cgnat ...
   set security ipsec local-key <private-key-file> / delete security ipsec local-key
   delete security ike proposal|policy|gateway|remote-access <name> [field]
   delete security ipsec proposal|policy|vpn <name> [field]
@@ -3251,6 +3398,9 @@ const helpText = `Commands:
   show security ipsec               IPsec profiles and IKEv2 SA status
   show security ipsec sa            detailed IKEv2 SA status
   show security wireguard           WireGuard interfaces, peers and revocation state
+  show security nat64               NAT64 prefix, pools, interfaces and static BIB entries
+  show security nptv6               NPTv6 interface prefix bindings
+  show security cgnat               CGNAT rules, port-block size and capacity
   show security suricata            Suricata IDS/IPS status, alerts, blocked sources and flows
   show security threat-feed         threat intelligence feed status and entries
   show security routing             FRR/BGP/OSPF/BFD status and learned routes

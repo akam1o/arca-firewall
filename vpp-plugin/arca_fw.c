@@ -138,6 +138,17 @@ typedef struct {
 } arca_nat_t;
 
 typedef struct {
+  char name[ARCA_KEY_NAT];
+  u8 from_zone;
+  u8 to_zone;
+  u16 block_size;
+  u32 inside_start;
+  u32 inside_end;
+  u32 outside_start;
+  u32 outside_end;
+} arca_cgnat_t;
+
+typedef struct {
   u8 used;
   u8 family;
   u8 proto;
@@ -171,6 +182,7 @@ typedef struct {
 #define ARCA_MAX_FLOW_BLOCKS 1024
 #define ARCA_MAX_IPSEC_LOCAL 64
 #define ARCA_MAX_PBR 256
+#define ARCA_MAX_CGNAT 128
 
 typedef struct {
   u8 used;
@@ -260,6 +272,8 @@ typedef struct {
   int n_nat;
   arca_pbr_t pbr[ARCA_MAX_PBR];
   int n_pbr;
+  arca_cgnat_t cgnat[ARCA_MAX_CGNAT];
+  int n_cgnat;
 
   u32 session_limit;
   u32 timeout_tcp_established;
@@ -1447,6 +1461,45 @@ load_config_file (const char *path, char *err, int err_len)
         break;
       }
       pr->table = (u16) table;
+    } else if (strcmp (toks[0], "CGNAT") == 0 && nt == 9) {
+      if (next->n_cgnat >= ARCA_MAX_CGNAT) {
+        snprintf (err, err_len, "line %d: too many cgnat rules", lineno);
+        rc = -1;
+        break;
+      }
+      arca_cgnat_t *cg = &next->cgnat[next->n_cgnat++];
+      memset (cg, 0, sizeof (*cg));
+      snprintf (cg->name, sizeof (cg->name), "%s", toks[1]);
+      if (strcmp (toks[2], "any") != 0) {
+        int z = zone_id (next, toks[2]);
+        if (z <= 0 || z > ARCA_MAX_ZONES) {
+          snprintf (err, err_len, "line %d: invalid cgnat from-zone", lineno);
+          rc = -1;
+          break;
+        }
+        cg->from_zone = (u8) z;
+      }
+      if (strcmp (toks[3], "any") != 0) {
+        int z = zone_id (next, toks[3]);
+        if (z <= 0 || z > ARCA_MAX_ZONES) {
+          snprintf (err, err_len, "line %d: invalid cgnat to-zone", lineno);
+          rc = -1;
+          break;
+        }
+        cg->to_zone = (u8) z;
+      }
+      struct in_addr in;
+      if (inet_pton (AF_INET, toks[4], &in) != 1) { snprintf (err, err_len, "line %d: invalid cgnat inside-start", lineno); rc = -1; break; }
+      cg->inside_start = ntohl (in.s_addr);
+      if (inet_pton (AF_INET, toks[5], &in) != 1) { snprintf (err, err_len, "line %d: invalid cgnat inside-end", lineno); rc = -1; break; }
+      cg->inside_end = ntohl (in.s_addr);
+      if (inet_pton (AF_INET, toks[6], &in) != 1) { snprintf (err, err_len, "line %d: invalid cgnat outside-start", lineno); rc = -1; break; }
+      cg->outside_start = ntohl (in.s_addr);
+      if (inet_pton (AF_INET, toks[7], &in) != 1) { snprintf (err, err_len, "line %d: invalid cgnat outside-end", lineno); rc = -1; break; }
+      cg->outside_end = ntohl (in.s_addr);
+      u32 bs = (u32) strtoul (toks[8], NULL, 10);
+      if (bs < 1 || bs > 64512) { snprintf (err, err_len, "line %d: invalid cgnat block-size", lineno); rc = -1; break; }
+      cg->block_size = (u16) bs;
     } else if (strcmp (toks[0], "RULE") == 0 && nt == 9) {
       if (next->n_rules >= ARCA_MAX_RULES) {
         snprintf (err, err_len, "line %d: too many rules", lineno);
@@ -1677,6 +1730,8 @@ load_config_file (const char *path, char *err, int err_len)
   fw_main.n_nat = next->n_nat;
   memcpy (fw_main.pbr, next->pbr, sizeof (fw_main.pbr));
   fw_main.n_pbr = next->n_pbr;
+  memcpy (fw_main.cgnat, next->cgnat, sizeof (fw_main.cgnat));
+  fw_main.n_cgnat = next->n_cgnat;
   fw_main.session_limit = next->session_limit;
   fw_main.timeout_tcp_established = next->timeout_tcp_established;
   fw_main.timeout_tcp_unreplied = next->timeout_tcp_unreplied;
@@ -2427,6 +2482,67 @@ apply_dnat_rules (arca_shard_t *sh, u8 from_zone, u8 proto, u32 src, u32 dst, u1
 }
 
 static int
+apply_cgnat_rules (arca_shard_t *sh, u8 from_zone, u8 to_zone, u8 proto, u32 o_src, u16 o_sport,
+                   u16 from_vrf, u32 *new_src, u16 *new_sport, u8 *nat_flags,
+                   u8 *port_claimed, char *nat_name, int nat_name_len)
+{
+  for (int i = 0; i < fw_main.n_cgnat; i++) {
+    arca_cgnat_t *r = &fw_main.cgnat[i];
+    if (r->from_zone && r->from_zone != from_zone)
+      continue;
+    if (r->to_zone && r->to_zone != to_zone)
+      continue;
+    if (o_src < r->inside_start || o_src > r->inside_end)
+      continue;
+    u64 usable = 65535 - 1024 + 1;
+    u64 blocks_per_ip = usable / r->block_size;
+    if (!blocks_per_ip) {
+      sh->nat_failures++;
+      return -1;
+    }
+    u64 outside_count = (u64) (r->outside_end - r->outside_start) + 1;
+    u64 total_blocks = outside_count * blocks_per_ip;
+    u64 index = (u64) (o_src - r->inside_start);
+    if (index >= total_blocks) {
+      sh->nat_failures++;
+      return -1;
+    }
+    u32 addr_idx = (u32) (index % outside_count);
+    u64 block_idx = index / outside_count;
+    u32 out_ip = r->outside_start + addr_idx;
+    u16 pstart = (u16) (1024 + block_idx * r->block_size);
+    u16 pend = (u16) (pstart + r->block_size - 1);
+    *nat_flags |= 1;
+    snprintf (nat_name, nat_name_len, "%s", r->name);
+    *new_src = out_ip;
+    if (proto == 6 || proto == 17) {
+      int chosen = -1;
+      if (o_sport >= pstart && o_sport <= pend &&
+          nat_port_claim (out_ip, proto, o_sport, from_vrf))
+        chosen = (int) o_sport;
+      if (chosen < 0) {
+        for (u32 p = pstart; p <= pend; p++) {
+          if (nat_port_claim (out_ip, proto, (u16) p, from_vrf)) {
+            chosen = (int) p;
+            break;
+          }
+        }
+      }
+      if (chosen < 0) {
+        sh->nat_failures++;
+        return -1;
+      }
+      *new_sport = (u16) chosen;
+      *port_claimed = 1;
+    } else {
+      *new_sport = o_sport;
+    }
+    return 1;
+  }
+  return 0;
+}
+
+static int
 apply_snat_rules (arca_shard_t *sh, u8 from_zone, u8 to_zone, u8 proto, u32 o_src, u32 o_dst,
                   u16 o_sport, u16 o_dport, u16 from_vrf, u32 *new_src, u16 *new_sport,
                   u8 *nat_flags, u8 *port_claimed, char *nat_name, int nat_name_len)
@@ -2435,6 +2551,12 @@ apply_snat_rules (arca_shard_t *sh, u8 from_zone, u8 to_zone, u8 proto, u32 o_sr
   *new_sport = o_sport;
   *nat_flags = 0;
   *port_claimed = 0;
+  int cg = apply_cgnat_rules (sh, from_zone, to_zone, proto, o_src, o_sport, from_vrf,
+                              new_src, new_sport, nat_flags, port_claimed, nat_name, nat_name_len);
+  if (cg < 0)
+    return -1;
+  if (cg > 0)
+    return 0;
   for (int i = 0; i < fw_main.n_nat; i++) {
     arca_nat_t *n = &fw_main.nat[i];
     if (n->kind == ARCA_NAT_SNAT) {

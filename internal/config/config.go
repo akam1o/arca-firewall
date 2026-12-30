@@ -66,6 +66,9 @@ type Config struct {
 	IPsecVPNs           map[string]*IPsecVPN           `json:"ipsec_vpns,omitempty"`
 	IKERemoteAccesses   map[string]*IKERemoteAccess    `json:"ike_remote_accesses,omitempty"`
 	WireGuardInterfaces map[string]*WireGuardInterface `json:"wireguard_interfaces,omitempty"`
+	NAT64               *NAT64Config                   `json:"nat64,omitempty"`
+	NPTv6Bindings       map[string]*NPTv6Binding       `json:"nptv6_bindings,omitempty"`
+	CGNATRules          map[string]*CGNATRule          `json:"cgnat_rules,omitempty"`
 	Suricata            SuricataConfig                 `json:"suricata"`
 	ThreatFeeds         map[string]ThreatFeed          `json:"threat_feeds,omitempty"`
 	Routing             *RoutingConfig                 `json:"routing,omitempty"`
@@ -224,6 +227,8 @@ func NewDefault() Config {
 		IPsecVPNs:           map[string]*IPsecVPN{},
 		IKERemoteAccesses:   map[string]*IKERemoteAccess{},
 		WireGuardInterfaces: map[string]*WireGuardInterface{},
+		NPTv6Bindings:       map[string]*NPTv6Binding{},
+		CGNATRules:          map[string]*CGNATRule{},
 		NamedAddresses:      map[string]NamedAddress{},
 		AddressSets:         map[string]AddressSet{},
 		Schedules:           map[string]Schedule{},
@@ -315,6 +320,12 @@ func (c *Config) EnsureDefaults() {
 	}
 	if c.WireGuardInterfaces == nil {
 		c.WireGuardInterfaces = map[string]*WireGuardInterface{}
+	}
+	if c.NPTv6Bindings == nil {
+		c.NPTv6Bindings = map[string]*NPTv6Binding{}
+	}
+	if c.CGNATRules == nil {
+		c.CGNATRules = map[string]*CGNATRule{}
 	}
 	if c.NamedAddresses == nil {
 		c.NamedAddresses = map[string]NamedAddress{}
@@ -474,6 +485,26 @@ func (c Config) Clone() Config {
 		if v != nil {
 			cp := *v
 			out.IKERemoteAccesses[k] = &cp
+		}
+	}
+	if c.NAT64 != nil {
+		n := *c.NAT64
+		n.Pools = append([]NAT64Pool(nil), c.NAT64.Pools...)
+		n.StaticBIB = append([]NAT64StaticBIB(nil), c.NAT64.StaticBIB...)
+		out.NAT64 = &n
+	}
+	out.NPTv6Bindings = make(map[string]*NPTv6Binding, len(c.NPTv6Bindings))
+	for k, v := range c.NPTv6Bindings {
+		if v != nil {
+			cp := *v
+			out.NPTv6Bindings[k] = &cp
+		}
+	}
+	out.CGNATRules = make(map[string]*CGNATRule, len(c.CGNATRules))
+	for k, v := range c.CGNATRules {
+		if v != nil {
+			cp := *v
+			out.CGNATRules[k] = &cp
 		}
 	}
 	out.WireGuardInterfaces = make(map[string]*WireGuardInterface, len(c.WireGuardInterfaces))
@@ -958,6 +989,15 @@ func (c Config) Validate() error {
 	if err := c.validateWireGuard(); err != nil {
 		return err
 	}
+	if err := c.validateNAT64(); err != nil {
+		return err
+	}
+	if err := c.validateNPTv6(); err != nil {
+		return err
+	}
+	if err := c.validateCGNAT(); err != nil {
+		return err
+	}
 	seenKeys := map[string]bool{}
 	seenMarks := map[uint32]string{}
 	for i, p := range c.Policies {
@@ -1303,6 +1343,7 @@ func (c *Config) Normalize() {
 	c.normalizeScreens()
 	c.normalizeIPsecProfiles()
 	c.normalizeWireGuard()
+	c.normalizeTransition()
 	c.normalizeIKEIPsecHierarchy()
 	normalizeSuricataConfig(&c.Suricata)
 	c.normalizeThreatFeeds()
@@ -2804,6 +2845,7 @@ func (c Config) Render() string {
 	b.WriteString("    }\n")
 	c.renderIKEHuman(&b)
 	c.renderWireGuardHuman(&b)
+	c.renderTransitionHuman(&b)
 	b.WriteString("    ipsec {\n")
 	if c.IPsecLocalKey != "" {
 		fmt.Fprintf(&b, "        local-key %s;\n", c.IPsecLocalKey)

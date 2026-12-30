@@ -33,6 +33,8 @@ type VPPDataPlane struct {
 	appliedConfig  config.Config
 	policyRoutes   []routing.PolicyRoute
 	hasApplied     bool
+	nat64Applied   bool
+	npt66Applied   bool
 }
 
 // NewVPPDataPlane returns the production VPP + Linux management data plane.
@@ -119,6 +121,14 @@ func (d *VPPDataPlane) Apply(cfg, previous config.Config) error {
 		return err
 	}
 	if err := d.reconcileWireGuard(cfg, previous); err != nil {
+		d.ipsecDirty = true
+		return err
+	}
+	if err := d.reconcileNAT64(cfg, previous); err != nil {
+		d.ipsecDirty = true
+		return err
+	}
+	if err := d.reconcileNPTv6(cfg, previous); err != nil {
 		d.ipsecDirty = true
 		return err
 	}
@@ -417,6 +427,31 @@ func renderVPPConfigAt(cfg config.Config, now time.Time, pbrRoutes []routing.Pol
 			proto = "any"
 		}
 		fmt.Fprintf(&b, "PBR %s %s %s %s %d %d\n", from, src, dst, proto, pr.DestinationPort, pr.Table)
+	}
+
+	cgnatNames := make([]string, 0, len(cfg.CGNATRules))
+	for name := range cfg.CGNATRules {
+		cgnatNames = append(cgnatNames, name)
+	}
+	sort.Strings(cgnatNames)
+	for _, name := range cgnatNames {
+		r := cfg.CGNATRules[name]
+		if r == nil {
+			continue
+		}
+		inStart, inEnd, outStart, outEnd, err := r.Ranges()
+		if err != nil {
+			continue
+		}
+		from := r.FromZone
+		if from == "" {
+			from = "any"
+		}
+		to := r.ToZone
+		if to == "" {
+			to = "any"
+		}
+		fmt.Fprintf(&b, "CGNAT %s %s %s %s %s %s %s %d\n", name, from, to, inStart, inEnd, outStart, outEnd, r.BlockSize)
 	}
 
 	for _, p := range cfg.Policies {

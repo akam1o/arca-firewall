@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	securityTargets     = []string{"zones", "policies", "address-book", "nat", "ike", "ipsec", "wireguard", "flow", "schedules", "threat-feed", "screen"}
+	securityTargets     = []string{"zones", "policies", "address-book", "nat", "ike", "ipsec", "wireguard", "nat64", "nptv6", "cgnat", "flow", "schedules", "threat-feed", "screen"}
 	securityZoneTargets = []string{"security-zone"}
 	interfaceKeywords   = []string{"interfaces", "interface"}
 	matchKeywords       = []string{
@@ -90,6 +90,12 @@ func (c *Config) setSecurity(args []string) error {
 		return c.setSecurityIPsec(args[1:])
 	case "wireguard":
 		return c.setSecurityWireGuard(args[1:])
+	case "nat64":
+		return c.setSecurityNAT64(args[1:])
+	case "nptv6":
+		return c.setSecurityNPTv6(args[1:])
+	case "cgnat":
+		return c.setSecurityCGNAT(args[1:])
 	case "threat-feed":
 		return c.setThreatFeed(args[1:])
 	case "flow":
@@ -253,6 +259,12 @@ func (c *Config) deleteSecurity(args []string) error {
 		return c.deleteSecurityIPsec(args[1:])
 	case "wireguard":
 		return c.deleteSecurityWireGuard(args[1:])
+	case "nat64":
+		return c.deleteSecurityNAT64(args[1:])
+	case "nptv6":
+		return c.deleteSecurityNPTv6(args[1:])
+	case "cgnat":
+		return c.deleteSecurityCGNAT(args[1:])
 	case "threat-feed":
 		return c.deleteThreatFeed(args[1:])
 	case "flow":
@@ -1197,6 +1209,7 @@ func (c Config) RenderSet() string {
 	}
 	b.WriteString(c.RenderIKEIPsecSet())
 	b.WriteString(c.RenderWireGuardSet())
+	b.WriteString(c.RenderTransitionSet())
 	scheduleNames := make([]string, 0, len(c.Schedules))
 	for name := range c.Schedules {
 		scheduleNames = append(scheduleNames, name)
