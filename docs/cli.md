@@ -123,6 +123,8 @@ set system auth oidc provider <name> issuer <url> [client-id <id>] [client-secre
 set system auth oidc provider <name> user-role|group-role <name> role <role>
 set system auth mtls ca <file> [crl <file>] | user-role|group-role <name> role <role>
 set system auth api-token <name> token <secret> role <role> [scope <scope>]... [expires-at <RFC3339>] [revoked]
+set system snmp enabled <true|false> | listen <host:port> | engine-id <hex>
+set system snmp v3 user <name> auth-protocol <SHA|SHA-256|NONE> auth-password <secret> priv-protocol <AES|NONE> priv-password <secret> [security-level <level>]
 set management allowed-source <ip-or-cidr>
 set telemetry ipfix collector <host> port <port> [protocol <udp|tcp>] [source-id <id>] [interval <seconds>]
 set telemetry syslog host <host> port <port> [protocol <udp|tcp>] [facility <name>]

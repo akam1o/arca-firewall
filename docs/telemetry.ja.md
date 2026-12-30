@@ -1,9 +1,11 @@
-# IPFIX・Syslog・通信量上位・パケット診断・CLI 出力（v0.17）
+# IPFIX・Syslog・通信量上位・パケット診断・SNMPv3・キャプチャ・サポートバンドル（v0.17、v0.32 更新）
 
 [English](telemetry.md) | 日本語
 
 v0.17 ではフローエクスポート、セッションログ、通信量の可視化、パケット処理の診断、
-機械可読／詳細な CLI 出力を追加しました。
+機械可読／詳細な CLI 出力を追加しました。v0.32 では読み取り専用 SNMPv3/USM エージェント、
+対象とサイズを限定した PCAP キャプチャ、秘密情報と PCAP を除外したサポートバンドルを
+追加しました。
 
 ## IPFIX・Syslog 設定
 
@@ -77,6 +79,67 @@ show configuration | display xml
 アドレス帳、アプリケーション、ゾーン保護、設定に対応します。`| no-more` は CLI が
 ページングを行わないため何もしない指定として受け付けます。
 
+## SNMPv3 エージェント（v0.32）
+
+```
+set system snmp enabled true
+set system snmp listen 127.0.0.1:1161
+set system snmp engine-id 80001f8880a1b2c3d4e5f6
+set system snmp v3 user monitor auth-protocol SHA-256 auth-password <認証パスワード> \
+    priv-protocol AES priv-password <暗号化パスワード> security-level authPriv
+```
+
+- 組み込みエージェントは読み取り専用 SNMPv3 で、USM ユーザーに対応します。
+  `security-level` は `noAuthNoPriv`、`authNoPriv`、`authPriv`、認証プロトコルは
+  `SHA`（HMAC-SHA-96）と `SHA-256`（HMAC-SHA-256-128）、暗号化は `AES`
+  （AES-128-CFB）です。パスワードは 8 文字以上必要です。
+- 対応 PDU: GetRequest、GetNextRequest、GetBulkRequest、エンジン探索 Report。
+  エンタープライズ `1.3.6.1.4.1.32473` 配下の OID で次を公開します:
+  - `.1.1.0` sysDescr、`.1.2.0` sysName、`.1.3.0` バージョン、
+    `.1.4.0` HA 有効、`.1.5.0` HA アクティブ
+  - `.2.1.0` アクティブセッション、`.2.2.0` セッション上限、
+    `.2.3.0` デフォルト破棄、`.2.4.0` セッション上限破棄、
+    `.2.5.0` NAT 失敗、`.2.6.0` ポリシー数、`.2.7.0` ゾーン数、
+    `.2.8.0` ルート数
+- 値は `show system status` と Prometheus メトリクスと同じ稼働設定・カウンタを
+  使用するため、SNMP ポーリング結果を CLI 出力と照合できます。人間向け表示・API・
+  監査ログでは SNMP パスワードを伏せます。
+
+## パケットキャプチャ（v0.32）
+
+```
+capture interface host-eth1 protocol tcp source 192.0.2.0/24 destination 198.51.100.0/24 \
+    port 443 max-packets 500 max-bytes 1048576 snaplen 128 duration 10 file web.pcap
+```
+
+- `capture` は指定インターフェース（または `zone` を `vpp-ifaces.conf` と設定ゾーン
+  から単一インターフェースへ解決）で `tcpdump` を実行し、プロトコル、送信元／宛先
+  CIDR、ポートで絞り込みます。
+- 上限: `max-packets`（既定 1000、最大 100000）、`max-bytes`（既定 1 MiB、最大
+  100 MiB）、`snaplen`（既定 128）、`duration` 秒（既定 10、最大 300）。生成 PCAP は
+  パケット境界でのみ切り詰め、パケット数・バイト上限を適用します。
+- ファイルは `/var/lib/arca-firewall/captures/` に 0600 で書き込みます
+  （`file <name>` は単純ファイル名）。`capture` には admin ロールが必要です。
+  `tcpdump` の導入が必要です（Debian パッケージでは `Suggests: tcpdump`）。
+
+## サポートバンドル（v0.32）
+
+```
+arcafwctl support-bundle /tmp/arca-support.tar.gz
+arcafwctl support-bundle /tmp/arca-support.tar.gz include-captures
+arcafwctl support-bundle /tmp/arca-support.tar.gz include-secrets
+```
+
+- デーモンが `manifest.json`、`config.set`、`config.render`、`status.txt`、
+  `audit.json`、必要に応じて `sessions.txt` を含む tar.gz を作成し、CLI が応答を
+  デコードしてローカルへ 0600 で書き込みます。
+- **秘密情報とパケットキャプチャは既定で除外**されます。`config.set`、
+  `config.render`、status、audit は伏せ字化され、キャプチャディレクトリのファイルは
+  含まれません。`include-captures` で `captures/*.pcap` を明示的に追加し、
+  `include-secrets` で伏せ字なしの set 設定を含めます（RBAC 有効な admin のみ）。
+- サポートバンドル生成は監査ログに記録され、manifest に inclusion フラグとファイル
+  一覧を記録します。
+
 ## 制約
 
 - VPP プラグインはセッションごとのパケット数・バイト数を記録し、IPFIX は現在のセッション
@@ -91,3 +154,8 @@ show configuration | display xml
   情報から実際の出力経路までは表示しません。
 - 構造化出力は上記コマンドに対応し、未対応の show コマンドに `display json`／`display xml`
   を付けると明示的なエラーを返します。
+- SNMPv3 は読み取り専用の Get/GetNext/GetBulk と USM SHA/SHA-256・AES-128-CFB に
+  対応します。SNMPv1/v2c、SET、トラップ、追加 MIB は未実装です。
+- パケットキャプチャはホストの `tcpdump` コマンドを使用し、指定した Linux／VPP ホスト
+  インターフェースで取得します（VPP グラフ内では取得しません）。キャプチャファイルは
+  デーモンホストのキャプチャディレクトリに残るため、別途 `scp` などで取得します。

@@ -1,9 +1,10 @@
-# IPFIX, Syslog, top talkers, packet tracing and CLI output (v0.17)
+# IPFIX, Syslog, top talkers, packet tracing, SNMPv3, capture and support bundles (v0.17, updated v0.32)
 
 English | [日本語](telemetry.ja.md)
 
 v0.17 adds flow export, session logging, traffic visibility, packet tracing and
-machine-readable/rich CLI output.
+machine-readable/rich CLI output. v0.32 adds a read-only SNMPv3/USM agent,
+scoped/size-limited PCAP capture and sanitized support bundles.
 
 ## IPFIX and Syslog configuration
 
@@ -82,6 +83,70 @@ diagnostics, flow sessions, NAT, address books, applications, zone protection
 and configuration. `| no-more` is accepted as a no-op because the CLI does not
 paginate output.
 
+## SNMPv3 agent (v0.32)
+
+```
+set system snmp enabled true
+set system snmp listen 127.0.0.1:1161
+set system snmp engine-id 80001f8880a1b2c3d4e5f6
+set system snmp v3 user monitor auth-protocol SHA-256 auth-password <auth-secret> \
+    priv-protocol AES priv-password <priv-secret> security-level authPriv
+```
+
+- The built-in agent is read-only SNMPv3 with USM users:
+  `security-level` `noAuthNoPriv`, `authNoPriv` or `authPriv`; auth protocols
+  `SHA` (HMAC-SHA-96) and `SHA-256` (HMAC-SHA-256-128); privacy `AES`
+  (AES-128-CFB). Passwords must be at least 8 characters.
+- Supported PDUs: GetRequest, GetNextRequest, GetBulkRequest and engine
+  discovery Report. Data OIDs under enterprise `1.3.6.1.4.1.32473` expose:
+  - `.1.1.0` sysDescr, `.1.2.0` sysName, `.1.3.0` version,
+    `.1.4.0` HA enabled, `.1.5.0` HA active
+  - `.2.1.0` active sessions, `.2.2.0` session limit,
+    `.2.3.0` default drops, `.2.4.0` session-limit drops,
+    `.2.5.0` NAT failures, `.2.6.0` policy count, `.2.7.0` zone count,
+    `.2.8.0` route count
+- These values use the same active configuration and counters as
+  `show system status` and Prometheus metrics, so SNMP polls can be compared
+  directly with CLI output. Human/API/audit output masks SNMP passwords.
+
+## Packet capture (v0.32)
+
+```
+capture interface host-eth1 protocol tcp source 192.0.2.0/24 destination 198.51.100.0/24 \
+    port 443 max-packets 500 max-bytes 1048576 snaplen 128 duration 10 file web.pcap
+```
+
+- `capture` runs `tcpdump` on a scoped interface (or resolves a `zone` to a
+  single interface using `vpp-ifaces.conf` and configured zones), applying
+  protocol, source/destination CIDR and port filters.
+- Limits: `max-packets` (default 1000, max 100000), `max-bytes` (default
+  1 MiB, max 100 MiB), `snaplen` (default 128), `duration` seconds (default 10,
+  max 300). The resulting PCAP is rewritten/truncated only at packet
+  boundaries to enforce packet and byte limits.
+- Files are written with mode 0600 to `/var/lib/arca-firewall/captures/`
+  (simple filename via `file <name>`); `capture` requires an admin role.
+  `tcpdump` must be installed (`Suggests: tcpdump` in the Debian package).
+
+## Support bundles (v0.32)
+
+```
+arcafwctl support-bundle /tmp/arca-support.tar.gz
+arcafwctl support-bundle /tmp/arca-support.tar.gz include-captures
+arcafwctl support-bundle /tmp/arca-support.tar.gz include-secrets
+```
+
+- The daemon creates a tar.gz containing `manifest.json`, `config.set`,
+  `config.render`, `status.txt`, `audit.json` and (when available)
+  `sessions.txt`. The CLI decodes the response and writes the file locally
+  (mode 0600).
+- **Secrets and packet captures are excluded by default**: `config.set`,
+  `config.render`, status and audit output are redacted, and files under the
+  capture directory are not included. `include-captures` explicitly adds
+  `captures/*.pcap`; `include-secrets` explicitly includes the unredacted
+  set configuration and is allowed only for an RBAC-enabled admin.
+- Support-bundle generation is audited; the bundle manifest records the
+  inclusion flags and file list.
+
 ## Limitations
 
 - The VPP plugin tracks packet and byte counts per session; IPFIX exports
@@ -97,3 +162,9 @@ paginate output.
   outgoing route.
 - Structured output is available for the listed commands; unsupported show
   commands return an explicit error with `display json`/`display xml`.
+- SNMPv3 supports read-only Get/GetNext/GetBulk with USM SHA/SHA-256 and
+  AES-128-CFB; SNMPv1/v2c, SET, traps and additional MIBs are not implemented.
+- Packet capture uses the host `tcpdump` command and captures on the specified
+  Linux/VPP host interface; it does not capture inside the VPP graph. Capture
+  files remain on the daemon host under the capture directory and must be
+  retrieved separately (for example with `scp`).

@@ -191,5 +191,10 @@ VPP を再起動し、サービス／status を待って `/etc/arca-firewall/con
   必要です。Terraform の `destroy` は state のみ削除しファイアウォール設定を保持し、
   ライブ `ansible-playbook` によるコレクションテストは同梱していません
   （[rest-api.ja.md](rest-api.ja.md) 参照）。
+- SNMPv3 は読み取り専用の Get/GetNext/GetBulk（SHA/SHA-256 + AES-128-CFB）のみで、
+  SNMPv1/v2c、SET、トラップは未実装です。パケットキャプチャはホストの `tcpdump` を
+  使用し、`/var/lib/arca-firewall/captures/` にファイルを書き込みます。サポート
+  バンドルは既定で秘密情報とキャプチャを除外し、明示指定は監査ログに記録されます
+  （[telemetry.ja.md](telemetry.ja.md) 参照）。
 - 本ドキュメントのベースライン値は短時間の VM 観測値であり性能保証ではありません。
   168 時間連続負荷試験は v1.0 公開後の計画です。

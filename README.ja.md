@@ -161,6 +161,24 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### SNMPv3・パケットキャプチャ・サポートバンドル（v0.32）
+
+- `system snmp`（`enabled`、`listen`、`engine-id`、`v3 user ...`）で読み取り専用
+  SNMPv3/USM エージェントを追加しました。SHA/SHA-256 認証、AES-128-CFB 暗号化、
+  Get/GetNext/GetBulk/探索に対応し、`1.3.6.1.4.1.32473` 配下の OID で識別情報、
+  HA ロール、セッション、破棄、NAT 失敗、ポリシー／ゾーン／ルート数を CLI／
+  Prometheus と整合する値で公開します。
+- 対象とサイズを限定した PCAP キャプチャ（`capture interface|zone ...`）を追加
+  しました。プロトコル／送信元／宛先／ポート絞り込み、max-packets、max-bytes、
+  snaplen、duration とパケット境界での切り詰めに対応し、admin 権限でキャプチャ
+  ディレクトリへ書き込みます。
+- 秘密情報と PCAP を除外したサポートバンドル（`arcafwctl support-bundle <file>`）を
+  追加しました。tar.gz に manifest、伏せ字済み設定／status／audit／sessions を含め、
+  既定では秘密情報とキャプチャを含めません。`include-captures`／`include-secrets` で
+  明示的に追加できます（秘密情報は RBAC 有効な admin のみ）。
+- 英語・日本語のテレメトリ、CLI、アーキテクチャ、互換性、運用、README、ロードマップ
+  を更新し、`Suggests: tcpdump` を追加、バージョン情報を 0.32.0 に更新しました。
+
 ### 外部認証・権限限定 API トークン・mTLS（v0.31）
 
 - RBAC ロールへ対応付ける外部認証の `system auth` 設定を追加しました:
@@ -482,7 +500,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.31.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.32.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -795,6 +813,11 @@ arca-fw# show security nat
   必要です。Terraform の `destroy` は state のみ削除しファイアウォール設定を保持し、
   ライブ `ansible-playbook` によるコレクションテストは同梱していません
   （[docs/rest-api.ja.md](docs/rest-api.ja.md) 参照）。
+- SNMPv3 は読み取り専用の Get/GetNext/GetBulk（SHA/SHA-256 + AES-128-CFB）のみで、
+  SNMPv1/v2c、SET、トラップは未実装です。パケットキャプチャはホストの `tcpdump` を
+  使用し、`/var/lib/arca-firewall/captures/` にファイルを書き込みます。サポート
+  バンドルは既定で秘密情報とキャプチャを除外し、明示指定は監査ログに記録されます
+  （[docs/telemetry.ja.md](docs/telemetry.ja.md) 参照）。
 - 運用ベースラインの値は短時間の VM 観測値であり性能保証ではありません。168 時間連続
   負荷試験は v1.0 公開後の計画です（[docs/operations.ja.md](docs/operations.ja.md)
   参照）。

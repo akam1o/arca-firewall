@@ -107,6 +107,24 @@ arca-firewalld
   ルーティング（許可後）で送信元変換を同じセッションエントリで行い、双方向変換を
   提供します。`TraceFlow` もプール／twice／hairpin の変換を予測します。
 
+## SNMPv3・パケットキャプチャ・サポートバンドル（v0.32）
+
+- `internal/snmp` は読み取り専用 SNMPv3/USM UDP エージェント（SHA/SHA-256 認証、
+  AES-128-CFB 暗号化、Get/GetNext/GetBulk/探索 Report）を実装します。
+  `config.SNMPConfig`（`system snmp`）が待ち受けアドレス、エンジン ID、USM
+  ユーザーを保持します。デーモンはコミット時に `syncRuntimeLocked` でエージェントを
+  更新し、`Engine.SNMPData` が CLI ステータス／Prometheus カウンタと整合する
+  `1.3.6.1.4.1.32473` 配下の OID を公開します。
+- `internal/capture` は対象を絞った `tcpdump` 実行を組み立て、パケット境界でのみ
+  PCAP を書き換えてパケット数・バイト上限を適用します。`Engine.captureLocked` は
+  ゾーン／インターフェース解決、キャプチャディレクトリへの 0600 書き込みを行い、
+  admin 権限を要求します。
+- `Engine.SupportBundle` は manifest、伏せ字済み設定／status／audit／sessions を含む
+  tar.gz を作成します。秘密情報とキャプチャファイルは既定で除外し、
+  `include-secrets` は RBAC 有効な admin のみ許可、`include-captures` は明示的に
+  キャプチャを追加します。`arcafwctl support-bundle` がデコードしてローカルへ
+  書き込みます。
+
 ## 外部認証・API トークン・mTLS（v0.31）
 
 - `internal/config` は `system auth` 配下に `AuthConfig` を追加します。RADIUS／

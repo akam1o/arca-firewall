@@ -123,6 +123,10 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.32 では `snmp` 設定（`system snmp enabled|listen|engine-id|v3 user ...`）を
+  JSON／XML に追加し、運用コマンド `capture`、`support-bundle`（および
+  `arcafwctl support-bundle`）を追加します。既存の設定・コマンドは変更せず、
+  サポートバンドルは既定で秘密情報とキャプチャを除外します。
 - v0.31 では `auth` 設定（`system auth radius|tacacs|oidc|mtls|api-token`）と
   JSON／NETCONF XML の `auth` フィールドを追加します。REST／Web／gRPC 認証は外部
   RADIUS／TACACS+／OIDC、権限限定 API トークン、任意の mTLS を受け付け、従来の

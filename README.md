@@ -182,6 +182,25 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### SNMPv3, packet capture and support bundles (v0.32)
+
+- Added a read-only SNMPv3/USM agent configured under `system snmp`
+  (`enabled`, `listen`, `engine-id`, `v3 user ...`) with SHA/SHA-256
+  authentication, AES-128-CFB privacy and Get/GetNext/GetBulk/discovery. Data
+  OIDs under `1.3.6.1.4.1.32473` expose identity, HA role, session counters,
+  drops, NAT failures, policy/zone/route counts matching CLI/Prometheus data.
+- Added scoped, size-limited PCAP capture (`capture interface|zone ...`):
+  protocol/source/destination/port filters, max-packets, max-bytes, snaplen,
+  duration and packet-boundary PCAP truncation, written under the capture
+  directory with admin authorization.
+- Added sanitized support bundles (`arcafwctl support-bundle <file>`): tar.gz
+  with manifest, redacted config/status/audit/sessions. Secrets and packet
+  captures are excluded by default; `include-captures` and `include-secrets`
+  explicitly add them (secrets require an RBAC-enabled admin).
+- Updated English/Japanese telemetry, CLI, architecture, compatibility,
+  operations, README and roadmap docs; added `Suggests: tcpdump` and bumped
+  version metadata to 0.32.0.
+
 ### External authentication, scoped API tokens and mTLS (v0.31)
 
 - Added `system auth` configuration for external authentication mapped to RBAC
@@ -531,7 +550,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.31.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.32.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -851,6 +870,11 @@ arca-fw# show security nat
   credential; Terraform `destroy` only removes state (retains firewall
   configuration), and live `ansible-playbook` collection tests are not bundled.
   See [docs/rest-api.md](docs/rest-api.md).
+- SNMPv3 is read-only Get/GetNext/GetBulk (SHA/SHA-256 + AES-128-CFB); SNMPv1/v2c,
+  SET and traps are not implemented. Packet capture uses host `tcpdump` and
+  writes files on the daemon host under `/var/lib/arca-firewall/captures/`.
+  Support bundles exclude secrets and captures by default; explicit inclusion
+  flags are audited. See [docs/telemetry.md](docs/telemetry.md).
 - Operational baseline numbers are short VM observations, not performance
   guarantees; the 168-hour sustained load test is planned after v1.0. See
   [docs/operations.md](docs/operations.md).

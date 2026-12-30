@@ -121,6 +121,24 @@ touching the data plane.
   same session entry, giving bidirectional translation. `TraceFlow` predicts
   pool/twice/hairpin translations.
 
+## SNMPv3, packet capture and support bundles (v0.32)
+
+- `internal/snmp` implements a read-only SNMPv3/USM UDP agent (SHA/SHA-256
+  authentication, AES-128-CFB privacy, Get/GetNext/GetBulk/discovery Report).
+  `config.SNMPConfig` (`system snmp`) defines listen address, engine ID and USM
+  users. The daemon starts/stops the agent on commit via `syncRuntimeLocked`
+  and exposes `Engine.SNMPData` OIDs under `1.3.6.1.4.1.32473` mirroring CLI
+  status and Prometheus counters.
+- `internal/capture` builds scoped `tcpdump` invocations, enforces packet/byte
+  limits by rewriting the PCAP only at packet boundaries, and `Engine.captureLocked`
+  resolves zone-to-interface mappings, writes mode-0600 PCAPs under the capture
+  directory and requires admin authorization.
+- `Engine.SupportBundle` creates a tar.gz with manifest, redacted config/status/
+  audit/sessions; secrets and capture files are excluded by default, and
+  `include-secrets` requires an RBAC-enabled admin while `include-captures`
+  explicitly adds capture files. `arcafwctl support-bundle` decodes and writes
+  the archive locally.
+
 ## External authentication, API tokens and mTLS (v0.31)
 
 - `internal/config` adds `AuthConfig` under `system auth`: RADIUS/TACACS+

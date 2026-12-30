@@ -133,6 +133,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.32 adds additive `snmp` configuration (`system snmp enabled|listen|engine-id|v3
+  user ...`) in JSON/XML and the operational commands `capture` and
+  `support-bundle` (plus `arcafwctl support-bundle`). Existing commands and
+  configuration remain unchanged; secrets and captures are excluded from
+  support bundles by default.
 - v0.31 adds additive `auth` configuration (`system auth radius|tacacs|oidc|mtls|
   api-token`) and JSON/NETCONF XML fields (`auth`). REST/Web/gRPC authentication
   accepts external RADIUS/TACACS+/OIDC, scoped API tokens and optional mTLS

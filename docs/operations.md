@@ -197,5 +197,10 @@ This list consolidates limitations from the feature guides:
   admin credential; Terraform `destroy` only removes state (retains firewall
   configuration); live `ansible-playbook` collection tests are not bundled
   (see [rest-api.md](rest-api.md)).
+- SNMPv3 is read-only Get/GetNext/GetBulk (SHA/SHA-256 + AES-128-CFB); SNMPv1/v2c,
+  SET and traps are not implemented. Packet capture uses host `tcpdump` and writes
+  files on the daemon host under `/var/lib/arca-firewall/captures/`. Support
+  bundles exclude secrets and captures by default; explicit inclusion flags are
+  audited (see [telemetry.md](telemetry.md)).
 - Baseline numbers in this document are short VM observations, not performance
   guarantees; the 168-hour sustained load test is planned after v1.0.
