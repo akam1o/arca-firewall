@@ -118,6 +118,10 @@ func (d *VPPDataPlane) Apply(cfg, previous config.Config) error {
 		d.ipsecDirty = true
 		return err
 	}
+	if err := d.reconcileWireGuard(cfg, previous); err != nil {
+		d.ipsecDirty = true
+		return err
+	}
 	if err := d.reconcileIPsec(cfg, previous); err != nil {
 		d.ipsecDirty = true
 		return err
@@ -200,6 +204,9 @@ func vppZones(cfg config.Config) map[string]bool {
 	}
 	for _, p := range cfg.EffectiveIPsecProfiles() {
 		zones[p.Zone] = true
+	}
+	for _, wg := range cfg.ActiveWireGuardInterfaces() {
+		zones[wg.Zone] = true
 	}
 	return zones
 }
@@ -355,6 +362,12 @@ func renderVPPConfigAt(cfg config.Config, now time.Time, pbrRoutes []routing.Pol
 		}
 		emitted[p.TunnelInterface()] = true
 		fmt.Fprintf(&b, "IFACE %s %s\n", p.TunnelInterface(), p.Zone)
+	}
+	for _, wg := range cfg.ActiveWireGuardInterfaces() {
+		if !zones[wg.Zone] {
+			continue
+		}
+		fmt.Fprintf(&b, "IFACE %s %s\n", wg.Name, wg.Zone)
 	}
 	for _, p := range profiles {
 		fmt.Fprintf(&b, "IPSEC_LOCAL %s %s\n", p.LocalAddress, p.RemoteAddress)

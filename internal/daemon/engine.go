@@ -1220,6 +1220,23 @@ func (e *Engine) Metrics() (string, error) {
 	fmt.Fprintf(&b, "arca_firewall_sessions_limit %d\n", stats.Max)
 	b.WriteString("# TYPE arca_firewall_ipsec_profiles gauge\n")
 	fmt.Fprintf(&b, "arca_firewall_ipsec_profiles %d\n", len(cfg.EffectiveIPsecProfiles()))
+	wireguardIfaces := cfg.ActiveWireGuardInterfaces()
+	wireguardPeers := 0
+	for _, wg := range wireguardIfaces {
+		wireguardPeers += len(wg.ActivePeers())
+	}
+	b.WriteString("# TYPE arca_firewall_wireguard_interfaces gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_wireguard_interfaces %d\n", len(wireguardIfaces))
+	b.WriteString("# TYPE arca_firewall_wireguard_peers gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_wireguard_peers %d\n", wireguardPeers)
+	b.WriteString("# TYPE arca_firewall_ike_remote_access_clients gauge\n")
+	activeRA := 0
+	for _, ra := range cfg.IKERemoteAccesses {
+		if ra != nil && !ra.Revoked && !ra.Disabled {
+			activeRA++
+		}
+	}
+	fmt.Fprintf(&b, "arca_firewall_ike_remote_access_clients %d\n", activeRA)
 	b.WriteString("# TYPE arca_firewall_suricata_alerts_total counter\n")
 	keys := make([]string, 0, len(e.SuricataAlertCounts))
 	for k := range e.SuricataAlertCounts {
@@ -1718,6 +1735,62 @@ func applyPipeline(out string, pipeline []string) (string, error) {
 	return strings.Join(lines, "\n") + "\n", nil
 }
 
+func (e *Engine) showWireGuardLocked() (string, error) {
+	cfg := e.activeConfigLocked()
+	if len(cfg.WireGuardInterfaces) == 0 {
+		return "WireGuard: disabled\n", nil
+	}
+	var b strings.Builder
+	names := make([]string, 0, len(cfg.WireGuardInterfaces))
+	for name := range cfg.WireGuardInterfaces {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	activeIfaces := 0
+	activePeers := 0
+	for _, name := range names {
+		wg := cfg.WireGuardInterfaces[name]
+		if wg == nil {
+			continue
+		}
+		state := "up"
+		if wg.Disabled {
+			state = "disabled"
+		} else {
+			activeIfaces++
+		}
+		peers := wg.ActivePeers()
+		if !wg.Disabled {
+			activePeers += len(peers)
+		}
+		fmt.Fprintf(&b, "WireGuard interface %s: zone=%s listen-port=%d source=%s address=%s mtu=%d state=%s peers=%d\n",
+			name, wg.Zone, wg.ListenPort, wg.SourceAddress, wg.Address, wg.MTU, state, len(peers))
+		w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "  PEER\tENDPOINT\tPORT\tALLOWED-IPS\tKEEPALIVE\tSTATE")
+		pnames := make([]string, 0, len(wg.Peers))
+		for pname := range wg.Peers {
+			pnames = append(pnames, pname)
+		}
+		sort.Strings(pnames)
+		for _, pname := range pnames {
+			peer := wg.Peers[pname]
+			if peer == nil {
+				continue
+			}
+			pstate := "active"
+			if peer.Revoked {
+				pstate = "revoked"
+			} else if peer.Disabled {
+				pstate = "disabled"
+			}
+			fmt.Fprintf(w, "  %s\t%s\t%d\t%s\t%d\t%s\n", pname, peer.Endpoint, peer.EndpointPort, strings.Join(peer.AllowedIPs, ","), peer.Keepalive, pstate)
+		}
+		w.Flush()
+	}
+	fmt.Fprintf(&b, "WireGuard active: interfaces=%d peers=%d\n", activeIfaces, activePeers)
+	return b.String(), nil
+}
+
 func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string, error) {
 	tokens = append([]string(nil), tokens...)
 	if len(tokens) >= 2 && tokens[1] != "|" {
@@ -1728,7 +1801,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		tokens[1] = kw
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
-		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ike", "ipsec", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace")
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ike", "ipsec", "wireguard", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace")
 		if err != nil {
 			return "", fmt.Errorf("unknown show security command: %v", err)
 		}
@@ -1748,7 +1821,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 			tokens[3] = sub
 		}
 		if kw == "ike" && len(tokens) >= 4 && tokens[3] != "|" {
-			sub, err := resolveToken(tokens[3], "proposals", "policies", "gateways")
+			sub, err := resolveToken(tokens[3], "proposals", "policies", "gateways", "remote-access")
 			if err != nil {
 				return "", fmt.Errorf("unknown show security ike command: %v", err)
 			}
@@ -1876,6 +1949,9 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "ipsec" {
 		details := len(tokens) >= 4 && tokens[3] == "sa"
 		return e.showIPsecLocked(details)
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "wireguard" {
+		return e.showWireGuardLocked()
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "suricata" {
 		return e.showSuricataLocked()
@@ -2554,6 +2630,39 @@ func (e *Engine) showIKELocked(filter string) (string, error) {
 			b.WriteString("No IKE gateways.\n")
 		}
 	}
+	if filter == "" || filter == "remote-access" {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "CLIENT\tGATEWAY\tIPSEC-POLICY\tCLIENT-ID\tCLIENT-ADDRESS\tLOCAL-SUBNET\tZONE\tSTATE\tTUNNEL")
+		names := make([]string, 0, len(cfg.IKERemoteAccesses))
+		for name := range cfg.IKERemoteAccesses {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			ra := cfg.IKERemoteAccesses[name]
+			if ra == nil {
+				continue
+			}
+			state := "active"
+			if ra.Revoked {
+				state = "revoked"
+			} else if ra.Disabled {
+				state = "disabled"
+			}
+			clientID := ra.ClientID
+			if clientID == "" {
+				clientID = "-"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, ra.Gateway, ra.IPsecPolicy, clientID, ra.ClientAddress, ra.LocalSubnet, ra.Zone, state, "ipsec-ra_"+name)
+		}
+		w.Flush()
+		if len(names) == 0 {
+			b.WriteString("No IKE remote-access clients.\n")
+		}
+	}
 	return b.String(), nil
 }
 
@@ -3090,8 +3199,12 @@ const helpText = `Commands:
   set security ipsec proposal <name> protocol esp encryption-algorithm <alg> authentication-algorithm <alg> [lifetime-seconds <n>]
   set security ipsec policy <name> proposals <proposal>... [perfect-forward-secrecy keys <group>]
   set security ipsec vpn <name> bind-interface st0.0 ike gateway <gateway> ike ipsec-policy <policy> traffic-selector local <cidr> remote <cidr> [initiate]
+  set security ike remote-access <name> gateway <gw> ipsec-policy <policy> client-address <cidr> local-subnet <cidr> zone <zone> [remote-address <ip>] [client-id <id>] [pre-shared-key <key>] [revoked] [disabled]
+  set security wireguard interface <name> listen-port <port> private-key <key> source-address <ip> address <cidr> zone <zone> [mtu <n>] [disabled]
+  set security wireguard peer <iface> <peer> public-key <key> endpoint <ip> port <port> allowed-ip <cidr>... [preshared-key <key>] [keepalive <n>] [revoked] [disabled]
+  delete security wireguard interface|peer <name> [...]
   set security ipsec local-key <private-key-file> / delete security ipsec local-key
-  delete security ike proposal|policy|gateway <name> [field]
+  delete security ike proposal|policy|gateway|remote-access <name> [field]
   delete security ipsec proposal|policy|vpn <name> [field]
   delete security ipsec profile <name>
   set security flow session-limit <n>
@@ -3137,6 +3250,7 @@ const helpText = `Commands:
   show security ike                 IKE proposals, policies and gateways
   show security ipsec               IPsec profiles and IKEv2 SA status
   show security ipsec sa            detailed IKEv2 SA status
+  show security wireguard           WireGuard interfaces, peers and revocation state
   show security suricata            Suricata IDS/IPS status, alerts, blocked sources and flows
   show security threat-feed         threat intelligence feed status and entries
   show security routing             FRR/BGP/OSPF/BFD status and learned routes

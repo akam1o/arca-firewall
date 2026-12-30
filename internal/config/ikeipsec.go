@@ -188,17 +188,23 @@ func (c *Config) ensureIKEIPsecMaps() {
 	if c.IPsecVPNs == nil {
 		c.IPsecVPNs = map[string]*IPsecVPN{}
 	}
+	if c.IKERemoteAccesses == nil {
+		c.IKERemoteAccesses = map[string]*IKERemoteAccess{}
+	}
 }
 
 func (c *Config) setSecurityIKE(args []string) error {
 	if len(args) < 3 {
 		return fmt.Errorf("usage: set security ike proposal|policy|gateway <name> ...")
 	}
-	target, err := resolveKeyword(args[0], "proposal", "policy", "gateway")
+	target, err := resolveKeyword(args[0], "proposal", "policy", "gateway", "remote-access")
 	if err != nil {
 		return fmt.Errorf("security ike set: %v", err)
 	}
 	c.ensureIKEIPsecMaps()
+	if target == "remote-access" {
+		return c.setIKERemoteAccess(args[1:])
+	}
 	name := args[1]
 	if !ipsecNameRe.MatchString(name) || len(name) > 48 {
 		return fmt.Errorf("invalid ike %s name %q (use up to 48 characters: letters, digits, underscore)", target, name)
@@ -579,9 +585,12 @@ func (c *Config) deleteSecurityIKE(args []string) error {
 	if len(args) < 2 {
 		return fmt.Errorf("usage: delete security ike proposal|policy|gateway <name> [field]")
 	}
-	target, err := resolveKeyword(args[0], "proposal", "policy", "gateway")
+	target, err := resolveKeyword(args[0], "proposal", "policy", "gateway", "remote-access")
 	if err != nil {
 		return err
+	}
+	if target == "remote-access" {
+		return c.deleteIKERemoteAccess(args[1:])
 	}
 	name := args[1]
 	field := ""
@@ -1077,6 +1086,34 @@ func (c Config) validateIKEIPsecHierarchy() error {
 		}
 		legacyEndpoints[key] = name
 	}
+	raNames := make([]string, 0, len(c.IKERemoteAccesses))
+	for name := range c.IKERemoteAccesses {
+		raNames = append(raNames, name)
+	}
+	sort.Strings(raNames)
+	for _, name := range raNames {
+		ra := c.IKERemoteAccesses[name]
+		if ra == nil {
+			continue
+		}
+		where := fmt.Sprintf("ike remote-access %q", name)
+		p, err := c.effectiveIKERemoteAccessProfile(ra)
+		if err != nil {
+			return fmt.Errorf("%s: %v", where, err)
+		}
+		tmp := c
+		tmp.IPsecProfiles = []IPsecProfile{p}
+		if err := tmp.validateIPsecProfiles(); err != nil {
+			return fmt.Errorf("%s: %v", where, err)
+		}
+		if !ra.Revoked && !ra.Disabled {
+			key := normalizeIPAny(p.LocalAddress) + "->" + normalizeIPAny(p.RemoteAddress)
+			if prev, ok := legacyEndpoints[key]; ok {
+				return fmt.Errorf("%s: duplicate ipsec endpoint pair %s -> %s (already used by profile %q)", where, p.LocalAddress, p.RemoteAddress, prev)
+			}
+			legacyEndpoints[key] = name
+		}
+	}
 	return nil
 }
 
@@ -1168,6 +1205,22 @@ func (c Config) EffectiveIPsecProfiles() []IPsecProfile {
 			continue
 		}
 		p, err := c.effectiveIPsecVPNProfile(v)
+		if err != nil {
+			continue
+		}
+		out = append(out, p)
+	}
+	raNames := make([]string, 0, len(c.IKERemoteAccesses))
+	for name := range c.IKERemoteAccesses {
+		raNames = append(raNames, name)
+	}
+	sort.Strings(raNames)
+	for _, name := range raNames {
+		ra := c.IKERemoteAccesses[name]
+		if ra == nil || ra.Revoked || ra.Disabled {
+			continue
+		}
+		p, err := c.effectiveIKERemoteAccessProfile(ra)
 		if err != nil {
 			continue
 		}
@@ -1320,6 +1373,7 @@ func (c Config) RenderIKEIPsecSet() string {
 		}
 		b.WriteString("\n")
 	}
+	b.WriteString(c.RenderIKERemoteAccessSet())
 	return b.String()
 }
 
@@ -1414,6 +1468,7 @@ func (c Config) renderIKEHuman(b *strings.Builder) {
 		b.WriteString("        }\n")
 	}
 	b.WriteString("    }\n")
+	c.renderIKERemoteAccessHuman(b)
 }
 
 func (c Config) renderIPsecHierarchyHuman(b *strings.Builder) {

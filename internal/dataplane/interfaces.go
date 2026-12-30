@@ -581,6 +581,13 @@ func (d *VPPDataPlane) RecoverInterfaces(cfg config.Config) error {
 			}
 		}
 	}
+	wgMissing := false
+	for _, wg := range cfg.ActiveWireGuardInterfaces() {
+		if !live[wg.Name] {
+			wgMissing = true
+			missing = true
+		}
+	}
 	pluginOK := true
 	out, err := d.vppctl("arca-fw", "show", "rules")
 	if err != nil || !strings.Contains(out, "STATS") {
@@ -591,6 +598,11 @@ func (d *VPPDataPlane) RecoverInterfaces(cfg config.Config) error {
 	}
 	if err := d.reconcileInterfacesWithPrevious(cfg, config.Config{}); err != nil {
 		return err
+	}
+	if wgMissing {
+		if err := d.reconcileWireGuard(cfg, config.Config{}); err != nil {
+			return err
+		}
 	}
 	if missing || !pluginOK {
 		if d.ConfigPath == "" {

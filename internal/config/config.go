@@ -28,48 +28,50 @@ const (
 // Config is the complete firewall configuration. Policies are evaluated in
 // first-match order within each from-zone/to-zone pair.
 type Config struct {
-	SchemaVersion    int                           `json:"schema_version,omitempty"`
-	Hostname         string                        `json:"hostname,omitempty"`
-	AddressBooks     map[string][]string           `json:"address_books,omitempty"`
-	NamedAddresses   map[string]NamedAddress       `json:"named_addresses,omitempty"`
-	AddressSets      map[string]AddressSet         `json:"address_sets,omitempty"`
-	Schedules        map[string]Schedule           `json:"schedules,omitempty"`
-	VLANs            map[string]VLANSpec           `json:"vlans,omitempty"`
-	InterfaceConfigs map[string]*InterfaceConfig   `json:"interface_configs,omitempty"`
-	BridgeDomains    map[string]*BridgeDomain      `json:"bridge_domains,omitempty"`
-	InterfaceVRFs    map[string]string             `json:"interface_vrfs,omitempty"`
-	Bonds            map[string]BondSpec           `json:"bonds,omitempty"`
-	VRFs             map[string]VRFSpec            `json:"vrfs,omitempty"`
-	ZoneProtections  map[string]ZoneProtection     `json:"zone_protections,omitempty"`
-	Telemetry        *TelemetryConfig              `json:"telemetry,omitempty"`
-	RBAC             *RBACConfig                   `json:"rbac,omitempty"`
-	Auth             *AuthConfig                   `json:"auth,omitempty"`
-	SNMP             *SNMPConfig                   `json:"snmp,omitempty"`
-	DNSResolved      map[string][]string           `json:"-"`
-	Applications     map[string]Application        `json:"applications,omitempty"`
-	ApplicationSets  map[string]ApplicationSet     `json:"application_sets,omitempty"`
-	Zones            []string                      `json:"zones,omitempty"`
-	Interfaces       map[string]string             `json:"interfaces,omitempty"`
-	NATRules         []NATRule                     `json:"nat_rules,omitempty"`
-	NATRuleSets      map[string]*NATRuleSet        `json:"nat_rule_sets,omitempty"`
-	NATPools         map[string]NATPool            `json:"nat_pools,omitempty"`
-	ScreenProfiles   map[string]*ScreenProfile     `json:"screen_profiles,omitempty"`
-	ZoneScreens      map[string]string             `json:"zone_screens,omitempty"`
-	ZoneHostInbound  map[string]HostInboundTraffic `json:"zone_host_inbound,omitempty"`
-	IPsecProfiles    []IPsecProfile                `json:"ipsec_profiles,omitempty"`
-	IPsecLocalKey    string                        `json:"ipsec_local_key,omitempty"`
-	IKEProposals     map[string]*IKEProposal       `json:"ike_proposals,omitempty"`
-	IKEPolicies      map[string]*IKEPolicy         `json:"ike_policies,omitempty"`
-	IKEGateways      map[string]*IKEGateway        `json:"ike_gateways,omitempty"`
-	IPsecProposals   map[string]*IPsecProposal     `json:"ipsec_proposals,omitempty"`
-	IPsecPolicies    map[string]*IPsecPolicy       `json:"ipsec_policies,omitempty"`
-	IPsecVPNs        map[string]*IPsecVPN          `json:"ipsec_vpns,omitempty"`
-	Suricata         SuricataConfig                `json:"suricata"`
-	ThreatFeeds      map[string]ThreatFeed         `json:"threat_feeds,omitempty"`
-	Routing          *RoutingConfig                `json:"routing,omitempty"`
-	Management       *ManagementConfig             `json:"management,omitempty"`
-	Policies         []Policy                      `json:"policies,omitempty"`
-	Flow             Flow                          `json:"flow"`
+	SchemaVersion       int                            `json:"schema_version,omitempty"`
+	Hostname            string                         `json:"hostname,omitempty"`
+	AddressBooks        map[string][]string            `json:"address_books,omitempty"`
+	NamedAddresses      map[string]NamedAddress        `json:"named_addresses,omitempty"`
+	AddressSets         map[string]AddressSet          `json:"address_sets,omitempty"`
+	Schedules           map[string]Schedule            `json:"schedules,omitempty"`
+	VLANs               map[string]VLANSpec            `json:"vlans,omitempty"`
+	InterfaceConfigs    map[string]*InterfaceConfig    `json:"interface_configs,omitempty"`
+	BridgeDomains       map[string]*BridgeDomain       `json:"bridge_domains,omitempty"`
+	InterfaceVRFs       map[string]string              `json:"interface_vrfs,omitempty"`
+	Bonds               map[string]BondSpec            `json:"bonds,omitempty"`
+	VRFs                map[string]VRFSpec             `json:"vrfs,omitempty"`
+	ZoneProtections     map[string]ZoneProtection      `json:"zone_protections,omitempty"`
+	Telemetry           *TelemetryConfig               `json:"telemetry,omitempty"`
+	RBAC                *RBACConfig                    `json:"rbac,omitempty"`
+	Auth                *AuthConfig                    `json:"auth,omitempty"`
+	SNMP                *SNMPConfig                    `json:"snmp,omitempty"`
+	DNSResolved         map[string][]string            `json:"-"`
+	Applications        map[string]Application         `json:"applications,omitempty"`
+	ApplicationSets     map[string]ApplicationSet      `json:"application_sets,omitempty"`
+	Zones               []string                       `json:"zones,omitempty"`
+	Interfaces          map[string]string              `json:"interfaces,omitempty"`
+	NATRules            []NATRule                      `json:"nat_rules,omitempty"`
+	NATRuleSets         map[string]*NATRuleSet         `json:"nat_rule_sets,omitempty"`
+	NATPools            map[string]NATPool             `json:"nat_pools,omitempty"`
+	ScreenProfiles      map[string]*ScreenProfile      `json:"screen_profiles,omitempty"`
+	ZoneScreens         map[string]string              `json:"zone_screens,omitempty"`
+	ZoneHostInbound     map[string]HostInboundTraffic  `json:"zone_host_inbound,omitempty"`
+	IPsecProfiles       []IPsecProfile                 `json:"ipsec_profiles,omitempty"`
+	IPsecLocalKey       string                         `json:"ipsec_local_key,omitempty"`
+	IKEProposals        map[string]*IKEProposal        `json:"ike_proposals,omitempty"`
+	IKEPolicies         map[string]*IKEPolicy          `json:"ike_policies,omitempty"`
+	IKEGateways         map[string]*IKEGateway         `json:"ike_gateways,omitempty"`
+	IPsecProposals      map[string]*IPsecProposal      `json:"ipsec_proposals,omitempty"`
+	IPsecPolicies       map[string]*IPsecPolicy        `json:"ipsec_policies,omitempty"`
+	IPsecVPNs           map[string]*IPsecVPN           `json:"ipsec_vpns,omitempty"`
+	IKERemoteAccesses   map[string]*IKERemoteAccess    `json:"ike_remote_accesses,omitempty"`
+	WireGuardInterfaces map[string]*WireGuardInterface `json:"wireguard_interfaces,omitempty"`
+	Suricata            SuricataConfig                 `json:"suricata"`
+	ThreatFeeds         map[string]ThreatFeed          `json:"threat_feeds,omitempty"`
+	Routing             *RoutingConfig                 `json:"routing,omitempty"`
+	Management          *ManagementConfig              `json:"management,omitempty"`
+	Policies            []Policy                       `json:"policies,omitempty"`
+	Flow                Flow                           `json:"flow"`
 }
 
 // NATRule describes SNAT, DNAT or static NAT.
@@ -207,34 +209,36 @@ type Policy struct {
 // NewDefault returns an empty configuration with default flow settings.
 func NewDefault() Config {
 	return Config{
-		SchemaVersion:    1,
-		AddressBooks:     map[string][]string{},
-		NATPools:         map[string]NATPool{},
-		NATRuleSets:      map[string]*NATRuleSet{},
-		ScreenProfiles:   map[string]*ScreenProfile{},
-		ZoneScreens:      map[string]string{},
-		ZoneHostInbound:  map[string]HostInboundTraffic{},
-		IKEProposals:     map[string]*IKEProposal{},
-		IKEPolicies:      map[string]*IKEPolicy{},
-		IKEGateways:      map[string]*IKEGateway{},
-		IPsecProposals:   map[string]*IPsecProposal{},
-		IPsecPolicies:    map[string]*IPsecPolicy{},
-		IPsecVPNs:        map[string]*IPsecVPN{},
-		NamedAddresses:   map[string]NamedAddress{},
-		AddressSets:      map[string]AddressSet{},
-		Schedules:        map[string]Schedule{},
-		VLANs:            map[string]VLANSpec{},
-		InterfaceConfigs: map[string]*InterfaceConfig{},
-		BridgeDomains:    map[string]*BridgeDomain{},
-		InterfaceVRFs:    map[string]string{},
-		Bonds:            map[string]BondSpec{},
-		VRFs:             map[string]VRFSpec{},
-		ZoneProtections:  map[string]ZoneProtection{},
-		Applications:     map[string]Application{},
-		ApplicationSets:  map[string]ApplicationSet{},
-		Interfaces:       map[string]string{},
-		Suricata:         DefaultSuricata(),
-		Flow:             DefaultFlow(),
+		SchemaVersion:       1,
+		AddressBooks:        map[string][]string{},
+		NATPools:            map[string]NATPool{},
+		NATRuleSets:         map[string]*NATRuleSet{},
+		ScreenProfiles:      map[string]*ScreenProfile{},
+		ZoneScreens:         map[string]string{},
+		ZoneHostInbound:     map[string]HostInboundTraffic{},
+		IKEProposals:        map[string]*IKEProposal{},
+		IKEPolicies:         map[string]*IKEPolicy{},
+		IKEGateways:         map[string]*IKEGateway{},
+		IPsecProposals:      map[string]*IPsecProposal{},
+		IPsecPolicies:       map[string]*IPsecPolicy{},
+		IPsecVPNs:           map[string]*IPsecVPN{},
+		IKERemoteAccesses:   map[string]*IKERemoteAccess{},
+		WireGuardInterfaces: map[string]*WireGuardInterface{},
+		NamedAddresses:      map[string]NamedAddress{},
+		AddressSets:         map[string]AddressSet{},
+		Schedules:           map[string]Schedule{},
+		VLANs:               map[string]VLANSpec{},
+		InterfaceConfigs:    map[string]*InterfaceConfig{},
+		BridgeDomains:       map[string]*BridgeDomain{},
+		InterfaceVRFs:       map[string]string{},
+		Bonds:               map[string]BondSpec{},
+		VRFs:                map[string]VRFSpec{},
+		ZoneProtections:     map[string]ZoneProtection{},
+		Applications:        map[string]Application{},
+		ApplicationSets:     map[string]ApplicationSet{},
+		Interfaces:          map[string]string{},
+		Suricata:            DefaultSuricata(),
+		Flow:                DefaultFlow(),
 	}
 }
 
@@ -305,6 +309,12 @@ func (c *Config) EnsureDefaults() {
 	}
 	if c.IPsecVPNs == nil {
 		c.IPsecVPNs = map[string]*IPsecVPN{}
+	}
+	if c.IKERemoteAccesses == nil {
+		c.IKERemoteAccesses = map[string]*IKERemoteAccess{}
+	}
+	if c.WireGuardInterfaces == nil {
+		c.WireGuardInterfaces = map[string]*WireGuardInterface{}
 	}
 	if c.NamedAddresses == nil {
 		c.NamedAddresses = map[string]NamedAddress{}
@@ -458,6 +468,29 @@ func (c Config) Clone() Config {
 			copy.TrafficSelectors = append([]IPsecTrafficSelector(nil), v.TrafficSelectors...)
 			out.IPsecVPNs[k] = &copy
 		}
+	}
+	out.IKERemoteAccesses = make(map[string]*IKERemoteAccess, len(c.IKERemoteAccesses))
+	for k, v := range c.IKERemoteAccesses {
+		if v != nil {
+			cp := *v
+			out.IKERemoteAccesses[k] = &cp
+		}
+	}
+	out.WireGuardInterfaces = make(map[string]*WireGuardInterface, len(c.WireGuardInterfaces))
+	for k, v := range c.WireGuardInterfaces {
+		if v == nil {
+			continue
+		}
+		cp := *v
+		cp.Peers = map[string]*WireGuardPeer{}
+		for pn, peer := range v.Peers {
+			if peer != nil {
+				pc := *peer
+				pc.AllowedIPs = append([]string(nil), peer.AllowedIPs...)
+				cp.Peers[pn] = &pc
+			}
+		}
+		out.WireGuardInterfaces[k] = &cp
 	}
 	out.ThreatFeeds = make(map[string]ThreatFeed, len(c.ThreatFeeds))
 	for k, v := range c.ThreatFeeds {
@@ -919,6 +952,12 @@ func (c Config) Validate() error {
 	if err := c.validateIKEIPsecHierarchy(); err != nil {
 		return err
 	}
+	if err := c.validateIKERemoteAccess(); err != nil {
+		return err
+	}
+	if err := c.validateWireGuard(); err != nil {
+		return err
+	}
 	seenKeys := map[string]bool{}
 	seenMarks := map[uint32]string{}
 	for i, p := range c.Policies {
@@ -1263,6 +1302,7 @@ func (c *Config) Normalize() {
 	c.normalizeNATRuleSets()
 	c.normalizeScreens()
 	c.normalizeIPsecProfiles()
+	c.normalizeWireGuard()
 	c.normalizeIKEIPsecHierarchy()
 	normalizeSuricataConfig(&c.Suricata)
 	c.normalizeThreatFeeds()
@@ -2763,6 +2803,7 @@ func (c Config) Render() string {
 	}
 	b.WriteString("    }\n")
 	c.renderIKEHuman(&b)
+	c.renderWireGuardHuman(&b)
 	b.WriteString("    ipsec {\n")
 	if c.IPsecLocalKey != "" {
 		fmt.Fprintf(&b, "        local-key %s;\n", c.IPsecLocalKey)

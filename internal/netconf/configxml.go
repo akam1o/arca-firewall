@@ -10,47 +10,49 @@ import (
 const ConfigNamespace = "urn:arca-firewall:config:1.0"
 
 type XMLConfig struct {
-	XMLName          xml.Name            `xml:"config"`
-	Hostname         string              `xml:"hostname,omitempty"`
-	Zones            XMLZones            `xml:"zones"`
-	Interfaces       XMLInterfaces       `xml:"interfaces"`
-	AddressBooks     XMLAddressBooks     `xml:"address-books"`
-	NamedAddresses   XMLNamedAddresses   `xml:"named-addresses"`
-	AddressSets      XMLAddressSets      `xml:"address-sets"`
-	Schedules        XMLSchedules        `xml:"schedules"`
-	VLANs            XMLVLANs            `xml:"vlans"`
-	InterfaceConfigs XMLInterfaceConfigs `xml:"interface-configs"`
-	BridgeDomains    XMLBridgeDomains    `xml:"bridge-domains"`
-	Bonds            XMLBonds            `xml:"bonds"`
-	VRFs             XMLVRFs             `xml:"vrfs"`
-	InterfaceVRFs    XMLInterfaceVRFs    `xml:"interface-vrfs"`
-	ZoneProtections  XMLZoneProtections  `xml:"zone-protections"`
-	Telemetry        *XMLTelemetry       `xml:"telemetry,omitempty"`
-	RBAC             *XMLRBAC            `xml:"rbac,omitempty"`
-	Auth             *XMLAuth            `xml:"auth,omitempty"`
-	SNMP             *XMLSNMP            `xml:"snmp,omitempty"`
-	Applications     XMLApplications     `xml:"applications"`
-	AppSets          XMLApplicationSets  `xml:"application-sets"`
-	NATRules         XMLNATRules         `xml:"nat-rules"`
-	NATRuleSets      XMLNATRuleSets      `xml:"nat-rule-sets"`
-	NATPools         XMLNATPools         `xml:"nat-pools"`
-	ScreenProfiles   XMLScreenProfiles   `xml:"screen-profiles"`
-	ZoneScreens      XMLZoneScreens      `xml:"zone-screens"`
-	ZoneHostInbound  XMLZoneHostInbounds `xml:"zone-host-inbound"`
-	IPsecProfiles    XMLIPsecProfiles    `xml:"ipsec-profiles"`
-	IPsecLocalKey    string              `xml:"ipsec-local-key,attr,omitempty"`
-	IKEProposals     XMLIKEProposals     `xml:"ike-proposals"`
-	IKEPolicies      XMLIKEPolicies      `xml:"ike-policies"`
-	IKEGateways      XMLIKEGateways      `xml:"ike-gateways"`
-	IPsecProposals   XMLIPsecProposals   `xml:"ipsec-proposals"`
-	IPsecPolicies    XMLIPsecPolicies    `xml:"ipsec-policies"`
-	IPsecVPNs        XMLIPsecVPNs        `xml:"ipsec-vpns"`
-	Policies         XMLPolicies         `xml:"policies"`
-	Suricata         XMLSuricata         `xml:"suricata"`
-	ThreatFeeds      XMLThreatFeeds      `xml:"threat-feeds"`
-	Routing          *XMLRouting         `xml:"routing,omitempty"`
-	Management       *XMLManagement      `xml:"management,omitempty"`
-	Flow             XMLFlow             `xml:"flow"`
+	XMLName             xml.Name               `xml:"config"`
+	Hostname            string                 `xml:"hostname,omitempty"`
+	Zones               XMLZones               `xml:"zones"`
+	Interfaces          XMLInterfaces          `xml:"interfaces"`
+	AddressBooks        XMLAddressBooks        `xml:"address-books"`
+	NamedAddresses      XMLNamedAddresses      `xml:"named-addresses"`
+	AddressSets         XMLAddressSets         `xml:"address-sets"`
+	Schedules           XMLSchedules           `xml:"schedules"`
+	VLANs               XMLVLANs               `xml:"vlans"`
+	InterfaceConfigs    XMLInterfaceConfigs    `xml:"interface-configs"`
+	BridgeDomains       XMLBridgeDomains       `xml:"bridge-domains"`
+	Bonds               XMLBonds               `xml:"bonds"`
+	VRFs                XMLVRFs                `xml:"vrfs"`
+	InterfaceVRFs       XMLInterfaceVRFs       `xml:"interface-vrfs"`
+	ZoneProtections     XMLZoneProtections     `xml:"zone-protections"`
+	Telemetry           *XMLTelemetry          `xml:"telemetry,omitempty"`
+	RBAC                *XMLRBAC               `xml:"rbac,omitempty"`
+	Auth                *XMLAuth               `xml:"auth,omitempty"`
+	SNMP                *XMLSNMP               `xml:"snmp,omitempty"`
+	Applications        XMLApplications        `xml:"applications"`
+	AppSets             XMLApplicationSets     `xml:"application-sets"`
+	NATRules            XMLNATRules            `xml:"nat-rules"`
+	NATRuleSets         XMLNATRuleSets         `xml:"nat-rule-sets"`
+	NATPools            XMLNATPools            `xml:"nat-pools"`
+	ScreenProfiles      XMLScreenProfiles      `xml:"screen-profiles"`
+	ZoneScreens         XMLZoneScreens         `xml:"zone-screens"`
+	ZoneHostInbound     XMLZoneHostInbounds    `xml:"zone-host-inbound"`
+	IPsecProfiles       XMLIPsecProfiles       `xml:"ipsec-profiles"`
+	IPsecLocalKey       string                 `xml:"ipsec-local-key,attr,omitempty"`
+	IKEProposals        XMLIKEProposals        `xml:"ike-proposals"`
+	IKEPolicies         XMLIKEPolicies         `xml:"ike-policies"`
+	IKEGateways         XMLIKEGateways         `xml:"ike-gateways"`
+	IPsecProposals      XMLIPsecProposals      `xml:"ipsec-proposals"`
+	IPsecPolicies       XMLIPsecPolicies       `xml:"ipsec-policies"`
+	IPsecVPNs           XMLIPsecVPNs           `xml:"ipsec-vpns"`
+	IKERemoteAccesses   XMLIKERemoteAccesses   `xml:"ike-remote-accesses"`
+	WireGuardInterfaces XMLWireGuardInterfaces `xml:"wireguard-interfaces"`
+	Policies            XMLPolicies            `xml:"policies"`
+	Suricata            XMLSuricata            `xml:"suricata"`
+	ThreatFeeds         XMLThreatFeeds         `xml:"threat-feeds"`
+	Routing             *XMLRouting            `xml:"routing,omitempty"`
+	Management          *XMLManagement         `xml:"management,omitempty"`
+	Flow                XMLFlow                `xml:"flow"`
 }
 
 type XMLManagement struct {
@@ -638,6 +640,47 @@ type XMLIPsecVPN struct {
 type XMLIPsecVPNs struct {
 	VPN []XMLIPsecVPN `xml:"ipsec-vpn"`
 }
+type XMLIKERemoteAccess struct {
+	Name          string `xml:"name,attr"`
+	Gateway       string `xml:"gateway,attr"`
+	IPsecPolicy   string `xml:"ipsec-policy,attr"`
+	RemoteAddress string `xml:"remote-address,attr,omitempty"`
+	ClientID      string `xml:"client-id,attr,omitempty"`
+	ClientAddress string `xml:"client-address,attr"`
+	LocalSubnet   string `xml:"local-subnet,attr"`
+	Zone          string `xml:"zone,attr"`
+	PreSharedKey  string `xml:"pre-shared-key,attr,omitempty"`
+	Revoked       bool   `xml:"revoked,attr,omitempty"`
+	Disabled      bool   `xml:"disabled,attr,omitempty"`
+}
+type XMLIKERemoteAccesses struct {
+	RemoteAccess []XMLIKERemoteAccess `xml:"ike-remote-access"`
+}
+type XMLWireGuardPeer struct {
+	Name         string   `xml:"name,attr"`
+	PublicKey    string   `xml:"public-key,attr"`
+	Endpoint     string   `xml:"endpoint,attr"`
+	EndpointPort int      `xml:"port,attr,omitempty"`
+	AllowedIPs   []string `xml:"allowed-ip,omitempty"`
+	PreSharedKey string   `xml:"preshared-key,attr,omitempty"`
+	Keepalive    int      `xml:"keepalive,attr,omitempty"`
+	Revoked      bool     `xml:"revoked,attr,omitempty"`
+	Disabled     bool     `xml:"disabled,attr,omitempty"`
+}
+type XMLWireGuardInterface struct {
+	Name          string             `xml:"name,attr"`
+	ListenPort    int                `xml:"listen-port,attr"`
+	PrivateKey    string             `xml:"private-key,attr"`
+	SourceAddress string             `xml:"source-address,attr"`
+	Address       string             `xml:"address,attr"`
+	Zone          string             `xml:"zone,attr"`
+	MTU           int                `xml:"mtu,attr,omitempty"`
+	Disabled      bool               `xml:"disabled,attr,omitempty"`
+	Peers         []XMLWireGuardPeer `xml:"peer,omitempty"`
+}
+type XMLWireGuardInterfaces struct {
+	Interface []XMLWireGuardInterface `xml:"wireguard-interface"`
+}
 
 type XMLPolicy struct {
 	Name                   string   `xml:"name,attr"`
@@ -1054,6 +1097,26 @@ func ConfigToXML(c config.Config) XMLConfig {
 		}
 		x.IPsecVPNs.VPN = append(x.IPsecVPNs.VPN, xv)
 	}
+	for _, name := range sortedMapKeysGeneric(c.IKERemoteAccesses) {
+		ra := c.IKERemoteAccesses[name]
+		if ra != nil {
+			x.IKERemoteAccesses.RemoteAccess = append(x.IKERemoteAccesses.RemoteAccess, XMLIKERemoteAccess{Name: name, Gateway: ra.Gateway, IPsecPolicy: ra.IPsecPolicy, RemoteAddress: ra.RemoteAddress, ClientID: ra.ClientID, ClientAddress: ra.ClientAddress, LocalSubnet: ra.LocalSubnet, Zone: ra.Zone, PreSharedKey: ra.PreSharedKey, Revoked: ra.Revoked, Disabled: ra.Disabled})
+		}
+	}
+	for _, name := range sortedMapKeysGeneric(c.WireGuardInterfaces) {
+		wg := c.WireGuardInterfaces[name]
+		if wg == nil {
+			continue
+		}
+		xw := XMLWireGuardInterface{Name: name, ListenPort: wg.ListenPort, PrivateKey: wg.PrivateKey, SourceAddress: wg.SourceAddress, Address: wg.Address, Zone: wg.Zone, MTU: wg.MTU, Disabled: wg.Disabled}
+		for _, pname := range sortedMapKeysGeneric(wg.Peers) {
+			peer := wg.Peers[pname]
+			if peer != nil {
+				xw.Peers = append(xw.Peers, XMLWireGuardPeer{Name: pname, PublicKey: peer.PublicKey, Endpoint: peer.Endpoint, EndpointPort: peer.EndpointPort, AllowedIPs: append([]string(nil), peer.AllowedIPs...), PreSharedKey: peer.PreSharedKey, Keepalive: peer.Keepalive, Revoked: peer.Revoked, Disabled: peer.Disabled})
+			}
+		}
+		x.WireGuardInterfaces.Interface = append(x.WireGuardInterfaces.Interface, xw)
+	}
 	feedNames := make([]string, 0, len(c.ThreatFeeds))
 	for name := range c.ThreatFeeds {
 		feedNames = append(feedNames, name)
@@ -1374,6 +1437,16 @@ func ConfigFromXML(x XMLConfig) config.Config {
 			vpn.TrafficSelectors = append(vpn.TrafficSelectors, config.IPsecTrafficSelector{Local: sel.Local, Remote: sel.Remote})
 		}
 		c.IPsecVPNs[v.Name] = vpn
+	}
+	for _, ra := range x.IKERemoteAccesses.RemoteAccess {
+		c.IKERemoteAccesses[ra.Name] = &config.IKERemoteAccess{Name: ra.Name, Gateway: ra.Gateway, IPsecPolicy: ra.IPsecPolicy, RemoteAddress: ra.RemoteAddress, ClientID: ra.ClientID, ClientAddress: ra.ClientAddress, LocalSubnet: ra.LocalSubnet, Zone: ra.Zone, PreSharedKey: ra.PreSharedKey, Revoked: ra.Revoked, Disabled: ra.Disabled}
+	}
+	for _, wg := range x.WireGuardInterfaces.Interface {
+		out := &config.WireGuardInterface{Name: wg.Name, ListenPort: wg.ListenPort, PrivateKey: wg.PrivateKey, SourceAddress: wg.SourceAddress, Address: wg.Address, Zone: wg.Zone, MTU: wg.MTU, Disabled: wg.Disabled, Peers: map[string]*config.WireGuardPeer{}}
+		for _, peer := range wg.Peers {
+			out.Peers[peer.Name] = &config.WireGuardPeer{Name: peer.Name, PublicKey: peer.PublicKey, Endpoint: peer.Endpoint, EndpointPort: peer.EndpointPort, AllowedIPs: append([]string(nil), peer.AllowedIPs...), PreSharedKey: peer.PreSharedKey, Keepalive: peer.Keepalive, Revoked: peer.Revoked, Disabled: peer.Disabled}
+		}
+		c.WireGuardInterfaces[wg.Name] = out
 	}
 	for _, p := range x.Policies.Policy {
 		c.Policies = append(c.Policies, config.Policy{

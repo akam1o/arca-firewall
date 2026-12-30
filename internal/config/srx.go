@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	securityTargets     = []string{"zones", "policies", "address-book", "nat", "ike", "ipsec", "flow", "schedules", "threat-feed", "screen"}
+	securityTargets     = []string{"zones", "policies", "address-book", "nat", "ike", "ipsec", "wireguard", "flow", "schedules", "threat-feed", "screen"}
 	securityZoneTargets = []string{"security-zone"}
 	interfaceKeywords   = []string{"interfaces", "interface"}
 	matchKeywords       = []string{
@@ -88,6 +88,8 @@ func (c *Config) setSecurity(args []string) error {
 		return c.setSecurityIKE(args[1:])
 	case "ipsec":
 		return c.setSecurityIPsec(args[1:])
+	case "wireguard":
+		return c.setSecurityWireGuard(args[1:])
 	case "threat-feed":
 		return c.setThreatFeed(args[1:])
 	case "flow":
@@ -249,6 +251,8 @@ func (c *Config) deleteSecurity(args []string) error {
 		return c.deleteSecurityIKE(args[1:])
 	case "ipsec":
 		return c.deleteSecurityIPsec(args[1:])
+	case "wireguard":
+		return c.deleteSecurityWireGuard(args[1:])
 	case "threat-feed":
 		return c.deleteThreatFeed(args[1:])
 	case "flow":
@@ -1192,6 +1196,7 @@ func (c Config) RenderSet() string {
 		b.WriteString("\n")
 	}
 	b.WriteString(c.RenderIKEIPsecSet())
+	b.WriteString(c.RenderWireGuardSet())
 	scheduleNames := make([]string, 0, len(c.Schedules))
 	for name := range c.Schedules {
 		scheduleNames = append(scheduleNames, name)
