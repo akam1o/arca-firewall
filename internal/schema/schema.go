@@ -1,0 +1,919 @@
+// Package schema defines the shared SRX-style configuration hierarchy used by
+// command parsing, completion, context navigation and scoped rendering.
+package schema
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Kind describes how a schema node consumes command tokens.
+type Kind int
+
+const (
+	// KindKeyword matches a keyword and descends into its children.
+	KindKeyword Kind = iota
+	// KindInstance matches a keyword followed by one value token.
+	KindInstance
+	// KindLeaf matches a keyword and an optional/required value token.
+	KindLeaf
+	// KindFlag matches a keyword without a value token.
+	KindFlag
+	// KindValue is an anonymous placeholder that consumes one token.
+	KindValue
+)
+
+// Node is one configuration hierarchy element.
+type Node struct {
+	Name       string
+	Aliases    []string
+	Desc       string
+	Kind       Kind
+	ValueLabel string
+	Dynamic    string
+	Values     []string
+	ValueDesc  string
+	Trailing   bool
+	Children   []*Node
+	Legacy     bool
+}
+
+// NeedsValue reports whether a leaf consumes a value token.
+func (n *Node) NeedsValue() bool {
+	return n.ValueLabel != "" || n.Dynamic != "" || len(n.Values) > 0
+}
+
+// Segment is one logical hierarchy level in a walked path.
+type Segment struct {
+	Node   *Node
+	Tokens []string
+	Leaf   bool
+}
+
+// WalkResult is the result of walking tokens through the hierarchy.
+type WalkResult struct {
+	Path      []string
+	Canonical []string
+	Segments  []Segment
+	Current   *Node
+	Pending   *Node
+	Leaf      *Node
+}
+
+// Candidate is one completion candidate.
+type Candidate struct {
+	Text string
+	Desc string
+}
+
+// Lookup resolves dynamic completion values by kind and current path.
+type Lookup func(kind string, path []string) []string
+
+func kw(name, desc string, children ...*Node) *Node {
+	return &Node{Name: name, Desc: desc, Kind: KindKeyword, Children: children}
+}
+
+func inst(name, value, dynamic, desc string, children ...*Node) *Node {
+	return &Node{Name: name, Desc: desc, Kind: KindInstance, ValueLabel: value, Dynamic: dynamic, ValueDesc: value, Children: children}
+}
+
+func leaf(name, value, dynamic, desc string, values ...string) *Node {
+	return &Node{Name: name, Desc: desc, Kind: KindLeaf, ValueLabel: value, Dynamic: dynamic, ValueDesc: value, Values: values}
+}
+
+func trailingLeaf(name, value, dynamic, desc string, values ...string) *Node {
+	n := leaf(name, value, dynamic, desc, values...)
+	n.Trailing = true
+	return n
+}
+
+func flag(name, desc string) *Node {
+	return &Node{Name: name, Desc: desc, Kind: KindFlag}
+}
+
+func value(dynamic, desc string, children ...*Node) *Node {
+	return &Node{Kind: KindValue, Dynamic: dynamic, Desc: desc, ValueDesc: desc, Children: children}
+}
+
+func alias(n *Node, names ...string) *Node {
+	n.Aliases = append(n.Aliases, names...)
+	return n
+}
+
+func legacy(n *Node) *Node {
+	n.Legacy = true
+	return n
+}
+
+func boolLeaf(name, desc string) *Node {
+	return leaf(name, "true|false", "", desc, "true", "false")
+}
+
+var root = build()
+
+func build() *Node {
+	securityZone := inst("security-zone", "zone", "zones", "security zone",
+		alias(inst("interfaces", "interface", "interfaces", "zone interfaces"), "interface"),
+		kw("protection", "DoS and spoofing protection",
+			leaf("max-sessions", "sessions", "", "per-zone session limit"),
+			leaf("session-rate", "sessions/s", "", "new sessions per second"),
+			leaf("session-burst", "sessions", "", "session burst"),
+			leaf("packet-rate", "packets/s", "", "new-flow packets per second"),
+			leaf("packet-burst", "packets", "", "packet burst"),
+			flag("anti-spoof", "source spoofing protection"),
+			leaf("allowed-source", "address", "", "allowed source address or address book"),
+		),
+	)
+
+	matchNode := func(desc string) *Node {
+		return kw("match", desc,
+			leaf("protocol", "protocol", "", "protocol", "tcp", "udp", "icmp", "icmpv6", "esp", "any"),
+			alias(leaf("destination-port", "port", "", "destination port"), "port"),
+			leaf("application", "application", "applications", "application name"),
+			leaf("application-set", "application-set", "application-sets", "application set"),
+			alias(leaf("source-address", "address", "addresses", "source address or address book"), "source"),
+			alias(leaf("source-address-book", "book", "address-books", "source address book"), "source-book"),
+			alias(leaf("destination-address", "address", "addresses", "destination address or address book"), "destination"),
+			alias(leaf("destination-address-book", "book", "address-books", "destination address book"), "destination-book"),
+		)
+	}
+
+	policy := inst("policy", "policy", "policies", "policy name",
+		matchNode("match criteria"),
+		kw("then", "policy action",
+			flag("permit", "permit matching traffic"),
+			flag("deny", "deny matching traffic"),
+			kw("log", "session logging",
+				flag("session-init", "log session start"),
+				flag("session-close", "log session close"),
+			),
+		),
+		trailingLeaf("description", "text", "", "policy description"),
+		leaf("scheduler-name", "schedule", "schedules", "schedule name"),
+	)
+
+	policyPair := inst("to-zone", "zone", "zones", "destination zone",
+		policy,
+	)
+	policyFrom := inst("from-zone", "zone", "zones", "source zone", policyPair)
+
+	policies := kw("policies", "security policies", policyFrom)
+
+	globalAddress := inst("address", "name", "address-names", "named address",
+		leaf("address", "ip-or-cidr", "", "IP address or CIDR"),
+		leaf("dns-name", "fqdn", "", "DNS name"),
+		value("", ""),
+	)
+	globalAddressSet := inst("address-set", "name", "address-sets", "address set",
+		trailingLeaf("address", "member", "addresses", "address set member"),
+	)
+	globalBook := kw("global", "global address book", globalAddress, globalAddressSet)
+	legacyBook := value("address-books", "address book",
+		leaf("address", "ip-or-cidr", "", "IP address or CIDR"),
+	)
+	addressBook := kw("address-book", "address books", globalBook, legacyBook)
+
+	daily := kw("daily", "daily schedule",
+		leaf("start-time", "HH:MM", "", "start time"),
+		leaf("end-time", "HH:MM", "", "end time"),
+		trailingLeaf("days", "day...", "", "active days"),
+	)
+	schedules := inst("schedules", "name", "schedules", "schedule",
+		daily,
+		leaf("start-time", "HH:MM", "", "start time"),
+		leaf("end-time", "HH:MM", "", "end time"),
+		trailingLeaf("days", "day...", "", "active days"),
+	)
+
+	natRule := func(kind string) *Node {
+		return inst(kind, "name", "", kind+" NAT rule",
+			kw("match", "NAT match criteria"),
+			alias(leaf("from-zone", "zone", "zones", "source zone"), "from"),
+			alias(leaf("to-zone", "zone", "zones", "destination zone"), "to"),
+			leaf("internal-zone", "zone", "zones", "internal zone"),
+			leaf("external-zone", "zone", "zones", "external zone"),
+			leaf("internal-address", "ip", "", "internal address"),
+			leaf("external-address", "ip", "", "external address"),
+			alias(leaf("source-address", "address", "addresses", "source address or address book"), "source"),
+			alias(leaf("source-address-book", "book", "address-books", "source address book"), "source-book"),
+			alias(leaf("destination-address", "address", "addresses", "destination address or address book"), "destination"),
+			alias(leaf("destination-address-book", "book", "address-books", "destination address book"), "destination-book"),
+			leaf("application", "application", "applications", "application name"),
+			leaf("application-set", "application-set", "application-sets", "application set"),
+			leaf("protocol", "protocol", "", "protocol", "tcp", "udp", "icmp", "icmpv6", "esp", "any"),
+			alias(leaf("destination-port", "port", "", "destination port"), "port"),
+			leaf("port-range", "start-end", "", "port range"),
+			leaf("translate-port", "port", "", "translated port"),
+			kw("translate", "translation",
+				leaf("source", "ip", "", "translated source address"),
+				leaf("source-pool", "pool", "nat-pools", "translated source pool"),
+				leaf("destination", "ip", "", "translated destination address"),
+			),
+		)
+	}
+	natPool := inst("pool", "name", "nat-pools", "NAT pool",
+		leaf("address", "ip", "", "pool address"),
+		leaf("port-range", "start-end", "", "pool port range"),
+	)
+	nat := kw("nat", "NAT rules",
+		natPool,
+		natRule("snat"), natRule("dnat"), natRule("static"), natRule("twice"), natRule("hairpin"),
+	)
+
+	ipsecProfile := inst("profile", "name", "ipsec-profiles", "IPsec profile",
+		leaf("zone", "zone", "zones", "zone"),
+		alias(leaf("interface", "interface", "interfaces", "VPP interface"), "source-interface"),
+		leaf("local-address", "ip", "", "local WAN endpoint"),
+		leaf("remote-address", "ip", "", "remote WAN endpoint"),
+		alias(leaf("local-subnet", "cidr", "", "local traffic selector"), "local-traffic-selector"),
+		alias(leaf("remote-subnet", "cidr", "", "remote traffic selector"), "remote-traffic-selector"),
+		alias(leaf("pre-shared-key", "key", "", "PSK authentication"), "psk"),
+		alias(leaf("auth-method", "method", "", "psk or rsa-sig", "psk", "rsa-sig"), "authentication", "auth"),
+		alias(leaf("certificate", "file", "", "peer certificate file"), "cert-file", "peer-cert"),
+		alias(leaf("local-key", "file", "", "local private key file"), "local-cert"),
+		flag("initiator", "initiate IKEv2"),
+		alias(flag("udp-encap", "ESP over UDP"), "encap-udp"),
+		alias(flag("disable-natt", "disable NAT traversal"), "no-nat-t"),
+		alias(leaf("nat-traversal", "true|false", "", "ESP over UDP", "true", "false"), "nat-t"),
+		leaf("local-id", "id", "", "local IKE identity"),
+		leaf("remote-id", "id", "", "remote IKE identity"),
+		leaf("protocol", "protocol", "", "protocol", "any", "tcp", "udp", "icmp"),
+		leaf("port-range", "start-end", "", "port range"),
+	)
+	ipsec := kw("ipsec", "IPsec profiles",
+		leaf("local-key", "file", "", "local certificate private key"),
+		ipsecProfile,
+	)
+
+	flow := kw("flow", "flow settings",
+		leaf("session-limit", "sessions", "", "session table limit"),
+		kw("timeout", "session timeouts",
+			leaf("tcp-established", "seconds", "", "TCP established timeout"),
+			leaf("tcp-unreplied", "seconds", "", "TCP unreplied timeout"),
+			leaf("udp", "seconds", "", "UDP timeout"),
+			leaf("icmp", "seconds", "", "ICMP timeout"),
+		),
+	)
+
+	threatFeed := inst("threat-feed", "name", "threat-feeds", "threat intelligence feed",
+		alias(leaf("url", "url", "", "feed URL or path"), "source"),
+		alias(leaf("interval", "seconds", "", "refresh interval seconds"), "refresh-interval"),
+	)
+
+	security := kw("security", "security hierarchy",
+		kw("zones", "security zones", securityZone),
+		policies,
+		addressBook,
+		schedules,
+		nat,
+		ipsec,
+		flow,
+		threatFeed,
+	)
+
+	application := inst("application", "name", "applications", "application definition",
+		inst("term", "term", "", "application term",
+			leaf("protocol", "protocol", "", "protocol", "tcp", "udp", "icmp", "icmpv6", "any"),
+			alias(leaf("destination-port", "port", "", "destination port"), "port"),
+		),
+		leaf("protocol", "protocol", "", "protocol", "tcp", "udp", "icmp", "icmpv6", "any"),
+		alias(leaf("destination-port", "port", "", "destination port"), "port"),
+	)
+	applicationSet := inst("application-set", "name", "application-sets", "application set",
+		leaf("application", "application", "applications", "member application"),
+	)
+	applications := kw("applications", "application definitions", application, applicationSet)
+
+	ifaceNode := value("interfaces", "interface",
+		leaf("zone", "zone", "zones", "zone assignment"),
+		leaf("vrf", "name", "vrfs", "VRF assignment"),
+		inst("vlan", "id", "", "VLAN subinterface",
+			leaf("unit", "name", "", "subinterface name"),
+			leaf("zone", "zone", "zones", "zone assignment"),
+		),
+		kw("lacp", "LACP bond",
+			leaf("mode", "mode", "", "LACP mode", "active", "passive", "on"),
+			trailingLeaf("members", "iface...", "", "bond members"),
+			leaf("zone", "zone", "zones", "zone assignment"),
+			leaf("vrf", "name", "vrfs", "VRF assignment"),
+		),
+		leaf("mode", "mode", "", "LACP mode", "active", "passive", "on"),
+		trailingLeaf("members", "iface...", "", "bond members"),
+	)
+	interfaces := kw("interfaces", "VLAN, LACP, VRF interface settings", ifaceNode)
+
+	vrf := kw("vrf", "VRF table",
+		value("vrfs", "VRF",
+			leaf("table", "id", "", "VRF table ID"),
+		),
+	)
+
+	telemetry := kw("telemetry", "IPFIX/Syslog export settings",
+		kw("ipfix", "IPFIX collector",
+			alias(leaf("collector", "host", "", "collector host"), "host"),
+			leaf("port", "port", "", "collector port"),
+			leaf("protocol", "protocol", "", "udp or tcp", "udp", "tcp"),
+			leaf("source-id", "id", "", "IPFIX source ID"),
+			leaf("interval", "seconds", "", "export interval"),
+		),
+		kw("syslog", "Syslog receiver",
+			alias(leaf("host", "host", "", "syslog host"), "server"),
+			leaf("port", "port", "", "syslog port"),
+			leaf("protocol", "protocol", "", "udp or tcp", "udp", "tcp"),
+			leaf("facility", "facility", "", "syslog facility", "kern", "user", "mail", "daemon", "auth", "syslog", "local0", "local1", "local2", "local3", "local4", "local5", "local6", "local7"),
+		),
+	)
+
+	routing := kw("routing", "FRR/BGP/OSPF/BFD routing",
+		kw("frr", "FRR process settings",
+			boolLeaf("enabled", "enable FRR integration"),
+			leaf("config-file", "path", "", "FRR config file"),
+			leaf("reload-command", "path", "", "FRR reload command"),
+			boolLeaf("sync-routes", "synchronize learned routes"),
+		),
+		kw("bgp", "BGP",
+			leaf("local-as", "asn", "", "local AS number"),
+			leaf("router-id", "ipv4", "", "BGP router ID"),
+			inst("neighbor", "ip", "bgp-neighbors", "BGP neighbor",
+				leaf("remote-as", "asn", "", "remote AS number"),
+				leaf("description", "text", "", "neighbor description"),
+				leaf("password", "password", "", "neighbor password"),
+				leaf("update-source", "interface", "interfaces", "update-source interface"),
+				flag("bfd", "enable BFD"),
+				leaf("route-map-in", "name", "", "inbound route map"),
+				leaf("route-map-out", "name", "", "outbound route map"),
+			),
+			inst("network", "prefix", "", "advertised network",
+				leaf("route-map", "name", "", "route map"),
+			),
+		),
+		kw("ospf", "OSPF",
+			leaf("router-id", "ipv4", "", "OSPF router ID"),
+			inst("interface", "interface", "interfaces", "OSPF interface",
+				leaf("area", "area", "", "OSPF area"),
+				flag("passive", "passive interface"),
+				flag("bfd", "enable BFD"),
+				leaf("cost", "cost", "", "interface cost"),
+			),
+		),
+		kw("bfd", "BFD",
+			boolLeaf("enabled", "enable BFD"),
+			leaf("min-rx", "ms", "", "minimum receive interval"),
+			leaf("min-tx", "ms", "", "minimum transmit interval"),
+			leaf("multiplier", "count", "", "detection multiplier"),
+			trailingLeaf("timers", "min-rx min-tx multiplier", "", "BFD timers"),
+		),
+	)
+
+	suricata := kw("suricata", "Suricata settings",
+		boolLeaf("enabled", "enable Suricata"),
+		leaf("eve-log", "path", "", "EVE JSON log path"),
+		boolLeaf("block-alerts", "block alerts"),
+		leaf("block-timeout", "seconds", "", "block timeout"),
+		leaf("mode", "mode", "", "ids or ips", "ids", "ips"),
+		alias(leaf("failure-policy", "policy", "", "pass or drop", "pass", "drop"), "fail-policy"),
+	)
+
+	management := kw("management", "management access settings",
+		leaf("allowed-source", "ip-or-cidr", "", "allowed management source"),
+	)
+
+	rbac := kw("rbac", "role-based access control",
+		boolLeaf("enabled", "enable RBAC"),
+		leaf("default-role", "role", "", "default role", "read-only", "operator", "admin"),
+		inst("user", "name", "users", "user role",
+			leaf("role", "role", "", "role", "read-only", "operator", "admin"),
+		),
+	)
+	system := kw("system", "system settings",
+		leaf("hostname", "name", "", "system hostname"),
+		rbac,
+	)
+
+	legacyZone := legacy(inst("zone", "zone", "zones", "legacy zone alias"))
+	legacyInterface := legacy(inst("interface", "interface", "interfaces", "legacy interface alias",
+		leaf("zone", "zone", "zones", "assigned zone"),
+	))
+	legacyAddressBook := legacy(kw("address-book", "legacy address-book alias",
+		value("address-books", "address book",
+			leaf("address", "ip-or-cidr", "", "address entry"),
+		),
+	))
+	legacyApplication := legacy(inst("application", "name", "applications", "legacy application alias",
+		leaf("protocol", "protocol", "", "protocol", "tcp", "udp", "icmp", "icmpv6", "any"),
+		alias(leaf("destination-port", "port", "", "destination port"), "port"),
+	))
+	legacyApplicationSet := legacy(inst("application-set", "name", "application-sets", "legacy application-set alias",
+		leaf("application", "application", "applications", "member application"),
+	))
+	legacyIPsec := legacy(cloneNode(ipsec, "ipsec", "legacy IPsec alias"))
+	legacyFlow := legacy(cloneNode(flow, "flow", "legacy flow alias"))
+	legacyThreatFeed := legacy(cloneNode(threatFeed, "threat-feed", "legacy threat-feed alias"))
+	legacyNAT := legacy(cloneNode(nat, "nat", "legacy NAT alias"))
+	legacyPolicy := legacy(&Node{
+		Name: "policy", Desc: "legacy policy alias", Kind: KindKeyword, Children: []*Node{
+			value("", "from-zone", value("", "to-zone", value("", "policy name", leaf("match", "criteria", "", "match criteria"), leaf("then", "action", "", "policy action", "permit", "deny")))),
+		},
+	})
+
+	return kw("", "root",
+		system,
+		security,
+		applications,
+		interfaces,
+		vrf,
+		telemetry,
+		routing,
+		suricata,
+		management,
+		legacyZone,
+		legacyInterface,
+		legacyAddressBook,
+		legacyApplication,
+		legacyApplicationSet,
+		legacyIPsec,
+		legacyFlow,
+		legacyThreatFeed,
+		legacyNAT,
+		legacyPolicy,
+	)
+}
+
+func cloneNode(n *Node, name, desc string) *Node {
+	c := *n
+	c.Name = name
+	c.Desc = desc
+	c.Aliases = append([]string(nil), n.Aliases...)
+	c.Legacy = false
+	c.Children = make([]*Node, len(n.Children))
+	for i, ch := range n.Children {
+		c.Children[i] = cloneNode(ch, ch.Name, ch.Desc)
+	}
+	return &c
+}
+
+// Root returns the top-level schema node.
+func Root() *Node { return root }
+
+type match struct {
+	node  *Node
+	token string
+}
+
+func candidateNames(n *Node) []string {
+	names := make([]string, 0, 1+len(n.Aliases))
+	if n.Name != "" {
+		names = append(names, n.Name)
+	}
+	names = append(names, n.Aliases...)
+	return names
+}
+
+func resolveChild(parent *Node, tok string) (*Node, string, error) {
+	var exact []match
+	var prefix []match
+	for _, ch := range parent.Children {
+		if ch.Kind == KindValue || ch.Name == "" {
+			continue
+		}
+		for _, name := range candidateNames(ch) {
+			if name == tok {
+				exact = append(exact, match{ch, tok})
+			} else if tok != "" && strings.HasPrefix(name, tok) {
+				prefix = append(prefix, match{ch, name})
+			}
+		}
+	}
+	if len(exact) > 0 {
+		node := exact[0].node
+		for _, m := range exact[1:] {
+			if m.node != node {
+				return nil, "", fmt.Errorf("ambiguous abbreviation %q (matches %s)", tok, strings.Join(matchTokens(exact), ", "))
+			}
+		}
+		return node, tok, nil
+	}
+	if len(prefix) == 1 {
+		return prefix[0].node, prefix[0].token, nil
+	}
+	if len(prefix) == 0 {
+		return nil, "", errNotFound
+	}
+	return nil, "", fmt.Errorf("ambiguous abbreviation %q (matches %s)", tok, strings.Join(matchTokens(prefix), ", "))
+}
+
+var errNotFound = fmt.Errorf("not found")
+
+func matchTokens(ms []match) []string {
+	out := make([]string, 0, len(ms))
+	for _, m := range ms {
+		out = append(out, m.token)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func valueChild(parent *Node) *Node {
+	for _, ch := range parent.Children {
+		if ch.Kind == KindValue {
+			return ch
+		}
+	}
+	return nil
+}
+
+func keywordCandidates(parent *Node) []string {
+	var out []string
+	for _, ch := range parent.Children {
+		if ch.Kind == KindValue || ch.Name == "" {
+			continue
+		}
+		out = append(out, ch.Name)
+	}
+	return out
+}
+
+func consumeValue(tokens []string, i int) ([]string, int) {
+	if i >= len(tokens) {
+		return nil, i
+	}
+	tok := tokens[i]
+	if tok == "[" {
+		out := []string{tok}
+		i++
+		for i < len(tokens) {
+			out = append(out, tokens[i])
+			if tokens[i] == "]" {
+				return out, i + 1
+			}
+			if strings.HasSuffix(tokens[i], "]") {
+				return out, i + 1
+			}
+			i++
+		}
+		return out, i
+	}
+	if strings.HasPrefix(tok, "[") && !strings.HasSuffix(tok, "]") {
+		out := []string{tok}
+		i++
+		for i < len(tokens) {
+			out = append(out, tokens[i])
+			if strings.HasSuffix(tokens[i], "]") {
+				return out, i + 1
+			}
+			i++
+		}
+		return out, i
+	}
+	return []string{tok}, i + 1
+}
+
+// walk traverses tokens. allowPartial permits a path to end where a value is
+// expected (used for completion and leaf contexts). deleteMode allows leaf
+// values to be omitted and recognizes sibling keywords in their place.
+func walk(tokens []string, allowPartial, deleteMode bool) (*WalkResult, error) {
+	res := &WalkResult{Current: root}
+	cur := root
+	var stack []*Node
+	i := 0
+	for i < len(tokens) {
+		tok := tokens[i]
+		child, matched, err := resolveChild(cur, tok)
+		if err != nil && err != errNotFound {
+			return nil, err
+		}
+		if err == nil && child != nil {
+			switch child.Kind {
+			case KindKeyword:
+				res.Path = append(res.Path, matched)
+				res.Canonical = append(res.Canonical, child.Name)
+				res.Segments = append(res.Segments, Segment{Node: child, Tokens: []string{matched}})
+				stack = append(stack, cur)
+				cur = child
+				i++
+				res.Current = cur
+				res.Leaf = nil
+				res.Pending = nil
+				continue
+			case KindInstance:
+				res.Path = append(res.Path, matched)
+				res.Canonical = append(res.Canonical, child.Name)
+				if i+1 >= len(tokens) {
+					if allowPartial {
+						res.Current = cur
+						res.Pending = child
+						res.Segments = append(res.Segments, Segment{Node: child, Tokens: []string{matched}})
+						return res, nil
+					}
+					return nil, fmt.Errorf("%s requires a value", child.Name)
+				}
+				val := tokens[i+1]
+				res.Path = append(res.Path, val)
+				res.Canonical = append(res.Canonical, val)
+				res.Segments = append(res.Segments, Segment{Node: child, Tokens: []string{matched, val}})
+				stack = append(stack, cur)
+				cur = child
+				i += 2
+				res.Current = cur
+				res.Leaf = nil
+				res.Pending = nil
+				continue
+			case KindLeaf:
+				res.Path = append(res.Path, matched)
+				res.Canonical = append(res.Canonical, child.Name)
+				seg := []string{matched}
+				if child.Trailing {
+					if i+1 < len(tokens) {
+						rest := tokens[i+1:]
+						res.Path = append(res.Path, rest...)
+						res.Canonical = append(res.Canonical, rest...)
+						seg = append(seg, rest...)
+						i = len(tokens)
+					} else {
+						i++
+					}
+					res.Segments = append(res.Segments, Segment{Node: child, Tokens: seg, Leaf: true})
+					res.Leaf = child
+					res.Current = cur
+					res.Pending = nil
+					return res, nil
+				}
+				if child.NeedsValue() {
+					omit := false
+					if i+1 >= len(tokens) {
+						if allowPartial {
+							res.Segments = append(res.Segments, Segment{Node: child, Tokens: seg, Leaf: true})
+							res.Current = cur
+							res.Pending = child
+							res.Leaf = child
+							return res, nil
+						}
+						if deleteMode {
+							omit = true
+						} else {
+							return nil, fmt.Errorf("%s requires a value", child.Name)
+						}
+					} else if deleteMode && canStartSibling(cur, stack, tokens[i+1]) {
+						omit = true
+					}
+					if !omit {
+						vals, next := consumeValue(tokens, i+1)
+						res.Path = append(res.Path, vals...)
+						res.Canonical = append(res.Canonical, vals...)
+						seg = append(seg, vals...)
+						i = next
+					} else {
+						i++
+					}
+				} else {
+					i++
+				}
+				res.Segments = append(res.Segments, Segment{Node: child, Tokens: seg, Leaf: true})
+				res.Leaf = child
+				res.Current = cur
+				res.Pending = nil
+				continue
+			case KindFlag:
+				res.Path = append(res.Path, matched)
+				res.Canonical = append(res.Canonical, child.Name)
+				res.Segments = append(res.Segments, Segment{Node: child, Tokens: []string{matched}, Leaf: true})
+				res.Leaf = child
+				res.Current = cur
+				res.Pending = nil
+				i++
+				continue
+			}
+		}
+		if vc := valueChild(cur); vc != nil {
+			res.Path = append(res.Path, tok)
+			res.Canonical = append(res.Canonical, tok)
+			res.Segments = append(res.Segments, Segment{Node: vc, Tokens: []string{tok}})
+			stack = append(stack, cur)
+			cur = vc
+			i++
+			res.Current = cur
+			res.Leaf = nil
+			res.Pending = nil
+			continue
+		}
+		if len(stack) > 0 {
+			cur = stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		// Unknown keyword at root/current context.
+		if cur == root {
+			return nil, fmt.Errorf("unknown keyword %q", tok)
+		}
+		return nil, fmt.Errorf("unknown keyword %q", tok)
+	}
+	res.Current = cur
+	return res, nil
+}
+
+func canStartSibling(cur *Node, stack []*Node, tok string) bool {
+	if child, _, err := resolveChild(cur, tok); err == nil && child != nil {
+		return true
+	}
+	for i := len(stack) - 1; i >= 0; i-- {
+		if child, _, err := resolveChild(stack[i], tok); err == nil && child != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// NormalizePath resolves keywords and aliases in an edit path and expands the
+// legacy shorthand roots into their canonical hierarchy where possible.
+func NormalizePath(tokens []string) ([]string, error) {
+	if len(tokens) == 0 {
+		return nil, nil
+	}
+	tokens = expandLegacyPath(tokens)
+	res, err := walk(tokens, true, false)
+	if err != nil {
+		return nil, err
+	}
+	if res.Pending != nil && res.Pending.Kind == KindInstance && len(res.Pending.Children) == 0 {
+		return nil, fmt.Errorf("%s requires a value", res.Pending.Name)
+	}
+	return res.Path, nil
+}
+
+// CanonicalPath resolves tokens to canonical schema keywords and values.
+func CanonicalPath(tokens []string) ([]string, error) {
+	if len(tokens) == 0 {
+		return nil, nil
+	}
+	tokens = expandLegacyPath(tokens)
+	res, err := walk(tokens, true, false)
+	if err != nil {
+		return nil, err
+	}
+	return res.Canonical, nil
+}
+
+// ValidPath reports whether tokens form a supported configuration hierarchy.
+func ValidPath(tokens []string) bool {
+	if len(tokens) == 0 {
+		return true
+	}
+	res, err := walk(tokens, true, false)
+	if err != nil {
+		return false
+	}
+	if res.Pending != nil && res.Pending.Kind == KindInstance {
+		return len(res.Pending.Children) > 0
+	}
+	if res.Pending != nil && res.Pending.Kind == KindLeaf {
+		return true
+	}
+	if res.Leaf != nil && res.Leaf.Kind == KindFlag {
+		// Flags are leaves, not useful edit containers.
+		return false
+	}
+	return res.Current != nil
+}
+
+func expandLegacyPath(tokens []string) []string {
+	if len(tokens) == 0 {
+		return tokens
+	}
+	first := tokens[0]
+	// Resolve the root keyword (allowing abbreviations).
+	var rootNode *Node
+	if child, _, err := resolveChild(root, first); err == nil && child != nil {
+		rootNode = child
+	}
+	if rootNode == nil || !rootNode.Legacy {
+		return tokens
+	}
+	rest := tokens[1:]
+	switch rootNode.Name {
+	case "zone":
+		if len(rest) >= 1 {
+			return append([]string{"security", "zones", "security-zone"}, rest...)
+		}
+	case "interface":
+		return append([]string{"interfaces"}, rest...)
+	case "address-book":
+		return append([]string{"security", "address-book"}, rest...)
+	case "application":
+		return append([]string{"applications", "application"}, rest...)
+	case "application-set":
+		return append([]string{"applications", "application-set"}, rest...)
+	case "ipsec":
+		return append([]string{"security", "ipsec"}, rest...)
+	case "flow":
+		return append([]string{"security", "flow"}, rest...)
+	case "threat-feed":
+		return append([]string{"security", "threat-feed"}, rest...)
+	case "nat":
+		return append([]string{"security", "nat"}, rest...)
+	case "policy":
+		// Legacy policy <from> <to> <name> ... maps to the canonical policy path.
+		if len(rest) >= 3 {
+			return append([]string{"security", "policies", "from-zone", rest[0], "to-zone", rest[1], "policy", rest[2]}, rest[3:]...)
+		}
+	}
+	return tokens
+}
+
+// NormalizeCommand resolves abbreviations in a set/delete command without
+// rewriting legacy root aliases (so compatibility syntax keeps its semantics).
+func NormalizeCommand(tokens []string, deleteMode bool) ([]string, error) {
+	if len(tokens) == 0 {
+		return nil, fmt.Errorf("incomplete command")
+	}
+	if child, matched, err := resolveChild(root, tokens[0]); err == nil && child != nil {
+		if child.Legacy && child.Name == "policy" {
+			return append([]string{matched}, tokens[1:]...), nil
+		}
+	}
+	res, err := walk(tokens, false, deleteMode)
+	if err != nil {
+		return nil, err
+	}
+	return res.Path, nil
+}
+
+// ParentPath removes the last logical hierarchy level from path.
+func ParentPath(path []string) []string {
+	if len(path) == 0 {
+		return nil
+	}
+	res, err := walk(path, true, false)
+	if err == nil && len(res.Segments) > 0 {
+		last := res.Segments[len(res.Segments)-1]
+		n := len(res.Path) - len(last.Tokens)
+		if n < 0 {
+			n = 0
+		}
+		return append([]string(nil), res.Path[:n]...)
+	}
+	return append([]string(nil), path[:len(path)-1]...)
+}
+
+// Complete returns completion candidates after the supplied tokens. lookup
+// supplies configured values for dynamic nodes.
+func Complete(tokens []string, lookup Lookup) []Candidate {
+	res, err := walk(tokens, true, false)
+	if err != nil {
+		return nil
+	}
+	if res.Pending != nil {
+		return valueCandidates(res.Pending, res.Canonical, lookup)
+	}
+	parent := res.Current
+	if parent == nil {
+		return nil
+	}
+	var out []Candidate
+	for _, ch := range parent.Children {
+		if ch.Kind == KindValue {
+			if ch.Dynamic != "" && lookup != nil {
+				desc := ch.ValueDesc
+				if desc == "" {
+					desc = ch.Desc
+				}
+				for _, v := range lookup(ch.Dynamic, res.Canonical) {
+					out = append(out, Candidate{Text: v, Desc: desc})
+				}
+			} else if len(ch.Values) > 0 {
+				for _, v := range ch.Values {
+					out = append(out, Candidate{Text: v, Desc: ch.ValueDesc})
+				}
+			}
+			continue
+		}
+		if ch.Name == "" {
+			continue
+		}
+		desc := ch.Desc
+		if ch.Kind == KindInstance && ch.ValueLabel != "" && desc == "" {
+			desc = ch.ValueLabel
+		}
+		out = append(out, Candidate{Text: ch.Name, Desc: desc})
+	}
+	return out
+}
+
+func valueCandidates(n *Node, path []string, lookup Lookup) []Candidate {
+	var out []Candidate
+	desc := n.ValueDesc
+	if desc == "" {
+		desc = n.Desc
+	}
+	if n.Dynamic != "" && lookup != nil {
+		for _, v := range lookup(n.Dynamic, path) {
+			out = append(out, Candidate{Text: v, Desc: desc})
+		}
+	}
+	if len(n.Values) > 0 {
+		for _, v := range n.Values {
+			out = append(out, Candidate{Text: v, Desc: desc})
+		}
+	}
+	return out
+}

@@ -2489,7 +2489,7 @@ func (e *Engine) rollbackCommandLocked(tokens []string) (string, error) {
 
 const helpText = `Commands:
   configure                         enter configuration mode
-  edit <path> / up / top            navigate configuration hierarchy (interactive)
+  edit <path> / up / top            navigate any configuration hierarchy (interactive)
   show                              show candidate (config mode) or active configuration
   show | compare                    diff candidate against committed configuration
   show configuration | display set  render scoped candidate/active configuration as set commands

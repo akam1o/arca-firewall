@@ -5,6 +5,8 @@ package cli
 import (
 	"sort"
 	"strings"
+
+	"github.com/akam1o/arca-firewall/internal/schema"
 )
 
 // Candidate is one completion candidate and its short description.
@@ -18,10 +20,19 @@ type Dynamic struct {
 	Zones           []string
 	Interfaces      []string
 	AddressBooks    []string
+	AddressNames    []string
+	AddressSets     []string
 	Applications    []string
 	ApplicationSets []string
 	Schedules       []string
 	Policies        map[string][]string
+	VRFs            []string
+	NATPools        []string
+	ThreatFeeds     []string
+	IPsecProfiles   []string
+	BGPNeighbors    []string
+	OSPFInterfaces  []string
+	Users           []string
 }
 
 // ParseDynamic extracts names from "show configuration | display set" output.
@@ -50,17 +61,37 @@ func ParseDynamic(text string) Dynamic {
 				add(&d.Interfaces, f[6])
 			}
 		case f[1] == "security" && f[2] == "address-book" && f[3] == "global" && len(f) >= 6:
-			if f[4] == "address" || f[4] == "address-set" {
+			if f[4] == "address" {
 				add(&d.AddressBooks, f[5])
+				add(&d.AddressNames, f[5])
+			} else if f[4] == "address-set" {
+				add(&d.AddressBooks, f[5])
+				add(&d.AddressSets, f[5])
 			}
 		case f[1] == "security" && f[2] == "address-book":
 			add(&d.AddressBooks, f[3])
 		case f[1] == "security" && f[2] == "schedules":
 			add(&d.Schedules, f[3])
+		case f[1] == "security" && f[2] == "nat" && f[3] == "pool":
+			add(&d.NATPools, f[4])
+		case f[1] == "security" && f[2] == "ipsec" && f[3] == "profile":
+			add(&d.IPsecProfiles, f[4])
+		case f[1] == "security" && f[2] == "threat-feed":
+			add(&d.ThreatFeeds, f[3])
 		case f[1] == "applications" && f[2] == "application":
 			add(&d.Applications, f[3])
 		case f[1] == "applications" && f[2] == "application-set":
 			add(&d.ApplicationSets, f[3])
+		case f[1] == "interfaces" && len(f) >= 3:
+			add(&d.Interfaces, f[2])
+		case f[1] == "vrf" && len(f) >= 3:
+			add(&d.VRFs, f[2])
+		case f[1] == "routing" && f[2] == "bgp" && f[3] == "neighbor" && len(f) >= 5:
+			add(&d.BGPNeighbors, f[4])
+		case f[1] == "routing" && f[2] == "ospf" && f[3] == "interface" && len(f) >= 5:
+			add(&d.OSPFInterfaces, f[4])
+		case f[1] == "system" && f[2] == "rbac" && f[3] == "user" && len(f) >= 5:
+			add(&d.Users, f[4])
 		case f[1] == "security" && f[2] == "policies" && len(f) >= 9 &&
 			f[3] == "from-zone" && f[5] == "to-zone" && f[7] == "policy":
 			key := f[4] + "/" + f[6]
@@ -79,9 +110,18 @@ func ParseDynamic(text string) Dynamic {
 	sort.Strings(d.Zones)
 	sort.Strings(d.Interfaces)
 	sort.Strings(d.AddressBooks)
+	sort.Strings(d.AddressNames)
+	sort.Strings(d.AddressSets)
 	sort.Strings(d.Applications)
 	sort.Strings(d.ApplicationSets)
 	sort.Strings(d.Schedules)
+	sort.Strings(d.VRFs)
+	sort.Strings(d.NATPools)
+	sort.Strings(d.ThreatFeeds)
+	sort.Strings(d.IPsecProfiles)
+	sort.Strings(d.BGPNeighbors)
+	sort.Strings(d.OSPFInterfaces)
+	sort.Strings(d.Users)
 	for k := range d.Policies {
 		sort.Strings(d.Policies[k])
 	}
@@ -177,13 +217,13 @@ func operationalCommands() []Candidate {
 func completeTokens(tokens []string, mode string, dyn Dynamic) []Candidate {
 	switch tokens[0] {
 	case "set", "delete":
-		return completeConfigTargets(tokens[0], tokens[1:], dyn)
+		return completeSchema(tokens[1:], tokens[0], dyn)
 	case "activate", "deactivate":
 		return completePolicyPath(tokens[0], tokens[1:], dyn)
 	case "insert", "rename":
 		return completePolicyPath(tokens[0], tokens[1:], dyn)
 	case "edit":
-		return completeEditPath(tokens[1:], dyn)
+		return completeSchema(tokens[1:], "edit", dyn)
 	case "load":
 		if len(tokens) == 1 {
 			return list(c("set", "load set-format commands"), c("merge", "merge into candidate"), c("override", "replace candidate"))
@@ -211,6 +251,82 @@ func completeTokens(tokens []string, mode string, dyn Dynamic) []Candidate {
 		return nil
 	}
 	return nil
+}
+
+func completeSchema(args []string, verb string, dyn Dynamic) []Candidate {
+	lookup := func(kind string, path []string) []string {
+		switch kind {
+		case "zones":
+			return dyn.Zones
+		case "interfaces":
+			return dyn.Interfaces
+		case "address-books":
+			return dyn.AddressBooks
+		case "address-names":
+			return dyn.AddressNames
+		case "address-sets":
+			return dyn.AddressSets
+		case "addresses":
+			out := append([]string(nil), dyn.AddressBooks...)
+			out = append(out, dyn.AddressNames...)
+			out = append(out, dyn.AddressSets...)
+			return uniqueStrings(out)
+		case "applications":
+			return dyn.Applications
+		case "application-sets":
+			return dyn.ApplicationSets
+		case "schedules":
+			return dyn.Schedules
+		case "policies":
+			var from, to string
+			for i := 0; i+1 < len(path); i++ {
+				switch path[i] {
+				case "from-zone":
+					from = path[i+1]
+				case "to-zone":
+					to = path[i+1]
+				}
+			}
+			if from == "" || to == "" || dyn.Policies == nil {
+				return nil
+			}
+			return dyn.Policies[from+"/"+to]
+		case "vrfs":
+			return dyn.VRFs
+		case "nat-pools":
+			return dyn.NATPools
+		case "threat-feeds":
+			return dyn.ThreatFeeds
+		case "ipsec-profiles":
+			return dyn.IPsecProfiles
+		case "bgp-neighbors":
+			return dyn.BGPNeighbors
+		case "users":
+			return dyn.Users
+		}
+		return nil
+	}
+	_ = verb
+	cands := schema.Complete(args, lookup)
+	out := make([]Candidate, 0, len(cands))
+	for _, c := range cands {
+		out = append(out, Candidate{Text: c.Text, Desc: c.Desc})
+	}
+	return out
+}
+
+func uniqueStrings(items []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, v := range items {
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func completeConfigTargets(verb string, args []string, dyn Dynamic) []Candidate {
@@ -883,53 +999,5 @@ func hasPrefix(args, prefix []string) bool {
 // ValidContext reports whether tokens form a supported configuration hierarchy
 // path for edit.
 func ValidContext(tokens []string) bool {
-	if len(tokens) == 0 {
-		return true
-	}
-	if tokens[0] == "applications" {
-		if len(tokens) == 1 {
-			return true
-		}
-		return tokens[1] == "application" || tokens[1] == "application-set"
-	}
-	if tokens[0] != "security" {
-		return false
-	}
-	if len(tokens) == 1 {
-		return true
-	}
-	switch tokens[1] {
-	case "zones":
-		if len(tokens) == 2 {
-			return true
-		}
-		if tokens[2] != "security-zone" {
-			return false
-		}
-		return len(tokens) == 4 || (len(tokens) >= 5 && tokens[4] == "protection") ||
-			(len(tokens) == 6 && (tokens[4] == "interfaces" || tokens[4] == "interface"))
-	case "policies":
-		if len(tokens) == 2 {
-			return true
-		}
-		// security policies from-zone <src> to-zone <dst> policy <name> [match|then]
-		if len(tokens) < 6 || tokens[2] != "from-zone" || tokens[4] != "to-zone" {
-			return false
-		}
-		if len(tokens) == 6 {
-			return true
-		}
-		if tokens[6] != "policy" {
-			return false
-		}
-		if len(tokens) == 8 {
-			return true
-		}
-		return len(tokens) >= 9 && (tokens[8] == "match" || tokens[8] == "then")
-	case "address-book":
-		return len(tokens) <= 5
-	case "schedules", "nat", "ipsec", "flow":
-		return true
-	}
-	return false
+	return schema.ValidPath(tokens)
 }

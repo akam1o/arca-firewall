@@ -231,7 +231,7 @@ func (c *Config) setInterfaces(args []string) error {
 		return nil
 	case "lacp", "mode", "members":
 		// Bond configuration: lacp mode <mode> members <iface>... [zone <zone>] [vrf <name>]
-		mode := "active"
+		mode := ""
 		var members []string
 		zone := ""
 		vrfName := ""
@@ -244,13 +244,24 @@ func (c *Config) setInterfaces(args []string) error {
 			i++
 			switch kw {
 			case "lacp":
-				if i < len(rest) {
-					if mk, err := resolveKeyword(rest[i], "mode"); err == nil && mk == "mode" {
-						i++
-					}
-				}
 				if i >= len(rest) {
 					return fmt.Errorf("lacp requires mode active|passive|on")
+				}
+				if mk, err := resolveKeyword(rest[i], "mode", "members", "zone", "vrf"); err == nil {
+					if mk == "mode" {
+						i++
+						if i >= len(rest) {
+							return fmt.Errorf("mode requires active|passive|on")
+						}
+						m, err := resolveKeyword(rest[i], bondModes...)
+						if err != nil {
+							return err
+						}
+						mode = m
+						i++
+					}
+					// For members/zone/vrf leave the token for the main loop.
+					break
 				}
 				m, err := resolveKeyword(rest[i], bondModes...)
 				if err != nil {
@@ -297,12 +308,14 @@ func (c *Config) setInterfaces(args []string) error {
 		if c.Bonds == nil {
 			c.Bonds = map[string]BondSpec{}
 		}
-		bond := c.Bonds[name]
+		bond, existed := c.Bonds[name]
 		if len(members) > 0 {
 			bond.Members = normalizeUniqueStrings(members)
 		}
 		if mode != "" {
 			bond.Mode = mode
+		} else if !existed && bond.Mode == "" {
+			bond.Mode = "active"
 		}
 		c.Bonds[name] = bond
 		if zone != "" {

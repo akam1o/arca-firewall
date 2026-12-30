@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/akam1o/arca-firewall/internal/schema"
 )
 
 const (
@@ -1112,6 +1114,11 @@ func (c *Config) Set(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("incomplete set command")
 	}
+	normalized, err := schema.NormalizeCommand(args, false)
+	if err != nil {
+		return fmt.Errorf("set: %v", err)
+	}
+	args = normalized
 	target, err := resolveKeyword(args[0],
 		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
@@ -1386,6 +1393,14 @@ func (c *Config) setIPsec(args []string) error {
 		return fmt.Errorf("usage: set ipsec local-key <file> | set ipsec profile <name> zone <zone> interface <vpp-if> local-address <ip> remote-address <ip> local-subnet <cidr> remote-subnet <cidr> (pre-shared-key <key> | auth-method rsa-sig certificate <peer-cert>) [initiator] [local-id <id>] [remote-id <id>] [protocol <any|tcp|udp|icmp>] [port-range <a-b>] [udp-encap] [nat-traversal true|false]")
 	}
 	p := IPsecProfile{Name: args[1], Protocol: "any", PortRangeStart: 0, PortRangeEnd: 65535}
+	existingIdx := -1
+	for idx := range c.IPsecProfiles {
+		if c.IPsecProfiles[idx].Name == args[1] {
+			p = c.IPsecProfiles[idx]
+			existingIdx = idx
+			break
+		}
+	}
 	var localSubnets, remoteSubnets []string
 	i := 2
 	for i < len(args) {
@@ -1471,9 +1486,11 @@ func (c *Config) setIPsec(args []string) error {
 		return fmt.Errorf("each local-subnet requires a matching remote-subnet")
 	}
 	if len(localSubnets) == 1 {
+		p.TrafficSelectors = nil
 		p.LocalTrafficSelector = localSubnets[0]
 		p.RemoteTrafficSelector = remoteSubnets[0]
 	} else if len(localSubnets) > 1 {
+		p.TrafficSelectors = nil
 		for idx := range localSubnets {
 			p.TrafficSelectors = append(p.TrafficSelectors, IPsecTrafficSelector{Local: localSubnets[idx], Remote: remoteSubnets[idx]})
 		}
@@ -1483,11 +1500,9 @@ func (c *Config) setIPsec(args []string) error {
 	if p.AuthMethod == "" && p.CertificateFile != "" && p.PreSharedKey == "" {
 		p.AuthMethod = "rsa-sig"
 	}
-	for idx := range c.IPsecProfiles {
-		if c.IPsecProfiles[idx].Name == p.Name {
-			c.IPsecProfiles[idx] = p
-			return nil
-		}
+	if existingIdx >= 0 {
+		c.IPsecProfiles[existingIdx] = p
+		return nil
 	}
 	c.IPsecProfiles = append(c.IPsecProfiles, p)
 	return nil
@@ -1502,6 +1517,15 @@ func (c *Config) setNAT(args []string) error {
 		return fmt.Errorf("usage: set nat <snat|dnat|static|twice|hairpin> <name> ... | set security nat pool <name> address <ip>")
 	}
 	n := NATRule{Kind: args[0], Name: args[1]}
+	existingIdx := -1
+	for idx := range c.NATRules {
+		if c.NATRules[idx].Name == args[1] {
+			n = c.NATRules[idx]
+			n.Kind = args[0]
+			existingIdx = idx
+			break
+		}
+	}
 	i := 2
 	for i < len(args) {
 		key := args[i]
@@ -1607,11 +1631,9 @@ func (c *Config) setNAT(args []string) error {
 	if n.Kind != "static" && n.Application == "" && n.Protocol == "" {
 		n.Protocol = "any"
 	}
-	for idx := range c.NATRules {
-		if c.NATRules[idx].Name == n.Name {
-			c.NATRules[idx] = n
-			return nil
-		}
+	if existingIdx >= 0 {
+		c.NATRules[existingIdx] = n
+		return nil
 	}
 	c.NATRules = append(c.NATRules, n)
 	return nil
@@ -1698,6 +1720,11 @@ func (c *Config) Delete(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("incomplete delete command")
 	}
+	normalized, err := schema.NormalizeCommand(args, true)
+	if err != nil {
+		return fmt.Errorf("delete: %v", err)
+	}
+	args = normalized
 	target, err := resolveKeyword(args[0],
 		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
@@ -1834,14 +1861,60 @@ func (c *Config) Delete(args []string) error {
 			}
 			return fmt.Errorf("nat rule %q not found", args[1])
 		}
-		if len(args) == 3 {
+		if len(args) >= 3 {
+			name := args[2]
+			idx := -1
 			for i, n := range c.NATRules {
-				if n.Name == args[2] {
-					c.NATRules = append(c.NATRules[:i], c.NATRules[i+1:]...)
-					return nil
+				if n.Name == name {
+					idx = i
+					break
 				}
 			}
-			return fmt.Errorf("nat rule %q not found", args[2])
+			if idx < 0 {
+				return fmt.Errorf("nat rule %q not found", name)
+			}
+			if len(args) == 3 {
+				c.NATRules = append(c.NATRules[:idx], c.NATRules[idx+1:]...)
+				return nil
+			}
+			n := &c.NATRules[idx]
+			switch args[3] {
+			case "from-zone":
+				n.FromZone = ""
+			case "to-zone":
+				n.ToZone = ""
+			case "internal-zone":
+				n.InternalZone = ""
+			case "external-zone":
+				n.ExternalZone = ""
+			case "internal-address":
+				n.InternalAddress = ""
+			case "external-address":
+				n.ExternalAddress = ""
+			case "source-address":
+				n.SourceAddress = ""
+			case "source-address-book":
+				n.SourceAddressBook = ""
+			case "destination-address":
+				n.DestinationAddress = ""
+			case "destination-address-book":
+				n.DestinationAddressBook = ""
+			case "application", "application-set":
+				n.Application = ""
+			case "protocol":
+				n.Protocol = ""
+			case "destination-port":
+				n.DestinationPort = 0
+			case "port-range":
+				n.PortRangeStart, n.PortRangeEnd = 0, 0
+			case "translate-port":
+				n.TranslatePort = 0
+			case "translate":
+				n.TranslateSource, n.TranslateSourcePool, n.TranslateDestination = "", "", ""
+			default:
+				return fmt.Errorf("unknown nat delete keyword %q", args[3])
+			}
+			return nil
 		}
 		return fmt.Errorf("usage: delete nat <name>")
 	case "management":
@@ -1904,16 +1977,60 @@ func (c *Config) Delete(args []string) error {
 			c.IPsecLocalKey = ""
 			return nil
 		}
-		if len(args) != 3 || args[1] != "profile" {
+		if len(args) < 3 || args[1] != "profile" {
 			return fmt.Errorf("usage: delete ipsec profile <name> | delete ipsec local-key")
 		}
+		idx := -1
 		for i, p := range c.IPsecProfiles {
 			if p.Name == args[2] {
-				c.IPsecProfiles = append(c.IPsecProfiles[:i], c.IPsecProfiles[i+1:]...)
-				return nil
+				idx = i
+				break
 			}
 		}
-		return fmt.Errorf("ipsec profile %q not found", args[2])
+		if idx < 0 {
+			return fmt.Errorf("ipsec profile %q not found", args[2])
+		}
+		if len(args) == 3 {
+			c.IPsecProfiles = append(c.IPsecProfiles[:idx], c.IPsecProfiles[idx+1:]...)
+			return nil
+		}
+		p := &c.IPsecProfiles[idx]
+		switch args[3] {
+		case "zone":
+			p.Zone = ""
+		case "interface":
+			p.Interface = ""
+		case "local-address":
+			p.LocalAddress = ""
+		case "remote-address":
+			p.RemoteAddress = ""
+		case "local-subnet", "remote-subnet", "local-traffic-selector", "remote-traffic-selector":
+			p.TrafficSelectors = nil
+			p.LocalTrafficSelector, p.RemoteTrafficSelector = "", ""
+		case "pre-shared-key", "psk":
+			p.PreSharedKey = ""
+		case "auth-method":
+			p.AuthMethod = ""
+		case "certificate":
+			p.CertificateFile = ""
+		case "local-id":
+			p.LocalID = ""
+		case "remote-id":
+			p.RemoteID = ""
+		case "protocol":
+			p.Protocol = ""
+		case "port-range":
+			p.PortRangeStart, p.PortRangeEnd = 0, 0
+		case "initiator":
+			p.Initiator = false
+		case "udp-encap":
+			p.UDPEncapsulation = false
+		case "nat-traversal":
+			p.DisableNATTraversal = false
+		default:
+			return fmt.Errorf("unknown ipsec profile delete keyword %q", args[3])
+		}
+		return nil
 	case "policy":
 		if len(args) != 4 {
 			return fmt.Errorf("usage: delete policy <from-zone> <to-zone> <name>")

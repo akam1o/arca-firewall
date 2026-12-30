@@ -3,7 +3,10 @@ package config
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/akam1o/arca-firewall/internal/schema"
 )
 
 func tokensHavePrefix(tokens, prefix []string) bool {
@@ -18,6 +21,16 @@ func tokensHavePrefix(tokens, prefix []string) bool {
 	return true
 }
 
+func canonicalContext(ctx []string) []string {
+	if len(ctx) == 0 {
+		return nil
+	}
+	if c, err := schema.CanonicalPath(ctx); err == nil {
+		return c
+	}
+	return ctx
+}
+
 // RenderSetSubtree renders set-format commands relative to ctx so that they can
 // be reapplied at the same hierarchy level.
 func (c Config) RenderSetSubtree(ctx []string) string {
@@ -25,29 +38,68 @@ func (c Config) RenderSetSubtree(ctx []string) string {
 	if len(ctx) == 0 {
 		return full
 	}
+	ctx = canonicalContext(ctx)
 	var b strings.Builder
-	for _, line := range strings.Split(full, "\n") {
-		if line == "" {
-			continue
-		}
+	emit := func(line string) {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
-			continue
+			return
 		}
 		verb := fields[0]
 		switch verb {
 		case "set", "delete", "activate", "deactivate", "insert", "rename":
 		default:
-			continue
+			return
 		}
 		if !tokensHavePrefix(fields[1:], ctx) {
-			continue
+			return
 		}
 		rest := fields[1+len(ctx):]
 		if len(rest) == 0 {
 			b.WriteString(verb + "\n")
 		} else {
 			b.WriteString(verb + " " + strings.Join(rest, " ") + "\n")
+		}
+	}
+	for _, line := range strings.Split(full, "\n") {
+		if line != "" {
+			emit(line)
+		}
+	}
+	// Zone assignments are rendered under security zones in display set but
+	// are also editable from the canonical interfaces hierarchy.
+	if len(ctx) >= 1 && ctx[0] == "interfaces" {
+		if len(ctx) == 1 {
+			for _, iface := range sortedKeys(c.Interfaces) {
+				fmt.Fprintf(&b, "set %s zone %s\n", iface, c.Interfaces[iface])
+			}
+		} else {
+			iface := ctx[1]
+			if len(ctx) == 2 {
+				if zone := c.Interfaces[iface]; zone != "" {
+					fmt.Fprintf(&b, "set zone %s\n", zone)
+				}
+			} else if len(ctx) >= 4 && ctx[2] == "vlan" {
+				id, err := strconv.Atoi(ctx[3])
+				if err == nil {
+					unit := ""
+					for name, v := range c.VLANs {
+						if v.Parent == iface && v.ID == id {
+							unit = name
+							break
+						}
+					}
+					if unit != "" {
+						if zone := c.Interfaces[unit]; zone != "" {
+							if len(ctx) >= 6 && ctx[4] == "unit" && ctx[5] == unit {
+								fmt.Fprintf(&b, "set zone %s\n", zone)
+							} else {
+								fmt.Fprintf(&b, "set unit %s zone %s\n", unit, zone)
+							}
+						}
+					}
+				}
+			}
 		}
 	}
 	return b.String()
@@ -72,40 +124,228 @@ func extractBlock(text, header string) string {
 	return ""
 }
 
+func filterBlockLine(block, prefix string) string {
+	for _, line := range strings.Split(block, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, prefix) {
+			return trimmed + "\n"
+		}
+	}
+	return ""
+}
+
+func filterBlockLines(block, substr string) string {
+	var out []string
+	for _, line := range strings.Split(block, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.Contains(trimmed, substr) {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return strings.Join(out, "\n") + "\n"
+}
+
 // RenderSubtree renders the human-readable configuration limited to ctx.
 func (c Config) RenderSubtree(ctx []string) string {
 	if len(ctx) == 0 {
 		return c.Render()
 	}
+	ctx = canonicalContext(ctx)
 	full := c.Render()
-	if ctx[0] == "applications" {
+	switch ctx[0] {
+	case "system":
+		block := extractBlock(full, "system")
+		if len(ctx) == 1 {
+			return block
+		}
+		switch ctx[1] {
+		case "hostname":
+			return filterBlockLine(block, "hostname ")
+		case "rbac":
+			rb := extractBlock(block, "rbac")
+			if len(ctx) == 2 {
+				return rb
+			}
+			if ctx[2] == "user" && len(ctx) >= 4 {
+				return filterBlockLine(rb, "user "+ctx[3]+" ")
+			}
+			return filterBlockLine(rb, ctx[2]+" ")
+		}
+		return block
+	case "management":
+		block := extractBlock(full, "management")
+		if len(ctx) >= 3 && ctx[1] == "allowed-source" {
+			return filterBlockLine(block, "allowed-source "+ctx[2])
+		}
+		return block
+	case "telemetry":
+		block := extractBlock(full, "telemetry")
+		if len(ctx) == 1 {
+			return block
+		}
+		sub := extractBlock(block, ctx[1])
+		if len(ctx) == 2 {
+			return sub
+		}
+		return filterBlockLine(sub, ctx[2]+" ")
+	case "routing":
+		block := extractBlock(full, "routing")
+		if len(ctx) == 1 {
+			return block
+		}
+		sub := extractBlock(block, ctx[1])
+		if len(ctx) == 2 {
+			return sub
+		}
+		switch ctx[1] {
+		case "bgp":
+			switch ctx[2] {
+			case "neighbor":
+				if len(ctx) >= 4 {
+					nb := extractBlock(sub, "neighbor "+ctx[3])
+					if len(ctx) == 4 {
+						return nb
+					}
+					return filterBlockLine(nb, ctx[4]+" ")
+				}
+			case "network":
+				if len(ctx) >= 4 {
+					return filterBlockLine(sub, "network "+ctx[3])
+				}
+			default:
+				return filterBlockLine(sub, ctx[2]+" ")
+			}
+		case "ospf":
+			if ctx[2] == "interface" && len(ctx) >= 4 {
+				oi := extractBlock(sub, "interface "+ctx[3])
+				if len(ctx) == 4 {
+					return oi
+				}
+				return filterBlockLine(oi, ctx[4]+" ")
+			}
+			return filterBlockLine(sub, ctx[2]+" ")
+		default:
+			return filterBlockLine(sub, ctx[2]+" ")
+		}
+		return sub
+	case "applications":
 		apps := extractBlock(full, "applications")
 		sets := extractBlock(full, "application-sets")
-		switch {
-		case len(ctx) == 1:
+		if len(ctx) == 1 {
 			return apps + sets
-		case len(ctx) >= 3 && ctx[1] == "application":
+		}
+		if ctx[1] == "application" && len(ctx) >= 3 {
 			block := extractBlock(apps, ctx[2])
-			if len(ctx) >= 5 && ctx[3] == "protocol" {
-				return block
+			if len(ctx) >= 4 {
+				return filterBlockLine(block, ctx[3]+" ")
 			}
 			return block
-		case len(ctx) >= 3 && ctx[1] == "application-set":
-			return extractBlock(sets, ctx[2])
+		}
+		if ctx[1] == "application-set" && len(ctx) >= 3 {
+			block := extractBlock(sets, ctx[2])
+			if len(ctx) >= 4 {
+				return filterBlockLine(block, ctx[3]+" ")
+			}
+			return block
 		}
 		return apps + sets
+	case "interfaces":
+		ifaces := extractBlock(full, "interfaces")
+		vlans := extractBlock(full, "vlans")
+		bonds := extractBlock(full, "bonds")
+		if len(ctx) == 1 {
+			return ifaces + vlans + bonds
+		}
+		iface := ctx[1]
+		if len(ctx) == 2 {
+			out := extractBlock(ifaces, iface)
+			if b := extractBlock(bonds, iface); b != "" {
+				out += b
+			}
+			if v := extractBlock(vlans, iface); v != "" {
+				out += v
+			}
+			for _, name := range sortedKeys(c.VLANs) {
+				if c.VLANs[name].Parent == iface {
+					out += extractBlock(vlans, name)
+				}
+			}
+			return out
+		}
+		switch ctx[2] {
+		case "vlan":
+			if len(ctx) >= 4 {
+				id, err := strconv.Atoi(ctx[3])
+				if err == nil {
+					for _, name := range sortedKeys(c.VLANs) {
+						v := c.VLANs[name]
+						if v.Parent == iface && v.ID == id {
+							if len(ctx) >= 6 && ctx[4] == "zone" {
+								if zone := c.Interfaces[name]; zone != "" {
+									return fmt.Sprintf("interfaces %s {\n    zone %s;\n}\n", name, zone)
+								}
+							}
+							return extractBlock(vlans, name)
+						}
+					}
+				}
+			}
+			return vlans
+		case "lacp", "mode", "members":
+			return extractBlock(bonds, iface)
+		case "zone", "vrf":
+			block := extractBlock(ifaces, iface)
+			if len(ctx) >= 4 {
+				return filterBlockLine(block, ctx[2]+" "+ctx[3]+";")
+			}
+			return filterBlockLine(block, ctx[2]+" ")
+		}
+		return extractBlock(ifaces, iface)
+	case "vrf":
+		vrfs := extractBlock(full, "vrfs")
+		if len(ctx) == 1 {
+			return vrfs
+		}
+		block := extractBlock(vrfs, ctx[1])
+		if len(ctx) >= 3 {
+			return filterBlockLine(block, ctx[2]+" ")
+		}
+		return block
+	case "suricata":
+		block := extractBlock(extractBlock(full, "security"), "suricata")
+		if len(ctx) >= 2 {
+			return filterBlockLine(block, ctx[1]+" ")
+		}
+		return block
+	case "threat-feed":
+		feeds := extractBlock(extractBlock(full, "security"), "threat-feeds")
+		if len(ctx) == 1 {
+			return feeds
+		}
+		block := extractBlock(feeds, "feed "+ctx[1])
+		if len(ctx) >= 3 {
+			return filterBlockLine(block, ctx[2]+" ")
+		}
+		return block
+	case "security":
+		return c.renderSecuritySubtree(full, ctx)
 	}
-	if ctx[0] != "security" {
-		return full
-	}
+	return full
+}
+
+func (c Config) renderSecuritySubtree(full string, ctx []string) string {
+	security := extractBlock(full, "security")
 	if len(ctx) == 1 {
-		return extractBlock(full, "security")
+		return security
 	}
 	switch ctx[1] {
 	case "zones":
-		return c.renderZonesSubtree(ctx[2:])
+		return c.renderZonesSubtree(full, ctx[2:])
 	case "policies":
-		policies := extractBlock(full, "policies")
+		policies := extractBlock(security, "policies")
 		if len(ctx) == 2 {
 			return policies
 		}
@@ -120,47 +360,150 @@ func (c Config) RenderSubtree(ctx []string) string {
 					return policy
 				}
 				if len(ctx) > 8 {
-					if ctx[8] == "match" {
+					switch ctx[8] {
+					case "match":
 						return extractBlock(policy, "match")
-					}
-					if ctx[8] == "then" {
-						for _, line := range strings.Split(policy, "\n") {
-							if strings.Contains(line, "then ") {
-								return strings.TrimSpace(line) + "\n"
-							}
-						}
+					case "then":
+						return filterBlockLines(policy, "then ")
+					case "description":
+						return filterBlockLine(policy, "description ")
+					case "scheduler-name":
+						return filterBlockLine(policy, "scheduler-name ")
 					}
 				}
 			}
 		}
 		return policies
 	case "address-book":
-		books := extractBlock(full, "address-book")
+		books := extractBlock(security, "address-book")
 		if len(ctx) == 2 {
 			return books
 		}
+		if ctx[2] == "global" {
+			global := extractBlock(books, "global")
+			if len(ctx) == 3 {
+				return global
+			}
+			if len(ctx) >= 4 && (ctx[3] == "address" || ctx[3] == "address-set") {
+				if len(ctx) == 4 {
+					return global
+				}
+				block := extractBlock(global, ctx[3]+" "+ctx[4])
+				if len(ctx) >= 6 {
+					if ctx[3] == "address" {
+						if len(ctx) >= 7 {
+							switch ctx[5] {
+							case "address":
+								return filterBlockLine(block, "address "+ctx[6]+";")
+							case "dns-name":
+								return filterBlockLine(block, "dns-name "+ctx[6]+";")
+							}
+						}
+						return filterBlockLine(block, "address "+ctx[5]+";")
+					}
+					if len(ctx) >= 7 {
+						return filterBlockLine(block, "address "+ctx[6]+";")
+					}
+					return filterBlockLine(block, "address "+ctx[5]+";")
+				}
+				return block
+			}
+		}
 		book := extractBlock(books, ctx[2])
 		if len(ctx) >= 5 && ctx[3] == "address" {
-			for _, line := range strings.Split(book, "\n") {
-				if strings.TrimSpace(line) == "address "+ctx[4]+";" {
-					return "address " + ctx[4] + ";\n"
+			return filterBlockLine(book, "address "+ctx[4]+";")
+		}
+		return book
+	case "nat":
+		block := extractBlock(security, "nat")
+		if len(ctx) == 2 {
+			return block
+		}
+		if ctx[2] == "pool" && len(ctx) >= 4 {
+			pool := extractBlock(block, "pool "+ctx[3])
+			if len(ctx) == 4 {
+				return pool
+			}
+			return filterBlockLine(pool, ctx[4]+" ")
+		}
+		if len(ctx) >= 4 {
+			switch ctx[2] {
+			case "snat", "dnat", "static", "twice", "hairpin":
+				rule := extractBlock(block, "rule "+ctx[3])
+				if len(ctx) == 4 {
+					return rule
+				}
+				switch ctx[4] {
+				case "match":
+					return extractBlock(rule, "match")
+				case "translate":
+					return filterBlockLines(rule, "translate ")
+				default:
+					return filterBlockLine(rule, ctx[4]+" ")
 				}
 			}
 		}
-		return book
-	case "schedules", "vrfs", "vlans", "bonds":
-		return extractBlock(full, ctx[1])
-	case "nat", "ipsec", "suricata", "threat-feeds", "routing", "flow":
-		block := extractBlock(full, ctx[1])
-		if block == "" {
-			return full
+		return block
+	case "ipsec":
+		block := extractBlock(security, "ipsec")
+		if len(ctx) == 2 {
+			return block
+		}
+		if ctx[2] == "local-key" {
+			return filterBlockLine(block, "local-key ")
+		}
+		if ctx[2] == "profile" && len(ctx) >= 4 {
+			profile := extractBlock(block, "profile "+ctx[3])
+			if len(ctx) == 4 {
+				return profile
+			}
+			return filterBlockLine(profile, ctx[4]+" ")
 		}
 		return block
+	case "suricata":
+		block := extractBlock(security, "suricata")
+		if len(ctx) >= 3 {
+			return filterBlockLine(block, ctx[2]+" ")
+		}
+		return block
+	case "threat-feed", "threat-feeds":
+		block := extractBlock(security, "threat-feeds")
+		if len(ctx) == 2 {
+			return block
+		}
+		feed := extractBlock(block, "feed "+ctx[2])
+		if len(ctx) >= 4 {
+			return filterBlockLine(feed, ctx[3]+" ")
+		}
+		return feed
+	case "schedules":
+		block := extractBlock(security, "schedules")
+		if len(ctx) == 2 {
+			return block
+		}
+		sched := extractBlock(block, ctx[2])
+		if len(ctx) >= 4 {
+			return filterBlockLine(sched, ctx[3]+" ")
+		}
+		return sched
+	case "flow":
+		block := extractBlock(security, "flow")
+		if len(ctx) == 2 {
+			return block
+		}
+		if ctx[2] == "timeout" {
+			timeout := extractBlock(block, "timeout")
+			if len(ctx) == 3 {
+				return timeout
+			}
+			return filterBlockLine(timeout, ctx[3]+" ")
+		}
+		return filterBlockLine(block, ctx[2]+" ")
 	}
-	return full
+	return security
 }
 
-func (c Config) renderZonesSubtree(ctx []string) string {
+func (c Config) renderZonesSubtree(full string, ctx []string) string {
 	if len(ctx) == 0 {
 		var b strings.Builder
 		b.WriteString("zones {\n")
@@ -198,6 +541,11 @@ func (c Config) renderZonesSubtree(ctx []string) string {
 			}
 			b.WriteString("}\n")
 			return b.String()
+		}
+		if ctx[2] == "protection" {
+			security := extractBlock(full, "security")
+			zp := extractBlock(security, "zone-protection")
+			return extractBlock(zp, zone)
 		}
 		if len(ctx) >= 4 && (ctx[2] == "interfaces" || ctx[2] == "interface") {
 			iface := ctx[3]

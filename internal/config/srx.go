@@ -105,47 +105,55 @@ func (c *Config) setApplications(args []string) error {
 		}
 		name := args[1]
 		i := 2
-		if i < len(args) {
+		if i+1 < len(args) {
 			if kw, err := resolveKeyword(args[i], "term", "protocol"); err == nil && kw == "term" {
 				i += 2
 			}
 		}
-		if i+1 >= len(args) {
-			return fmt.Errorf("usage: set applications application <name> [term <term>] protocol <proto> [destination-port <port>]")
-		}
-		kw, err := resolveKeyword(args[i], "protocol")
-		if err != nil || kw != "protocol" {
-			if err == nil {
-				err = fmt.Errorf("expected protocol")
+		existing, ok := c.Applications[name]
+		app := existing
+		protoGiven, portGiven := false, false
+		var proto string
+		port := 0
+		for i < len(args) {
+			kw, err := resolveKeyword(args[i], "protocol", "destination-port", "port")
+			if err != nil {
+				return fmt.Errorf("usage: set applications application <name> [term <term>] protocol <proto> [destination-port <port>]: %v", err)
 			}
-			return fmt.Errorf("usage: set applications application <name> [term <term>] protocol <proto> [destination-port <port>]: %v", err)
-		}
-		proto, err := resolveProtocol(args[i+1])
-		if err != nil {
-			return err
-		}
-		app := Application{Protocol: proto}
-		i += 2
-		if i < len(args) {
 			if i+1 >= len(args) {
-				return fmt.Errorf("unexpected keyword %q", args[i])
+				return fmt.Errorf("missing value for %s", kw)
 			}
-			portKw, err := resolveKeyword(args[i], "destination-port", "port")
-			if err != nil {
-				return err
+			val := args[i+1]
+			switch kw {
+			case "protocol":
+				p, err := resolveProtocol(val)
+				if err != nil {
+					return err
+				}
+				proto = p
+				protoGiven = true
+			case "destination-port", "port":
+				n, err := strconv.Atoi(val)
+				if err != nil {
+					return fmt.Errorf("destination-port must be an integer")
+				}
+				port = n
+				portGiven = true
 			}
-			if portKw != "destination-port" && portKw != "port" {
-				return fmt.Errorf("unexpected keyword %q", args[i])
-			}
-			n, err := strconv.Atoi(args[i+1])
-			if err != nil {
-				return fmt.Errorf("destination-port must be an integer")
-			}
-			app.DestinationPort = n
 			i += 2
 		}
-		if i != len(args) {
-			return fmt.Errorf("unexpected keyword %q", args[i])
+		if protoGiven {
+			app = Application{Protocol: proto}
+			if portGiven {
+				app.DestinationPort = port
+			}
+		} else if portGiven {
+			if !ok || existing.Protocol == "" {
+				return fmt.Errorf("usage: set applications application <name> [term <term>] protocol <proto> [destination-port <port>]")
+			}
+			app.DestinationPort = port
+		} else {
+			return fmt.Errorf("usage: set applications application <name> [term <term>] protocol <proto> [destination-port <port>]")
 		}
 		if c.Applications == nil {
 			c.Applications = map[string]Application{}

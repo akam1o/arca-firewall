@@ -88,7 +88,10 @@ func (c *Config) setThreatFeed(args []string) error {
 	if !identRe.MatchString(name) {
 		return fmt.Errorf("invalid threat-feed name %q", name)
 	}
-	feed := ThreatFeed{Interval: DefaultThreatFeedInterval}
+	feed, ok := c.ThreatFeeds[name]
+	if !ok {
+		feed = ThreatFeed{Interval: DefaultThreatFeedInterval}
+	}
 	i := 1
 	for i < len(args) {
 		if i+1 >= len(args) {

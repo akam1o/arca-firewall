@@ -382,27 +382,40 @@ func (c *Config) setRouting(args []string) error {
 			}
 			r.BGP.RouterID = args[2]
 		case "neighbor":
-			if len(args) < 5 || args[3] != "remote-as" {
+			if len(args) < 3 {
 				return fmt.Errorf("usage: set routing bgp neighbor <ip> remote-as <asn> [description <text>] [password <pw>] [update-source <iface>] [bfd] [route-map-in <name>] [route-map-out <name>]")
 			}
-			remote, err := strconv.ParseUint(args[4], 10, 32)
-			if err != nil || remote == 0 {
-				return fmt.Errorf("remote-as must be 1..4294967295")
+			nb := BGPNeighbor{Address: args[2]}
+			existing := -1
+			for idx := range r.BGP.Neighbors {
+				if r.BGP.Neighbors[idx].Address == nb.Address {
+					nb = r.BGP.Neighbors[idx]
+					existing = idx
+					break
+				}
 			}
-			nb := BGPNeighbor{Address: args[2], RemoteAS: uint32(remote)}
-			i := 5
+			i := 3
 			for i < len(args) {
 				switch args[i] {
 				case "bfd":
 					nb.BFD = true
 					i++
+				case "remote-as":
+					if i+1 >= len(args) {
+						return fmt.Errorf("missing value for remote-as")
+					}
+					remote, err := strconv.ParseUint(args[i+1], 10, 32)
+					if err != nil || remote == 0 {
+						return fmt.Errorf("remote-as must be 1..4294967295")
+					}
+					nb.RemoteAS = uint32(remote)
+					i += 2
 				case "description", "password", "update-source", "route-map-in", "route-map-out":
 					if i+1 >= len(args) {
 						return fmt.Errorf("missing value for %q", args[i])
 					}
 					val := args[i+1]
-					i += 2
-					switch args[i-2] {
+					switch args[i] {
 					case "description":
 						nb.Description = val
 					case "password":
@@ -414,15 +427,17 @@ func (c *Config) setRouting(args []string) error {
 					case "route-map-out":
 						nb.RouteMapOut = val
 					}
+					i += 2
 				default:
 					return fmt.Errorf("unknown bgp neighbor keyword %q", args[i])
 				}
 			}
-			for idx := range r.BGP.Neighbors {
-				if r.BGP.Neighbors[idx].Address == nb.Address {
-					r.BGP.Neighbors[idx] = nb
-					return nil
-				}
+			if nb.RemoteAS == 0 {
+				return fmt.Errorf("usage: set routing bgp neighbor <ip> remote-as <asn> [description <text>] [password <pw>] [update-source <iface>] [bfd] [route-map-in <name>] [route-map-out <name>]")
+			}
+			if existing >= 0 {
+				r.BGP.Neighbors[existing] = nb
+				return nil
 			}
 			r.BGP.Neighbors = append(r.BGP.Neighbors, nb)
 		case "network":
@@ -458,11 +473,19 @@ func (c *Config) setRouting(args []string) error {
 			}
 			r.OSPF.RouterID = args[2]
 		case "interface":
-			if len(args) < 5 || args[3] != "area" {
+			if len(args) < 3 {
 				return fmt.Errorf("usage: set routing ospf interface <iface> area <area> [passive] [bfd] [cost <n>]")
 			}
-			oi := OSPFInterface{Name: args[2], Area: args[4]}
-			i := 5
+			oi := OSPFInterface{Name: args[2]}
+			existing := -1
+			for idx := range r.OSPF.Interfaces {
+				if r.OSPF.Interfaces[idx].Name == oi.Name {
+					oi = r.OSPF.Interfaces[idx]
+					existing = idx
+					break
+				}
+			}
+			i := 3
 			for i < len(args) {
 				switch args[i] {
 				case "passive":
@@ -471,6 +494,12 @@ func (c *Config) setRouting(args []string) error {
 				case "bfd":
 					oi.BFD = true
 					i++
+				case "area":
+					if i+1 >= len(args) {
+						return fmt.Errorf("missing value for area")
+					}
+					oi.Area = args[i+1]
+					i += 2
 				case "cost":
 					if i+1 >= len(args) {
 						return fmt.Errorf("missing value for cost")
@@ -485,11 +514,12 @@ func (c *Config) setRouting(args []string) error {
 					return fmt.Errorf("unknown ospf interface keyword %q", args[i])
 				}
 			}
-			for idx := range r.OSPF.Interfaces {
-				if r.OSPF.Interfaces[idx].Name == oi.Name {
-					r.OSPF.Interfaces[idx] = oi
-					return nil
-				}
+			if oi.Area == "" {
+				return fmt.Errorf("usage: set routing ospf interface <iface> area <area> [passive] [bfd] [cost <n>]")
+			}
+			if existing >= 0 {
+				r.OSPF.Interfaces[existing] = oi
+				return nil
 			}
 			r.OSPF.Interfaces = append(r.OSPF.Interfaces, oi)
 		default:
