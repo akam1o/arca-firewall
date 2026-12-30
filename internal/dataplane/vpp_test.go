@@ -711,3 +711,44 @@ func TestCoveringCIDR(t *testing.T) {
 		}
 	}
 }
+
+func TestSetBlockedSourcesCIDRFlowBlocksAndInspectionPolicy(t *testing.T) {
+	var calls []string
+	d := &VPPDataPlane{
+		VppctlPath: "vppctl",
+		Runner: func(name string, args ...string) ([]byte, error) {
+			calls = append(calls, name+" "+strings.Join(args, " "))
+			return []byte("OK\n"), nil
+		},
+	}
+	if err := d.SetBlockedSources([]string{"192.0.2.10", "198.51.100.0/24", "2001:db8:10::/64"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetFlowBlocks([]FlowBlock{
+		{Proto: "tcp", Src: "192.0.2.50", SrcPort: 12345, Dst: "198.51.100.10", DstPort: 443},
+		{Proto: "icmp", Src: "192.0.2.51", Dst: "198.51.100.11"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetInspectionPolicy(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetInspectionPolicy(false); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(calls, "\n")
+	for _, want := range []string{
+		"vppctl arca-fw clear blocks",
+		"vppctl arca-fw block 198.51.100.0/24",
+		"vppctl arca-fw block 2001:db8:10::/64",
+		"vppctl arca-fw clear flow-blocks",
+		"vppctl arca-fw block-flow tcp 192.0.2.50 12345 198.51.100.10 443",
+		"vppctl arca-fw block-flow icmp 192.0.2.51 0 198.51.100.11 0",
+		"vppctl arca-fw inspection drop",
+		"vppctl arca-fw inspection pass",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing call %q in:\n%s", want, joined)
+		}
+	}
+}

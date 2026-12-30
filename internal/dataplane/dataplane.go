@@ -38,6 +38,17 @@ type DataPlane interface {
 	SyncSessions(text string) error
 	IPsecStatus(details bool) (string, error)
 	SetBlockedSources(sources []string) error
+	SetFlowBlocks(blocks []FlowBlock) error
+	SetInspectionPolicy(drop bool) error
+}
+
+// FlowBlock identifies a 5-tuple to drop in the data plane.
+type FlowBlock struct {
+	Proto   string
+	Src     string
+	SrcPort int
+	Dst     string
+	DstPort int
 }
 
 // SessionEvent is a session start/close event emitted by the data plane.

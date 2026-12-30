@@ -145,15 +145,26 @@ typedef struct {
 } arca_session_t;
 
 #define ARCA_MAX_EVENTS 1024
-#define ARCA_MAX_BLOCKS 1024
+#define ARCA_MAX_BLOCKS 4096
+#define ARCA_MAX_FLOW_BLOCKS 1024
 #define ARCA_MAX_IPSEC_LOCAL 64
 
 typedef struct {
   u8 used;
   u8 family;
-  u32 ip;
-  u8 ip6[16];
+  u8 prefix;
+  u8 addr[16];
 } arca_block_t;
+
+typedef struct {
+  u8 used;
+  u8 family;
+  u8 proto;
+  u16 sport;
+  u16 dport;
+  u8 src[16];
+  u8 dst[16];
+} arca_flow_block_t;
 
 typedef struct {
   u8 family;
@@ -218,6 +229,8 @@ typedef struct {
   u32 lease_until;
 
   arca_block_t blocks[ARCA_MAX_BLOCKS];
+  arca_flow_block_t flow_blocks[ARCA_MAX_FLOW_BLOCKS];
+  u8 inspection_drop;
 
   arca_ipsec_local_t ipsec_local[ARCA_MAX_IPSEC_LOCAL];
   int n_ipsec_local;
@@ -226,6 +239,9 @@ typedef struct {
 } arca_fw_main_t;
 
 static arca_fw_main_t fw_main;
+
+static int parse_proto (const char *s);
+static const char *proto_name (u8 proto);
 
 typedef struct {
   u8 family;
@@ -259,22 +275,26 @@ is_local_ipsec (u8 family, const u8 *src, const u8 *dst)
 }
 
 static int
-block_lookup4 (u32 src)
+prefix_match (const u8 *a, const u8 *b, u8 prefix)
 {
-  for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
-    arca_block_t *b = &fw_main.blocks[i];
-    if (b->used && b->family == 4 && b->ip == src)
-      return 1;
+  int full = prefix / 8;
+  int rem = prefix % 8;
+  if (full > 0 && memcmp (a, b, full) != 0)
+    return 0;
+  if (rem) {
+    u8 mask = (u8) (0xff << (8 - rem));
+    if ((a[full] & mask) != (b[full] & mask))
+      return 0;
   }
-  return 0;
+  return 1;
 }
 
 static int
-block_lookup6 (const u8 *src)
+block_lookup (u8 family, const u8 *ip)
 {
   for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
     arca_block_t *b = &fw_main.blocks[i];
-    if (b->used && b->family == 6 && memcmp (b->ip6, src, 16) == 0)
+    if (b->used && b->family == family && prefix_match (b->addr, ip, b->prefix))
       return 1;
   }
   return 0;
@@ -284,28 +304,53 @@ static int
 block_parse (const char *text, arca_block_t *out)
 {
   memset (out, 0, sizeof (*out));
-  if (strchr (text, ':')) {
-    if (inet_pton (AF_INET6, text, out->ip6) != 1)
+  char buf[128];
+  snprintf (buf, sizeof (buf), "%s", text);
+  char *slash = strchr (buf, '/');
+  int prefix = -1;
+  if (slash) {
+    *slash = 0;
+    char *endp = NULL;
+    long v = strtol (slash + 1, &endp, 10);
+    if (!endp || *endp != 0 || v < 0)
+      return -1;
+    prefix = (int) v;
+  }
+  if (strchr (buf, ':')) {
+    if (inet_pton (AF_INET6, buf, out->addr) != 1)
+      return -1;
+    if (prefix < 0)
+      prefix = 128;
+    if (prefix > 128)
       return -1;
     out->family = 6;
-    return 0;
+  } else {
+    if (inet_pton (AF_INET, buf, out->addr) != 1)
+      return -1;
+    if (prefix < 0)
+      prefix = 32;
+    if (prefix > 32)
+      return -1;
+    out->family = 4;
   }
-  struct in_addr a;
-  if (inet_pton (AF_INET, text, &a) != 1)
-    return -1;
-  out->family = 4;
-  out->ip = ntohl (a.s_addr);
+  out->prefix = (u8) prefix;
+  int full = prefix / 8;
+  int rem = prefix % 8;
+  int max = out->family == 4 ? 4 : 16;
+  if (rem && full < max)
+    out->addr[full] &= (u8) (0xff << (8 - rem));
+  for (int i = full + (rem ? 1 : 0); i < max; i++)
+    out->addr[i] = 0;
   return 0;
 }
 
 static int
 block_same (const arca_block_t *a, const arca_block_t *b)
 {
-  if (a->family != b->family)
+  if (a->family != b->family || a->prefix != b->prefix)
     return 0;
-  if (a->family == 4)
-    return a->ip == b->ip;
-  return memcmp (a->ip6, b->ip6, 16) == 0;
+  int len = a->family == 4 ? 4 : 16;
+  return memcmp (a->addr, b->addr, len) == 0;
 }
 
 static int
@@ -369,17 +414,114 @@ show_blocks (vlib_main_t *vm)
     arca_block_t *b = &fw_main.blocks[i];
     if (!b->used)
       continue;
+    char buf[INET6_ADDRSTRLEN + 8];
     if (b->family == 4) {
-      struct in_addr a;
-      a.s_addr = htonl (b->ip);
-      char buf[INET_ADDRSTRLEN];
-      inet_ntop (AF_INET, &a, buf, sizeof (buf));
-      vlib_cli_output (vm, "BLOCK %s", buf);
+      char ip[INET_ADDRSTRLEN];
+      inet_ntop (AF_INET, b->addr, ip, sizeof (ip));
+      if (b->prefix == 32)
+        snprintf (buf, sizeof (buf), "%s", ip);
+      else
+        snprintf (buf, sizeof (buf), "%s/%u", ip, b->prefix);
     } else {
-      char buf[INET6_ADDRSTRLEN];
-      inet_ntop (AF_INET6, b->ip6, buf, sizeof (buf));
-      vlib_cli_output (vm, "BLOCK %s", buf);
+      char ip[INET6_ADDRSTRLEN];
+      inet_ntop (AF_INET6, b->addr, ip, sizeof (ip));
+      if (b->prefix == 128)
+        snprintf (buf, sizeof (buf), "%s", ip);
+      else
+        snprintf (buf, sizeof (buf), "%s/%u", ip, b->prefix);
     }
+    vlib_cli_output (vm, "BLOCK %s", buf);
+  }
+  clib_spinlock_unlock (&fw_main.lock);
+  vlib_cli_output (vm, "END");
+}
+
+static int
+flow_block_lookup (u8 family, u8 proto, const u8 *src, const u8 *dst, u16 sport, u16 dport)
+{
+  int len = family == 6 ? 16 : 4;
+  for (int i = 0; i < ARCA_MAX_FLOW_BLOCKS; i++) {
+    arca_flow_block_t *b = &fw_main.flow_blocks[i];
+    if (!b->used || b->family != family)
+      continue;
+    if (b->proto != 0 && b->proto != proto)
+      continue;
+    int forward = memcmp (b->src, src, len) == 0 && memcmp (b->dst, dst, len) == 0;
+    int reverse = memcmp (b->src, dst, len) == 0 && memcmp (b->dst, src, len) == 0;
+    if (forward && (b->sport == 0 || b->sport == sport) &&
+        (b->dport == 0 || b->dport == dport))
+      return 1;
+    if (reverse && (b->sport == 0 || b->sport == dport) &&
+        (b->dport == 0 || b->dport == sport))
+      return 1;
+  }
+  return 0;
+}
+
+static int
+flow_block_add (const char *proto_text, const char *src_text, u16 sport,
+                const char *dst_text, u16 dport)
+{
+  int proto = parse_proto (proto_text);
+  if (proto < 0)
+    return -1;
+  arca_flow_block_t nb;
+  memset (&nb, 0, sizeof (nb));
+  nb.proto = (u8) proto;
+  nb.sport = sport;
+  nb.dport = dport;
+  if (strchr (src_text, ':') || strchr (dst_text, ':')) {
+    if (inet_pton (AF_INET6, src_text, nb.src) != 1 || inet_pton (AF_INET6, dst_text, nb.dst) != 1)
+      return -1;
+    nb.family = 6;
+  } else {
+    if (inet_pton (AF_INET, src_text, nb.src) != 1 || inet_pton (AF_INET, dst_text, nb.dst) != 1)
+      return -1;
+    nb.family = 4;
+  }
+  clib_spinlock_lock (&fw_main.lock);
+  int free_idx = -1;
+  for (int i = 0; i < ARCA_MAX_FLOW_BLOCKS; i++) {
+    arca_flow_block_t *b = &fw_main.flow_blocks[i];
+    if (b->used && b->family == nb.family && b->proto == nb.proto &&
+        b->sport == nb.sport && b->dport == nb.dport &&
+        memcmp (b->src, nb.src, 16) == 0 && memcmp (b->dst, nb.dst, 16) == 0) {
+      clib_spinlock_unlock (&fw_main.lock);
+      return 0;
+    }
+    if (!b->used && free_idx < 0)
+      free_idx = i;
+  }
+  if (free_idx < 0) {
+    clib_spinlock_unlock (&fw_main.lock);
+    return -2;
+  }
+  fw_main.flow_blocks[free_idx] = nb;
+  fw_main.flow_blocks[free_idx].used = 1;
+  clib_spinlock_unlock (&fw_main.lock);
+  return 0;
+}
+
+static void
+flow_block_clear (void)
+{
+  clib_spinlock_lock (&fw_main.lock);
+  memset (fw_main.flow_blocks, 0, sizeof (fw_main.flow_blocks));
+  clib_spinlock_unlock (&fw_main.lock);
+}
+
+static void
+show_flow_blocks (vlib_main_t *vm)
+{
+  clib_spinlock_lock (&fw_main.lock);
+  for (int i = 0; i < ARCA_MAX_FLOW_BLOCKS; i++) {
+    arca_flow_block_t *b = &fw_main.flow_blocks[i];
+    if (!b->used)
+      continue;
+    char sb[INET6_ADDRSTRLEN], db[INET6_ADDRSTRLEN];
+    inet_ntop (b->family == 6 ? AF_INET6 : AF_INET, b->src, sb, sizeof (sb));
+    inet_ntop (b->family == 6 ? AF_INET6 : AF_INET, b->dst, db, sizeof (db));
+    vlib_cli_output (vm, "FLOW %s %s %u %s %u", proto_name (b->proto), sb, b->sport, db, b->dport);
   }
   clib_spinlock_unlock (&fw_main.lock);
   vlib_cli_output (vm, "END");
@@ -1414,9 +1556,13 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
     u16 sport, dport;
     int has_ports;
     u8 icmp_type, tcp_flags;
+    if (fw_main.inspection_drop) {
+      nexts[i] = 0;
+      continue;
+    }
     if (parse_packet6 (b, 0, &ip6, &proto, src, dst, &sport, &dport, &has_ports, &icmp_type, &tcp_flags) != 0)
       continue;
-    if (block_lookup6 (src)) {
+    if (block_lookup (6, src) || flow_block_lookup (6, proto, src, dst, sport, dport)) {
       nexts[i] = 0;
       continue;
     }
@@ -1926,19 +2072,24 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
     u16 sport, dport;
     int has_ports;
     u8 tcp_flags;
+    if (fw_main.inspection_drop) {
+      nexts[i] = 0;
+      continue;
+    }
     if (parse_packet (b, 0, &ip4, &proto, &src, &dst, &sport, &dport, &has_ports, &tcp_flags) != 0) {
       nexts[i] = 0;
       continue;
     }
-    if (block_lookup4 (src)) {
+    u8 src_b[4], dst_b[4];
+    u32_to_bytes (src, src_b);
+    u32_to_bytes (dst, dst_b);
+    if (block_lookup (4, src_b) || flow_block_lookup (4, proto, src_b, dst_b, sport, dport)) {
       nexts[i] = 0;
       continue;
     }
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u16 from_vrf = rx < ARCA_MAX_IFACES ? fw_main.vrf_by_iface[rx] : 0;
     u8 from_zone = rx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[rx] : 0;
-    u8 src_b[4];
-    u32_to_bytes (src, src_b);
     if (zone_anti_spoof_drop (from_zone, 4, src_b)) {
       nexts[i] = 0;
       continue;
@@ -2725,8 +2876,11 @@ show_events (vlib_main_t *vm, int drain)
 static clib_error_t *
 arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 {
+  unformat_input_t _line_input, *line_input = &_line_input;
   char *path = 0;
   int secs = 0;
+  char *proto_text = 0, *src_text = 0, *dst_text = 0;
+  u32 sport = 0, dport = 0;
   if (unformat (input, "load %s", &path)) {
     char err[256] = {0};
     if (load_config_file (path, err, sizeof (err)) != 0) {
@@ -2801,6 +2955,46 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     show_blocks (vm);
     return 0;
   }
+  if (unformat (input, "inspection drop")) {
+    clib_spinlock_lock (&fw_main.lock);
+    fw_main.inspection_drop = 1;
+    clib_spinlock_unlock (&fw_main.lock);
+    vlib_cli_output (vm, "OK");
+    return 0;
+  }
+  if (unformat (input, "inspection pass")) {
+    clib_spinlock_lock (&fw_main.lock);
+    fw_main.inspection_drop = 0;
+    clib_spinlock_unlock (&fw_main.lock);
+    vlib_cli_output (vm, "OK");
+    return 0;
+  }
+  if (unformat (input, "show inspection")) {
+    clib_spinlock_lock (&fw_main.lock);
+    u8 drop = fw_main.inspection_drop;
+    clib_spinlock_unlock (&fw_main.lock);
+    vlib_cli_output (vm, "INSPECTION %s", drop ? "drop" : "pass");
+    return 0;
+  }
+  if (unformat (input, "clear flow-blocks")) {
+    flow_block_clear ();
+    vlib_cli_output (vm, "OK");
+    return 0;
+  }
+  if (unformat (input, "block-flow %s %s %u %s %u", &proto_text, &src_text, &sport, &dst_text, &dport)) {
+    int rc = flow_block_add (proto_text, src_text, (u16) sport, dst_text, (u16) dport);
+    if (rc == 0)
+      vlib_cli_output (vm, "OK");
+    else if (rc == -2)
+      vlib_cli_output (vm, "ERR flow block table full");
+    else
+      vlib_cli_output (vm, "ERR invalid flow block");
+    return 0;
+  }
+  if (unformat (input, "show flow-blocks")) {
+    show_flow_blocks (vm);
+    return 0;
+  }
   if (unformat (input, "show events")) {
     show_events (vm, 0);
     return 0;
@@ -2818,7 +3012,7 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     vlib_cli_output (vm, "PONG");
     return 0;
   }
-  return clib_error_return (0, "usage: arca-fw load <file> | show rules | show sessions | clear sessions | lease off|<secs> | export sessions | import sessions <file> | block <ip> | unblock <ip> | clear blocks | show blocks | ping");
+  return clib_error_return (0, "usage: arca-fw load <file> | show rules | show sessions | clear sessions | lease off|<secs> | export sessions | import sessions <file> | block <ip-or-cidr> | unblock <ip-or-cidr> | clear blocks | show blocks | block-flow <proto> <src> <sport> <dst> <dport> | clear flow-blocks | show flow-blocks | inspection drop|pass | show inspection | ping");
 }
 
 VLIB_CLI_COMMAND (arca_fw_cli_command, static) = {
