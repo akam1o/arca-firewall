@@ -841,3 +841,15 @@ func TestRoutingApplyFRRConfigAndSyncRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestParseVPPShowRulesWithShardsLine(t *testing.T) {
+	out := "RULE trust|untrust|allow-web 7\nNAT snat1 4\nZONE trust 1 2 3 4 5\nSCREEN trust 6\nSTATS 10 11 12 5 100\nSHARDS 64\n"
+	counters, st, ok := parseVPPShowRules(out)
+	if !ok || st.ActiveSessions != 5 || st.SessionLimit != 100 || st.DefaultDrops != 10 || st.NATFailures != 12 {
+		t.Fatalf("unexpected stats: ok=%v st=%+v", ok, st)
+	}
+	if counters[RuleCommentPrefix+"trust|untrust|allow-web"] != 7 || counters[NATCommentPrefix+"snat1"] != 4 ||
+		counters["zone:trust:screen-drops"] != 6 {
+		t.Fatalf("unexpected counters: %+v", counters)
+	}
+}
