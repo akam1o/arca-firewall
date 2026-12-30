@@ -84,6 +84,13 @@ func TestShellContextAndLoad(t *testing.T) {
 	if ok, _ := s.runLine("load merge " + file); !ok {
 		t.Fatal("load failed")
 	}
+	saveFile := filepath.Join(dir, "saved.set")
+	if ok, _ := s.runLine("save " + saveFile); !ok {
+		t.Fatal("save failed")
+	}
+	if data, err := os.ReadFile(saveFile); err != nil || !strings.Contains(string(data), "set security zones security-zone trust") {
+		t.Fatalf("saved config invalid: %v %q", err, string(data))
+	}
 	if ok, _ := s.runLine("exit"); !ok || s.mode != "operational" {
 		t.Fatalf("exit failed: ok=%v mode=%s", ok, s.mode)
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/akam1o/arca-firewall/internal/daemon"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
+	"github.com/akam1o/arca-firewall/internal/grpcapi"
 	"github.com/akam1o/arca-firewall/internal/ha"
 	"github.com/akam1o/arca-firewall/internal/netconf"
 	"github.com/akam1o/arca-firewall/internal/suricata"
@@ -29,6 +30,7 @@ func main() {
 	netconfHostKey := flag.String("netconf-host-key", "/var/lib/arca-firewall/ssh_host_ed25519_key", "NETCONF SSH host key path")
 	netconfAuthorizedKeys := flag.String("netconf-authorized-keys", "/etc/arca-firewall/netconf_authorized_keys", "NETCONF SSH authorized keys file")
 	netconfPassword := flag.String("netconf-password", os.Getenv("ARCA_NETCONF_PASSWORD"), "NETCONF SSH password (prefer authorized keys)")
+	grpcAddr := flag.String("grpc-addr", "127.0.0.1:9444", "gRPC API listen address (empty disables)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -77,6 +79,14 @@ func main() {
 			logger.Fatalf("start netconf: %v", err)
 		}
 		logger.Printf("netconf listening on %s", netconfServer.Addr())
+	}
+
+	var grpcServer *grpcapi.Server
+	if *grpcAddr != "" {
+		grpcServer = grpcapi.NewServer(*grpcAddr, engine, logger)
+		if err := grpcServer.Start(); err != nil {
+			logger.Fatalf("start gRPC API: %v", err)
+		}
 	}
 
 	var metricsServer *http.Server
@@ -139,6 +149,9 @@ func main() {
 	}
 	if netconfServer != nil {
 		_ = netconfServer.Close()
+	}
+	if grpcServer != nil {
+		_ = grpcServer.Close()
 	}
 	if metricsServer != nil {
 		_ = metricsServer.Close()

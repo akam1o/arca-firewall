@@ -14,6 +14,7 @@ import (
 
 type client struct {
 	socket string
+	author string
 	conn   net.Conn
 	dec    *json.Decoder
 	enc    *json.Encoder
@@ -43,6 +44,9 @@ func (c *client) close() {
 }
 
 func (c *client) execRequest(req daemon.Request) (daemon.Response, error) {
+	if req.Author == "" {
+		req.Author = c.author
+	}
 	if c.conn != nil {
 		if err := c.enc.Encode(req); err != nil {
 			return daemon.Response{}, err
@@ -137,6 +141,32 @@ func (c *client) handleRestore(args []string) bool {
 	return true
 }
 
+func (c *client) handleSave(args []string, mode string) bool {
+	if len(args) != 1 {
+		fmt.Fprintln(os.Stderr, "usage: save <file>")
+		return false
+	}
+	resp, err := c.exec("show configuration | display set", mode)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return false
+	}
+	if !resp.OK {
+		fmt.Fprintln(os.Stderr, "error:", resp.Error)
+		return false
+	}
+	if args[0] == "-" {
+		fmt.Print(resp.Output)
+		return true
+	}
+	if err := os.WriteFile(args[0], []byte(resp.Output), 0600); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return false
+	}
+	fmt.Printf("configuration saved to %s\n", args[0])
+	return true
+}
+
 func (c *client) loadContent(action, content, mode string, ctx []string) bool {
 	resp, err := c.execRequest(daemon.Request{Line: "load " + action, Content: content, Mode: mode, Context: ctx})
 	if err != nil {
@@ -157,7 +187,7 @@ func (c *client) loadContent(action, content, mode string, ctx []string) bool {
 }
 
 var shellCommands = []string{
-	"configure", "exit", "quit", "help", "backup", "restore", "load",
+	"configure", "exit", "quit", "help", "backup", "restore", "load", "save",
 	"show", "run", "set", "delete", "activate", "deactivate", "insert", "rename",
 	"commit", "rollback", "edit", "up", "top",
 }
@@ -328,6 +358,8 @@ func (s *shell) runLine(line string) (bool, bool) {
 		return s.c.handleBackup(fields[1:], s.mode), true
 	case "restore":
 		return s.c.handleRestore(fields[1:]), true
+	case "save":
+		return s.c.handleSave(fields[1:], s.mode), true
 	case "load":
 		return s.handleLoad(fields[1:]), true
 	case "commit":
@@ -383,13 +415,21 @@ var version = "dev"
 func main() {
 	socketPath := flag.String("socket", "/run/arca-firewall/arcafw.sock", "Unix socket path")
 	command := flag.String("c", "", "run semicolon-separated commands non-interactively")
+	user := flag.String("user", "", "author name for RBAC and audit logs (default: $USER)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("arcafwctl", version)
 		return
 	}
-	c := &client{socket: *socketPath}
+	author := *user
+	if author == "" {
+		author = os.Getenv("USER")
+	}
+	if author == "" {
+		author = "local"
+	}
+	c := &client{socket: *socketPath, author: author}
 	args := flag.Args()
 
 	if *command != "" {

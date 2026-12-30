@@ -191,7 +191,7 @@ func completeTokens(tokens []string, mode string, dyn Dynamic) []Candidate {
 		return nil
 	case "commit":
 		if len(tokens) == 1 {
-			return list(c("check", "validate candidate"), c("confirmed", "confirmed commit"))
+			return list(c("check", "validate candidate"), c("confirmed", "confirmed commit"), c("and-quit", "commit and exit"), c("comment", "commit comment"))
 		}
 		if len(tokens) == 2 && tokens[1] == "confirmed" {
 			return list(c("1", "minutes"), c("5", "minutes"))
@@ -207,7 +207,7 @@ func completeTokens(tokens []string, mode string, dyn Dynamic) []Candidate {
 			return completeShow(tokens[2:], dyn)
 		}
 		return nil
-	case "backup", "restore", "help", "exit", "quit", "up", "top", "rollback", "configure":
+	case "backup", "restore", "save", "help", "exit", "quit", "up", "top", "rollback", "configure":
 		return nil
 	}
 	return nil
@@ -264,7 +264,10 @@ func completeConfigTargets(verb string, args []string, dyn Dynamic) []Candidate 
 		return completeApplications(verb, args[1:], dyn)
 	case "system":
 		if len(args) == 1 {
-			return list(c("hostname", "system hostname"))
+			return list(c("hostname", "system hostname"), c("rbac", "role-based access control"))
+		}
+		if len(args) == 2 && args[1] == "rbac" {
+			return list(c("enabled", "enable RBAC"), c("default-role", "default role"), c("user", "user role"))
 		}
 	case "zone":
 		if len(args) == 1 {
@@ -755,7 +758,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		}
 	case "system":
 		if len(args) == 1 {
-			return list(c("status", "daemon status"), c("events", "recent events"), c("telemetry", "IPFIX/Syslog configuration"))
+			return list(c("status", "daemon status"), c("events", "recent events"), c("telemetry", "IPFIX/Syslog configuration"), c("commit", "configuration revisions"), c("audit", "audit log"))
 		}
 		if args[len(args)-1] == "|" {
 			return list(c("match", "include matching lines"), c("except", "exclude matching lines"), c("count", "count lines"))
