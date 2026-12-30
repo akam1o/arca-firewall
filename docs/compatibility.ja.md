@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.19）
+## 対応環境（v0.20）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -118,7 +118,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `show system commit`、`show system audit`、`save`、`set system rbac ...`）、
   gRPC API（`--grpc-addr`、既定 `127.0.0.1:9444`）を追加しました。リビジョン／監査を
   持たない旧状態ファイルは初期リビジョンを追加して読み込みます
-  （[history-rbac.ja.md](history-rbac.ja.md) 参照）。、`SESSION` 出力へ追加したセッション別
+  （[history-rbac.ja.md](history-rbac.ja.md) 参照）。
+- v0.20 では追加任意の `nat_pools` 設定、NAT ルール種別 `twice`／`hairpin`、
+  SNAT の `translate_source_pool`、VPP ディレクティブ `SNAT_POOL`／`TWICE`、XML の
+  NAT プールフィールドを追加しました。既存の SNAT／DNAT／static 設定は引き続き有効
+  です（[nat.ja.md](nat.ja.md) 参照）。、`SESSION` 出力へ追加したセッション別
   パケット／バイトカウンタ（パーサは旧 12 フィールドと新 14 フィールドの両方を受理）、
   追加 CLI コマンド／出力形式（`show system telemetry`、`show security packet-trace`、
   `show security flow trace`、セッション絞り込み／summary／top-talkers、ポリシー

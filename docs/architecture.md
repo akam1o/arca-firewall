@@ -105,6 +105,22 @@ touching the data plane.
   atomically with the same restore-on-failure behavior as commit, persists it,
   and clears any pending confirmed commit.
 
+## NAT pools, twice NAT and hairpin NAT (v0.20)
+
+- `internal/config` adds `NATPools` and SNAT `TranslateSourcePool`, plus NAT
+  rule kinds `twice` and `hairpin` combining source and destination
+  translation. Validation covers pool addresses/port ranges, undefined pools,
+  single source vs pool exclusivity and required translations.
+- `RenderVPPConfig` emits `SNAT_POOL` for pool SNAT rules and `TWICE` for
+  twice/hairpin rules. The VPP plugin parses pools into per-rule IPv4 address
+  lists, allocates the first pool address/port with a free translation (or
+  preserves source port without a port range), and increments `nat_failures`
+  when the pool is exhausted while existing sessions continue.
+- Twice/hairpin rules apply destination translation in prerouting (before
+  policy lookup) and source translation in postrouting (after permit) using the
+  same session entry, giving bidirectional translation. `TraceFlow` predicts
+  pool/twice/hairpin translations.
+
 ## Configuration history, audit logs, RBAC and gRPC (v0.19)
 
 - `Engine` persists configuration `Revision`s and `AuditEntry` records in the

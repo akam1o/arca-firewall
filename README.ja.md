@@ -149,6 +149,18 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### NAT プール・Twice NAT・ヘアピン NAT（v0.20）
+
+- 名前付き SNAT アドレスプール（`set security nat pool <name> address <ip>`、任意の
+  `port-range`）と `translate source-pool <name>`。プール枯渇時は新規フローを破棄して
+  変換失敗カウンタを加算し、既存セッションを維持。
+- Twice NAT（`set security nat twice ...`）はポリシー評価前に宛先、許可後に送信元を
+  変換し、双方向のセッション変換を提供。
+- ヘアピン NAT（`set security nat hairpin ...`）で内部クライアントが公開アドレス経由で
+  内部サーバへ接続可能。
+- パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
+- 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
+
 ### VPP マルチワーカー対応（v0.12）
 
 - VPP ワーカースレッド下で `arca_fw` プラグイン状態を保護。セッション、NAT ポート
@@ -234,7 +246,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.19.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.20.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -373,6 +385,17 @@ arca-fw# set system rbac user alice role admin
 arca-fw# set system rbac user bob role operator
 arca-fw# set system rbac user carol role read-only
 sudo arcafwctl --user alice save /tmp/fw.set
+```
+
+### NAT プール・Twice NAT・ヘアピン NAT（v0.20）
+
+```
+arca-fw# set security nat pool web-pool address 198.51.100.1
+arca-fw# set security nat pool web-pool address 198.51.100.2
+arca-fw# set security nat pool web-pool port-range 40000-40100
+arca-fw# set security nat snat snat-pool from-zone trust to-zone untrust protocol tcp destination-port 443 translate source-pool web-pool
+arca-fw# set security nat twice twice-web from-zone trust to-zone untrust protocol tcp destination-port 8080 destination-address 203.0.113.10 translate source 192.0.2.1 translate destination 10.0.0.20 translate-port 80
+arca-fw# set security nat hairpin hairpin-web from-zone trust to-zone trust protocol tcp destination-port 443 destination-address 198.51.100.10 translate source 192.0.2.1 translate destination 10.0.0.30 translate-port 443
 ```
 
 Tab はコマンド・キーワード・設定済みの値を補完し、`?` は候補を一覧表示します。

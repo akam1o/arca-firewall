@@ -93,6 +93,20 @@ arca-firewalld
   設定検証を行い、コミットと同じ失敗時復元動作で原子的に適用し、永続化して
   確定待ちコミットを解除します。
 
+## NAT プール・Twice NAT・ヘアピン NAT（v0.20）
+
+- `internal/config` に `NATPools` と SNAT の `TranslateSourcePool`、送信元・宛先を
+  同時変換する NAT ルール種別 `twice`／`hairpin` を追加しました。検証でプールの
+  アドレス／ポート範囲、未定義プール、単一送信元とプールの排他、必須変換を確認します。
+- `RenderVPPConfig` はプール SNAT に `SNAT_POOL`、twice／hairpin に `TWICE` を
+  出力します。VPP プラグインはプールをルールごとの IPv4 アドレスリストとして解析し、
+  空き変換ポートを持つ最初のプールアドレス／ポートを割り当て（ポート範囲なしでは
+  送信元ポートを維持）、プール枯渇時は既存セッションを維持したまま新規変換を失敗させて
+  `nat_failures` を加算します。
+- Twice／hairpin ルールはプリルーティング（ポリシー評価前）で宛先変換、ポスト
+  ルーティング（許可後）で送信元変換を同じセッションエントリで行い、双方向変換を
+  提供します。`TraceFlow` もプール／twice／hairpin の変換を予測します。
+
 ## 設定履歴・監査ログ・RBAC・gRPC（v0.19）
 
 - `Engine` は設定 `Revision` と `AuditEntry` をデーモン状態ファイルへ永続化します。

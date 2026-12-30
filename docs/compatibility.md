@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.19)
+## Supported platforms (v0.20)
 
 | Component | Supported |
 | --- | --- |
@@ -133,6 +133,10 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   `save`, `set system rbac ...`), and a gRPC API (`--grpc-addr`, default
   `127.0.0.1:9444`). Older state files without revisions/audit load with an
   initial revision seeded. See [history-rbac.md](history-rbac.md).
+- v0.20 adds additive `nat_pools` configuration, NAT rule kinds `twice` and
+  `hairpin`, SNAT `translate_source_pool`, VPP directives `SNAT_POOL` and
+  `TWICE`, and XML NAT pool fields. Existing SNAT/DNAT/static configurations
+  remain valid. See [nat.md](nat.md).
 
 ## Known limitations
 

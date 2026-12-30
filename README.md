@@ -168,6 +168,20 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### NAT pools, twice NAT and hairpin NAT (v0.20)
+
+- Named SNAT address pools (`set security nat pool <name> address <ip>`,
+  optional `port-range`) with `translate source-pool <name>`; pool exhaustion
+  drops new flows and increments translation failure counters while existing
+  sessions continue.
+- Twice NAT (`set security nat twice ...`) translating destination before
+  policy and source after permit, with bidirectional session translation.
+- Hairpin NAT (`set security nat hairpin ...`) for internal clients reaching
+  internal servers through a public address.
+- Packet trace prediction and `show configuration | display set` support all
+  new NAT modes.
+- See [docs/nat.md](docs/nat.md) for syntax and limitations.
+
 ### VPP multi-worker support (v0.12)
 
 - Thread-safe `arca_fw` plugin state under VPP worker threads, with a shared
@@ -263,7 +277,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.19.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.20.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -405,6 +419,17 @@ arca-fw# set system rbac user alice role admin
 arca-fw# set system rbac user bob role operator
 arca-fw# set system rbac user carol role read-only
 sudo arcafwctl --user alice save /tmp/fw.set
+```
+
+### NAT pools, twice NAT and hairpin NAT (v0.20)
+
+```
+arca-fw# set security nat pool web-pool address 198.51.100.1
+arca-fw# set security nat pool web-pool address 198.51.100.2
+arca-fw# set security nat pool web-pool port-range 40000-40100
+arca-fw# set security nat snat snat-pool from-zone trust to-zone untrust protocol tcp destination-port 443 translate source-pool web-pool
+arca-fw# set security nat twice twice-web from-zone trust to-zone untrust protocol tcp destination-port 8080 destination-address 203.0.113.10 translate source 192.0.2.1 translate destination 10.0.0.20 translate-port 80
+arca-fw# set security nat hairpin hairpin-web from-zone trust to-zone trust protocol tcp destination-port 443 destination-address 198.51.100.10 translate source 192.0.2.1 translate destination 10.0.0.30 translate-port 443
 ```
 
 Tab completes commands, keywords and configured values; `?` lists candidates.

@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.19.0
+## Status at v0.20.0
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -16,16 +16,16 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - IPFIX flow export and Syslog session logging, per-session packet/byte counters, top talkers, session/policy filters, packet tracing, structured JSON/XML output and `no-more` support are implemented; see [docs/telemetry.md](docs/telemetry.md) (v0.17).
 - HA sync is incremental with periodic/failure full resync, virtual MAC support is available for active/standby data interfaces, and path monitoring can demote an active node on upstream reachability failure; see [docs/ha.md](docs/ha.md) (v0.18).
 - Configuration revision history, audit logging with secret redaction, RBAC across CLI/NETCONF/gRPC, and a gRPC management API are implemented; see [docs/history-rbac.md](docs/history-rbac.md) (v0.19).
+- Named SNAT address pools, twice NAT and hairpin NAT are implemented with bidirectional session translation and pool-exhaustion failure accounting while preserving existing flows; see [docs/nat.md](docs/nat.md) (v0.20).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 - Suricata EVE JSON alerts can trigger temporary source IP blocks after detection. Inline IPS to block the triggering packet is planned for v0.22.
 
-## Proposed milestones from v0.20
+## Proposed milestones from v0.21
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.20 | Hairpin NAT, NAT pools, twice NAT | Verify bidirectional translation for each mode. Preserve existing flows and log new translation failures on pool exhaustion. |
 | v0.21 | IPsec NAT-T, certificate authentication, IPv6, multiple traffic selectors | Establish tunnels behind NAT and over IPv6. Verify continuity during rekeying and block all protected traffic on tunnel failure. |
 | v0.22 | Suricata inline IPS, threat intelligence feeds | Log and pass the same test traffic in IDS mode and block it in IPS mode. Verify forwarding policy and notification on inspection failure and retain the last good feed on update failure. |
 | v0.23 | Web UI, dashboard, session viewer | Let read-only users trace sessions to rules and NAT mappings while denying configuration changes. |
