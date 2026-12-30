@@ -821,6 +821,9 @@ func (e *Engine) Metrics() (string, error) {
 	b.WriteString("# TYPE arca_firewall_policy_hits_total counter\n")
 	var permitTotal, denyTotal uint64
 	for _, p := range cfg.Policies {
+		if p.Inactive {
+			continue
+		}
 		prefix := dataplane.RuleCommentPrefix
 		if p.Action == "deny" {
 			prefix = dataplane.DenyCommentPrefix
@@ -884,6 +887,41 @@ func (e *Engine) Metrics() (string, error) {
 	return b.String(), nil
 }
 
+// LoadFor loads configuration commands from content into the candidate
+// configuration. "load set" and "load override" replace the candidate;
+// "load merge" applies the lines on top of the existing candidate.
+func (e *Engine) LoadFor(owner, line, content string) (string, error) {
+	tokens := strings.Fields(line)
+	if len(tokens) < 2 || tokens[0] != "load" {
+		return "", fmt.Errorf("usage: load set|merge|override <file>")
+	}
+	action := tokens[1]
+	if len(tokens) != 2 {
+		return "", fmt.Errorf("usage: load set|merge|override <file>")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.checkLockLocked(owner); err != nil {
+		return "", err
+	}
+	var next config.Config
+	switch action {
+	case "set", "override":
+		next = config.NewDefault()
+	case "merge":
+		next = e.Candidate.Clone()
+	default:
+		return "", fmt.Errorf("unsupported load action %q (want set, merge or override)", action)
+	}
+	if err := next.ApplyConfigContent(content); err != nil {
+		return "", err
+	}
+	next.EnsureDefaults()
+	next.Normalize()
+	e.Candidate = next
+	return "load complete", nil
+}
+
 // Execute runs one CLI command and returns its output.
 func (e *Engine) Execute(line, mode string) (string, error) {
 	return e.ExecuteFor("", line, mode)
@@ -923,6 +961,11 @@ func (e *Engine) ExecuteFor(owner, line, mode string) (string, error) {
 		return "", nil
 	case "show":
 		return e.showLocked(tokens, mode)
+	case "run":
+		if len(tokens) < 2 {
+			return "", fmt.Errorf("usage: run show ...")
+		}
+		return e.showLocked(tokens[1:], "operational")
 	case "set":
 		if err := e.checkLockLocked(owner); err != nil {
 			return "", err
@@ -942,6 +985,38 @@ func (e *Engine) ExecuteFor(owner, line, mode string) (string, error) {
 			return "", fmt.Errorf("incomplete delete command")
 		}
 		if err := e.Candidate.Delete(tokens[1:]); err != nil {
+			return "", err
+		}
+		return "", nil
+	case "activate":
+		if err := e.checkLockLocked(owner); err != nil {
+			return "", err
+		}
+		if err := e.Candidate.SetPolicyActiveCommand(tokens[1:], true); err != nil {
+			return "", err
+		}
+		return "", nil
+	case "deactivate":
+		if err := e.checkLockLocked(owner); err != nil {
+			return "", err
+		}
+		if err := e.Candidate.SetPolicyActiveCommand(tokens[1:], false); err != nil {
+			return "", err
+		}
+		return "", nil
+	case "insert":
+		if err := e.checkLockLocked(owner); err != nil {
+			return "", err
+		}
+		if err := e.Candidate.InsertPolicyCommand(tokens[1:]); err != nil {
+			return "", err
+		}
+		return "", nil
+	case "rename":
+		if err := e.checkLockLocked(owner); err != nil {
+			return "", err
+		}
+		if err := e.Candidate.RenamePolicyCommand(tokens[1:]); err != nil {
 			return "", err
 		}
 		return "", nil
@@ -983,8 +1058,20 @@ func (e *Engine) showLocked(tokens []string, mode string) (string, error) {
 		}
 		return diff, nil
 	}
+	if len(tokens) >= 4 && tokens[1] == "|" && tokens[2] == "display" && tokens[3] == "set" {
+		if mode == "configure" {
+			return e.Candidate.RenderSet(), nil
+		}
+		return e.activeConfigLocked().RenderSet(), nil
+	}
+	if len(tokens) >= 5 && tokens[1] == "configuration" && tokens[2] == "|" && tokens[3] == "display" && tokens[4] == "set" {
+		if mode == "configure" {
+			return e.Candidate.RenderSet(), nil
+		}
+		return e.activeConfigLocked().RenderSet(), nil
+	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "policies" {
-		return e.showPoliciesLocked()
+		return e.showPoliciesLocked(mode)
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "policy-match" {
 		return e.showPolicyMatchLocked(tokens[3:], mode)
@@ -1017,15 +1104,18 @@ func (e *Engine) showLocked(tokens []string, mode string) (string, error) {
 	return "", fmt.Errorf("unknown show command %q", strings.Join(tokens, " "))
 }
 
-func (e *Engine) showPoliciesLocked() (string, error) {
+func (e *Engine) showPoliciesLocked(mode string) (string, error) {
 	cfg := e.activeConfigLocked()
+	if mode == "configure" {
+		cfg = e.Candidate
+	}
 	counters, err := e.DP.Counters()
 	if err != nil {
 		return "", err
 	}
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "POLICY\tFROM\tTO\tMATCH\tACTION\tHITS")
+	fmt.Fprintln(w, "POLICY\tFROM\tTO\tMATCH\tACTION\tSTATUS\tHITS")
 	for _, p := range cfg.Policies {
 		match := cfg.PolicyMatchText(p)
 		prefix := dataplane.RuleCommentPrefix
@@ -1033,7 +1123,11 @@ func (e *Engine) showPoliciesLocked() (string, error) {
 			prefix = dataplane.DenyCommentPrefix
 		}
 		hits := counters[prefix+p.CommentKey()]
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\n", p.Key(), p.FromZone, p.ToZone, match, p.Action, hits)
+		status := "active"
+		if p.Inactive {
+			status = "inactive"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%d\n", p.Key(), p.FromZone, p.ToZone, match, p.Action, status, hits)
 	}
 	w.Flush()
 	fmt.Fprintf(&b, "Default transit drops: %d\n", counters[dataplane.DefaultDropComment])
@@ -1482,50 +1576,38 @@ func (e *Engine) rollbackCommandLocked() (string, error) {
 
 const helpText = `Commands:
   configure                         enter configuration mode
+  edit <path> / up / top            navigate configuration hierarchy (interactive)
   show                              show candidate (config mode) or active configuration
   show | compare                    diff candidate against committed configuration
-  set system hostname <name>
-  set zone <zone>
-  delete zone <zone>
-  set interface <iface> zone <zone>
-  delete interface <iface>
-  set address-book <name> address <ip-or-cidr>
-  delete address-book <name> [address <ip-or-cidr>]
-  set application <name> protocol <tcp|udp|icmp|icmpv6|any> [destination-port <port>]
-  delete application <name>
-  set application-set <name> application <application-name>
-  delete application-set <name> [application <application-name>]
-  set policy <from> <to> <name> match
-      (application <name> | application-set <name> |
-       protocol <tcp|udp|icmp|icmpv6|any> [destination-port <port>])
-      [source-address <cidr> | source-address-book <name>]
-      [destination-address <cidr> | destination-address-book <name>]
-      then <permit|deny>
-  delete policy <from> <to> <name>
-  set nat snat <name> from-zone <zone> to-zone <zone> [match ...]
-      translate source <ip> [port-range <start>-<end>]
-  set nat dnat <name> from-zone <zone> to-zone <zone> [match ...]
-      translate destination <ip> [translate-port <port>]
-  set nat static <name> internal-zone <zone> external-zone <zone>
-      internal-address <ip> external-address <ip>
-  delete nat <name>
-  set ipsec profile <name> zone <zone> interface <vpp-if>
-      local-address <ip> remote-address <ip>
-      local-subnet <cidr> remote-subnet <cidr> pre-shared-key <key>
-      [initiator] [local-id <id>] [remote-id <id>]
-      [protocol <any|tcp|udp|icmp>] [port-range <start>-<end>]
-  delete ipsec profile <name>
-  set suricata <enabled|eve-log|block-alerts|block-timeout> <value>
-  delete suricata [enabled|eve-log|block-alerts|block-timeout]
-  set flow session-limit <n>
-  set flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
+  show configuration | display set  render candidate/active configuration as set commands
+  run show <command>                run an operational show command from configuration mode
+  set security zones security-zone <name> [interface <iface>]
+  delete security zones security-zone <name> [interface <iface>]
+  set security policies from-zone <src> to-zone <dst> policy <name> [match ...] [then <permit|deny>]
+  delete security policies from-zone <src> to-zone <dst> policy <name> [match [field...] | then]
+  activate|deactivate security policies from-zone <src> to-zone <dst> policy <name>
+  insert security policies from-zone <src> to-zone <dst> policy <name> before|after [policy] <other>
+  rename security policies from-zone <src> to-zone <dst> policy <old> to [policy] <new>
+  set security address-book <name> address <ip-or-cidr>
+  delete security address-book <name> [address <ip-or-cidr>]
+  set applications application <name> [term <term>] protocol <tcp|udp|icmp|icmpv6|any> [destination-port <port>]
+  delete applications application <name>
+  set applications application-set <name> application <application-name>
+  delete applications application-set <name> [application <application-name>]
+  set security nat <snat|dnat|static> <name> ...
+  delete security nat <snat|dnat|static> <name>
+  set security ipsec profile <name> ...
+  delete security ipsec profile <name>
+  set security flow session-limit <n>
+  set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
+  load set|merge|override <file>    load set-format configuration lines (CLI command)
   commit check                      validate candidate without applying
   commit                            apply candidate and make it the committed configuration
   commit confirmed <minutes>        apply candidate, roll back unless confirmed in time
   rollback                          discard candidate changes (or cancel a pending commit)
   backup                            export committed configuration as JSON backup
   restore <file>                    validate and apply a backup file (CLI command)
-  show security policies            rule hit counters and default/session-limit drops
+  show security policies            policy rules, status and hit counters
   show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp|icmpv6>
       source <ip> destination <ip> [destination-port <port>]
   show security flow session        active sessions with original/translated endpoints, rule, expiry and reason
@@ -1537,5 +1619,8 @@ const helpText = `Commands:
   show security applications        configured applications and application sets
   show system events                recent session start/close events
   show system status                daemon, HA and conntrack status
+  Legacy shorthand aliases (set policy, set zone, set interface, set address-book,
+  set application, set application-set, set nat, set ipsec, set suricata,
+  set management, set flow) remain supported.
   exit / quit                       leave configuration mode or quit
 `

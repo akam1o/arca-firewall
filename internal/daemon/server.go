@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 )
 
@@ -66,6 +67,8 @@ func handleConn(conn net.Conn, engine *Engine) {
 		var err error
 		if req.Line == "restore" {
 			out, err = engine.RestoreFor(owner, req.Content)
+		} else if strings.HasPrefix(strings.TrimSpace(req.Line), "load ") {
+			out, err = engine.LoadFor(owner, req.Line, req.Content)
 		} else {
 			out, err = engine.ExecuteFor(owner, req.Line, req.Mode)
 		}

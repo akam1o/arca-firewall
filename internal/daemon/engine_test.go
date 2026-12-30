@@ -562,3 +562,133 @@ func TestSharedConfigurationLock(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSRXCommandsLockCommitRollbackAndDisplaySet(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	for _, cmd := range []string{
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone trust interface eth1",
+		"set security zones security-zone untrust interface eth2",
+		"set security policies from-zone trust to-zone untrust policy allow-https match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-https then permit",
+		"set security policies from-zone trust to-zone untrust policy deny-https match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy deny-https then deny",
+	} {
+		if out, err := e.Execute(cmd, "configure"); err != nil {
+			t.Fatalf("%s: %v (out=%q)", cmd, err, out)
+		}
+	}
+	if _, err := e.Execute("commit check", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.Execute("show configuration | display set", "configure")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"set security zones security-zone trust",
+		"set security policies from-zone trust to-zone untrust policy allow-https match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-https then permit",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("display set missing %q:\n%s", want, out)
+		}
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if len(dp.applied.Policies) != 2 || dp.applied.Policies[0].Name != "allow-https" {
+		t.Fatalf("applied policies: %+v", dp.applied.Policies)
+	}
+	// Insert deny before allow, then commit: first-match decision changes.
+	if _, err := e.Execute("insert security policies from-zone trust to-zone untrust policy deny-https before policy allow-https", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if dp.applied.Policies[0].Name != "deny-https" {
+		t.Fatalf("insert not applied: %+v", dp.applied.Policies)
+	}
+	out, err = e.Execute("show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443", "operational")
+	if err != nil || !strings.Contains(out, "Action: deny") || !strings.Contains(out, "deny-https") {
+		t.Fatalf("policy-match after insert: %v\n%s", err, out)
+	}
+	// Deactivate deny: active view changes, candidate shows inactive status.
+	if _, err := e.Execute("deactivate security policies from-zone trust to-zone untrust policy deny-https", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	// run show uses active config, plain show in configure shows candidate.
+	out, err = e.Execute("run show security policies", "configure")
+	if err != nil || strings.Contains(out, "inactive") {
+		t.Fatalf("run show should show active config: %v\n%s", err, out)
+	}
+	out, err = e.Execute("show security policies", "configure")
+	if err != nil || !strings.Contains(out, "inactive") {
+		t.Fatalf("configure show should show candidate status: %v\n%s", err, out)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	out, err = e.Execute("show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443", "operational")
+	if err != nil || !strings.Contains(out, "Action: permit") || !strings.Contains(out, "allow-https") {
+		t.Fatalf("policy-match after deactivate: %v\n%s", err, out)
+	}
+	// Rollback discards candidate edits.
+	if _, err := e.Execute("rename security policies from-zone trust to-zone untrust policy allow-https to policy allow-https-new", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("rollback", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.Candidate.FindPolicy("trust/untrust/allow-https"); !ok {
+		t.Fatal("rollback did not restore candidate")
+	}
+}
+
+func TestLoadSetMergeOverrideAndLock(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	base := strings.Join([]string{
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone trust interface eth1",
+		"set security zones security-zone untrust interface eth2",
+		"set security policies from-zone trust to-zone untrust policy p1 match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy p1 then permit",
+	}, "\n")
+	if _, err := e.LoadFor("", "load set", base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit check", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Candidate.Policies) != 1 || e.Candidate.Policies[0].Name != "p1" {
+		t.Fatalf("load set candidate: %+v", e.Candidate.Policies)
+	}
+	// load merge adds a policy while preserving existing order.
+	merge := "set security policies from-zone trust to-zone untrust policy p2 match protocol tcp destination-port 80\nset security policies from-zone trust to-zone untrust policy p2 then deny\n"
+	if _, err := e.LoadFor("", "load merge", merge); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Candidate.Policies) != 2 || e.Candidate.Policies[0].Name != "p1" || e.Candidate.Policies[1].Name != "p2" {
+		t.Fatalf("load merge candidate: %+v", e.Candidate.Policies)
+	}
+	// load override replaces candidate.
+	override := "set security zones security-zone trust\nset security zones security-zone untrust\nset security policies from-zone trust to-zone untrust policy p3 match protocol tcp destination-port 443\nset security policies from-zone trust to-zone untrust policy p3 then deny\n"
+	if _, err := e.LoadFor("", "load override", override); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Candidate.Policies) != 1 || e.Candidate.Policies[0].Name != "p3" {
+		t.Fatalf("load override candidate: %+v", e.Candidate.Policies)
+	}
+	// Lock held by another owner rejects load.
+	e.mu.Lock()
+	e.lockOwner = "cli-other"
+	e.mu.Unlock()
+	if _, err := e.LoadFor("", "load set", base); err == nil || !strings.Contains(err.Error(), "locked") {
+		t.Fatalf("expected lock error, got %v", err)
+	}
+}
