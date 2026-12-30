@@ -45,7 +45,7 @@ func TestRenderVPPConfigQoSAndPluginHooks(t *testing.T) {
 	src := string(data)
 	for _, want := range []string{
 		"QOS_CLASS", "QOS_CLASSIFIER", "QOS_LINE", "QOS_DEFAULT",
-		"qos_apply", "ip4->type_of_service", "police_tokens", "show_qos",
+		"qos_apply", "ip4_header_set_dscp", "police_tokens", "show_qos",
 		"show qos", "clib_spinlock_init (&fw_main.qos_lock)",
 	} {
 		if !strings.Contains(src, want) {

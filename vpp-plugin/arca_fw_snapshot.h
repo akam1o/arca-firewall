@@ -32,6 +32,10 @@ typedef struct {
 } arca_fw_api_qos_snapshot_t;
 
 int arca_fw_api_snapshot_stats (arca_fw_api_stats_snapshot_t *out);
-int arca_fw_api_snapshot_sessions (arca_fw_api_session_snapshot_t *out, int max);
+typedef struct {
+  int shard, slot;
+} arca_fw_session_cursor_t;
+int arca_fw_api_snapshot_sessions (arca_fw_api_session_snapshot_t *out, int max,
+                                   arca_fw_session_cursor_t *cursor);
 int arca_fw_api_snapshot_qos (arca_fw_api_qos_snapshot_t *out, int max);
 #endif

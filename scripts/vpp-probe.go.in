@@ -1,0 +1,76 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"time"
+
+	"go.fd.io/govpp"
+	"go.fd.io/govpp/api"
+	fw "probe/binapi/arca_fw"
+)
+
+func address(b []byte) string {
+	if string(b[:12]) == string(make([]byte, 12)) {
+		b = b[12:]
+	}
+	return net.IP(b).String()
+}
+
+func main() {
+	conn, err := govpp.Connect(os.Args[1])
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer conn.Disconnect()
+	ch, err := conn.NewAPIChannel()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer ch.Close()
+	ch.SetReplyTimeout(10 * time.Second)
+	var stats fw.ArcaFwStatsReply
+	if err := ch.SendRequest(&fw.ArcaFwStats{}).ReceiveReply(&stats); err != nil {
+		log.Fatal(err)
+	}
+	if stats.Retval != 0 || stats.Shards == 0 {
+		log.Fatalf("invalid stats: %+v", stats)
+	}
+	fmt.Printf("DATAPATH workers=%d shards=%d packets=%d\n", stats.Workers, stats.Shards, stats.Packets)
+	dump := func(req, detail api.Message) int {
+		stream := ch.SendMultiRequest(req)
+		for n := 0; ; n++ {
+			done, err := stream.ReceiveReply(detail)
+			if err != nil {
+				log.Fatal(err)
+			}
+			if done {
+				return n
+			}
+			if q, ok := detail.(*fw.ArcaFwQosDetails); ok {
+				fmt.Printf("QOS %s %d %d %d\n", q.Name, q.Packets, q.Bytes, q.Drops)
+			}
+			if d, ok := detail.(*fw.ArcaFwSessionsDetails); ok {
+				s := d.Session
+				proto := map[uint8]string{6: "tcp", 17: "udp", 1: "icmp", 58: "icmpv6", 50: "esp"}[s.Protocol]
+				if proto == "" {
+					proto = "any"
+				}
+				port := func(v uint16) string {
+					if s.Protocol != 6 && s.Protocol != 17 {
+						return "-"
+					}
+					return fmt.Sprint(v)
+				}
+				fmt.Printf("SESSION %s %s %s %s %s %s %s %s %s %s\n", proto,
+					address(s.Src), port(s.SrcPort), address(s.Dst), port(s.DstPort),
+					address(s.TransSrc), port(s.TransSrcPort), address(s.TransDst), port(s.TransDstPort), s.RuleKey)
+			}
+		}
+	}
+	n := dump(&fw.ArcaFwSessionsDump{}, &fw.ArcaFwSessionsDetails{})
+	fmt.Printf("SESSIONS %d\n", n)
+	dump(&fw.ArcaFwQosDump{}, &fw.ArcaFwQosDetails{})
+}

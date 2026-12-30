@@ -2,6 +2,8 @@
 
 [English](release-validation.md) | 日本語
 
+v0.49.0 準備中: `make release-validation` は開発用。終了コードと JSON の `checks_passed` は開発用必須試験の成否を示す。公開用プロファイルが整うまで `release_ready` は常に `false`。末尾の旧版の数値は当時の判定結果。
+
 `make release-validation` は `scripts/release-validation.sh` を実行し、必須・任意の
 試験を集計して、公開可否を JSON、JUnit XML、Markdown で出力します。
 

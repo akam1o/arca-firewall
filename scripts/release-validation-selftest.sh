@@ -23,3 +23,20 @@ grep -q 'mandatory check SKIP' "$TMP/validation-report.xml"
 grep -q 'NOT READY' "$TMP/validation-report.md"
 grep -q 'self-test-mandatory-skip' "$TMP/validation-report.md"
 echo "PASS: release-validation self-test blocks on skipped/failed mandatory checks"
+python3 - "$ROOT/scripts/check-ips-delivery.py" <<'PY'
+import itertools, runpy, sys
+check = runpy.run_path(sys.argv[1])["check"]
+rows = [dict(family=f, mode=m, packet=p, verdict=v, sent=1,
+             received=int(v == "allow"), dropped=int(v == "deny"))
+        for f, m, p, v in itertools.product(("ipv4", "ipv6"), ("routed", "bridged"),
+                                             ("udp", "syn"), ("allow", "deny"))]
+check(rows)
+for bad in ([], rows[:-1], rows + rows[:1], [dict(rows[0], received=0)] + rows[1:],
+            [dict(rows[0], sent=2)] + rows[1:], rows[:-1] + [dict(rows[-1], received=1)]):
+    try:
+        check(bad)
+    except ValueError:
+        continue
+    raise SystemExit("invalid IPS measurements accepted")
+print("PASS: IPS delivery matrix and negative cases")
+PY

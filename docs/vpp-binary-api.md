@@ -2,6 +2,14 @@
 
 English | [日本語](vpp-binary-api.ja.md)
 
+## Preparing v0.49.0 (Experimental)
+
+The older records below are historical. For working changes from `8622620`, VPP 26.10-release `vppapigen` generated C and JSON. Zig CC 0.14.1 cross-compiled the plugin on macOS for Linux amd64. `ARCA_VPP_API_JSON=build/arca_fw.api.json GOOS=linux GOARCH=amd64 bash scripts/build-vpp-probe.sh` generated GoVPP v0.13.0 bindings and the probe.
+
+`bash scripts/vpp-api-smoke.sh` ran in a disposable Debian 12 container (L3). The live socket and CLI agreed on statistics (0 workers, 64 shards, 0 packets), one QoS class and UDP session counts, addresses, ports, translations and rules. Expected and observed counts were 0, 1, 64, 65 and 1,000. The internal batch size is 64. The test changes configuration and sessions; run only with a dedicated VPP instance.
+
+Sessions were imported. Forwarding, restart recovery and consistency under load: `NOT_RUN`. Compare idle snapshots only. The API cannot distinguish IPv6 addresses with 12 leading zero bytes from IPv4.
+
 v0.48.16 adds a read-only VPP binary API abstraction so statistics and sessions
 can be retrieved through a GoVPP-backed reader and compared with the VPP CLI
 snapshots used by arca-firewall.

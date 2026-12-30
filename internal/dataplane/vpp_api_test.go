@@ -189,7 +189,7 @@ func TestVPPBinaryAPILiveValidationScriptsAndExperimentalDocs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"show plugins", "arca_fw_stats", "arca_fw_sessions_dump", "arca_fw_qos_dump", "show api message-table", "github.com/FDio/govpp"} {
+	for _, want := range []string{"show plugins", "arca_fw_stats", "arca_fw_sessions_dump", "arca_fw_qos_dump", "show api message-table", "build-vpp-probe.sh"} {
 		if !strings.Contains(string(apiScript), want) {
 			t.Errorf("binary API validation script missing %q", want)
 		}

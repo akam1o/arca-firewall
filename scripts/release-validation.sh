@@ -11,8 +11,7 @@
 #   ARCA_VALIDATION_FORCE_SKIP     comma-separated mandatory check names to mark SKIP (tests)
 #   ARCA_ROUTER_DIR                optional arca-router checkout for CLI comparison
 #
-# Mandatory checks must PASS for release readiness. Optional live/lab checks may
-# report SKIP without blocking release. Reports are written as JSON, JUnit XML
+# Local checks cannot authorize publication. Reports are written as JSON, JUnit XML
 # and Markdown to the report directory.
 set -uo pipefail
 
@@ -122,7 +121,7 @@ else
   check_gofmt() {
     if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
       local unformatted
-      unformatted=$(git ls-files '*.go' | xargs "$GO" fmt -n 2>/dev/null | sed '/^$/d' || true)
+      unformatted=$(git ls-files -z '*.go' | xargs -0 "$("$GO" env GOROOT)/bin/gofmt" -l) || return 1
       if [ -z "$unformatted" ]; then
         return 0
       fi
@@ -288,7 +287,9 @@ with open(os.environ["TMP_RECORDS"], encoding="utf-8") as f:
 mandatory = [r for r in records if r["mandatory"]]
 optional = [r for r in records if not r["mandatory"]]
 blocking = [r for r in mandatory if r["status"] != "PASS"]
-ready = len(blocking) == 0
+checks_passed = bool(mandatory) and not blocking
+# No release profile exists yet. Do not let the development report authorize a release.
+ready = False
 
 def count(rows, status):
     return sum(1 for r in rows if r["status"] == status)
@@ -319,6 +320,8 @@ report = {
     "generated_at": os.environ["REPORT_GENERATED_AT"],
     "environment": env,
     "release_ready": ready,
+    "profile": "development",
+    "checks_passed": checks_passed,
     "summary": summary,
     "blocking": [f"{r['name']}: {r['status']} ({r['reason'] or 'mandatory check'})" for r in blocking],
     "checks": records,
@@ -360,7 +363,7 @@ ET.ElementTree(suite).write(outdir / "validation-report.xml", encoding="utf-8", 
 lines = []
 lines.append(f"# Release validation report — arca-firewall {os.environ['REPORT_VERSION']}")
 lines.append("")
-lines.append(f"**Release readiness: {'READY' if ready else 'NOT READY'}**")
+lines.append("**Release readiness: NOT READY (development checks only)**")
 lines.append("")
 lines.append(f"- Generated: {env['generated_at']}")
 lines.append(f"- OS: {env['os']}")
@@ -401,5 +404,5 @@ print("release-validation: pass=%d fail=%d skip=%d notrun=%d ready=%s version=%s
     os.environ["REPORT_VERSION"],
 ))
 print(f"reports: {outdir}/validation-report.json {outdir}/validation-report.xml {outdir}/validation-report.md")
-sys.exit(0 if ready else 1)
+sys.exit(0 if checks_passed else 1)
 PYREPORT

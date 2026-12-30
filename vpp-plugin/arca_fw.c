@@ -31,7 +31,13 @@
 #include <vnet/ip/ip4_inlines.h>
 #include <vnet/ip/ip_packet.h>
 #include <vnet/udp/udp.h>
+#if __has_include(<vnet/l2/l2_in_out_feat_arc.h>)
 #include <vnet/l2/l2_in_out_feat_arc.h>
+#else
+/* VPP 26.10 exports this symbol but omits its header from vpp-dev. */
+extern int vnet_l2_feature_enable_disable (const char *, const char *, u32,
+                                            int, void *, u32);
+#endif
 #include <vnet/tcp/tcp.h>
 #include <vpp/app/version.h>
 #include <vppinfra/lock.h>
@@ -1055,7 +1061,7 @@ qos_apply (vlib_main_t *vm, vlib_buffer_t *b, int family, ip4_header_t *ip4,
     if (cl->has_dscp) {
       u8 cur_dscp = 0;
       if (family == 4 && ip4)
-        cur_dscp = ip4->type_of_service >> 2;
+        cur_dscp = ip4->tos >> 2;
       else if (family == 6 && ip6) {
         u32 w = ntohl (*(u32 *) ip6);
         cur_dscp = (u8) ((w >> 22) & 0x3f);
@@ -1075,7 +1081,7 @@ qos_apply (vlib_main_t *vm, vlib_buffer_t *b, int family, ip4_header_t *ip4,
   arca_qos_class_t *qc = &fw_main.qos_classes[idx];
   if (qc->has_dscp) {
     if (family == 4 && ip4) {
-      ip4->type_of_service = (u8) ((ip4->type_of_service & 0x03) | (qc->dscp << 2));
+      ip4_header_set_dscp (ip4, qc->dscp);
       ip4->checksum = ip4_header_checksum (ip4);
     } else if (family == 6 && ip6) {
       u32 w = ntohl (*(u32 *) ip6);
@@ -2045,7 +2051,8 @@ ips_buffer_store (vlib_main_t *vm, vlib_buffer_t *b, u8 family, u8 proto,
   h->stored_ms = now_ms;
   h->worker = vlib_get_thread_index ();
   h->len = (u32) len;
-  clib_memcpy (h->data, vlib_buffer_get_current (b), (size_t) len);
+  /* len covers all segments, not just the first buffer. */
+  vlib_buffer_contents (vm, vlib_get_buffer_index (vm, b), h->data);
   fw_main.ips_buffer_packets++;
   fw_main.ips_buffer_bytes += len;
   clib_spinlock_unlock (&fw_main.ips_buffer_lock);
@@ -4806,17 +4813,18 @@ arca_fw_api_snapshot_stats (arca_fw_api_stats_snapshot_t *out)
 }
 
 int
-arca_fw_api_snapshot_sessions (arca_fw_api_session_snapshot_t *out, int max)
+arca_fw_api_snapshot_sessions (arca_fw_api_session_snapshot_t *out, int max,
+                               arca_fw_session_cursor_t *cursor)
 {
   if (!out || max <= 0 || !fw_main.shards)
     return 0;
   int count = 0;
   u32 now = arca_now ();
-  for (int sh = 0; sh < ARCA_NUM_SHARDS && count < max; sh++) {
-    arca_shard_t *shd = &fw_main.shards[sh];
+  while (cursor->shard < ARCA_NUM_SHARDS && count < max) {
+    arca_shard_t *shd = &fw_main.shards[cursor->shard];
     clib_spinlock_lock (&shd->lock);
-    for (int i = 0; i < shd->max_sessions && count < max; i++) {
-      arca_session_t *s = &shd->sessions[i];
+    while (cursor->slot < shd->max_sessions && count < max) {
+      arca_session_t *s = &shd->sessions[cursor->slot++];
       if (!s->used || fw_session_expired (s, now))
         continue;
       arca_fw_api_session_snapshot_t *d = &out[count++];
@@ -4844,6 +4852,10 @@ arca_fw_api_snapshot_sessions (arca_fw_api_session_snapshot_t *out, int max)
       snprintf (d->rule_key, sizeof (d->rule_key), "%s", s->rule_key);
       u32 remaining = s->last_seen + s->timeout > now ? s->last_seen + s->timeout - now : 0;
       d->expires = remaining;
+    }
+    if (cursor->slot >= shd->max_sessions) {
+      cursor->shard++;
+      cursor->slot = 0;
     }
     clib_spinlock_unlock (&shd->lock);
   }

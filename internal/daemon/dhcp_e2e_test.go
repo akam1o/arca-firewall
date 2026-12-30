@@ -5,6 +5,7 @@ import (
 	"log"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,11 +24,13 @@ func udpServer(t *testing.T, handler func(dhcp.Message) (*dhcp.Message, error)) 
 }
 
 func TestDHCPv4EndToEndUDPDirectRelayRenewal(t *testing.T) {
-	now := time.Now().UTC().Truncate(time.Second)
+	var seconds atomic.Int64
+	seconds.Store(time.Now().Unix())
+	now := func() time.Time { return time.Unix(seconds.Load(), 0).UTC() }
 	dp := &fakeDP{}
 	e, _ := newTestEngine(t, dp)
 	e.Logger = log.New(io.Discard, "", 0)
-	e.Now = func() time.Time { return now }
+	e.Now = now
 	for _, cmd := range []string{
 		"set system services dhcp server lan interface eth1 pool 192.0.2.100-192.0.2.105 gateway 192.0.2.1 lease-time 100",
 		"set system services dhcp relay branch interface eth2 server 192.0.2.10 address 192.0.2.2",
@@ -77,7 +80,7 @@ func TestDHCPv4EndToEndUDPDirectRelayRenewal(t *testing.T) {
 	defer clientConn.Close()
 	client := dhcp.NewClient(dhcp.ClientConfig{
 		Name: "separate-client", Interface: "eth2", MAC: net.HardwareAddr{0x02, 0, 0, 0, 0, 0x61}, Hostname: "e2e",
-	}, func() time.Time { return now })
+	}, now)
 	// Direct acquisition against arca-firewall server.
 	offer, err := dhcp.ExchangeUDP4(clientConn, serverAddr, client.Discover(), time.Second)
 	if err != nil || offer.MessageType() != dhcp.MessageOffer {
@@ -100,7 +103,7 @@ func TestDHCPv4EndToEndUDPDirectRelayRenewal(t *testing.T) {
 	// Relayed acquisition/renewal from another client over UDP.
 	client2 := dhcp.NewClient(dhcp.ClientConfig{
 		Name: "relayed-client", Interface: "eth2", MAC: net.HardwareAddr{0x02, 0, 0, 0, 0, 0x62}, Hostname: "relayed",
-	}, func() time.Time { return now })
+	}, now)
 	offer2, err := dhcp.ExchangeUDP4(clientConn, relayAddr, client2.Discover(), time.Second)
 	if err != nil || offer2.MessageType() != dhcp.MessageOffer {
 		t.Fatalf("relayed offer over UDP: %+v %v", offer2, err)
@@ -119,7 +122,7 @@ func TestDHCPv4EndToEndUDPDirectRelayRenewal(t *testing.T) {
 	if lease := client2.Lease(); lease.IP.String() != "192.0.2.101" {
 		t.Fatalf("relayed lease: %+v", lease)
 	}
-	now = now.Add(60 * time.Second)
+	seconds.Add(60)
 	renew, err := client.Renew()
 	if err != nil {
 		t.Fatal(err)
@@ -161,13 +164,13 @@ func TestDHCPv4EndToEndUDPDirectRelayRenewal(t *testing.T) {
 		t.Fatalf("RA after PD change: %+v %v", ra, err)
 	}
 	// Persisted leases remain after engine restart.
-	now = now.Add(time.Second)
+	seconds.Add(1)
 	e2, err := NewEngine(e.ConfigPath, e.StatePath, e.HookDir, &fakeDP{}, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
 	e2.Logger = log.New(io.Discard, "", 0)
-	e2.Now = func() time.Time { return now }
+	e2.Now = now
 	out, err := e2.Execute("show system dhcp", "operational")
 	if err != nil {
 		t.Fatal(err)

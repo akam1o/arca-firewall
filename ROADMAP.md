@@ -78,6 +78,8 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 
 ## Proposed milestones from v0.49.0
 
+Preparation (working changes from `8622620`): Debian 12 / VPP 26.10 API integration compared 0, 1, 64, 65 and 1,000 imported sessions with the CLI (L3). See [procedure and limitations](docs/vpp-binary-api.md). IPS first-packet delivery (L4), Debian 12/13 CI execution, signing, SBOM and license review remain open.
+
 Pause new features after v0.48.24. Address implementation and validation gaps in v0.48.25–26 and prioritize release preparation and quality assurance in v0.49.x. Split VPP plugin implementations incrementally, checking forwarding performance and behavioral equivalence at each step.
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.

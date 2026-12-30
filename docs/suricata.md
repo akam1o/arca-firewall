@@ -2,6 +2,10 @@
 
 English | [日本語](suricata.ja.md)
 
+**IPS first-packet delivery is Experimental (L4: NOT_RUN).** Buffer copying follows VPP chains. Verdict completion still needs to resume the retained packet on the original worker without retransmission.
+
+For `scripts/vpp-ips-live-validation.sh`, `ARCA_VPP_IPS_TEST_CMD` must print a JSON array. Example row: `{"family":"ipv4","mode":"routed","packet":"udp","verdict":"allow","sent":1,"received":1,"dropped":0}`. Measure each of the 16 combinations of `ipv4/ipv6` × `routed/bridged` × `udp/syn` × `allow/deny` once. Denied packets require zero received and one dropped. Test reclamation and expiry separately.
+
 v0.10 integrates Suricata alerts into arca-firewall by tailing Suricata's EVE
 JSON log (`eve.json`) and optionally blocking the alert source address in the
 VPP data plane for a configurable time. v0.22 adds reactive IPS mode (blocking

@@ -6,8 +6,8 @@
 # command is supplied through ARCA_VPP_IPS_TEST_CMD; it must send one UDP
 # datagram and one initial TCP SYN on routed and bridged IPv4/IPv6 paths and
 # verify allow-once/deny-none without retransmission. This script records the
-# plugin inline/buffer counters before and after the command and checks that
-# pending/denied are distinguished and buffers were reclaimed on timeout/reload.
+# plugin counters and validates the command's JSON delivery matrix on stdout.
+# Buffer reclamation requires a separate lifecycle test.
 #
 # Environment:
 #   VPPCTL                  vppctl command (default: vppctl)
@@ -32,18 +32,22 @@ if [ -z "${ARCA_VPP_IPS_TEST_CMD:-}" ]; then
   echo "SKIP: ARCA_VPP_IPS_TEST_CMD not set; provide a lab traffic test command for routed/bridged IPv4/IPv6 UDP and TCP SYN"
   exit 0
 fi
-before="$("$VPPCTL" arca-fw show inline 2>/dev/null || true)"
+before="$("$VPPCTL" arca-fw show inline)"
 echo "inline before:"
 printf '%s\n' "$before"
-bash -c "$ARCA_VPP_IPS_TEST_CMD"
-after="$("$VPPCTL" arca-fw show inline 2>/dev/null || true)"
+result="$(mktemp)"
+trap 'rm -f "$result"' EXIT
+bash -c "$ARCA_VPP_IPS_TEST_CMD" >"$result"
+python3 "$(dirname "$0")/check-ips-delivery.py" "$result"
+cat "$result"
+after="$("$VPPCTL" arca-fw show inline)"
 echo "inline after:"
 printf '%s\n' "$after"
 datapath="$("$VPPCTL" arca-fw show datapath 2>/dev/null || true)"
 echo "datapath:"
 printf '%s\n' "$datapath"
-if [ -z "$datapath" ]; then
+if [[ "$datapath" != *"DATAPATH workers="* ]]; then
   echo "FAIL: arca-fw show datapath returned no counters"
   exit 1
 fi
-echo "PASS: vpp-ips-live-validation (traffic command completed; review inline/buffer counters above)"
+echo "PASS: vpp-ips-live-validation (16 first-packet delivery cases)"

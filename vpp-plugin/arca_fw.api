@@ -51,7 +51,7 @@ define arca_fw_sessions_dump {
     @param rule_key - matching rule key string
     @param expires - remaining timeout seconds
 */
-define arca_fw_session {
+typedef arca_fw_session {
   u8 protocol;
   u8 src[16];
   u8 dst[16];
@@ -71,7 +71,7 @@ define arca_fw_session {
 */
 define arca_fw_sessions_details {
   u32 context;
-  arca_fw_session session;
+  vl_api_arca_fw_session_t session;
 };
 
 /** \brief Read-only QoS class statistics dump

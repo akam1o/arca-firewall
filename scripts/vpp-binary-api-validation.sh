@@ -2,9 +2,7 @@
 # Read-only VPP binary API live validation helper (v0.48.25).
 #
 # On a Debian/VPP 26.10 lab host this checks the loaded arca_fw plugin, its
-# registered API messages and the GoVPP module, then runs the binary/CLI
-# comparison tests. On hosts without VPP/GoVPP it prints SKIP with the reason;
-# host-independent validation covers the adapter/monitor/handler source tests.
+# registered API messages and actual GoVPP replies against a quiescent CLI snapshot.
 #
 # Environment:
 #   GO                    Go command (default: go)
@@ -16,10 +14,6 @@ GO="${GO:-go}"
 VPPCTL="${VPPCTL:-vppctl}"
 VPP_SOCKET="${ARCA_VPP_API_SOCKET:-/run/vpp/api.sock}"
 cd "$ROOT"
-if ! command -v "$GO" >/dev/null 2>&1; then
-  echo "SKIP: Go command not found"
-  exit 0
-fi
 if ! command -v "$VPPCTL" >/dev/null 2>&1; then
   echo "SKIP: vppctl not found; run on a Debian host with VPP 26.10 and the arca_fw plugin"
   exit 0
@@ -35,14 +29,28 @@ if ! printf '%s\n' "$plugins" | grep -q 'arca_fw'; then
 fi
 messages="$("$VPPCTL" show api message-table 2>/dev/null || true)"
 for msg in arca_fw_stats arca_fw_sessions_dump arca_fw_qos_dump; do
-  if ! printf '%s\n' "$messages" | grep -q "$msg"; then
+  if ! grep -Eq "[[:space:]]${msg}[[:space:]]*$" <<<"$messages"; then
     echo "FAIL: binary API message not registered: $msg"
     exit 1
   fi
 done
-if ! "$GO" list -m github.com/FDio/govpp >/dev/null 2>&1; then
-  echo "SKIP: GoVPP module not present in this module; generate bindings with vppapigen/GoVPP on the lab host and run the live comparison"
-  exit 0
+probe="${ARCA_VPP_PROBE:-build/vpp-probe}"
+if [ -z "${ARCA_VPP_PROBE:-}" ]; then
+  bash scripts/build-vpp-probe.sh
 fi
-"$GO" test ./internal/dataplane -run 'TestVPPBinaryAPIComparisonBulkReadsAndReconnect|TestVPPBinaryQoSMonitorReconnectAndCLICompare' -count=1
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+export LC_ALL=C
+for cmd in datapath sessions qos; do
+  "$VPPCTL" arca-fw show "$cmd" | tr -d '\r' >"$tmp/$cmd"
+done
+grep -qx END "$tmp/sessions"
+grep -qx END "$tmp/qos"
+awk '/^DATAPATH / {print $1,$2,$3,$4}
+     /^SESSION / {n++; print $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11}
+     /^QOS / {print}
+     END {print "SESSIONS", n+0}' "$tmp/datapath" "$tmp/sessions" "$tmp/qos" | sort >"$tmp/cli"
+"$probe" "$VPP_SOCKET" | sort >"$tmp/api"
+cmp "$tmp/cli" "$tmp/api"
+grep -E '^(DATAPATH|SESSIONS) ' "$tmp/api"
 echo "PASS: vpp-binary-api-validation"

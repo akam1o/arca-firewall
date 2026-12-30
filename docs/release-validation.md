@@ -2,6 +2,8 @@
 
 English | [日本語](release-validation.ja.md)
 
+Preparing v0.49.0: `make release-validation` runs development checks. The exit code and JSON `checks_passed` reflect mandatory development results. `release_ready` remains `false` pending the release profile. Earlier figures below describe historical decisions.
+
 `make release-validation` runs `scripts/release-validation.sh`, aggregates
 mandatory and optional checks, and writes release readiness reports in JSON,
 JUnit XML and Markdown.

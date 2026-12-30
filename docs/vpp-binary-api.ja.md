@@ -2,6 +2,14 @@
 
 [English](vpp-binary-api.md) | 日本語
 
+## v0.49.0 準備中（Experimental）
+
+以下の旧版の記録と区別する。`8622620` からの作業差分で VPP 26.10-release の `vppapigen` を使い C と JSON を生成し、macOS 上の Zig CC 0.14.1 で Linux amd64 向けにビルドした。`ARCA_VPP_API_JSON=build/arca_fw.api.json GOOS=linux GOARCH=amd64 bash scripts/build-vpp-probe.sh` で GoVPP v0.13.0 のバインディングと検証クライアントを生成した。
+
+使い捨て Debian 12 コンテナ内で `bash scripts/vpp-api-smoke.sh` を実行（L3）。実ソケット経由の統計（ワーカー 0、シャード 64、パケット 0）、QoS 1 クラス、UDP セッションの件数・アドレス・ポート・変換・ルールが CLI と一致した。期待値と実測値はともに 0、1、64、65、1,000 件。64 件は内部の一括取得単位。試験は専用 VPP の設定・セッションを変更するため運用機では実行しない。
+
+セッションはインポートした。実転送・再起動後の再接続・負荷時の整合性は `NOT_RUN`。比較は静止状態で行う。先頭 12 バイトがゼロの IPv6 アドレスは現行 API で IPv4 と区別できない。
+
 v0.48.16 では読み取り専用の VPP Binary API 抽象を追加し、GoVPP ベースの
 リーダーで統計とセッションを取得して、arca-firewall が使用する VPP CLI スナップ
 ショットと比較できるようにします。

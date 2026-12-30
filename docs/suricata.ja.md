@@ -2,6 +2,10 @@
 
 [English](suricata.md) | 日本語
 
+**IPS 初回配送は Experimental（L4: NOT_RUN）。** 保持データのコピーは VPP のバッファチェーンをたどる。判定完了を契機に元ワーカーで保持パケットを再送なしで転送する経路は未完成。
+
+`scripts/vpp-ips-live-validation.sh` の `ARCA_VPP_IPS_TEST_CMD` は標準出力に JSON 配列を返す。例の 1 行は `{"family":"ipv4","mode":"routed","packet":"udp","verdict":"allow","sent":1,"received":1,"dropped":0}`。`ipv4/ipv6` × `routed/bridged` × `udp/syn` × `allow/deny` の全 16 組を各 1 回計測し、拒否時は受信 0・破棄 1 とする。回収・期限切れは別試験。
+
 v0.10 では、Suricata の EVE JSON ログ（`eve.json`）を追尾してアラートを取り込み、
 必要に応じてアラートの送信元アドレスを VPP データプレーンで一定時間ブロックする
 機能を追加しました。v0.22 では、EVE アラート観測後に検知フローを遮断するリアクティブ
