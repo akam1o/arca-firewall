@@ -50,6 +50,7 @@ type Config struct {
 	IPsecLocalKey   string                    `json:"ipsec_local_key,omitempty"`
 	Suricata        SuricataConfig            `json:"suricata"`
 	ThreatFeeds     map[string]ThreatFeed     `json:"threat_feeds,omitempty"`
+	Routing         *RoutingConfig            `json:"routing,omitempty"`
 	Management      *ManagementConfig         `json:"management,omitempty"`
 	Policies        []Policy                  `json:"policies,omitempty"`
 	Flow            Flow                      `json:"flow"`
@@ -314,6 +315,25 @@ func (c Config) Clone() Config {
 	out.ThreatFeeds = make(map[string]ThreatFeed, len(c.ThreatFeeds))
 	for k, v := range c.ThreatFeeds {
 		out.ThreatFeeds[k] = v
+	}
+	if c.Routing != nil {
+		r := *c.Routing
+		if c.Routing.BGP != nil {
+			b := *c.Routing.BGP
+			b.Neighbors = append([]BGPNeighbor(nil), c.Routing.BGP.Neighbors...)
+			b.Networks = append([]BGPNetwork(nil), c.Routing.BGP.Networks...)
+			r.BGP = &b
+		}
+		if c.Routing.OSPF != nil {
+			o := *c.Routing.OSPF
+			o.Interfaces = append([]OSPFInterface(nil), c.Routing.OSPF.Interfaces...)
+			r.OSPF = &o
+		}
+		if c.Routing.BFD != nil {
+			b := *c.Routing.BFD
+			r.BFD = &b
+		}
+		out.Routing = &r
 	}
 	if c.Management != nil {
 		out.Management = &ManagementConfig{AllowedSources: append([]string(nil), c.Management.AllowedSources...)}
@@ -704,6 +724,9 @@ func (c Config) Validate() error {
 	if err := c.validateThreatFeeds(); err != nil {
 		return err
 	}
+	if err := c.validateRouting(); err != nil {
+		return err
+	}
 	if c.Flow.SessionLimit <= 0 {
 		return fmt.Errorf("flow session-limit must be positive")
 	}
@@ -946,6 +969,7 @@ func (c *Config) Normalize() {
 	c.normalizeIPsecProfiles()
 	normalizeSuricataConfig(&c.Suricata)
 	c.normalizeThreatFeeds()
+	c.normalizeRouting()
 	for name, entries := range c.AddressBooks {
 		seen := map[string]bool{}
 		out := make([]string, 0, len(entries))
@@ -1091,7 +1115,7 @@ func (c *Config) Set(args []string) error {
 	target, err := resolveKeyword(args[0],
 		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
-		"threat-feed", "management", "policy", "nat", "vrf", "telemetry")
+		"threat-feed", "management", "policy", "nat", "vrf", "telemetry", "routing")
 	if err != nil {
 		return fmt.Errorf("set: %v", err)
 	}
@@ -1106,6 +1130,8 @@ func (c *Config) Set(args []string) error {
 		return c.setVRF(args[1:])
 	case "telemetry":
 		return c.setTelemetry(args[1:])
+	case "routing":
+		return c.setRouting(args[1:])
 	case "system":
 		if len(args) >= 2 {
 			kw, err := resolveKeyword(args[1], "hostname", "rbac")
@@ -1675,7 +1701,7 @@ func (c *Config) Delete(args []string) error {
 	target, err := resolveKeyword(args[0],
 		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
-		"threat-feed", "management", "policy", "nat", "vrf", "telemetry")
+		"threat-feed", "management", "policy", "nat", "vrf", "telemetry", "routing")
 	if err != nil {
 		return fmt.Errorf("delete: %v", err)
 	}
@@ -1690,6 +1716,8 @@ func (c *Config) Delete(args []string) error {
 		return c.deleteVRF(args[1:])
 	case "telemetry":
 		return c.deleteTelemetry(args[1:])
+	case "routing":
+		return c.deleteRouting(args[1:])
 	case "system":
 		if len(args) >= 2 {
 			kw, err := resolveKeyword(args[1], "hostname", "rbac")
@@ -1943,6 +1971,74 @@ func (c Config) Render() string {
 		if s := c.Telemetry.Syslog; s != nil {
 			fmt.Fprintf(&b, "    syslog {\n        host %s;\n        port %d;\n        protocol %s;\n        facility %s;\n    }\n",
 				s.Host, s.Port, s.Protocol, s.Facility)
+		}
+		b.WriteString("}\n")
+	}
+	if c.Routing != nil {
+		r := c.Routing
+		b.WriteString("routing {\n    frr {\n")
+		fmt.Fprintf(&b, "        enabled %v;\n        config-file %s;\n        reload-command %s;\n        sync-routes %v;\n    }\n", r.FRR.Enabled, r.FRR.ConfigFile, r.FRR.ReloadCommand, !r.FRR.DisableRouteSync)
+		if r.BGP != nil {
+			b.WriteString("    bgp {\n")
+			if r.BGP.LocalAS != 0 {
+				fmt.Fprintf(&b, "        local-as %d;\n", r.BGP.LocalAS)
+			}
+			if r.BGP.RouterID != "" {
+				fmt.Fprintf(&b, "        router-id %s;\n", r.BGP.RouterID)
+			}
+			for _, n := range r.BGP.Neighbors {
+				fmt.Fprintf(&b, "        neighbor %s {\n            remote-as %d;\n", n.Address, n.RemoteAS)
+				if n.Description != "" {
+					fmt.Fprintf(&b, "            description %s;\n", n.Description)
+				}
+				if n.Password != "" {
+					b.WriteString("            password ********;\n")
+				}
+				if n.UpdateSource != "" {
+					fmt.Fprintf(&b, "            update-source %s;\n", n.UpdateSource)
+				}
+				if n.BFD {
+					b.WriteString("            bfd;\n")
+				}
+				if n.RouteMapIn != "" {
+					fmt.Fprintf(&b, "            route-map-in %s;\n", n.RouteMapIn)
+				}
+				if n.RouteMapOut != "" {
+					fmt.Fprintf(&b, "            route-map-out %s;\n", n.RouteMapOut)
+				}
+				b.WriteString("        }\n")
+			}
+			for _, n := range r.BGP.Networks {
+				fmt.Fprintf(&b, "        network %s", n.Prefix)
+				if n.RouteMap != "" {
+					fmt.Fprintf(&b, " route-map %s", n.RouteMap)
+				}
+				b.WriteString(";\n")
+			}
+			b.WriteString("    }\n")
+		}
+		if r.OSPF != nil {
+			b.WriteString("    ospf {\n")
+			if r.OSPF.RouterID != "" {
+				fmt.Fprintf(&b, "        router-id %s;\n", r.OSPF.RouterID)
+			}
+			for _, oi := range r.OSPF.Interfaces {
+				fmt.Fprintf(&b, "        interface %s {\n            area %s;\n", oi.Name, oi.Area)
+				if oi.Passive {
+					b.WriteString("            passive;\n")
+				}
+				if oi.BFD {
+					b.WriteString("            bfd;\n")
+				}
+				if oi.Cost != 0 {
+					fmt.Fprintf(&b, "            cost %d;\n", oi.Cost)
+				}
+				b.WriteString("        }\n")
+			}
+			b.WriteString("    }\n")
+		}
+		if r.BFD != nil {
+			fmt.Fprintf(&b, "    bfd {\n        enabled %v;\n        min-rx %d;\n        min-tx %d;\n        multiplier %d;\n    }\n", r.BFD.Enabled, r.BFD.MinRX, r.BFD.MinTX, r.BFD.Multiplier)
 		}
 		b.WriteString("}\n")
 	}

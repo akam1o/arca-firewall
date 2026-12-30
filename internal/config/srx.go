@@ -1163,6 +1163,7 @@ func (c Config) RenderSet() string {
 			fmt.Fprintf(&b, "set security schedules %s days %s\n", name, strings.Join(sch.Days, " "))
 		}
 	}
+	b.WriteString(c.RenderRoutingSet())
 	fmt.Fprintf(&b, "set suricata enabled %v\n", c.Suricata.Enabled)
 	fmt.Fprintf(&b, "set suricata eve-log %s\n", c.Suricata.EveLog)
 	fmt.Fprintf(&b, "set suricata block-alerts %v\n", c.Suricata.BlockAlerts)

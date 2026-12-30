@@ -463,3 +463,33 @@ func TestConfigXMLSuricataIPSAndThreatFeedRoundTrip(t *testing.T) {
 		t.Fatalf("round trip mismatch:\n%s\n---\n%s", a, b)
 	}
 }
+
+func TestConfigXMLRoutingRoundTrip(t *testing.T) {
+	c := testConfig()
+	c.Zones = []string{"backup", "mgmt", "trust", "untrust"}
+	c.Interfaces["host-eth3"] = "backup"
+	c.Routing = &config.RoutingConfig{
+		FRR: config.FRRConfig{Enabled: true, ConfigFile: "/etc/frr/frr.conf", ReloadCommand: "/usr/lib/frr/frr-reload.py"},
+		BGP: &config.BGPConfig{
+			LocalAS: 65001, RouterID: "192.0.2.1",
+			Neighbors: []config.BGPNeighbor{{Address: "203.0.113.2", RemoteAS: 65002, Password: "bgpsecret123", BFD: true}},
+			Networks:  []config.BGPNetwork{{Prefix: "10.10.1.0/24"}},
+		},
+		OSPF: &config.OSPFConfig{RouterID: "192.0.2.1", Interfaces: []config.OSPFInterface{{Name: "host-eth2", Area: "0.0.0.0", BFD: true, Cost: 10}}},
+		BFD:  &config.BFDConfig{Enabled: true, MinRX: 200, MinTX: 250, Multiplier: 4},
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	out := ConfigFromXML(ConfigToXML(c))
+	out.Normalize()
+	if err := out.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := c.Marshal()
+	b, _ := out.Marshal()
+	if string(a) != string(b) {
+		t.Fatalf("round trip mismatch:\n%s\n---\n%s", a, b)
+	}
+}

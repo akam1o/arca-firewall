@@ -34,6 +34,7 @@ type XMLConfig struct {
 	Policies        XMLPolicies        `xml:"policies"`
 	Suricata        XMLSuricata        `xml:"suricata"`
 	ThreatFeeds     XMLThreatFeeds     `xml:"threat-feeds"`
+	Routing         *XMLRouting        `xml:"routing,omitempty"`
 	Management      *XMLManagement     `xml:"management,omitempty"`
 	Flow            XMLFlow            `xml:"flow"`
 }
@@ -58,6 +59,56 @@ type XMLThreatFeed struct {
 }
 type XMLThreatFeeds struct {
 	Feed []XMLThreatFeed `xml:"feed"`
+}
+
+type XMLFRR struct {
+	Enabled          bool   `xml:"enabled,attr,omitempty"`
+	ConfigFile       string `xml:"config-file,attr,omitempty"`
+	ReloadCommand    string `xml:"reload-command,attr,omitempty"`
+	DisableRouteSync bool   `xml:"disable-route-sync,attr,omitempty"`
+}
+type XMLBGPNeighbor struct {
+	Address      string `xml:"address,attr"`
+	RemoteAS     uint32 `xml:"remote-as,attr"`
+	Description  string `xml:"description,attr,omitempty"`
+	Password     string `xml:"password,attr,omitempty"`
+	UpdateSource string `xml:"update-source,attr,omitempty"`
+	BFD          bool   `xml:"bfd,attr,omitempty"`
+	RouteMapIn   string `xml:"route-map-in,attr,omitempty"`
+	RouteMapOut  string `xml:"route-map-out,attr,omitempty"`
+}
+type XMLBGPNetwork struct {
+	Prefix   string `xml:"prefix,attr"`
+	RouteMap string `xml:"route-map,attr,omitempty"`
+}
+type XMLBGP struct {
+	LocalAS   uint32           `xml:"local-as,attr,omitempty"`
+	RouterID  string           `xml:"router-id,attr,omitempty"`
+	Neighbors []XMLBGPNeighbor `xml:"neighbor,omitempty"`
+	Networks  []XMLBGPNetwork  `xml:"network,omitempty"`
+}
+type XMLOSPFInterface struct {
+	Name    string `xml:"name,attr"`
+	Area    string `xml:"area,attr"`
+	Passive bool   `xml:"passive,attr,omitempty"`
+	BFD     bool   `xml:"bfd,attr,omitempty"`
+	Cost    int    `xml:"cost,attr,omitempty"`
+}
+type XMLOSPF struct {
+	RouterID   string             `xml:"router-id,attr,omitempty"`
+	Interfaces []XMLOSPFInterface `xml:"interface,omitempty"`
+}
+type XMLBFD struct {
+	Enabled    bool `xml:"enabled,attr,omitempty"`
+	MinRX      int  `xml:"min-rx,attr,omitempty"`
+	MinTX      int  `xml:"min-tx,attr,omitempty"`
+	Multiplier int  `xml:"multiplier,attr,omitempty"`
+}
+type XMLRouting struct {
+	FRR  XMLFRR   `xml:"frr"`
+	BGP  *XMLBGP  `xml:"bgp,omitempty"`
+	OSPF *XMLOSPF `xml:"ospf,omitempty"`
+	BFD  *XMLBFD  `xml:"bfd,omitempty"`
 }
 
 type XMLZones struct {
@@ -511,6 +562,31 @@ func ConfigToXML(c config.Config) XMLConfig {
 		feed := c.ThreatFeeds[name]
 		x.ThreatFeeds.Feed = append(x.ThreatFeeds.Feed, XMLThreatFeed{Name: name, URL: feed.URL, Interval: feed.Interval})
 	}
+	if c.Routing != nil {
+		r := c.Routing
+		xr := &XMLRouting{FRR: XMLFRR{Enabled: r.FRR.Enabled, ConfigFile: r.FRR.ConfigFile, ReloadCommand: r.FRR.ReloadCommand, DisableRouteSync: r.FRR.DisableRouteSync}}
+		if r.BGP != nil {
+			xb := &XMLBGP{LocalAS: r.BGP.LocalAS, RouterID: r.BGP.RouterID}
+			for _, n := range r.BGP.Neighbors {
+				xb.Neighbors = append(xb.Neighbors, XMLBGPNeighbor{Address: n.Address, RemoteAS: n.RemoteAS, Description: n.Description, Password: n.Password, UpdateSource: n.UpdateSource, BFD: n.BFD, RouteMapIn: n.RouteMapIn, RouteMapOut: n.RouteMapOut})
+			}
+			for _, n := range r.BGP.Networks {
+				xb.Networks = append(xb.Networks, XMLBGPNetwork{Prefix: n.Prefix, RouteMap: n.RouteMap})
+			}
+			xr.BGP = xb
+		}
+		if r.OSPF != nil {
+			xo := &XMLOSPF{RouterID: r.OSPF.RouterID}
+			for _, oi := range r.OSPF.Interfaces {
+				xo.Interfaces = append(xo.Interfaces, XMLOSPFInterface{Name: oi.Name, Area: oi.Area, Passive: oi.Passive, BFD: oi.BFD, Cost: oi.Cost})
+			}
+			xr.OSPF = xo
+		}
+		if r.BFD != nil {
+			xr.BFD = &XMLBFD{Enabled: r.BFD.Enabled, MinRX: r.BFD.MinRX, MinTX: r.BFD.MinTX, Multiplier: r.BFD.Multiplier}
+		}
+		x.Routing = xr
+	}
 	for _, p := range c.Policies {
 		x.Policies.Policy = append(x.Policies.Policy, XMLPolicy{
 			Name: p.Name, FromZone: p.FromZone, ToZone: p.ToZone,
@@ -650,6 +726,30 @@ func ConfigFromXML(x XMLConfig) config.Config {
 		for _, feed := range x.ThreatFeeds.Feed {
 			c.ThreatFeeds[feed.Name] = config.ThreatFeed{URL: feed.URL, Interval: feed.Interval}
 		}
+	}
+	if x.Routing != nil {
+		r := &config.RoutingConfig{FRR: config.FRRConfig{Enabled: x.Routing.FRR.Enabled, ConfigFile: x.Routing.FRR.ConfigFile, ReloadCommand: x.Routing.FRR.ReloadCommand, DisableRouteSync: x.Routing.FRR.DisableRouteSync}}
+		if x.Routing.BGP != nil {
+			b := &config.BGPConfig{LocalAS: x.Routing.BGP.LocalAS, RouterID: x.Routing.BGP.RouterID}
+			for _, n := range x.Routing.BGP.Neighbors {
+				b.Neighbors = append(b.Neighbors, config.BGPNeighbor{Address: n.Address, RemoteAS: n.RemoteAS, Description: n.Description, Password: n.Password, UpdateSource: n.UpdateSource, BFD: n.BFD, RouteMapIn: n.RouteMapIn, RouteMapOut: n.RouteMapOut})
+			}
+			for _, n := range x.Routing.BGP.Networks {
+				b.Networks = append(b.Networks, config.BGPNetwork{Prefix: n.Prefix, RouteMap: n.RouteMap})
+			}
+			r.BGP = b
+		}
+		if x.Routing.OSPF != nil {
+			o := &config.OSPFConfig{RouterID: x.Routing.OSPF.RouterID}
+			for _, oi := range x.Routing.OSPF.Interfaces {
+				o.Interfaces = append(o.Interfaces, config.OSPFInterface{Name: oi.Name, Area: oi.Area, Passive: oi.Passive, BFD: oi.BFD, Cost: oi.Cost})
+			}
+			r.OSPF = o
+		}
+		if x.Routing.BFD != nil {
+			r.BFD = &config.BFDConfig{Enabled: x.Routing.BFD.Enabled, MinRX: x.Routing.BFD.MinRX, MinTX: x.Routing.BFD.MinTX, Multiplier: x.Routing.BFD.Multiplier}
+		}
+		c.Routing = r
 	}
 	if x.Management != nil && len(x.Management.AllowedSources) > 0 {
 		c.Management = &config.ManagementConfig{AllowedSources: append([]string(nil), x.Management.AllowedSources...)}

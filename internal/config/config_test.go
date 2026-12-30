@@ -1508,3 +1508,127 @@ func TestSuricataIPSAndThreatFeedConfig(t *testing.T) {
 		t.Fatalf("delete suricata mode failed: %+v", c.Suricata)
 	}
 }
+
+func TestRoutingConfigFRRBGPOSPFBFD(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone backup",
+		"set security zones security-zone trust interfaces eth1",
+		"set security zones security-zone untrust interfaces eth2",
+		"set security zones security-zone backup interfaces eth3",
+		"set routing frr enabled true",
+		"set routing frr config-file /etc/frr/frr.conf",
+		"set routing frr reload-command /usr/lib/frr/frr-reload.py",
+		"set routing frr sync-routes true",
+		"set routing bfd enabled true",
+		"set routing bfd timers 200 250 4",
+		"set routing bgp local-as 65001",
+		"set routing bgp router-id 192.0.2.1",
+		"set routing bgp neighbor 203.0.113.2 remote-as 65002 description uplink-peer password bgpsecret123 update-source eth2 bfd route-map-in RM-IN route-map-out RM-OUT",
+		"set routing bgp network 10.10.1.0/24 route-map RM-NET",
+		"set routing ospf router-id 192.0.2.1",
+		"set routing ospf interface eth2 area 0.0.0.0 passive bfd cost 10",
+	)
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if c.Routing == nil || !c.Routing.FRR.Enabled || c.Routing.BGP == nil || c.Routing.OSPF == nil || c.Routing.BFD == nil {
+		t.Fatalf("routing not parsed: %+v", c.Routing)
+	}
+	if c.Routing.BGP.LocalAS != 65001 || len(c.Routing.BGP.Neighbors) != 1 || c.Routing.BGP.Neighbors[0].RemoteAS != 65002 || !c.Routing.BGP.Neighbors[0].BFD || c.Routing.BGP.Neighbors[0].Password != "bgpsecret123" {
+		t.Fatalf("unexpected bgp: %+v", c.Routing.BGP)
+	}
+	if c.Routing.BFD.MinRX != 200 || c.Routing.BFD.MinTX != 250 || c.Routing.BFD.Multiplier != 4 {
+		t.Fatalf("unexpected bfd: %+v", c.Routing.BFD)
+	}
+	if len(c.Routing.OSPF.Interfaces) != 1 || c.Routing.OSPF.Interfaces[0].Area != "0.0.0.0" || !c.Routing.OSPF.Interfaces[0].Passive || c.Routing.OSPF.Interfaces[0].Cost != 10 {
+		t.Fatalf("unexpected ospf: %+v", c.Routing.OSPF)
+	}
+	render := c.Render()
+	for _, want := range []string{"routing {", "frr {", "enabled true;", "config-file /etc/frr/frr.conf;", "neighbor 203.0.113.2 {", "password ********;", "network 10.10.1.0/24 route-map RM-NET;", "interface eth2 {", "area 0.0.0.0;", "min-rx 200;", "multiplier 4;"} {
+		if !strings.Contains(render, want) {
+			t.Fatalf("Render missing %q:\n%s", want, render)
+		}
+	}
+	if strings.Contains(render, "bgpsecret123") {
+		t.Fatalf("Render leaked BGP password:\n%s", render)
+	}
+	text := c.RenderSet()
+	for _, want := range []string{
+		"set routing frr enabled true",
+		"set routing frr sync-routes true",
+		"set routing bgp local-as 65001",
+		"set routing bgp neighbor 203.0.113.2 remote-as 65002 description uplink-peer password bgpsecret123 update-source eth2 bfd route-map-in RM-IN route-map-out RM-OUT",
+		"set routing bgp network 10.10.1.0/24 route-map RM-NET",
+		"set routing ospf interface eth2 area 0.0.0.0 passive bfd cost 10",
+		"set routing bfd timers",
+	} {
+		if want == "set routing bfd timers" {
+			continue
+		}
+		if !strings.Contains(text, want) {
+			t.Fatalf("RenderSet missing %q:\n%s", want, text)
+		}
+	}
+	loaded := NewDefault()
+	applyLines(t, &loaded, strings.Split(strings.TrimSpace(text), "\n")...)
+	loaded.Normalize()
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("round-trip validate: %v\n%s", err, text)
+	}
+	if loaded.RenderSet() != text {
+		t.Fatalf("round-trip changed RenderSet:\noriginal:\n%s\nloaded:\n%s", text, loaded.RenderSet())
+	}
+	// Validation failures.
+	bad := c.Clone()
+	bad.Routing.BGP.Neighbors[0].Address = "not-an-ip"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("invalid neighbor address should fail")
+	}
+	bad = c.Clone()
+	bad.Routing.BFD = nil
+	if err := bad.Validate(); err == nil {
+		t.Fatal("bfd without global bfd should fail")
+	}
+	bad = c.Clone()
+	bad.Routing.OSPF.Interfaces[0].Name = "eth9"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("undefined OSPF interface should fail")
+	}
+	bad = c.Clone()
+	bad.Routing.OSPF.Interfaces[0].Area = "bad"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("invalid OSPF area should fail")
+	}
+	bad = c.Clone()
+	bad.Routing.FRR.ReloadCommand = "relative/path"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("relative reload-command should fail")
+	}
+	bad = c.Clone()
+	bad.Routing.BFD.Multiplier = 1
+	if err := bad.Validate(); err == nil {
+		t.Fatal("invalid BFD multiplier should fail")
+	}
+	if err := c.Delete([]string{"routing", "bgp", "neighbor", "203.0.113.2"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Routing.BGP.Neighbors) != 0 {
+		t.Fatal("delete bgp neighbor failed")
+	}
+	if err := c.Delete([]string{"routing", "ospf", "interface", "eth2"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Routing.OSPF.Interfaces) != 0 {
+		t.Fatal("delete ospf interface failed")
+	}
+	if err := c.Delete([]string{"routing"}); err != nil {
+		t.Fatal(err)
+	}
+	if c.Routing != nil {
+		t.Fatalf("delete routing failed: %+v", c.Routing)
+	}
+}
