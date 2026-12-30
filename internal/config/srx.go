@@ -1037,6 +1037,7 @@ func (c Config) RenderSet() string {
 	}
 	b.WriteString(c.RenderZoneProtectionSet())
 	b.WriteString(c.RenderNetworkSet())
+	b.WriteString(c.RenderTelemetrySet())
 	namedNames := make([]string, 0, len(c.NamedAddresses))
 	for name := range c.NamedAddresses {
 		namedNames = append(namedNames, name)

@@ -38,6 +38,7 @@ type Config struct {
 	Bonds           map[string]BondSpec       `json:"bonds,omitempty"`
 	VRFs            map[string]VRFSpec        `json:"vrfs,omitempty"`
 	ZoneProtections map[string]ZoneProtection `json:"zone_protections,omitempty"`
+	Telemetry       *TelemetryConfig          `json:"telemetry,omitempty"`
 	DNSResolved     map[string][]string       `json:"-"`
 	Applications    map[string]Application    `json:"applications,omitempty"`
 	ApplicationSets map[string]ApplicationSet `json:"application_sets,omitempty"`
@@ -321,6 +322,18 @@ func (c Config) Clone() Config {
 		v.AllowedSources = append([]string(nil), v.AllowedSources...)
 		out.ZoneProtections[k] = v
 	}
+	if c.Telemetry != nil {
+		t := &TelemetryConfig{}
+		if c.Telemetry.IPFIX != nil {
+			v := *c.Telemetry.IPFIX
+			t.IPFIX = &v
+		}
+		if c.Telemetry.Syslog != nil {
+			v := *c.Telemetry.Syslog
+			t.Syslog = &v
+		}
+		out.Telemetry = t
+	}
 	out.DNSResolved = make(map[string][]string, len(c.DNSResolved))
 	for k, v := range c.DNSResolved {
 		out.DNSResolved[k] = append([]string(nil), v...)
@@ -398,6 +411,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validateZoneProtection(); err != nil {
+		return err
+	}
+	if err := c.validateTelemetry(); err != nil {
 		return err
 	}
 	for i := range c.IPsecProfiles {
@@ -905,6 +921,7 @@ func (c *Config) Normalize() {
 		}
 		c.ZoneProtections[zone] = p
 	}
+	c.NormalizeTelemetry()
 	for i := range c.Policies {
 		c.Policies[i].SourceAddress = normalizeCIDR(c.Policies[i].SourceAddress)
 		c.Policies[i].DestinationAddress = normalizeCIDR(c.Policies[i].DestinationAddress)
@@ -1078,7 +1095,7 @@ func (c *Config) Set(args []string) error {
 	target, err := resolveKeyword(args[0],
 		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
-		"management", "policy", "nat", "vrf")
+		"management", "policy", "nat", "vrf", "telemetry")
 	if err != nil {
 		return fmt.Errorf("set: %v", err)
 	}
@@ -1091,6 +1108,8 @@ func (c *Config) Set(args []string) error {
 		return c.setInterfaces(args[1:])
 	case "vrf":
 		return c.setVRF(args[1:])
+	case "telemetry":
+		return c.setTelemetry(args[1:])
 	case "system":
 		if len(args) == 3 {
 			if kw, err := resolveKeyword(args[1], "hostname"); err == nil && kw == "hostname" {
@@ -1572,7 +1591,7 @@ func (c *Config) Delete(args []string) error {
 	target, err := resolveKeyword(args[0],
 		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
-		"management", "policy", "nat", "vrf")
+		"management", "policy", "nat", "vrf", "telemetry")
 	if err != nil {
 		return fmt.Errorf("delete: %v", err)
 	}
@@ -1585,6 +1604,8 @@ func (c *Config) Delete(args []string) error {
 		return c.deleteInterfaces(args[1:])
 	case "vrf":
 		return c.deleteVRF(args[1:])
+	case "telemetry":
+		return c.deleteTelemetry(args[1:])
 	case "system":
 		if len(args) == 2 && args[1] == "hostname" {
 			c.Hostname = ""
@@ -1795,6 +1816,18 @@ func (c Config) Render() string {
 		b.WriteString("management {\n")
 		for _, src := range c.Management.AllowedSources {
 			fmt.Fprintf(&b, "    allowed-source %s;\n", src)
+		}
+		b.WriteString("}\n")
+	}
+	if c.Telemetry != nil {
+		b.WriteString("telemetry {\n")
+		if p := c.Telemetry.IPFIX; p != nil {
+			fmt.Fprintf(&b, "    ipfix {\n        collector %s;\n        port %d;\n        protocol %s;\n        source-id %d;\n        interval %d;\n    }\n",
+				p.Collector, p.Port, p.Protocol, p.SourceID, p.Interval)
+		}
+		if s := c.Telemetry.Syslog; s != nil {
+			fmt.Fprintf(&b, "    syslog {\n        host %s;\n        port %d;\n        protocol %s;\n        facility %s;\n    }\n",
+				s.Host, s.Port, s.Protocol, s.Facility)
 		}
 		b.WriteString("}\n")
 	}

@@ -1080,3 +1080,118 @@ func TestZoneProtectionConfig(t *testing.T) {
 		t.Fatal("undefined allowed-source should fail")
 	}
 }
+
+func TestTelemetryConfig(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c,
+		"set telemetry ipfix collector 192.0.2.50 port 4739 protocol udp source-id 9 interval 15",
+		"set telemetry syslog host 192.0.2.60 port 514 protocol tcp facility local3",
+	)
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if c.Telemetry == nil || c.Telemetry.IPFIX == nil || c.Telemetry.Syslog == nil {
+		t.Fatalf("telemetry not stored: %+v", c.Telemetry)
+	}
+	p := c.Telemetry.IPFIX
+	if p.Collector != "192.0.2.50" || p.Port != 4739 || p.Protocol != "udp" || p.SourceID != 9 || p.Interval != 15 {
+		t.Fatalf("unexpected ipfix: %+v", p)
+	}
+	s := c.Telemetry.Syslog
+	if s.Host != "192.0.2.60" || s.Port != 514 || s.Protocol != "tcp" || s.Facility != "local3" {
+		t.Fatalf("unexpected syslog: %+v", s)
+	}
+	text := c.RenderSet()
+	for _, want := range []string{
+		"set telemetry ipfix collector 192.0.2.50 port 4739 protocol udp source-id 9 interval 15",
+		"set telemetry syslog host 192.0.2.60 port 514 protocol tcp facility local3",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("RenderSet missing %q:\n%s", want, text)
+		}
+	}
+	loaded := NewDefault()
+	applyLines(t, &loaded, strings.Split(strings.TrimSpace(text), "\n")...)
+	loaded.Normalize()
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("round-trip validate: %v", err)
+	}
+	if loaded.RenderSet() != text {
+		t.Fatalf("round-trip changed RenderSet")
+	}
+	// Defaults.
+	d := NewDefault()
+	applyLines(t, &d,
+		"set telemetry ipfix collector collector.example port 4739",
+		"set telemetry syslog host syslog.example port 514",
+	)
+	d.Normalize()
+	if err := d.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if d.Telemetry.IPFIX.Protocol != "udp" || d.Telemetry.IPFIX.SourceID != 1 || d.Telemetry.IPFIX.Interval != 30 {
+		t.Fatalf("ipfix defaults: %+v", d.Telemetry.IPFIX)
+	}
+	if d.Telemetry.Syslog.Protocol != "udp" || d.Telemetry.Syslog.Facility != "local0" {
+		t.Fatalf("syslog defaults: %+v", d.Telemetry.Syslog)
+	}
+	// Validation errors and delete.
+	bad := c.Clone()
+	bad.Telemetry.IPFIX.Port = 0
+	if err := bad.Validate(); err == nil {
+		t.Fatal("port 0 should fail")
+	}
+	bad = c.Clone()
+	bad.Telemetry.Syslog.Facility = "bogus"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("bad facility should fail")
+	}
+	applyLines(t, &c, "delete telemetry ipfix", "delete telemetry syslog")
+	if c.Telemetry != nil {
+		t.Fatalf("delete telemetry failed: %+v", c.Telemetry)
+	}
+}
+
+func TestTraceFlowPrediction(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone trust interfaces eth1",
+		"set security zones security-zone untrust interfaces eth2",
+		"set security zones security-zone trust protection anti-spoof",
+		"set security zones security-zone trust protection allowed-source 192.0.2.0/24",
+		"set security policies from-zone trust to-zone untrust policy allow-https match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-https then permit",
+		"set security nat snat snat1 from-zone trust to-zone untrust protocol tcp destination-port 443 translate source 198.51.100.1",
+		"set security nat dnat dnat1 from-zone untrust to-zone trust protocol tcp destination-port 8080 destination-address 198.51.100.10 translate destination 192.0.2.20 translate-port 80",
+		"set security policies from-zone untrust to-zone trust policy allow-web match protocol tcp destination-port 80 destination-address 192.0.2.20",
+		"set security policies from-zone untrust to-zone trust policy allow-web then permit",
+	)
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.TraceFlow(TraceQuery{InInterface: "eth1", ToZone: "untrust", Protocol: "tcp", Source: "192.0.2.10", SourcePort: 40000, Destination: "203.0.113.10", DestinationPort: 443})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.FromZone != "trust" || res.Action != "permit" || res.Rule != "trust/untrust/allow-https" || res.NATRule != "snat1" || res.TranslatedSource != "198.51.100.1" {
+		t.Fatalf("unexpected outbound trace: %+v", res)
+	}
+	res, err = c.TraceFlow(TraceQuery{InInterface: "eth2", ToZone: "trust", Protocol: "tcp", Source: "203.0.113.5", Destination: "198.51.100.10", DestinationPort: 8080})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "permit" || res.Rule != "untrust/trust/allow-web" || res.NATRule != "dnat1" || res.TranslatedDestination != "192.0.2.20" || res.TranslatedDestinationPort != 80 {
+		t.Fatalf("unexpected inbound trace: %+v", res)
+	}
+	res, err = c.TraceFlow(TraceQuery{InInterface: "eth1", ToZone: "untrust", Protocol: "tcp", Source: "203.0.113.99", Destination: "203.0.113.10", DestinationPort: 443})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.SpoofDropped || res.Action != "deny" {
+		t.Fatalf("spoof trace not blocked: %+v", res)
+	}
+}

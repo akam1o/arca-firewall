@@ -23,6 +23,7 @@ type XMLConfig struct {
 	VRFs            XMLVRFs            `xml:"vrfs"`
 	InterfaceVRFs   XMLInterfaceVRFs   `xml:"interface-vrfs"`
 	ZoneProtections XMLZoneProtections `xml:"zone-protections"`
+	Telemetry       *XMLTelemetry      `xml:"telemetry,omitempty"`
 	Applications    XMLApplications    `xml:"applications"`
 	AppSets         XMLApplicationSets `xml:"application-sets"`
 	NATRules        XMLNATRules        `xml:"nat-rules"`
@@ -137,6 +138,24 @@ type XMLZoneProtection struct {
 }
 type XMLZoneProtections struct {
 	Protection []XMLZoneProtection `xml:"zone-protection"`
+}
+
+type XMLIPFIX struct {
+	Collector string `xml:"collector,attr"`
+	Port      int    `xml:"port,attr"`
+	Protocol  string `xml:"protocol,attr,omitempty"`
+	SourceID  int    `xml:"source-id,attr,omitempty"`
+	Interval  int    `xml:"interval,attr,omitempty"`
+}
+type XMLSyslog struct {
+	Host     string `xml:"host,attr"`
+	Port     int    `xml:"port,attr"`
+	Protocol string `xml:"protocol,attr,omitempty"`
+	Facility string `xml:"facility,attr,omitempty"`
+}
+type XMLTelemetry struct {
+	IPFIX  *XMLIPFIX  `xml:"ipfix,omitempty"`
+	Syslog *XMLSyslog `xml:"syslog,omitempty"`
 }
 
 type XMLApplication struct {
@@ -357,6 +376,17 @@ func ConfigToXML(c config.Config) XMLConfig {
 		})
 	}
 
+	if c.Telemetry != nil {
+		xt := &XMLTelemetry{}
+		if p := c.Telemetry.IPFIX; p != nil {
+			xt.IPFIX = &XMLIPFIX{Collector: p.Collector, Port: p.Port, Protocol: p.Protocol, SourceID: p.SourceID, Interval: p.Interval}
+		}
+		if s := c.Telemetry.Syslog; s != nil {
+			xt.Syslog = &XMLSyslog{Host: s.Host, Port: s.Port, Protocol: s.Protocol, Facility: s.Facility}
+		}
+		x.Telemetry = xt
+	}
+
 	keys = keys[:0]
 	for k := range c.Applications {
 		keys = append(keys, k)
@@ -458,6 +488,16 @@ func ConfigFromXML(x XMLConfig) config.Config {
 			PacketRate: p.PacketRate, PacketBurst: p.PacketBurst, AntiSpoof: p.AntiSpoof,
 			AllowedSources: append([]string(nil), p.AllowedSources...),
 		}
+	}
+	if x.Telemetry != nil {
+		t := &config.TelemetryConfig{}
+		if p := x.Telemetry.IPFIX; p != nil {
+			t.IPFIX = &config.IPFIXConfig{Collector: p.Collector, Port: p.Port, Protocol: p.Protocol, SourceID: p.SourceID, Interval: p.Interval}
+		}
+		if s := x.Telemetry.Syslog; s != nil {
+			t.Syslog = &config.SyslogConfig{Host: s.Host, Port: s.Port, Protocol: s.Protocol, Facility: s.Facility}
+		}
+		c.Telemetry = t
 	}
 	for _, a := range x.Applications.Application {
 		c.Applications[a.Name] = config.Application{Protocol: a.Protocol, DestinationPort: a.DestinationPort}
