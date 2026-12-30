@@ -1336,3 +1336,92 @@ func TestNATPoolsTwiceAndHairpinConfig(t *testing.T) {
 		t.Fatal("delete pool failed")
 	}
 }
+
+func TestIPsecV021IPv6CertificateNATAndMultipleSelectors(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone trust interface host-eth1",
+		"set security zones security-zone untrust interface host-eth2",
+		"set security ipsec local-key /etc/arca/local.key",
+		"set security ipsec profile site6 zone untrust interface host-eth2 local-address 2001:db8:1::1 remote-address 2001:db8:2::1 local-subnet 2001:db8:10::/64 remote-subnet 2001:db8:20::/64 local-subnet 2001:db8:11::/64 remote-subnet 2001:db8:21::/64 pre-shared-key test-psk-12345 nat-traversal false udp-encap",
+		"set security ipsec profile sitecert zone untrust interface host-eth2 local-address 198.51.100.1 remote-address 203.0.113.2 local-subnet 10.1.0.0/24 remote-subnet 10.2.0.0/24 auth-method rsa-sig certificate /etc/arca/peer.pem",
+	)
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if c.IPsecLocalKey != "/etc/arca/local.key" {
+		t.Fatalf("local key not stored: %q", c.IPsecLocalKey)
+	}
+	var p6, pc IPsecProfile
+	for _, p := range c.IPsecProfiles {
+		switch p.Name {
+		case "site6":
+			p6 = p
+		case "sitecert":
+			pc = p
+		}
+	}
+	if p6.LocalAddress != "2001:db8:1::1" || p6.RemoteAddress != "2001:db8:2::1" {
+		t.Fatalf("unexpected IPv6 endpoints: %+v", p6)
+	}
+	if len(p6.Selectors()) != 2 || !p6.DisableNATTraversal || !p6.UDPEncapsulation {
+		t.Fatalf("unexpected IPv6 profile: %+v", p6)
+	}
+	if pc.EffectiveAuthMethod() != "rsa-sig" || pc.CertificateFile != "/etc/arca/peer.pem" {
+		t.Fatalf("unexpected certificate profile: %+v", pc)
+	}
+	render := c.Render()
+	if !strings.Contains(render, "auth-method rsa-sig;") || !strings.Contains(render, "certificate /etc/arca/peer.pem;") || strings.Contains(render, "test-psk-12345") {
+		t.Fatalf("unexpected render:\n%s", render)
+	}
+	text := c.RenderSet()
+	for _, want := range []string{
+		"set ipsec local-key /etc/arca/local.key",
+		"local-subnet 2001:db8:10::/64 remote-subnet 2001:db8:20::/64",
+		"local-subnet 2001:db8:11::/64 remote-subnet 2001:db8:21::/64",
+		"nat-traversal false",
+		"udp-encap",
+		"auth-method rsa-sig certificate /etc/arca/peer.pem",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("RenderSet missing %q:\n%s", want, text)
+		}
+	}
+	loaded := NewDefault()
+	applyLines(t, &loaded, strings.Split(strings.TrimSpace(text), "\n")...)
+	loaded.Normalize()
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("round-trip validate: %v\n%s", err, text)
+	}
+	if loaded.RenderSet() != text {
+		t.Fatalf("round-trip changed RenderSet:\noriginal:\n%s\nloaded:\n%s", text, loaded.RenderSet())
+	}
+	// Validation failures.
+	bad := c.Clone()
+	bad.IPsecProfiles[0].TrafficSelectors[1].Remote = "10.2.0.0/24"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("mixed IPv6/IPv4 selector families should fail")
+	}
+	bad = c.Clone()
+	bad.IPsecLocalKey = ""
+	if err := bad.Validate(); err == nil {
+		t.Fatal("rsa-sig without local-key should fail")
+	}
+	bad = c.Clone()
+	bad.IPsecProfiles[1].CertificateFile = ""
+	if err := bad.Validate(); err == nil {
+		t.Fatal("rsa-sig without certificate should fail")
+	}
+	if err := c.Set([]string{"ipsec", "profile", "bad", "zone", "untrust", "interface", "host-eth2",
+		"local-address", "198.51.100.3", "remote-address", "203.0.113.3",
+		"local-subnet", "10.3.0.0/24", "local-subnet", "10.4.0.0/24",
+		"remote-subnet", "10.5.0.0/24", "pre-shared-key", "test-psk-12345"}); err == nil {
+		t.Fatal("mismatched selector pair counts should fail")
+	}
+	if err := c.Delete([]string{"ipsec", "local-key"}); err != nil || c.IPsecLocalKey != "" {
+		t.Fatalf("delete local-key failed: %v %q", err, c.IPsecLocalKey)
+	}
+}

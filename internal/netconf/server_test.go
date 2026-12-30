@@ -410,3 +410,33 @@ func TestNETCONFRBACDenied(t *testing.T) {
 	}
 	eng.mu.Unlock()
 }
+
+func TestConfigXMLIPsecV021RoundTrip(t *testing.T) {
+	c := testConfig()
+	c.IPsecLocalKey = "/etc/arca/local.key"
+	c.IPsecProfiles = []config.IPsecProfile{{
+		Name: "site6", Zone: "untrust", Interface: "host-eth2",
+		LocalAddress: "2001:db8:1::1", RemoteAddress: "2001:db8:2::1",
+		LocalTrafficSelector: "2001:db8:10::/64", RemoteTrafficSelector: "2001:db8:20::/64",
+		TrafficSelectors: []config.IPsecTrafficSelector{
+			{Local: "2001:db8:10::/64", Remote: "2001:db8:20::/64"},
+			{Local: "2001:db8:11::/64", Remote: "2001:db8:21::/64"},
+		},
+		AuthMethod: "rsa-sig", CertificateFile: "/etc/arca/peer.pem",
+		DisableNATTraversal: true, UDPEncapsulation: true,
+	}}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	out := ConfigFromXML(ConfigToXML(c))
+	out.Normalize()
+	if err := out.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := c.Marshal()
+	b, _ := out.Marshal()
+	if string(a) != string(b) {
+		t.Fatalf("round trip mismatch:\n%s\n---\n%s", a, b)
+	}
+}

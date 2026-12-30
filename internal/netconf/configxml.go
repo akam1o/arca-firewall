@@ -30,6 +30,7 @@ type XMLConfig struct {
 	NATRules        XMLNATRules        `xml:"nat-rules"`
 	NATPools        XMLNATPools        `xml:"nat-pools"`
 	IPsecProfiles   XMLIPsecProfiles   `xml:"ipsec-profiles"`
+	IPsecLocalKey   string             `xml:"ipsec-local-key,attr,omitempty"`
 	Policies        XMLPolicies        `xml:"policies"`
 	Suricata        XMLSuricata        `xml:"suricata"`
 	Management      *XMLManagement     `xml:"management,omitempty"`
@@ -223,24 +224,34 @@ type XMLNATPools struct {
 	Pool []XMLNATPool `xml:"nat-pool"`
 }
 
+type XMLIPsecSelector struct {
+	Local  string `xml:"local,attr"`
+	Remote string `xml:"remote,attr"`
+}
 type XMLIPsecProfile struct {
-	Name                  string `xml:"name,attr"`
-	Zone                  string `xml:"zone,attr"`
-	Interface             string `xml:"interface,attr"`
-	LocalAddress          string `xml:"local-address,attr"`
-	RemoteAddress         string `xml:"remote-address,attr"`
-	LocalID               string `xml:"local-id,attr,omitempty"`
-	RemoteID              string `xml:"remote-id,attr,omitempty"`
-	LocalTrafficSelector  string `xml:"local-subnet,attr"`
-	RemoteTrafficSelector string `xml:"remote-subnet,attr"`
-	PreSharedKey          string `xml:"pre-shared-key,attr"`
-	Protocol              string `xml:"protocol,attr,omitempty"`
-	PortRangeStart        int    `xml:"port-range-start,attr,omitempty"`
-	PortRangeEnd          int    `xml:"port-range-end,attr,omitempty"`
-	Initiator             bool   `xml:"initiator,attr,omitempty"`
+	Name                  string             `xml:"name,attr"`
+	Zone                  string             `xml:"zone,attr"`
+	Interface             string             `xml:"interface,attr"`
+	LocalAddress          string             `xml:"local-address,attr"`
+	RemoteAddress         string             `xml:"remote-address,attr"`
+	LocalID               string             `xml:"local-id,attr,omitempty"`
+	RemoteID              string             `xml:"remote-id,attr,omitempty"`
+	LocalTrafficSelector  string             `xml:"local-subnet,attr"`
+	RemoteTrafficSelector string             `xml:"remote-subnet,attr"`
+	TrafficSelectors      []XMLIPsecSelector `xml:"traffic-selector,omitempty"`
+	PreSharedKey          string             `xml:"pre-shared-key,attr"`
+	AuthMethod            string             `xml:"auth-method,attr,omitempty"`
+	CertificateFile       string             `xml:"certificate,attr,omitempty"`
+	DisableNATTraversal   bool               `xml:"disable-nat-traversal,attr,omitempty"`
+	UDPEncapsulation      bool               `xml:"udp-encapsulation,attr,omitempty"`
+	Protocol              string             `xml:"protocol,attr,omitempty"`
+	PortRangeStart        int                `xml:"port-range-start,attr,omitempty"`
+	PortRangeEnd          int                `xml:"port-range-end,attr,omitempty"`
+	Initiator             bool               `xml:"initiator,attr,omitempty"`
 }
 type XMLIPsecProfiles struct {
-	Profile []XMLIPsecProfile `xml:"ipsec-profile"`
+	LocalKey string            `xml:"local-key,attr,omitempty"`
+	Profile  []XMLIPsecProfile `xml:"ipsec-profile"`
 }
 
 type XMLPolicy struct {
@@ -460,15 +471,23 @@ func ConfigToXML(c config.Config) XMLConfig {
 			InternalAddress: n.InternalAddress, ExternalAddress: n.ExternalAddress,
 		})
 	}
+	x.IPsecLocalKey = c.IPsecLocalKey
+	x.IPsecProfiles.LocalKey = c.IPsecLocalKey
 	for _, p := range c.IPsecProfiles {
-		x.IPsecProfiles.Profile = append(x.IPsecProfiles.Profile, XMLIPsecProfile{
+		xp := XMLIPsecProfile{
 			Name: p.Name, Zone: p.Zone, Interface: p.Interface,
 			LocalAddress: p.LocalAddress, RemoteAddress: p.RemoteAddress,
 			LocalID: p.LocalID, RemoteID: p.RemoteID,
 			LocalTrafficSelector: p.LocalTrafficSelector, RemoteTrafficSelector: p.RemoteTrafficSelector,
-			PreSharedKey: p.PreSharedKey, Protocol: p.Protocol,
+			PreSharedKey: p.PreSharedKey, AuthMethod: p.AuthMethod, CertificateFile: p.CertificateFile,
+			DisableNATTraversal: p.DisableNATTraversal, UDPEncapsulation: p.UDPEncapsulation,
+			Protocol:       p.Protocol,
 			PortRangeStart: p.PortRangeStart, PortRangeEnd: p.PortRangeEnd, Initiator: p.Initiator,
-		})
+		}
+		for _, sel := range p.TrafficSelectors {
+			xp.TrafficSelectors = append(xp.TrafficSelectors, XMLIPsecSelector{Local: sel.Local, Remote: sel.Remote})
+		}
+		x.IPsecProfiles.Profile = append(x.IPsecProfiles.Profile, xp)
 	}
 	for _, p := range c.Policies {
 		x.Policies.Policy = append(x.Policies.Policy, XMLPolicy{
@@ -565,15 +584,26 @@ func ConfigFromXML(x XMLConfig) config.Config {
 			InternalAddress: n.InternalAddress, ExternalAddress: n.ExternalAddress,
 		})
 	}
+	if x.IPsecLocalKey != "" {
+		c.IPsecLocalKey = x.IPsecLocalKey
+	} else if x.IPsecProfiles.LocalKey != "" {
+		c.IPsecLocalKey = x.IPsecProfiles.LocalKey
+	}
 	for _, p := range x.IPsecProfiles.Profile {
-		c.IPsecProfiles = append(c.IPsecProfiles, config.IPsecProfile{
+		prof := config.IPsecProfile{
 			Name: p.Name, Zone: p.Zone, Interface: p.Interface,
 			LocalAddress: p.LocalAddress, RemoteAddress: p.RemoteAddress,
 			LocalID: p.LocalID, RemoteID: p.RemoteID,
 			LocalTrafficSelector: p.LocalTrafficSelector, RemoteTrafficSelector: p.RemoteTrafficSelector,
-			PreSharedKey: p.PreSharedKey, Protocol: p.Protocol,
+			PreSharedKey: p.PreSharedKey, AuthMethod: p.AuthMethod, CertificateFile: p.CertificateFile,
+			DisableNATTraversal: p.DisableNATTraversal, UDPEncapsulation: p.UDPEncapsulation,
+			Protocol:       p.Protocol,
 			PortRangeStart: p.PortRangeStart, PortRangeEnd: p.PortRangeEnd, Initiator: p.Initiator,
-		})
+		}
+		for _, sel := range p.TrafficSelectors {
+			prof.TrafficSelectors = append(prof.TrafficSelectors, config.IPsecTrafficSelector{Local: sel.Local, Remote: sel.Remote})
+		}
+		c.IPsecProfiles = append(c.IPsecProfiles, prof)
 	}
 	for _, p := range x.Policies.Policy {
 		c.Policies = append(c.Policies, config.Policy{

@@ -1110,9 +1110,20 @@ func (c Config) RenderSet() string {
 	for _, n := range c.NATRules {
 		b.WriteString(renderNATSet(n))
 	}
+	if c.IPsecLocalKey != "" {
+		fmt.Fprintf(&b, "set ipsec local-key %s\n", c.IPsecLocalKey)
+	}
 	for _, p := range c.IPsecProfiles {
-		fmt.Fprintf(&b, "set security ipsec profile %s zone %s interface %s local-address %s remote-address %s local-subnet %s remote-subnet %s pre-shared-key %s",
-			p.Name, p.Zone, p.Interface, p.LocalAddress, p.RemoteAddress, p.LocalTrafficSelector, p.RemoteTrafficSelector, p.PreSharedKey)
+		fmt.Fprintf(&b, "set security ipsec profile %s zone %s interface %s local-address %s remote-address %s",
+			p.Name, p.Zone, p.Interface, p.LocalAddress, p.RemoteAddress)
+		for _, sel := range p.Selectors() {
+			fmt.Fprintf(&b, " local-subnet %s remote-subnet %s", sel.Local, sel.Remote)
+		}
+		if p.EffectiveAuthMethod() == "rsa-sig" {
+			fmt.Fprintf(&b, " auth-method rsa-sig certificate %s", p.CertificateFile)
+		} else {
+			fmt.Fprintf(&b, " pre-shared-key %s", p.PreSharedKey)
+		}
 		if p.Initiator {
 			b.WriteString(" initiator")
 		}
@@ -1127,6 +1138,12 @@ func (c Config) RenderSet() string {
 		}
 		if p.PortRangeStart != 0 || (p.PortRangeEnd != 0 && p.PortRangeEnd != 65535) {
 			fmt.Fprintf(&b, " port-range %d-%d", p.PortRangeStart, p.PortRangeEnd)
+		}
+		if p.DisableNATTraversal {
+			b.WriteString(" nat-traversal false")
+		}
+		if p.UDPEncapsulation {
+			b.WriteString(" udp-encap")
 		}
 		b.WriteString("\n")
 	}
