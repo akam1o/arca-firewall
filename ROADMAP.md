@@ -30,7 +30,26 @@ Versions indicate the proposed order of work. Release dates remain open. We aim 
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.26 | Production readiness tests | Publish conditions, results and known limitations for sustained load, recovery, upgrade and downgrade tests on each supported platform. |
+| v0.26 | Operational baseline for v0.25 and documentation review | Publish short load, recovery, upgrade and downgrade procedures and results per supported platform. Reconcile feature support and limitations in the README and feature guides. |
+| v0.27 | Integrated interface management | Configure VPP interfaces, IPv4/IPv6 addresses, MTU and VLANs from the SRX-style CLI. Automatically restore them and their zone assignments after a VPP restart. |
+| v0.28 | FRR route synchronization, ECMP and routing policy | Install next-hop IPs and output interfaces in the VPP FIB. Verify route selection, withdrawal and zone decisions after failover with multiple adjacent routers. |
+| v0.29 | Per-worker VPP sessions, NAT and counters | Reduce shared lock contention while preserving bidirectional session ownership and unique NAT port allocations. Compare performance before and after by worker count. |
+| v0.30 | Redundant witnesses, maintenance mode and rolling upgrades | Continue forwarding after losing one witness when quorum remains. Prevent dual forwarding during partitions and measure interruption while upgrading one node at a time. |
+| v0.31 | External and API authentication | Map RADIUS, TACACS+ and OIDC users to RBAC roles. Verify scoped API tokens and mTLS and reject access after revocation. |
+| v0.32 | SNMPv3, packet capture and support bundles | Compare monitoring data with CLI output and export scoped, size-limited PCAPs. Exclude secrets and packet captures from support bundles by default. |
+| v0.33 | Transparent firewall | Enforce zone policies in a VPP bridge domain without changing host addresses or gateways. Verify VLAN isolation, ARP and IPv6 ND. |
+| v0.34 | Multi-WAN and policy-based routing | Reroute new flows according to link health and policy. Test and document how failover affects established sessions, return paths and SNAT. |
+| v0.35 | WireGuard and IKEv2 remote access VPN | Verify per-client access controls, split and full tunnels and rejection after credential revocation. |
+| v0.36 | NAT64, NPTv6 and CGNAT | Verify IPv6-only clients reaching IPv4 services with DNS64, bidirectional prefix translation, port block allocation and exhaustion behavior. |
+| v0.37 | Synchronous Suricata inline IPS | Offer a choice alongside v0.22 reactive EVE blocking. Enforce per-policy verdicts before forwarding the triggering packet and verify behavior on inspection failure and timeout. |
+| v0.38 | Policy change impact analysis | Use `commit check detail` to compare committed and candidate decisions for test flows, identify affected active sessions and flag potential loss of management access before applying changes. |
+| v0.39 | YANG, partial NETCONF updates, gNMI and individual Terraform resources | Update zones and policies independently while preserving unrelated configuration. Verify CLI consistency, conflict rejection and idempotent reapplication. |
+| v0.40 | Web UI configuration editors and traffic analysis | Edit policy order, addresses and NAT, review the diff and impact, then commit. Trace traffic to matching policies and related events. |
+| v0.41 | Stable release candidate validation | Repeat the v0.26 tests on the release candidate. Publish performance, HA, security and compatibility results along with operations, upgrade and recovery guides. |
+
+### Proposed benchmark targets
+
+Use separate short tests to target 10 Gbps forwarding, 100,000 new connections/s, 1 million concurrent sessions, 500,000 NAT sessions, 10,000 policies, 100,000 address objects and at most one second of traffic interruption during HA failover. These are proposed targets, not measurements or simultaneous guarantees. Record CPU, NIC, worker count, packet sizes and mix, and enabled features with each result.
 
 ### v0.13.1 CLI acceptance tests (verified in v0.13.1)
 
@@ -61,9 +80,18 @@ Define the supported scope of the stable release. Individual features above may 
 - Set performance and recovery thresholds in advance for each hardware and workload profile. Publish reproducible procedures and measurements.
 - Publish compatibility policies for the CLI, configuration and APIs. Document and verify upgrades, downgrades and backup restoration on supported platforms.
 
-## Candidates beyond v1.0
+## Proposed work after the v1.0 release
 
-Consider transparent mode, per-tenant virtual firewalls, remote access VPN, Layer 7 application identification and centralized management. Integration candidates include arca-router FlowSpec, policies referencing arca-lb VIPs, Kubernetes and OpenStack.
+**Run the 168-hour (seven-day) sustained load test after v1.0 ships. It is not a v1.0 release requirement.** Track memory usage, session and NAT resource reclamation, packet loss, latency and HA synchronization over time. Publish test conditions and results.
+
+| Stage | Proposed scope |
+| --- | --- |
+| v1.1 | Virtual firewalls (logical systems) with per-tenant configuration, session, permission and resource isolation |
+| v1.2 | Layer 7 application identification and policy integration |
+| v1.3 | arca-dns integration, DNS security and URL filtering |
+| v1.4 | Kubernetes and OpenStack integration and policies referencing arca-lb VIPs |
+| v1.5 | Centralized multi-device management, shared objects and staged configuration rollout |
+| v2.0 | Integrate application control, threat prevention and analytics in a next-generation firewall (NGFW) with arca-router FlowSpec integration |
 
 ## Original milestones and acceptance criteria through v0.10
 
