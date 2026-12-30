@@ -337,3 +337,59 @@ func TestIntegratedInterfaceCompletionAndContexts(t *testing.T) {
 		t.Fatalf("ParentContext unit family = %v", got)
 	}
 }
+
+func TestNATRuleSetAndScreenCompletion(t *testing.T) {
+	dyn := testDynamic()
+	dyn.NATRuleSets = []string{"rs1"}
+	dyn.Screens = []string{"edge"}
+	cases := []struct {
+		line string
+		ctx  []string
+		want []string
+	}{
+		{"set security nat ", nil, []string{"source", "destination", "static", "pool", "snat", "dnat"}},
+		{"set security nat source ", nil, []string{"pool", "rule-set"}},
+		{"set security nat source rule-set ", nil, []string{"rs1"}},
+		{"set security nat source rule-set rs1 ", nil, []string{"from", "to", "rule"}},
+		{"set security nat source rule-set rs1 rule r1 ", nil, []string{"match", "then"}},
+		{"set security nat source rule-set rs1 rule r1 then ", nil, []string{"source-nat", "translate"}},
+		{"set security nat source rule-set rs1 rule r1 then source-nat ", nil, []string{"pool", "address", "interface"}},
+		{"set security nat destination rule-set ds1 rule r1 then ", nil, []string{"destination-nat", "translate"}},
+		{"set security nat destination rule-set ds1 rule r1 then destination-nat ", nil, []string{"pool", "address", "port"}},
+		{"set security nat static rule-set ss1 rule r1 then ", nil, []string{"static-nat"}},
+		{"set security nat static rule-set ss1 rule r1 then static-nat ", nil, []string{"prefix"}},
+		{"set security screen ", nil, []string{"ids-option"}},
+		{"set security screen ids-option ", nil, []string{"edge"}},
+		{"set security screen ids-option edge tcp ", nil, []string{"syn-flood", "land", "winnuke", "tcp-sync"}},
+		{"set security screen ids-option edge icmp ", nil, []string{"ping-of-death", "ip-sweep", "fragment", "large"}},
+		{"set security screen ids-option edge udp ", nil, []string{"flood"}},
+		{"set security screen ids-option edge ip ", nil, []string{"source-route-option", "tear-drop", "unknown-protocol", "spoofing"}},
+		{"set security zones security-zone trust ", nil, []string{"screen", "host-inbound-traffic", "protection", "interfaces"}},
+		{"set security zones security-zone trust screen ", nil, []string{"edge"}},
+		{"set security zones security-zone trust host-inbound-traffic ", nil, []string{"system-services", "protocols"}},
+		{"set security zones security-zone trust host-inbound-traffic system-services ", nil, []string{"ssh", "ping", "all"}},
+		{"show security ", nil, []string{"screen"}},
+	}
+	for _, tc := range cases {
+		_, cands := Complete(tc.line, tc.ctx, "configure", dyn)
+		for _, want := range tc.want {
+			if !hasCandidate(cands, want) {
+				t.Errorf("Complete(%q) missing %q; got %v", tc.line, want, texts(cands))
+			}
+		}
+	}
+	for _, ctx := range [][]string{
+		{"security", "nat", "source", "rule-set", "rs1"},
+		{"security", "nat", "destination", "rule-set", "ds1", "rule", "r1"},
+		{"security", "nat", "static", "rule-set", "ss1", "rule", "r1", "then"},
+		{"security", "screen", "ids-option", "edge", "tcp"},
+		{"security", "zones", "security-zone", "trust", "host-inbound-traffic"},
+	} {
+		if !ValidContext(ctx) {
+			t.Errorf("ValidContext(%v) false", ctx)
+		}
+		if _, err := NormalizeContext(ctx); err != nil {
+			t.Errorf("NormalizeContext(%v): %v", ctx, err)
+		}
+	}
+}
