@@ -235,6 +235,7 @@ func completeConfigTargets(verb string, args []string, dyn Dynamic) []Candidate 
 				c("flow", "legacy flow alias"),
 				c("suricata", "Suricata settings"),
 				c("management", "management access settings"),
+				c("routing", "FRR/BGP/OSPF/BFD routing"),
 			)
 		}
 		return list(
@@ -332,6 +333,22 @@ func completeConfigTargets(verb string, args []string, dyn Dynamic) []Candidate 
 		}
 	case "nat":
 		return completeLegacyNAT(args[1:], dyn)
+	case "routing":
+		if len(args) == 1 {
+			return list(c("frr", "FRR process settings"), c("bgp", "BGP"), c("ospf", "OSPF"), c("bfd", "BFD"))
+		}
+		if args[1] == "frr" && len(args) == 2 {
+			return list(c("enabled", ""), c("config-file", ""), c("reload-command", ""), c("sync-routes", ""))
+		}
+		if args[1] == "bgp" && len(args) == 2 {
+			return list(c("local-as", ""), c("router-id", ""), c("neighbor", ""), c("network", ""))
+		}
+		if args[1] == "ospf" && len(args) == 2 {
+			return list(c("router-id", ""), c("interface", ""))
+		}
+		if args[1] == "bfd" && len(args) == 2 {
+			return list(c("enabled", ""), c("min-rx", ""), c("min-tx", ""), c("multiplier", ""), c("timers", ""))
+		}
 	case "suricata":
 		if len(args) == 1 {
 			return list(c("enabled", ""), c("eve-log", ""), c("block-alerts", ""), c("block-timeout", ""), c("mode", "ids or ips"), c("failure-policy", "pass or drop"))
@@ -447,6 +464,10 @@ func completeSecurity(verb string, args []string, dyn Dynamic) []Candidate {
 					)
 				}
 			}
+		}
+	case "routing":
+		if len(args) == 1 {
+			return list(c("frr", "FRR process settings"), c("bgp", "BGP"), c("ospf", "OSPF"), c("bfd", "BFD"))
 		}
 	case "threat-feed":
 		if len(args) >= 2 {
@@ -777,6 +798,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 				c("ipsec", "IPsec status"),
 				c("suricata", "Suricata status"),
 				c("threat-feed", "threat feed status"),
+				c("routing", "FRR/BGP/OSPF/BFD routing"),
 				c("address-book", "address books"),
 				c("applications", "applications"),
 				c("zones", "zone protection and counters"),

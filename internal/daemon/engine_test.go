@@ -18,6 +18,7 @@ import (
 	"github.com/akam1o/arca-firewall/internal/cli"
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
+	"github.com/akam1o/arca-firewall/internal/routing"
 	"github.com/akam1o/arca-firewall/internal/suricata"
 )
 
@@ -38,6 +39,10 @@ type fakeDP struct {
 	blocked        []string
 	flowBlocks     []dataplane.FlowBlock
 	inspectionDrop bool
+	routes         []routing.RouteEntry
+	syncedRoutes   []routing.RouteEntry
+	routeSyncs     int
+	readRoutesErr  error
 }
 
 func (f *fakeDP) Apply(cfg, prev config.Config) error {
@@ -82,6 +87,17 @@ func (f *fakeDP) SetFlowBlocks(blocks []dataplane.FlowBlock) error {
 }
 func (f *fakeDP) SetInspectionPolicy(drop bool) error {
 	f.inspectionDrop = drop
+	return nil
+}
+func (f *fakeDP) ReadRoutes() ([]routing.RouteEntry, error) {
+	if f.readRoutesErr != nil {
+		return nil, f.readRoutesErr
+	}
+	return append([]routing.RouteEntry(nil), f.routes...), nil
+}
+func (f *fakeDP) SyncRoutes(routes []routing.RouteEntry) error {
+	f.routeSyncs++
+	f.syncedRoutes = append([]routing.RouteEntry(nil), routes...)
 	return nil
 }
 

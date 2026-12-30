@@ -16,6 +16,7 @@ import (
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/daemon"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
+	"github.com/akam1o/arca-firewall/internal/routing"
 )
 
 type fakeDP struct {
@@ -64,6 +65,8 @@ func (f *fakeDP) SetBlockedSources(sources []string) error {
 }
 func (f *fakeDP) SetFlowBlocks(blocks []dataplane.FlowBlock) error { return nil }
 func (f *fakeDP) SetInspectionPolicy(drop bool) error              { return nil }
+func (f *fakeDP) ReadRoutes() ([]routing.RouteEntry, error)        { return nil, nil }
+func (f *fakeDP) SyncRoutes(routes []routing.RouteEntry) error     { return nil }
 func (f *fakeDP) Lease() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

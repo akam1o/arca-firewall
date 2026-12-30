@@ -163,6 +163,7 @@ func main() {
 				engine.PollEvents()
 				engine.ExpireSuricataBlocks()
 				engine.PollThreatFeeds()
+				engine.PollRouting()
 				engine.ExportTelemetry()
 				if ticks%5 == 0 {
 					engine.RefreshDynamic()

@@ -21,6 +21,7 @@ import (
 
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
+	"github.com/akam1o/arca-firewall/internal/routing"
 	"github.com/akam1o/arca-firewall/internal/suricata"
 	"github.com/akam1o/arca-firewall/internal/telemetry"
 )
@@ -88,6 +89,9 @@ type Engine struct {
 	suricataPolicySet          bool
 	ThreatFeeds                map[string]*ThreatFeedState
 	FeedFetch                  func(url string) ([]byte, error)
+	RouteTable                 *routing.RouteTable
+	RoutingError               string
+	RouteChangesTotal          uint64
 
 	lockOwner string
 	lockSince time.Time
@@ -112,6 +116,7 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 		SuricataFlowBlocks:   map[string]SuricataFlowBlock{},
 		SuricataInspectionOK: true,
 		ThreatFeeds:          map[string]*ThreatFeedState{},
+		RouteTable:           routing.NewRouteTable(),
 	}
 	if e.DNSLookup == nil {
 		e.DNSLookup = func(host string) ([]string, error) {
@@ -1246,6 +1251,27 @@ func (e *Engine) Metrics() (string, error) {
 		}
 		fmt.Fprintf(&b, "arca_firewall_threat_feed_last_success_timestamp{feed=\"%s\"} %d\n", esc(name), ts)
 	}
+	if cfg.Routing != nil {
+		routingHealthy := 0
+		if cfg.Routing.FRR.Enabled && e.RoutingError == "" {
+			routingHealthy = 1
+		}
+		b.WriteString("# TYPE arca_firewall_routing_enabled gauge\n")
+		enabled := 0
+		if cfg.Routing.FRR.Enabled {
+			enabled = 1
+		}
+		fmt.Fprintf(&b, "arca_firewall_routing_enabled %d\n", enabled)
+		b.WriteString("# TYPE arca_firewall_routing_healthy gauge\n")
+		fmt.Fprintf(&b, "arca_firewall_routing_healthy %d\n", routingHealthy)
+		b.WriteString("# TYPE arca_firewall_routes gauge\n")
+		counts := e.RouteTable.Protocols()
+		for _, proto := range sortedProtocols(counts) {
+			fmt.Fprintf(&b, "arca_firewall_routes{protocol=\"%s\"} %d\n", esc(proto), counts[proto])
+		}
+		b.WriteString("# TYPE arca_firewall_route_changes_total counter\n")
+		fmt.Fprintf(&b, "arca_firewall_route_changes_total %d\n", e.RouteChangesTotal)
+	}
 	if e.HAStatus != nil {
 		_, enabled, active := e.HAStatus()
 		if enabled {
@@ -1615,7 +1641,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		tokens[1] = kw
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
-		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ipsec", "suricata", "threat-feed", "threat-feeds", "address-book", "applications", "zones", "packet-trace")
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ipsec", "suricata", "threat-feed", "threat-feeds", "routing", "address-book", "applications", "zones", "packet-trace")
 		if err != nil {
 			return "", fmt.Errorf("unknown show security command: %v", err)
 		}
@@ -1740,6 +1766,9 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "suricata" {
 		return e.showSuricataLocked()
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "routing" {
+		return e.showRoutingLocked()
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && (tokens[2] == "threat-feed" || tokens[2] == "threat-feeds") {
 		return e.showThreatFeedsLocked()
@@ -2310,6 +2339,16 @@ func (e *Engine) showStatusLocked() (string, error) {
 		}
 		fmt.Fprintf(&b, "Threat feeds: %d feeds (%d entries)\n", len(cfg.ThreatFeeds), entries)
 	}
+	if cfg := e.activeConfigLocked(); cfg.Routing != nil {
+		state := "disabled"
+		if cfg.Routing.FRR.Enabled {
+			state = "enabled"
+		}
+		fmt.Fprintf(&b, "Routing: %s (routes=%d changes=%d)\n", state, len(e.RouteTable.Entries()), e.RouteChangesTotal)
+		if e.RoutingError != "" {
+			fmt.Fprintf(&b, "Routing error: %s\n", e.RoutingError)
+		}
+	}
 	if e.HAStatus != nil {
 		if text, enabled, _ := e.HAStatus(); enabled {
 			b.WriteString(text)
@@ -2482,6 +2521,11 @@ const helpText = `Commands:
   set suricata enabled <true|false> | eve-log <path> | block-alerts <true|false>
       | block-timeout <seconds> | mode <ids|ips> | failure-policy <pass|drop>
   set security threat-feed <name> url <url> [interval <seconds>] / delete security threat-feed <name>
+  set routing frr enabled <true|false> | config-file <path> | reload-command <path> | sync-routes <true|false>
+  set routing bgp local-as <asn> | router-id <ip> | neighbor <ip> remote-as <asn> [description <text>] [password <pw>] [update-source <iface>] [bfd] [route-map-in <name>] [route-map-out <name>] | network <cidr> [route-map <name>]
+  set routing ospf router-id <ip> | interface <iface> area <area> [passive] [bfd] [cost <n>]
+  set routing bfd enabled <true|false> | timers <min-rx> <min-tx> <multiplier> | min-rx <ms> | min-tx <ms> | multiplier <n>
+  delete routing [frr [enabled]|bgp [neighbor <ip>|network <cidr>]|ospf [interface <iface>]|bfd]
   set security ipsec profile <name> zone <zone> interface <vpp-if> local-address <ip> remote-address <ip>
       local-subnet <cidr> remote-subnet <cidr> [local-subnet <cidr> remote-subnet <cidr> ...]
       (pre-shared-key <key> | auth-method rsa-sig certificate <peer-cert>)
@@ -2527,6 +2571,7 @@ const helpText = `Commands:
   show security ipsec sa            detailed IKEv2 SA status
   show security suricata            Suricata IDS/IPS status, alerts, blocked sources and flows
   show security threat-feed         threat intelligence feed status and entries
+  show security routing             FRR/BGP/OSPF/BFD status and learned routes
   show security address-book        configured address books
   show security applications        configured applications and application sets
   show system events                recent session start/close events
