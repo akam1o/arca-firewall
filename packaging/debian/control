@@ -1,11 +1,11 @@
 Package: arca-firewall
-Version: 0.24.0
+Version: 0.25.0
 Section: net
 Priority: optional
 Architecture: amd64
 Maintainer: arca-firewall maintainers
 Depends: vpp (>= 26.10), vpp (<< 26.11), vpp-plugin-core, vpp-crypto-engines, nftables, conntrack, iproute2
-Suggests: suricata
+Suggests: suricata, frr
 Description: VPP-based zone stateful IPv4/IPv6 firewall with IPv4 NAT
  arca-firewall provides zone-based stateful IPv4/IPv6 filtering, IPv4 SNAT,
  DNAT and static NAT, arcafwctl, session logging, Prometheus metrics and
