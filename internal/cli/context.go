@@ -112,7 +112,7 @@ func NormalizeContext(tokens []string) ([]string, error) {
 	if len(tokens) == 1 {
 		return out, nil
 	}
-	sub, err := Resolve(tokens[1], "zones", "policies", "address-book", "nat", "ipsec", "flow")
+	sub, err := Resolve(tokens[1], "zones", "policies", "address-book", "schedules", "nat", "ipsec", "flow")
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +173,7 @@ func NormalizeContext(tokens []string) ([]string, error) {
 		if len(tokens) == 8 {
 			return out, nil
 		}
-		tail, err := Resolve(tokens[8], "match", "then")
+		tail, err := Resolve(tokens[8], "match", "then", "description", "scheduler-name")
 		if err != nil {
 			return nil, err
 		}
@@ -190,7 +190,7 @@ func NormalizeContext(tokens []string) ([]string, error) {
 		if len(tokens) == 3 {
 			return out, nil
 		}
-		kw, err := Resolve(tokens[3], "address")
+		kw, err := Resolve(tokens[3], "address", "address-set")
 		if err != nil {
 			return nil, err
 		}

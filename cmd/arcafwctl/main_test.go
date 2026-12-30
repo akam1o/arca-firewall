@@ -68,7 +68,7 @@ func TestShellContextAndLoad(t *testing.T) {
 		t.Fatal("run show failed")
 	}
 	// Completion under context uses candidate config names.
-	if start, cands := s.complete("set then "); start < 0 || len(cands) != 2 {
+	if start, cands := s.complete("set then "); start < 0 || len(cands) != 3 {
 		t.Fatalf("completion under context: start=%d cands=%v", start, cands)
 	}
 	if ok, _ := s.runLine("up"); !ok || len(s.ctx) != 6 {

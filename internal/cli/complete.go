@@ -20,6 +20,7 @@ type Dynamic struct {
 	AddressBooks    []string
 	Applications    []string
 	ApplicationSets []string
+	Schedules       []string
 	Policies        map[string][]string
 }
 
@@ -48,8 +49,14 @@ func ParseDynamic(text string) Dynamic {
 			if len(f) >= 7 && (f[5] == "interfaces" || f[5] == "interface") {
 				add(&d.Interfaces, f[6])
 			}
+		case f[1] == "security" && f[2] == "address-book" && f[3] == "global" && len(f) >= 6:
+			if f[4] == "address" || f[4] == "address-set" {
+				add(&d.AddressBooks, f[5])
+			}
 		case f[1] == "security" && f[2] == "address-book":
 			add(&d.AddressBooks, f[3])
+		case f[1] == "security" && f[2] == "schedules":
+			add(&d.Schedules, f[3])
 		case f[1] == "applications" && f[2] == "application":
 			add(&d.Applications, f[3])
 		case f[1] == "applications" && f[2] == "application-set":
@@ -74,6 +81,7 @@ func ParseDynamic(text string) Dynamic {
 	sort.Strings(d.AddressBooks)
 	sort.Strings(d.Applications)
 	sort.Strings(d.ApplicationSets)
+	sort.Strings(d.Schedules)
 	for k := range d.Policies {
 		sort.Strings(d.Policies[k])
 	}
@@ -310,6 +318,7 @@ func completeSecurity(verb string, args []string, dyn Dynamic) []Candidate {
 			c("zones", "security zones"),
 			c("policies", "security policies"),
 			c("address-book", "address books"),
+			c("schedules", "schedules"),
 			c("nat", "NAT rules"),
 			c("ipsec", "IPsec profiles"),
 			c("flow", "flow settings"),
@@ -335,10 +344,24 @@ func completeSecurity(verb string, args []string, dyn Dynamic) []Candidate {
 		return completePolicyPath(verb, append([]string{"security", "policies"}, args[1:]...), dyn)
 	case "address-book":
 		if len(args) == 1 {
-			return values(dyn.AddressBooks, "address book")
+			out := values(dyn.AddressBooks, "address book")
+			return append(out, c("global", "global address book"))
+		}
+		if len(args) == 2 && args[1] == "global" {
+			return list(c("address", "named address"), c("address-set", "address set"))
 		}
 		if len(args) == 2 {
 			return list(c("address", "address entry"))
+		}
+		if len(args) >= 3 && args[1] == "global" && args[2] == "address" && len(args) == 4 {
+			return list(c("dns-name", "DNS name"), c("address", "IP address or CIDR"))
+		}
+	case "schedules":
+		if len(args) == 1 {
+			return values(dyn.Schedules, "schedule")
+		}
+		if len(args) == 2 {
+			return list(c("daily", "daily schedule"))
 		}
 	case "nat":
 		return completeLegacyNAT(args[1:], dyn)
@@ -412,7 +435,7 @@ func completePolicyPath(verb string, args []string, dyn Dynamic) []Candidate {
 		case "rename":
 			return list(c("to", "new policy name"))
 		default:
-			return list(c("match", "match criteria"), c("then", "policy action"))
+			return list(c("match", "match criteria"), c("then", "policy action"), c("description", "policy description"), c("scheduler-name", "schedule name"))
 		}
 	}
 	switch tail[0] {
@@ -420,7 +443,10 @@ func completePolicyPath(verb string, args []string, dyn Dynamic) []Candidate {
 		return completeMatch(verb, tail[1:], dyn)
 	case "then":
 		if len(tail) == 1 && (verb == "set" || verb == "delete") {
-			return list(c("permit", "permit matching traffic"), c("deny", "deny matching traffic"))
+			return list(c("permit", "permit matching traffic"), c("deny", "deny matching traffic"), c("log", "session logging"))
+		}
+		if len(tail) == 2 && tail[1] == "log" && (verb == "set" || verb == "delete") {
+			return list(c("session-init", "log session start"), c("session-close", "log session close"))
 		}
 	case "before", "after":
 		if len(tail) == 1 {
@@ -428,6 +454,10 @@ func completePolicyPath(verb string, args []string, dyn Dynamic) []Candidate {
 		}
 		if len(tail) == 2 && tail[1] == "policy" {
 			return names
+		}
+	case "scheduler-name":
+		if len(tail) == 1 {
+			return values(dyn.Schedules, "schedule")
 		}
 	case "to":
 		_ = policyName
@@ -652,6 +682,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 			return list(
 				c("policies", "policy table"),
 				c("policy-match", "policy lookup"),
+				c("policy-diagnostics", "shadowed/unused policy diagnostics"),
 				c("flow", "flow sessions"),
 				c("nat", "NAT table"),
 				c("ipsec", "IPsec status"),
@@ -662,6 +693,9 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		}
 		if args[len(args)-1] == "|" {
 			return list(c("match", "include matching lines"), c("except", "exclude matching lines"), c("count", "count lines"))
+		}
+		if args[1] == "policies" && len(args) == 2 {
+			return list(c("diagnostics", "shadowed/unused policy diagnostics"))
 		}
 		if args[1] == "flow" && len(args) == 2 {
 			return list(c("session", "active sessions"))
@@ -773,8 +807,8 @@ func ValidContext(tokens []string) bool {
 		}
 		return len(tokens) >= 9 && (tokens[8] == "match" || tokens[8] == "then")
 	case "address-book":
-		return len(tokens) <= 4
-	case "nat", "ipsec", "flow":
+		return len(tokens) <= 5
+	case "schedules", "nat", "ipsec", "flow":
 		return true
 	}
 	return false
