@@ -93,6 +93,21 @@ arca-firewalld
   設定検証を行い、コミットと同じ失敗時復元動作で原子的に適用し、永続化して
   確定待ちコミットを解除します。
 
+## IPFIX・Syslog・通信量上位・パケット診断（v0.17）
+
+- `internal/config` に IPFIX コレクタ／Syslog レシーバの `telemetry` 設定と、
+  詐称・ポリシー前後 NAT・ゾーンペアポリシー判定を予測する `TraceFlow` を追加しました。
+- `internal/telemetry` が RFC5424 Syslog 送信と最小 IPFIX エクスポータ
+  （テンプレート 256/257、変換前後端点、パケット／バイト数、終了時刻、ルールキーを
+  含むデータセット）を実装します。
+- VPP プラグインはセッション別パケット／バイトカウンタを記録し `SESSION` 行へ追加し、
+  Go データプレーンは旧 12 フィールドと新 14 フィールドの両方を解析します。デーモンは
+  稼働設定からテレメトリを構成し、`PollEvents` のセッションイベントで Syslog を送信し、
+  監視ループから `ExportTelemetry` で現在セッションを IPFIX エクスポートします。
+- CLI 表示拡張: ポリシー `detail` とゾーン絞り込み、セッションのプレフィックス／ポート／
+  プロトコル絞り込み、`summary`、`top-talkers`、パケット診断の予測と観測セッション比較、
+  `| display json`／`| display xml` 構造化表示、`| no-more` の無視処理。
+
 ## DoS 対策・レート制限・送信元詐称対策（v0.16）
 
 - `internal/config` にゾーン単位の `ZoneProtection` 設定（最大セッション数、

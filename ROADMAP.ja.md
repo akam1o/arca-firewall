@@ -4,7 +4,7 @@
 
 arca-firewall は、ゾーン間の通信をセッション単位で制御する Linux 向けファイアウォールを目指す。最初の利用例は、社内ネットワークから外部への HTTPS 接続とその応答を許可し、外部からの新規接続を拒否する構成とする。
 
-## v0.16.0 時点の実装状況
+## v0.17.0 時点の実装状況
 
 単体構成に加え、[HA](docs/ha.ja.md)、[拠点間 IPsec](docs/ipsec.ja.md)、[NETCONF](docs/netconf.ja.md)、[Suricata 連携](docs/suricata.ja.md) を実装した。現状の主な制約と対応予定は以下のとおり。
 
@@ -13,16 +13,16 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 - SRX ポリシーモデルはグローバル名前付きアドレス、DNS 名、アドレスセット、組み込みアプリケーション、毎日のスケジュール、ポリシーの説明・ログ指定、シャドウ／未使用診断と DNS・スケジュールの定期更新に対応する。詳細は [docs/policies.ja.md](docs/policies.ja.md) を参照（v0.14）。
 - VLAN サブインターフェースをゾーンへ割り当て、LACP ボンドを設定して `vpp-ifaces.conf`／HA インターフェースで作成し、VRF テーブル ID により VPP プラグインでアドレスが重複するセッション空間を分離する。詳細は [docs/network.ja.md](docs/network.ja.md) を参照（v0.15）。
 - ゾーンごとの DoS 閾値、新規セッション／パケットのレート制限、送信元詐称対策を VPP プラグインで適用し、ゾーン別破棄カウンタと Prometheus メトリクスを公開しつつ既存セッションを維持する。詳細は [docs/dos.ja.md](docs/dos.ja.md) を参照（v0.16）。
+- IPFIX フローエクスポートと Syslog セッションログ、セッション別パケット／バイトカウンタ、通信量上位、セッション／ポリシー絞り込み、パケット診断、JSON/XML 構造化表示と `no-more` に対応する。詳細は [docs/telemetry.ja.md](docs/telemetry.ja.md) を参照（v0.17）。
 - VPP プラグインは複数 VPP ワーカーに対応し、共有状態をスレッドセーフに保護する。ワーカー数別のスループット、接続/秒、セッション数、p99 遅延のラボ測定結果は [docs/performance.ja.md](docs/performance.ja.md) に公開（v0.12）。HA はハートビートごとにセッションテーブル全体を同期する（v0.18）。
 - Suricata の EVE JSON を読み、検知後に送信元 IP を一時遮断できる。検知したパケット自体を止めるインライン IPS は v0.22 で扱う。
 
-## v0.17 以降の開発計画案
+## v0.18 以降の開発計画案
 
 バージョンは開発順序の目安で、リリース日は未定。設定履歴、監視、API は arca-router と操作方法を揃える方針とする。
 
 | 段階 | 開発範囲 | 完了条件 |
 | --- | --- | --- |
-| v0.17 | IPFIX、Syslog、通信量上位の表示、パケット処理の診断 | 出力したフローとログをセッションに対応付け、経路・NAT・ポリシーの判定予測を実際の転送結果と照合する |
 | v0.18 | HA 差分同期、仮想 MAC、経路監視 | 断線後の再同期と経路障害時の切り替えを試験し、TCP・NAT の継続、二重転送の防止、中断時間を確認する |
 | v0.19 | 設定履歴、監査ログ、RBAC、gRPC | 過去の設定との差分表示と復元ができる。各管理経路で権限を検査し、秘密情報を除いて変更者・差分・結果を記録する |
 | v0.20 | ヘアピン NAT、NAT プール、Twice NAT | 各方式の往復変換を検証し、プール枯渇時にも既存通信を維持して新規変換の失敗を記録する |
@@ -44,7 +44,7 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 ### 後続の CLI 拡張と確認項目
 
 - **v0.14（v0.14.0 で確認済み）:** `security address-book global` 配下に名前付きアドレス、`dns-name`、`address-set` を定義し、ポリシーから名前で直接参照する。`any`、`[ office-a office-b ]`、組み込みアプリケーション（`arca-https` など）の一致判定を確認する。`description`、`scheduler-name`、`then log session-init` / `session-close` を個別に設定し、時間帯とログ出力を検証する。
-- **v0.17:** `show security policies` の詳細・ヒット数・ゾーン別表示と、`show security flow session` の集計・プレフィックス・ポート・プロトコル別の絞り込みを実データと照合する。`display json`、`display xml`、`no-more` に対応する。
+- **v0.17（v0.17.0 で確認済み）:** `show security policies` の詳細・ヒット数・ゾーン別表示と、`show security flow session` の集計・プレフィックス・ポート・プロトコル別の絞り込みを実データと照合する。`display json`、`display xml`、`no-more` に対応する。
 - **v0.19:** `commit comment` と `show system commit` で履歴を追跡する。`rollback 0` で未確定の編集を破棄し、`rollback 1` と `show | compare rollback 1` で前世代の復元と差分を検証する。`load merge terminal` と `save` による設定の入出力も確認する。
 
 ### v0.13 の CLI 受け入れ試験（v0.13.0 で確認済み）

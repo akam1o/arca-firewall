@@ -105,6 +105,24 @@ touching the data plane.
   atomically with the same restore-on-failure behavior as commit, persists it,
   and clears any pending confirmed commit.
 
+## IPFIX, Syslog, top talkers and packet tracing (v0.17)
+
+- `internal/config` adds `telemetry` configuration for IPFIX collectors and
+  Syslog receivers, and `TraceFlow` which predicts anti-spoof, pre/post-policy
+  NAT and zone-pair policy decisions.
+- `internal/telemetry` implements RFC5424 Syslog sending and a minimal IPFIX
+  exporter (templates 256/257 and data sets with original/translated endpoints,
+  packet/byte counts, end timestamp and rule key).
+- The VPP plugin tracks per-session packet/byte counters and appends them to
+  `SESSION` lines; the Go dataplane parses both 12-field legacy and 14-field
+  lines. The daemon configures telemetry from the active configuration, sends
+  Syslog on session events in `PollEvents`, and exports current sessions to
+  IPFIX periodically (`ExportTelemetry`, called from the monitor loop).
+- CLI show extensions: policy `detail` and zone filters; session
+  prefix/port/protocol filters, `summary` and `top-talkers`; packet trace
+  prediction vs observed session; `| display json`/`| display xml` structured
+  views and `| no-more` no-op handling.
+
 ## DoS protection, rate limits and spoofing protection (v0.16)
 
 - `internal/config` adds per-zone `ZoneProtection` settings (max sessions,

@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.16）
+## 対応環境（v0.17）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -108,6 +108,12 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   ディレクティブ、`arca-fw show rules` の `ZONE` カウンタ行を追加しました。
   ゾーン保護を設定しない既存設定・VPP 設定は引き続き有効です
   （[dos.ja.md](dos.ja.md) 参照）。
+- v0.17 では追加任意の `telemetry` 設定、`SESSION` 出力へ追加したセッション別
+  パケット／バイトカウンタ（パーサは旧 12 フィールドと新 14 フィールドの両方を受理）、
+  追加 CLI コマンド／出力形式（`show system telemetry`、`show security packet-trace`、
+  `show security flow trace`、セッション絞り込み／summary／top-talkers、ポリシー
+  detail／絞り込み、`display json`／`display xml`／`no-more`）を追加しました
+  （[telemetry.ja.md](telemetry.ja.md) 参照）。
 
 ## 既知の制約
 

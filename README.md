@@ -129,6 +129,19 @@ implementation structure.
   `arca_firewall_zone_drops_total{zone,reason}` expose per-zone drop counters.
 - See [docs/dos.md](docs/dos.md) for configuration and limitations.
 
+### IPFIX, Syslog, top talkers and packet tracing (v0.17)
+
+- IPFIX flow export and RFC5424 Syslog session logging configured under
+  `telemetry`; `show system telemetry` displays the exporter settings.
+- Per-session packet/byte counters in the VPP plugin and session views,
+  including `summary`, `top-talkers`, prefix/port/protocol filters and
+  `display json`/`display xml`/`no-more` output options.
+- Policy table `detail` and `from-zone`/`to-zone` filters.
+- Packet tracing (`show security packet-trace` / `show security flow trace`)
+  predicts anti-spoof, NAT and policy decisions and compares them with the
+  observed session table.
+- See [docs/telemetry.md](docs/telemetry.md) for syntax and limitations.
+
 ### VPP multi-worker support (v0.12)
 
 - Thread-safe `arca_fw` plugin state under VPP worker threads, with a shared
@@ -224,7 +237,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.16.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.17.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -323,6 +336,19 @@ arca-fw# set security zones security-zone trust protection packet-rate 10000
 arca-fw# set security zones security-zone trust protection anti-spoof
 arca-fw# set security zones security-zone trust protection allowed-source 192.0.2.0/24
 arca-fw# show security zones protection
+```
+
+### Telemetry, top talkers and packet tracing (v0.17)
+
+```
+arca-fw# set telemetry ipfix collector 192.0.2.50 port 4739 protocol udp source-id 1 interval 30
+arca-fw# set telemetry syslog host 192.0.2.60 port 514 protocol udp facility local0
+arca-fw# show security flow session protocol tcp destination-port 443 source-prefix 192.0.2.0/24
+arca-fw# show security flow session summary
+arca-fw# show security flow session top-talkers 10
+arca-fw# show security policies detail from-zone trust to-zone untrust
+arca-fw# show security packet-trace in-interface host-eth1 to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
+arca-fw# show security policies | display json
 ```
 
 Tab completes commands, keywords and configured values; `?` lists candidates.

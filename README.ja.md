@@ -112,6 +112,18 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `arca_firewall_zone_drops_total{zone,reason}` でゾーン別破棄カウンタを公開。
 - 設定と制約は [docs/dos.ja.md](docs/dos.ja.md) を参照。
 
+### IPFIX・Syslog・通信量上位・パケット診断（v0.17）
+
+- `telemetry` 配下で IPFIX フローエクスポートと RFC5424 Syslog セッションログを設定し、
+  `show system telemetry` で設定を表示。
+- VPP プラグインのセッション別パケット／バイトカウンタとセッション表示の `summary`、
+  `top-talkers`、プレフィックス／ポート／プロトコル絞り込み、`display json`／
+  `display xml`／`no-more` に対応。
+- ポリシー表の `detail` と `from-zone`／`to-zone` 絞り込み。
+- パケット診断（`show security packet-trace` / `show security flow trace`）で
+  詐称・NAT・ポリシー判定を予測し、観測セッションと比較。
+- 構文と制約は [docs/telemetry.ja.md](docs/telemetry.ja.md) を参照。
+
 ### VPP マルチワーカー対応（v0.12）
 
 - VPP ワーカースレッド下で `arca_fw` プラグイン状態を保護。セッション、NAT ポート
@@ -197,7 +209,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.16.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.17.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -293,6 +305,19 @@ arca-fw# set security zones security-zone trust protection packet-rate 10000
 arca-fw# set security zones security-zone trust protection anti-spoof
 arca-fw# set security zones security-zone trust protection allowed-source 192.0.2.0/24
 arca-fw# show security zones protection
+```
+
+### テレメトリ・通信量上位・パケット診断（v0.17）
+
+```
+arca-fw# set telemetry ipfix collector 192.0.2.50 port 4739 protocol udp source-id 1 interval 30
+arca-fw# set telemetry syslog host 192.0.2.60 port 514 protocol udp facility local0
+arca-fw# show security flow session protocol tcp destination-port 443 source-prefix 192.0.2.0/24
+arca-fw# show security flow session summary
+arca-fw# show security flow session top-talkers 10
+arca-fw# show security policies detail from-zone trust to-zone untrust
+arca-fw# show security packet-trace in-interface host-eth1 to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
+arca-fw# show security policies | display json
 ```
 
 Tab はコマンド・キーワード・設定済みの値を補完し、`?` は候補を一覧表示します。

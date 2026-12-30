@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.16)
+## Supported platforms (v0.17)
 
 | Component | Supported |
 | --- | --- |
@@ -116,6 +116,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   `ZONE_PROTECT` VPP directive plus `ZONE` counter lines in
   `arca-fw show rules`. Existing configurations and VPP configs without
   zone protection remain valid. See [dos.md](dos.md).
+- v0.17 adds additive `telemetry` configuration, per-session packet/byte
+  counters appended to `SESSION` output (the parser accepts both old 12-field
+  and new 14-field lines), and additive CLI commands/output formats
+  (`show system telemetry`, `show security packet-trace`, `show security flow
+  trace`, session filters/summary/top-talkers, policy detail/filters,
+  `display json`/`display xml`/`no-more`). See [telemetry.md](telemetry.md).
 
 ## Known limitations
 
