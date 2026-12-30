@@ -4,22 +4,21 @@
 
 arca-firewall は、ゾーン間の通信をセッション単位で制御する Linux 向けファイアウォールを目指す。最初の利用例は、社内ネットワークから外部への HTTPS 接続とその応答を許可し、外部からの新規接続を拒否する構成とする。
 
-## v0.13.0 時点の実装状況
+## v0.13.1 時点の実装状況
 
 単体構成に加え、[HA](docs/ha.ja.md)、[拠点間 IPsec](docs/ipsec.ja.md)、[NETCONF](docs/netconf.ja.md)、[Suricata 連携](docs/suricata.ja.md) を実装した。現状の主な制約と対応予定は以下のとおり。
 
 - 通過 ESP はゾーンポリシー（`protocol esp`）で評価され、ローカル IPsec の ESP は維持される。管理送信元許可リストを適用し、CLI と NETCONF は切断時に解放される共有設定ロックを使用する（v0.11）。
-- CLI は文脈依存補完と `?`、`edit`/`up`/`top`、`match`/`then` の個別編集、`insert`/`activate`/`deactivate`/`rename`、`show configuration | display set`、`load set|merge|override`、従来の短縮構文エイリアスを備えた Junos SRX 風階層を提供する。詳細は [docs/cli.ja.md](docs/cli.ja.md) を参照（v0.13）。
+- CLI は文脈依存補完と `?`、論理階層単位の `edit`/`up`/`top`、`match`/`then` の個別編集、`insert`/`activate`/`deactivate`/`rename`、現在階層に限定した `show`/`show | display set`、既存候補へ原子的に適用する `load set`/`load set terminal` と置換の `load override`、標準 `interfaces` と一意な省略入力、`commit and-quit`、`match`/`except`/`count` パイプ、従来の短縮構文エイリアスを備えた Junos SRX 風階層を提供する。詳細は [docs/cli.ja.md](docs/cli.ja.md) を参照（v0.13/v0.13.1）。
 - VPP プラグインは複数 VPP ワーカーに対応し、共有状態をスレッドセーフに保護する。ワーカー数別のスループット、接続/秒、セッション数、p99 遅延のラボ測定結果は [docs/performance.ja.md](docs/performance.ja.md) に公開（v0.12）。HA はハートビートごとにセッションテーブル全体を同期する（v0.18）。
 - Suricata の EVE JSON を読み、検知後に送信元 IP を一時遮断できる。検知したパケット自体を止めるインライン IPS は v0.22 で扱う。
 
-## v0.13.1 以降の開発計画案
+## v0.14 以降の開発計画案
 
 バージョンは開発順序の目安で、リリース日は未定。設定履歴、監視、API は arca-router と操作方法を揃える方針とする。
 
 | 段階 | 開発範囲 | 完了条件 |
 | --- | --- | --- |
-| v0.13.1 | SRX 風 CLI の階層操作と読み込みの改善 | `up` で親階層に戻り、現在の階層だけを表示できる。`load set` が無関係な候補設定を保持する |
 | v0.14 | SRX 風ポリシー構文、アドレスセット、FQDN、時間帯指定、ルール診断 | 名前解決結果と時間帯の変化を判定に反映し、先行ルールに隠れたルールと未使用ルールを区別して表示する |
 | v0.15 | VLAN、LACP、VRF | VLAN ごとにゾーンを適用し、アドレスが重複する VRF 間でセッションを分離する。リンクの一部が切れても通信を維持する |
 | v0.16 | DoS 対策、レート制限、送信元詐称対策 | ゾーンごとに閾値を設定し、超過分と詐称パケットの拒否件数を確認する。制限対象外の既存通信を維持する |
@@ -34,7 +33,7 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 | v0.25 | FRR 連携、BGP、OSPF、BFD | 経路の学習・撤回と障害時の収束を確認し、経路変更後も正しいゾーンポリシーを適用する |
 | v0.26 | 本番運用試験 | 対応環境別に長時間負荷、障害復旧、更新、切り戻しの試験条件と結果、既知の制約を公開する |
 
-### v0.13.1 の CLI 受け入れ試験
+### v0.13.1 の CLI 受け入れ試験（v0.13.1 で確認済み）
 
 1. `up` は名前を含む階層単位で戻る。`security-zone trust` から `security zones` へ、`policy allow-web` から該当するゾーンの組へ戻ることを確認する。`[edit …]` は入力プロンプトの前の行に表示する。
 2. 設定モードの `show` は現在の階層だけを表示する。`show | display set` の相対コマンドを同じ階層で再適用しても差分が生じない。

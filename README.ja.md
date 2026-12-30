@@ -58,13 +58,20 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 ### Junos SRX 風 CLI（v0.13）
 
 - `edit`・`up`・`top` による階層コンテキストと、相対 `set`/`delete`/`activate`/
-  `deactivate`/`insert`/`rename` 操作。
+  `deactivate`/`insert`/`rename` 操作。`up` は名前を含む論理階層単位で戻り、
+  `[edit ...]` は入力プロンプトの前の行に表示。
 - `security zones`、`security policies`、`security address-book`、`applications` での
   文脈依存 Tab 補完と `?`、履歴呼び出しと行編集。
 - `match` と `then` を個別に編集する `set`/`delete`、ポリシー順序と有効状態を管理する
   `insert`・`activate`・`deactivate`・`rename`。
-- `show configuration | display set`、`run show ...`、`load set|merge|override` で
-  設定の書き出し・読み込みを行い、ポリシー順序と有効状態を保持。
+- 設定モードの `show` と `show | display set` は現在の階層に限定され、相対コマンドを
+  同じ階層で再適用しても差分なし。
+- `load set` と `load set terminal` は既存候補設定へ原子的に適用し、`load override` は
+  候補設定全体を置換。
+- ゾーンの標準キーワードは `interfaces`（`interface` はエイリアス）。一意に決まる省略
+  入力を受け付ける。
+- `commit and-quit` はコミット成功時だけ設定モードを終了。`show`/`run show` は
+  `match`・`except`・`count` のパイプを連結可能。
 - 既存の短縮構文は互換エイリアスとして維持。構文と SRX との差異は
   [docs/cli.ja.md](docs/cli.ja.md) を参照。
 
@@ -153,7 +160,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.13.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.13.1_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -191,19 +198,22 @@ sudo arcafwctl configure
 arca-fw> configure
 arca-fw# set security zones security-zone trust
 arca-fw# set security zones security-zone untrust
-arca-fw# set security zones security-zone trust interface host-eth1
-arca-fw# set security zones security-zone untrust interface host-eth2
+arca-fw# set security zones security-zone trust interfaces host-eth1
+arca-fw# set security zones security-zone untrust interfaces host-eth2
 arca-fw# set security policies from-zone trust to-zone untrust policy allow-https match protocol tcp destination-port 443
 arca-fw# set security policies from-zone trust to-zone untrust policy allow-https then permit
 arca-fw# edit security policies from-zone trust to-zone untrust policy allow-https
-arca-fw# [edit security policies from-zone trust to-zone untrust policy allow-https] set match source-address 192.0.2.0/24
-arca-fw# [edit security policies from-zone trust to-zone untrust policy allow-https] top
+[edit security policies from-zone trust to-zone untrust policy allow-https]
+arca-fw# set match source-address 192.0.2.0/24
+[edit security policies from-zone trust to-zone untrust policy allow-https]
+arca-fw# top
+[edit]
 arca-fw# show | compare
 arca-fw# show configuration | display set
 arca-fw# commit check
 arca-fw# commit
 arca-fw# run show security policies
-arca-fw# run show security flow session
+arca-fw# run show security flow session | match allow | count
 ```
 
 Tab はコマンド・キーワード・設定済みの値を補完し、`?` は候補を一覧表示します。
@@ -214,10 +224,13 @@ Tab はコマンド・キーワード・設定済みの値を補完し、`?` は
 
 ```
 arca-fw# show configuration | display set > /tmp/fw.set
-arca-fw# load merge /tmp/extra.set
+arca-fw# load set /tmp/extra.set
+arca-fw# load set terminal
+set security address-book extra address 192.0.2.0/24
+EOF
 arca-fw# load override /tmp/fw.set
-arca-fw# load set /tmp/fw.set
 arca-fw# commit check
+arca-fw# commit and-quit
 ```
 
 単発コマンド:

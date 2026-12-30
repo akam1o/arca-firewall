@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.13)
+## Supported platforms (v0.13.1)
 
 | Component | Supported |
 | --- | --- |
@@ -67,11 +67,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the stable CLI surface for v0.x: `configure`, `show`, `show | compare`,
   `show configuration | display set`, `run show ...`, `edit`/`up`/`top`,
   `set`/`delete`, `activate`/`deactivate`, `insert`, `rename`,
-  `load set|merge|override`, `commit check`, `commit`,
-  `commit confirmed <minutes>`, `rollback`, `backup`, `restore`, the Junos
-  SRX-style hierarchy (`security zones security-zone`,
-  `security policies from-zone ... to-zone ... policy ...`,
-  `security address-book`, `applications`), legacy shorthand aliases,
+  `load set|merge|override` (including `terminal`), `commit check`, `commit`,
+  `commit confirmed <minutes>`, `commit and-quit`, `rollback`, `backup`,
+  `restore`, the Junos SRX-style hierarchy (`security zones security-zone`
+  with canonical `interfaces`, `security policies from-zone ... to-zone ... policy ...`,
+  `security address-book`, `applications`), unambiguous keyword/command
+  abbreviations, legacy shorthand aliases,
   `set ipsec profile`, `delete ipsec profile`, `set suricata`,
   `delete suricata`, `set management allowed-source`, `delete management`,
   `show security policies`,
@@ -86,9 +87,14 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   endpoint for metrics.
 - Exit status is non-zero on command errors.
 - Interactive prompts and `help` text are informational and may change.
-- `load set`/`load override` replace the candidate configuration and
-  `load merge` applies set lines on top of it; policy order and inactive state
-  are preserved when `show configuration | display set` output is reloaded.
+- `load set` and `load merge` apply set lines on top of the existing candidate
+  atomically; `load override` replaces the candidate. Failed input leaves the
+  candidate unchanged. Policy order and inactive state are preserved when
+  `show configuration | display set` output is reloaded.
+- Configuration mode scopes `show` and `show | display set` to the current edit
+  subtree; `show`/`run show` support chained `match`/`except`/`count` pipes.
+- Ambiguous command/keyword abbreviations are rejected; exact legacy aliases
+  such as `interface` remain accepted.
 - Inactive policies are stored with the additive optional `inactive` field in
   JSON and XML and are skipped by policy matching and data-plane rendering.
 

@@ -107,6 +107,15 @@ touching the data plane.
 
 ## Junos SRX-style CLI (v0.13)
 
+- v0.13.1 adds logical `up`/`top` navigation with the `[edit ...]` context shown
+  above the prompt, context-scoped `show`/`show | display set` rendering
+  (`Config.RenderSubtree`/`RenderSetSubtree`), atomic `load set`/`load set
+  terminal` merging into the candidate (`load override` replaces it), canonical
+  `interfaces` with unambiguous abbreviation resolution, `commit and-quit`
+  (releasing the lock only on success), and `show`/`run show` output pipelines
+  (`match`, `except`, `count`). The client sends the edit context with show
+  requests; the daemon applies scoped rendering and output filters.
+
 - `internal/config` implements the SRX hierarchy (`security zones
   security-zone`, `security policies from-zone ... to-zone ... policy`,
   `security address-book`, `applications`) alongside the legacy shorthand

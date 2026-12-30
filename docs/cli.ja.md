@@ -2,8 +2,9 @@
 
 [English](cli.md) | 日本語
 
-v0.13 では Junos SRX を参考にした階層型の設定操作を追加しました。従来の短縮構文も
-互換エイリアスとして利用できます。
+v0.13 では Junos SRX を参考にした階層型の設定操作を追加しました。v0.13.1 では
+階層移動、現在階層に限定した表示、設定の読み込み、省略入力、`commit and-quit`、
+出力フィルタを改善しました。従来の短縮構文も互換エイリアスとして利用できます。
 
 ## 対話モード
 
@@ -12,16 +13,24 @@ v0.13 では Junos SRX を参考にした階層型の設定操作を追加しま
 
 ```
 arca-fw# edit security zones
-arca-fw# [edit security zones] edit security-zone trust
-arca-fw# [edit security zones security-zone trust] set interface eth1
-arca-fw# [edit security zones security-zone trust] up
-arca-fw# [edit security zones] top
-arca-fw# [edit] exit
+[edit security zones]
+arca-fw# edit security-zone trust
+[edit security zones security-zone trust]
+arca-fw# set interfaces eth1
+[edit security zones security-zone trust]
+arca-fw# up
+[edit security zones]
+arca-fw# top
+[edit]
+arca-fw# exit
 ```
 
+- 現在の `[edit ...]` コンテキストは入力プロンプトの前の行に表示されます。
 - `edit <path>` で階層パスへ移動します（相対パスは現在のコンテキストに連結、絶対パスも
   指定可能）。
-- `up` はパスの末尾を 1 要素削除し、`top` は設定モードの最上位へ戻ります。
+- `up` は名前を含む論理階層を 1 段削除します。`security zones security-zone trust`
+  からは `security zones` へ、`security policies from-zone trust to-zone untrust policy allow-web`
+  からはゾーンの組へ戻ります。`top` は設定モードの最上位へ戻ります。
 - コンテキスト内の `set`/`delete`/`activate`/`deactivate`/`insert`/`rename` は
   その階層からの相対入力として扱われます。例えば
   `edit security policies from-zone trust to-zone untrust policy allow-web` 内の
@@ -35,8 +44,8 @@ arca-fw# [edit] exit
 ## 設定階層
 
 ```
-set security zones security-zone <name> [interface <iface>]
-delete security zones security-zone <name> [interface <iface>]
+set security zones security-zone <name> [interfaces <iface>]
+delete security zones security-zone <name> [interfaces <iface>]
 
 set security address-book <name> address <ip-or-cidr>
 delete security address-book <name> [address <ip-or-cidr>]
@@ -66,6 +75,10 @@ set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
 フィールドだけが消え、`match` 全体を削除すると一致条件がクリアされ、`then` を削除すると
 アクションがクリアされます。
 
+`interfaces` をゾーンの標準キーワードとし、従来の `interface` エイリアスも同じ設定を
+生成します。キーワードとコマンドは一意に決まる省略入力のみ受け付け、`int`
+（`interface` と `interfaces` の両方に一致）のような曖昧な省略は拒否します。
+
 ポリシーは from-zone/to-zone の組ごとに設定順で評価されます。`insert` は同じ組の別
 ポリシーを基準に順序を移動します。`deactivate` したポリシーは設定に残り、
 `show security policies` で `inactive` と表示され、ポリシー判定とデータプレーン適用から
@@ -81,27 +94,43 @@ arca-fw# run show security policies
 
 - `show configuration | display set` は設定モードでは候補設定、運用モードでは稼働設定を
   `set`/`deactivate` 行として表示します。
+- 設定モードでは `show` と `show | display set` は現在の `[edit ...]` 階層に限定され
+  ます。`show | display set` は相対コマンドを出力し、同じ階層で再適用しても差分は生じ
+  ません。
 - `show | compare` は候補設定と確定済み設定の差分を表示します。
 - 設定モードの `show security policies` は候補設定の表（`STATUS` 列を含む）を表示し、
   `run show security policies` は稼働中の運用表を表示します。
 
-`load` は CLI ホスト上のローカルファイルを読み込み、その set 形式の行をデーモンへ送ります:
+`show` と `run show` の出力はパイプで絞り込めます:
 
-- `load set <file>` はファイル内容で候補設定を置き換えます。
-- `load override <file>` はファイル内容で候補設定を置き換えます。
-- `load merge <file>` は現在の候補設定へファイル内容をマージします（既存ポリシーの順序は
-  維持され、新規ポリシーは末尾に追加されます）。
+```
+show security policies | match allow | except allow-http\s | count
+```
 
-読み込み時は行ごとに構文検査されます。`commit` の前に `commit check` を実行してください。
-`show configuration | display set` の出力は空の候補設定へ `load set` で読み戻せ、ポリシー
-順序・有効状態・判定結果が保持されます。
+`match <正規表現>` は一致行を残し、`except <正規表現>` は一致行を除き、`count` は
+`Count: <件数>` に置き換えます。
+
+`load` はローカルファイルまたは端末から set 形式の行を読み込み、デーモンへ送ります:
+
+- `load set <file>` と `load set terminal` は既存の候補設定へコマンドを適用します
+  （無関係な設定と既存ポリシー順序は保持され、新規ポリシーは末尾に追加されます）。
+- `load merge <file>` も既存の候補設定へコマンドを適用します。
+- `load override <file>` はファイル内容で候補設定全体を置き換えます。
+
+`load ... terminal` は `EOF` または `.` のみの行（または入力終端）まで読み込みます。
+入力は原子的に適用され、いずれかの行にエラーがある場合は候補設定を変更しません。
+編集コンテキスト内では、相対的な読み込み行に現在のコンテキストを付与してから適用します。
+`show configuration | display set` の出力は読み戻せ、ポリシー順序・有効状態・判定結果が
+保持されます。
 
 ## commit・rollback・ロック
 
 候補設定、CLI／NETCONF 共有ロック、`commit check`、`commit`、
 `commit confirmed <分>`、`rollback`、切断・デーモン再起動時の自動ロールバックは従来と
-同じ動作です。`load` と編集コマンドは、別セッションがロックを保持している場合に共有
-設定ロックを必要とします。設定モードの `exit` はロックを解放します。
+同じ動作です。`commit and-quit` はコミットが成功した場合だけ設定モードを終了し、失敗時は
+候補設定とロックを保持したまま設定モードに残ります。`load` と編集コマンドは、別セッションが
+ロックを保持している場合に共有設定ロックを必要とします。設定モードの `exit` はロックを
+解放します。
 
 ## 従来の短縮構文
 
@@ -115,9 +144,10 @@ arca-fw# run show security policies
 
 - アドレス帳のエントリは名前付き階層を持たないフラットなアドレス／CIDR です。
 - ポリシー順序は単一の順序付きリストとして保持し、ゾーンの組ごとに先頭一致で評価します。
-- `load set` と `load override` はどちらも候補設定を置き換えます。`load merge` は現在の
-  候補設定へ set 行をマージします。ファイルは CLI ホスト側で読み込みます。
+- `load set` と `load merge` は現在の候補設定へ set 行を適用し、`load override` は
+  候補設定を置き換えます。ファイルと `load ... terminal` の入力は CLI ホスト側で
+  読み込みます。
 - `edit`、`up`、`top`、Tab 補完、`?`、行編集は `arcafwctl` クライアント側で実装し、
-  デーモンは完全な設定コマンドを受け取ります。
+  デーモンは完全な設定コマンドと現在のコンテキスト（限定表示用）を受け取ります。
 - `deactivate` したポリシーも commit 時の構文・検証対象ですが、フロー判定と
   VPP／nftables ルール生成では除外されます。

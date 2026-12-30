@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.13）
+## 対応環境（v0.13.1）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -61,9 +61,9 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   安定 CLI とします: `configure`、`show`、`show | compare`、
   `show configuration | display set`、`run show ...`、`edit`/`up`/`top`、
   `set`/`delete`、`activate`/`deactivate`、`insert`、`rename`、
-  `load set|merge|override`、`commit check`、`commit`、
-  `commit confirmed <分>`、`rollback`、`backup`、`restore`、Junos SRX 風階層
-  （`security zones security-zone`、
+  `load set|merge|override`（`terminal` を含む）、`commit check`、`commit`、
+  `commit confirmed <分>`、`commit and-quit`、`rollback`、`backup`、`restore`、
+  Junos SRX 風階層（標準 `interfaces` の `security zones security-zone`、
   `security policies from-zone ... to-zone ... policy ...`、
   `security address-book`、`applications`）、従来の短縮構文エイリアス、
   `set ipsec profile`、`delete ipsec profile`、`set suricata`、
@@ -79,9 +79,14 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   Prometheus エンドポイントを使用してください。
 - コマンドエラー時は非ゼロで終了します。
 - 対話プロンプトと `help` の文言は変更される場合があります。
-- `load set`/`load override` は候補設定を置換し、`load merge` は set 行を現在の候補へ
-  マージします。`show configuration | display set` の出力を読み戻すとポリシー順序と
-  無効状態が保持されます。
+- `load set` と `load merge` は既存の候補設定へ set 行を原子的に適用し、
+  `load override` は候補設定を置換します。入力エラー時は候補設定を変更しません。
+  `show configuration | display set` の出力を読み戻すとポリシー順序と無効状態が保持
+  されます。
+- 設定モードの `show` と `show | display set` は現在の編集階層に限定され、
+  `show`/`run show` は `match`/`except`/`count` パイプを連結できます。
+- コマンド・キーワードの曖昧な省略は拒否し、`interface` のような完全な従来エイリアスは
+  引き続き受け付けます。
 - 無効化したポリシーは JSON/XML の追加任意フィールド `inactive` に保存され、
   ポリシー判定とデータプレーン描画では除外されます。
 

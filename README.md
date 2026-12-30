@@ -70,14 +70,24 @@ implementation structure.
 ### Junos SRX-style CLI (v0.13)
 
 - Hierarchical configuration contexts with `edit`, `up`, `top` and relative
-  `set`/`delete`/`activate`/`deactivate`/`insert`/`rename` commands.
+  `set`/`delete`/`activate`/`deactivate`/`insert`/`rename` commands. `up`
+  removes one logical level including its name and `[edit ...]` is shown above
+  the prompt.
 - Context-aware Tab completion and `?` under `security zones`,
   `security policies`, `security address-book` and `applications`; history
   recall and line editing.
 - `set`/`delete` edit `match` and `then` independently; `insert`, `activate`,
   `deactivate` and `rename` manage policy order and state.
-- `show configuration | display set`, `run show ...`, and `load set|merge|override`
-  with policy order and activation preserved on reload.
+- Configuration mode scopes `show` and `show | display set` to the current
+  subtree; relative commands from `show | display set` can be reapplied without
+  a diff.
+- `load set` and `load set terminal` apply commands to the existing candidate
+  atomically; `load override` replaces the candidate.
+- `interfaces` is the canonical zone keyword (`interface` remains an alias);
+  unambiguous abbreviations are accepted.
+- `commit and-quit` leaves configuration mode only after a successful commit;
+  `show`/`run show` output supports chained `match`, `except` and `count`
+  pipes.
 - Existing shorthand commands remain supported as compatibility aliases. See
   [docs/cli.md](docs/cli.md) for the full syntax and SRX differences.
 
@@ -176,7 +186,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.13.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.13.1_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -217,20 +227,22 @@ sudo arcafwctl configure
 arca-fw> configure
 arca-fw# set security zones security-zone trust
 arca-fw# set security zones security-zone untrust
-arca-fw# set security zones security-zone trust interface host-eth1
-arca-fw# set security zones security-zone untrust interface host-eth2
+arca-fw# set security zones security-zone trust interfaces host-eth1
+arca-fw# set security zones security-zone untrust interfaces host-eth2
 arca-fw# set security policies from-zone trust to-zone untrust policy allow-https match protocol tcp destination-port 443
 arca-fw# set security policies from-zone trust to-zone untrust policy allow-https then permit
 arca-fw# edit security policies from-zone trust to-zone untrust policy allow-https
-arca-fw# [edit security policies from-zone trust to-zone untrust policy allow-https] set match source-address 192.0.2.0/24
-arca-fw# [edit security policies from-zone trust to-zone untrust policy allow-https] top
-arca-fw# set security policies from-zone trust to-zone untrust policy allow-https then permit
+[edit security policies from-zone trust to-zone untrust policy allow-https]
+arca-fw# set match source-address 192.0.2.0/24
+[edit security policies from-zone trust to-zone untrust policy allow-https]
+arca-fw# top
+[edit]
 arca-fw# show | compare
 arca-fw# show configuration | display set
 arca-fw# commit check
 arca-fw# commit
 arca-fw# run show security policies
-arca-fw# run show security flow session
+arca-fw# run show security flow session | match allow | count
 ```
 
 Tab completes commands, keywords and configured values; `?` lists candidates.
@@ -242,10 +254,13 @@ Configuration can be exported and reloaded in set format:
 
 ```
 arca-fw# show configuration | display set > /tmp/fw.set
-arca-fw# load merge /tmp/extra.set
+arca-fw# load set /tmp/extra.set
+arca-fw# load set terminal
+set security address-book extra address 192.0.2.0/24
+EOF
 arca-fw# load override /tmp/fw.set
-arca-fw# load set /tmp/fw.set
 arca-fw# commit check
+arca-fw# commit and-quit
 ```
 
 Single-command use:

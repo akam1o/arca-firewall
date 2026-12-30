@@ -2,8 +2,10 @@
 
 English | [日本語](cli.ja.md)
 
-v0.13 adds a hierarchical configuration workflow modeled on Junos SRX. The
-existing short-form commands remain available as compatibility aliases.
+v0.13 adds a hierarchical configuration workflow modeled on Junos SRX. v0.13.1
+refines hierarchy navigation, scoped display, configuration loading,
+abbreviations, `commit and-quit` and output filters. The existing short-form
+commands remain available as compatibility aliases.
 
 ## Interactive mode
 
@@ -13,17 +15,25 @@ with:
 
 ```
 arca-fw# edit security zones
-arca-fw# [edit security zones] edit security-zone trust
-arca-fw# [edit security zones security-zone trust] set interface eth1
-arca-fw# [edit security zones security-zone trust] up
-arca-fw# [edit security zones] top
-arca-fw# [edit] exit
+[edit security zones]
+arca-fw# edit security-zone trust
+[edit security zones security-zone trust]
+arca-fw# set interfaces eth1
+[edit security zones security-zone trust]
+arca-fw# up
+[edit security zones]
+arca-fw# top
+[edit]
+arca-fw# exit
 ```
 
+- The current `[edit ...]` context is printed on the line above the prompt.
 - `edit <path>` enters a hierarchy path (relative paths are appended to the
   current context; absolute paths are accepted).
-- `up` removes the last path element; `top` returns to the top of
-  configuration mode.
+- `up` removes one logical level including its name: from
+  `security zones security-zone trust` it returns to `security zones`, and from
+  `security policies from-zone trust to-zone untrust policy allow-web` it
+  returns to the zone pair. `top` returns to the top of configuration mode.
 - Inside a context, `set`/`delete`/`activate`/`deactivate`/`insert`/`rename`
   are relative to that context. For example, in
   `edit security policies from-zone trust to-zone untrust policy allow-web`,
@@ -37,8 +47,8 @@ arca-fw# [edit] exit
 ## Configuration hierarchy
 
 ```
-set security zones security-zone <name> [interface <iface>]
-delete security zones security-zone <name> [interface <iface>]
+set security zones security-zone <name> [interfaces <iface>]
+delete security zones security-zone <name> [interfaces <iface>]
 
 set security address-book <name> address <ip-or-cidr>
 delete security address-book <name> [address <ip-or-cidr>]
@@ -68,6 +78,11 @@ edited independently: setting one does not replace the other. Deleting a
 specific `match` field clears only that field; deleting `match` clears all
 match criteria; deleting `then` clears the action.
 
+`interfaces` is the canonical zone keyword; the legacy `interface` alias
+produces the same configuration. Keywords and commands accept unambiguous
+prefix abbreviations only; ambiguous abbreviations such as `int` (matching both
+`interface` and `interfaces`) are rejected.
+
 Policies are evaluated in configuration order within each from-zone/to-zone
 pair. `insert` moves a policy relative to another policy in the same pair.
 Deactivated policies remain in the configuration with status `inactive` and
@@ -83,31 +98,49 @@ arca-fw# run show security policies
 
 - `show configuration | display set` renders the candidate (configuration mode)
   or active configuration (operational mode) as `set`/`deactivate` lines.
+- In configuration mode, `show` and `show | display set` are scoped to the
+  current `[edit ...]` subtree. `show | display set` emits relative commands;
+  reapplying them at the same hierarchy level produces no diff.
 - `show | compare` shows the diff between candidate and committed configuration.
 - In configuration mode, `show security policies` displays the candidate table
   (including `STATUS`), while `run show security policies` displays the active
   operational table.
 
-`load` reads a local file from the CLI host and sends its set-format lines to
+`show` and `run show` output can be filtered by chaining pipes:
+
+```
+show security policies | match allow | except allow-http\s | count
+```
+
+`match <regex>` keeps matching lines, `except <regex>` removes matching lines
+and `count` replaces the output with `Count: <n>`.
+
+`load` reads set-format lines from a local file or terminal and sends them to
 the daemon:
 
-- `load set <file>` replaces the candidate with the file contents.
-- `load override <file>` replaces the candidate with the file contents.
-- `load merge <file>` applies the file contents on top of the current
-  candidate (existing policies keep their order; new policies are appended).
+- `load set <file>` and `load set terminal` apply the commands on top of the
+  existing candidate (existing unrelated settings and policy order are
+  preserved; new policies are appended).
+- `load merge <file>` also applies the commands on top of the existing
+  candidate.
+- `load override <file>` replaces the entire candidate with the file contents.
 
-Loading is syntax-checked as each line is applied; use `commit check` before
-`commit`. The output of `show configuration | display set` can be loaded back
-into an empty candidate with `load set` and preserves policy order, activation
-state and decisions.
+`load ... terminal` reads lines until a line containing `EOF` or `.` (or
+end-of-input). Lines are applied atomically: if any input line has an error,
+the candidate is left unchanged. In an edit context, relative load lines are
+prefixed with the current context before being applied. The output of
+`show configuration | display set` can be loaded back and preserves policy
+order, activation state and decisions.
 
 ## Commit, rollback and locks
 
 The candidate configuration, shared CLI/NETCONF lock, `commit check`, `commit`,
 `commit confirmed <minutes>`, `rollback`, automatic rollback on disconnect and
-daemon restart behave as in previous releases. `load` and edit commands require
-the shared configuration lock when another session holds it. `exit` in
-configuration mode releases the lock.
+daemon restart behave as in previous releases. `commit and-quit` commits and
+leaves configuration mode only when the commit succeeds; a failed commit keeps
+the session in configuration mode with its candidate and lock intact. `load`
+and edit commands require the shared configuration lock when another session
+holds it. `exit` in configuration mode releases the lock.
 
 ## Legacy shorthand
 
@@ -124,9 +157,11 @@ hierarchy.
   level).
 - Policy order is stored as a single ordered list; first-match is applied
   within each zone pair.
-- `load set` and `load override` both replace the candidate; `load merge`
-  merges set lines into the current candidate. Files are read on the CLI host.
+- `load set` and `load merge` apply set lines on top of the current candidate;
+  `load override` replaces the candidate. Files and `load ... terminal` input
+  are read on the CLI host.
 - `edit`, `up`, `top`, Tab completion, `?` and line editing are implemented in
-  the `arcafwctl` client; the daemon receives complete configuration commands.
+  the `arcafwctl` client; the daemon receives complete configuration commands
+  and the current context for scoped `show` output.
 - Inactive policies are still syntax/validation checked at commit time; they
   are skipped when matching flows and when rendering VPP/nftables rules.

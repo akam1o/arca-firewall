@@ -95,6 +95,15 @@ arca-firewalld
 
 ## Junos SRX 風 CLI（v0.13）
 
+- v0.13.1 では論理階層単位の `up`/`top` とプロンプト前の `[edit ...]` 表示、
+  現在階層に限定した `show`/`show | display set` 描画
+  （`Config.RenderSubtree`/`RenderSetSubtree`）、既存候補へ原子的に適用する
+  `load set`/`load set terminal`（`load override` は置換）、標準 `interfaces` と
+  一意な省略入力の解決、成功時のみロックを解放する `commit and-quit`、
+  `show`/`run show` の出力パイプライン（`match`・`except`・`count`）を追加しました。
+  クライアントは編集コンテキストを show 要求と共に送り、デーモンが限定表示と
+  出力フィルタを適用します。
+
 - `internal/config` に SRX 階層（`security zones security-zone`、
   `security policies from-zone ... to-zone ... policy`、`security address-book`、
   `applications`）を実装し、従来の短縮構文を互換エイリアスとして維持します。
