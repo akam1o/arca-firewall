@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/akam1o/arca-firewall/internal/cli"
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
 	"github.com/akam1o/arca-firewall/internal/suricata"
@@ -690,5 +691,187 @@ func TestLoadSetMergeOverrideAndLock(t *testing.T) {
 	e.mu.Unlock()
 	if _, err := e.LoadFor("", "load set", base); err == nil || !strings.Contains(err.Error(), "locked") {
 		t.Fatalf("expected lock error, got %v", err)
+	}
+}
+
+func TestLoadSetPreservesCandidateAndErrorIsAtomic(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	base := strings.Join([]string{
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security policies from-zone trust to-zone untrust policy p1 match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy p1 then permit",
+	}, "\n")
+	if _, err := e.LoadFor("", "load set", base); err != nil {
+		t.Fatal(err)
+	}
+	extra := "set security policies from-zone trust to-zone untrust policy p2 match protocol tcp destination-port 80\nset security policies from-zone trust to-zone untrust policy p2 then deny\n"
+	if _, err := e.LoadFor("", "load set", extra); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Candidate.Policies) != 2 || e.Candidate.Policies[0].Name != "p1" || e.Candidate.Policies[1].Name != "p2" {
+		t.Fatalf("load set did not preserve existing candidate: %+v", e.Candidate.Policies)
+	}
+	before := e.Candidate.RenderSet()
+	bad := "set security zones security-zone untrust\nset security policies from-zone trust to-zone untrust policy p3 match bogus x\n"
+	if _, err := e.LoadFor("", "load set", bad); err == nil {
+		t.Fatal("expected load error")
+	}
+	if e.Candidate.RenderSet() != before {
+		t.Fatal("failed load changed candidate")
+	}
+	// load override replaces the entire candidate.
+	override := "set security zones security-zone trust\nset security zones security-zone untrust\nset security policies from-zone trust to-zone untrust policy p3 match protocol tcp destination-port 443\nset security policies from-zone trust to-zone untrust policy p3 then deny\n"
+	if _, err := e.LoadFor("", "load override", override); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Candidate.Policies) != 1 || e.Candidate.Policies[0].Name != "p3" {
+		t.Fatalf("load override did not replace candidate: %+v", e.Candidate.Policies)
+	}
+}
+
+func TestScopedShowAndRelativeReapplyNoDiff(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	base := strings.Join([]string{
+		"set system hostname fw",
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone trust interfaces eth1",
+		"set security zones security-zone untrust interfaces eth2",
+		"set security address-book corp address 192.0.2.0/24",
+		"set security policies from-zone trust to-zone untrust policy allow-web match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-web then permit",
+		"set security policies from-zone trust to-zone untrust policy deny-http match protocol tcp destination-port 80",
+		"set security policies from-zone trust to-zone untrust policy deny-http then deny",
+	}, "\n")
+	if _, err := e.LoadFor("", "load set", base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := []string{"security", "policies", "from-zone", "trust", "to-zone", "untrust"}
+	out, err := e.ExecuteForContext("", "show", "configure", ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "allow-web") || strings.Contains(out, "address-book") || strings.Contains(out, "hostname") {
+		t.Fatalf("show not scoped to subtree:\n%s", out)
+	}
+	rel, err := e.ExecuteForContext("", "show | display set", "configure", ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rel, "set policy allow-web match") || strings.Contains(rel, "set security policies") {
+		t.Fatalf("display set not relative to subtree:\n%s", rel)
+	}
+	// Reapply the relative commands at the same hierarchy level.
+	for _, line := range strings.Split(strings.TrimSpace(rel), "\n") {
+		full := cli.ApplyContext(line, ctx)
+		if _, err := e.ExecuteForContext("", full, "configure", ctx); err != nil {
+			t.Fatalf("reapply %q: %v", line, err)
+		}
+	}
+	if diff := config.Diff(e.Committed, e.Candidate); diff != "" {
+		t.Fatalf("reapplying relative commands changed candidate:\n%s", diff)
+	}
+}
+
+func TestShowPipelineMatchExceptCount(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	base := strings.Join([]string{
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security policies from-zone trust to-zone untrust policy allow-https match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-https then permit",
+		"set security policies from-zone trust to-zone untrust policy deny-https match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy deny-https then deny",
+		"set security policies from-zone trust to-zone untrust policy allow-http match protocol tcp destination-port 80",
+		"set security policies from-zone trust to-zone untrust policy allow-http then permit",
+	}, "\n")
+	if _, err := e.LoadFor("", "load set", base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.Execute("show security policies | match allow | except allow-http\\s | count", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(out) != "Count: 1" {
+		t.Fatalf("unexpected pipeline count: %q", out)
+	}
+	out, err = e.Execute("show security policies | match allow | count", "operational")
+	if err != nil || strings.TrimSpace(out) != "Count: 2" {
+		t.Fatalf("unexpected match count: %q %v", out, err)
+	}
+	out, err = e.Execute("show security policies | match allow-https | except deny", "operational")
+	if err != nil || !strings.Contains(out, "allow-https") || strings.Contains(out, "deny-https") || strings.Contains(out, "allow-http ") {
+		t.Fatalf("unexpected filtered output: %q %v", out, err)
+	}
+}
+
+func TestCommitAndQuitOnlyExitsOnSuccess(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	owner := "cli-test"
+	if _, err := e.ExecuteFor(owner, "configure", "operational"); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security policies from-zone trust to-zone untrust policy p1 match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy p1 then permit",
+	} {
+		if _, err := e.ExecuteFor(owner, cmd, "configure"); err != nil {
+			t.Fatalf("%s: %v", cmd, err)
+		}
+	}
+	if _, err := e.ExecuteFor(owner, "commit and-quit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if e.LockHolder() != "" {
+		t.Fatalf("commit and-quit did not release lock: %q", e.LockHolder())
+	}
+	if len(e.Committed.Policies) != 1 {
+		t.Fatal("commit and-quit did not commit")
+	}
+	// Failure keeps the lock and candidate so the session stays in config mode.
+	if _, err := e.ExecuteFor(owner, "configure", "operational"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ExecuteFor(owner, "set security policies from-zone missing to-zone untrust policy bad then permit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ExecuteFor(owner, "commit and-quit", "configure"); err == nil {
+		t.Fatal("expected commit and-quit failure")
+	}
+	if e.LockHolder() != owner {
+		t.Fatalf("failed commit and-quit released lock: %q", e.LockHolder())
+	}
+	if _, ok := e.Candidate.FindPolicy("missing/untrust/bad"); !ok {
+		t.Fatal("failed commit and-quit lost candidate")
+	}
+	if _, err := e.ExecuteFor(owner, "exit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if e.LockHolder() != "" {
+		t.Fatal("exit did not release lock")
+	}
+}
+
+func TestCommandAbbreviationRules(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	if _, err := e.Execute("sh system status", "operational"); err != nil {
+		t.Fatalf("unambiguous show abbreviation failed: %v", err)
+	}
+	if _, err := e.Execute("s system status", "operational"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("ambiguous command abbreviation should fail, got %v", err)
 	}
 }

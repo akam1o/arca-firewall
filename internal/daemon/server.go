@@ -12,9 +12,10 @@ import (
 
 // Request is one command sent by arcafwctl.
 type Request struct {
-	Line    string `json:"line"`
-	Mode    string `json:"mode,omitempty"`
-	Content string `json:"content,omitempty"`
+	Line    string   `json:"line"`
+	Mode    string   `json:"mode,omitempty"`
+	Content string   `json:"content,omitempty"`
+	Context []string `json:"context,omitempty"`
 }
 
 // Response is the result of one command.
@@ -70,7 +71,7 @@ func handleConn(conn net.Conn, engine *Engine) {
 		} else if strings.HasPrefix(strings.TrimSpace(req.Line), "load ") {
 			out, err = engine.LoadFor(owner, req.Line, req.Content)
 		} else {
-			out, err = engine.ExecuteFor(owner, req.Line, req.Mode)
+			out, err = engine.ExecuteForContext(owner, req.Line, req.Mode, req.Context)
 		}
 		resp := Response{OK: err == nil, Output: out}
 		if err != nil {

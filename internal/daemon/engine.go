@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -888,14 +889,17 @@ func (e *Engine) Metrics() (string, error) {
 }
 
 // LoadFor loads configuration commands from content into the candidate
-// configuration. "load set" and "load override" replace the candidate;
-// "load merge" applies the lines on top of the existing candidate.
+// configuration. "load set" and "load merge" apply the lines on top of the
+// existing candidate; "load override" replaces the candidate.
 func (e *Engine) LoadFor(owner, line, content string) (string, error) {
 	tokens := strings.Fields(line)
 	if len(tokens) < 2 || tokens[0] != "load" {
 		return "", fmt.Errorf("usage: load set|merge|override <file>")
 	}
-	action := tokens[1]
+	action, err := resolveToken(tokens[1], "set", "merge", "override")
+	if err != nil {
+		return "", fmt.Errorf("usage: load set|merge|override <file>")
+	}
 	if len(tokens) != 2 {
 		return "", fmt.Errorf("usage: load set|merge|override <file>")
 	}
@@ -906,10 +910,10 @@ func (e *Engine) LoadFor(owner, line, content string) (string, error) {
 	}
 	var next config.Config
 	switch action {
-	case "set", "override":
-		next = config.NewDefault()
-	case "merge":
+	case "set", "merge":
 		next = e.Candidate.Clone()
+	case "override":
+		next = config.NewDefault()
 	default:
 		return "", fmt.Errorf("unsupported load action %q (want set, merge or override)", action)
 	}
@@ -930,6 +934,12 @@ func (e *Engine) Execute(line, mode string) (string, error) {
 // ExecuteFor runs one CLI command for a connection session owner, enforcing
 // the shared configuration lock.
 func (e *Engine) ExecuteFor(owner, line, mode string) (string, error) {
+	return e.ExecuteForContext(owner, line, mode, nil)
+}
+
+// ExecuteForContext runs one CLI command with an optional configuration
+// hierarchy context used to scope show output.
+func (e *Engine) ExecuteForContext(owner, line, mode string, ctx []string) (string, error) {
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return "", nil
@@ -937,6 +947,16 @@ func (e *Engine) ExecuteFor(owner, line, mode string) (string, error) {
 	// Normalize "show | compare" spacing.
 	norm := strings.Join(strings.Fields(strings.ReplaceAll(line, "|", " | ")), " ")
 	tokens := strings.Fields(norm)
+	if len(tokens) == 0 {
+		return "", nil
+	}
+	cmd, err := resolveToken(tokens[0], "help", "configure", "exit", "show", "run",
+		"set", "delete", "activate", "deactivate", "insert", "rename", "commit",
+		"rollback", "backup")
+	if err != nil {
+		return "", fmt.Errorf("unknown command %q (try 'help'): %v", tokens[0], err)
+	}
+	tokens[0] = cmd
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	switch tokens[0] {
@@ -960,12 +980,22 @@ func (e *Engine) ExecuteFor(owner, line, mode string) (string, error) {
 		}
 		return "", nil
 	case "show":
-		return e.showLocked(tokens, mode)
+		base, pipeline := splitPipeline(tokens)
+		out, err := e.showLocked(base, mode, ctx)
+		if err != nil {
+			return "", err
+		}
+		return applyPipeline(out, pipeline)
 	case "run":
 		if len(tokens) < 2 {
 			return "", fmt.Errorf("usage: run show ...")
 		}
-		return e.showLocked(tokens[1:], "operational")
+		base, pipeline := splitPipeline(tokens[1:])
+		out, err := e.showLocked(base, "operational", nil)
+		if err != nil {
+			return "", err
+		}
+		return applyPipeline(out, pipeline)
 	case "set":
 		if err := e.checkLockLocked(owner); err != nil {
 			return "", err
@@ -1024,7 +1054,21 @@ func (e *Engine) ExecuteFor(owner, line, mode string) (string, error) {
 		if err := e.checkLockLocked(owner); err != nil {
 			return "", err
 		}
-		return e.commitLocked(tokens)
+		andQuit := false
+		if len(tokens) >= 2 {
+			if sub, err := resolveToken(tokens[1], "check", "confirmed", "and-quit"); err == nil && sub == "and-quit" {
+				andQuit = true
+			}
+		}
+		out, err := e.commitLocked(tokens)
+		if err != nil {
+			return "", err
+		}
+		if andQuit && e.lockOwner == owner {
+			e.lockOwner = ""
+			e.lockSince = time.Time{}
+		}
+		return out, nil
 	case "rollback":
 		if err := e.checkLockLocked(owner); err != nil {
 			return "", err
@@ -1037,9 +1081,133 @@ func (e *Engine) ExecuteFor(owner, line, mode string) (string, error) {
 	}
 }
 
-func (e *Engine) showLocked(tokens []string, mode string) (string, error) {
+func resolveToken(val string, candidates ...string) (string, error) {
+	for _, c := range candidates {
+		if val == c {
+			return c, nil
+		}
+	}
+	var matches []string
+	for _, c := range candidates {
+		if strings.HasPrefix(c, val) {
+			matches = append(matches, c)
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	if len(matches) == 0 {
+		return "", fmt.Errorf("unknown keyword %q", val)
+	}
+	return "", fmt.Errorf("ambiguous abbreviation %q (matches %s)", val, strings.Join(matches, ", "))
+}
+
+// splitPipeline splits a show command from a trailing | match/except/count
+// filter chain. Pipe keywords used by show itself (compare, display) remain in
+// the base command.
+func splitPipeline(tokens []string) ([]string, []string) {
+	for i := 0; i < len(tokens); i++ {
+		if tokens[i] != "|" || i+1 >= len(tokens) {
+			continue
+		}
+		if _, err := resolveToken(tokens[i+1], "match", "except", "count"); err == nil {
+			return tokens[:i], tokens[i:]
+		}
+	}
+	return tokens, nil
+}
+
+func applyPipeline(out string, pipeline []string) (string, error) {
+	if len(pipeline) == 0 {
+		return out, nil
+	}
+	var lines []string
+	if strings.TrimSpace(out) != "" {
+		lines = strings.Split(strings.TrimRight(out, "\n"), "\n")
+	}
+	for i := 0; i < len(pipeline); {
+		if pipeline[i] != "|" {
+			return "", fmt.Errorf("expected '|' in filter pipeline")
+		}
+		i++
+		if i >= len(pipeline) {
+			return "", fmt.Errorf("incomplete filter pipeline")
+		}
+		op, err := resolveToken(pipeline[i], "match", "except", "count")
+		if err != nil {
+			return "", fmt.Errorf("filter: %v", err)
+		}
+		i++
+		switch op {
+		case "match", "except":
+			if i >= len(pipeline) {
+				return "", fmt.Errorf("usage: | %s <pattern>", op)
+			}
+			re, err := regexp.Compile(pipeline[i])
+			if err != nil {
+				return "", fmt.Errorf("invalid %s pattern %q: %v", op, pipeline[i], err)
+			}
+			i++
+			filtered := make([]string, 0, len(lines))
+			for _, line := range lines {
+				matched := re.MatchString(line)
+				if (op == "match" && matched) || (op == "except" && !matched) {
+					filtered = append(filtered, line)
+				}
+			}
+			lines = filtered
+		case "count":
+			lines = []string{fmt.Sprintf("Count: %d", len(lines))}
+		}
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return strings.Join(lines, "\n") + "\n", nil
+}
+
+func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string, error) {
+	tokens = append([]string(nil), tokens...)
+	if len(tokens) >= 2 && tokens[1] != "|" {
+		kw, err := resolveToken(tokens[1], "configuration", "security", "system", "compare")
+		if err != nil {
+			return "", fmt.Errorf("unknown show command %q: %v", strings.Join(tokens, " "), err)
+		}
+		tokens[1] = kw
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "flow", "nat", "ipsec", "suricata", "address-book", "applications")
+		if err != nil {
+			return "", fmt.Errorf("unknown show security command: %v", err)
+		}
+		tokens[2] = kw
+		if kw == "flow" && len(tokens) >= 4 && tokens[3] != "|" {
+			sub, err := resolveToken(tokens[3], "session")
+			if err != nil {
+				return "", fmt.Errorf("unknown show security flow command: %v", err)
+			}
+			tokens[3] = sub
+		}
+		if kw == "ipsec" && len(tokens) >= 4 && tokens[3] != "|" {
+			sub, err := resolveToken(tokens[3], "sa")
+			if err != nil {
+				return "", fmt.Errorf("unknown show security ipsec command: %v", err)
+			}
+			tokens[3] = sub
+		}
+	}
+	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] != "|" {
+		sub, err := resolveToken(tokens[2], "status", "events")
+		if err != nil {
+			return "", fmt.Errorf("unknown show system command: %v", err)
+		}
+		tokens[2] = sub
+	}
 	if len(tokens) == 1 || (len(tokens) == 2 && tokens[1] == "configuration") {
 		if mode == "configure" {
+			if len(ctx) > 0 {
+				return e.Candidate.RenderSubtree(ctx), nil
+			}
 			return e.Candidate.Render(), nil
 		}
 		return e.activeConfigLocked().Render(), nil
@@ -1060,12 +1228,18 @@ func (e *Engine) showLocked(tokens []string, mode string) (string, error) {
 	}
 	if len(tokens) >= 4 && tokens[1] == "|" && tokens[2] == "display" && tokens[3] == "set" {
 		if mode == "configure" {
+			if len(ctx) > 0 {
+				return e.Candidate.RenderSetSubtree(ctx), nil
+			}
 			return e.Candidate.RenderSet(), nil
 		}
 		return e.activeConfigLocked().RenderSet(), nil
 	}
 	if len(tokens) >= 5 && tokens[1] == "configuration" && tokens[2] == "|" && tokens[3] == "display" && tokens[4] == "set" {
 		if mode == "configure" {
+			if len(ctx) > 0 {
+				return e.Candidate.RenderSetSubtree(ctx), nil
+			}
 			return e.Candidate.RenderSet(), nil
 		}
 		return e.activeConfigLocked().RenderSet(), nil
@@ -1500,6 +1674,20 @@ func (e *Engine) showStatusLocked() (string, error) {
 }
 
 func (e *Engine) commitLocked(tokens []string) (string, error) {
+	if len(tokens) >= 2 {
+		sub, err := resolveToken(tokens[1], "check", "confirmed", "and-quit")
+		if err != nil {
+			return "", fmt.Errorf("usage: commit | commit check | commit confirmed <minutes> | commit and-quit")
+		}
+		tokens = append([]string(nil), tokens...)
+		tokens[1] = sub
+		if sub == "and-quit" {
+			if len(tokens) != 2 {
+				return "", fmt.Errorf("usage: commit and-quit")
+			}
+			tokens = tokens[:1]
+		}
+	}
 	if len(tokens) >= 2 && tokens[1] == "check" {
 		if err := e.Candidate.Validate(); err != nil {
 			return "", fmt.Errorf("configuration check failed: %w", err)
@@ -1579,10 +1767,11 @@ const helpText = `Commands:
   edit <path> / up / top            navigate configuration hierarchy (interactive)
   show                              show candidate (config mode) or active configuration
   show | compare                    diff candidate against committed configuration
-  show configuration | display set  render candidate/active configuration as set commands
+  show configuration | display set  render scoped candidate/active configuration as set commands
+  show ... | match|except <regex> | count  filter show output
   run show <command>                run an operational show command from configuration mode
-  set security zones security-zone <name> [interface <iface>]
-  delete security zones security-zone <name> [interface <iface>]
+  set security zones security-zone <name> [interfaces <iface>]
+  delete security zones security-zone <name> [interfaces <iface>]
   set security policies from-zone <src> to-zone <dst> policy <name> [match ...] [then <permit|deny>]
   delete security policies from-zone <src> to-zone <dst> policy <name> [match [field...] | then]
   activate|deactivate security policies from-zone <src> to-zone <dst> policy <name>
@@ -1600,10 +1789,11 @@ const helpText = `Commands:
   delete security ipsec profile <name>
   set security flow session-limit <n>
   set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
-  load set|merge|override <file>    load set-format configuration lines (CLI command)
+  load set|merge|override <file|terminal>  load set-format configuration lines (CLI command)
   commit check                      validate candidate without applying
   commit                            apply candidate and make it the committed configuration
   commit confirmed <minutes>        apply candidate, roll back unless confirmed in time
+  commit and-quit                   apply candidate and leave configuration mode on success
   rollback                          discard candidate changes (or cancel a pending commit)
   backup                            export committed configuration as JSON backup
   restore <file>                    validate and apply a backup file (CLI command)
