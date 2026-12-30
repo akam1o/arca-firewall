@@ -96,9 +96,13 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   candidate unchanged. Policy order and inactive state are preserved when
   `show configuration | display set` output is reloaded.
 - Configuration mode scopes `show` and `show | display set` to the current edit
-  subtree; `show`/`run show` support chained `match`/`except`/`count` pipes.
-- Ambiguous command/keyword abbreviations are rejected; exact legacy aliases
-  such as `interface` remain accepted.
+  subtree for every configuration hierarchy (`system`, `management`,
+  `telemetry`, `routing`, `interfaces`, `vrf`, `applications`, `suricata` and
+  `security`); relative `show | display set` output reapplies without a diff.
+  `show`/`run show` support chained `match`/`except`/`count` pipes.
+- v0.26.1 uses one shared hierarchy schema for navigation, completion, `?`,
+  abbreviations and rendering; ambiguous command/keyword abbreviations are
+  rejected and exact legacy aliases such as `interface` remain accepted.
 - Inactive policies are stored with the additive optional `inactive` field in
   JSON and XML and are skipped by policy matching and data-plane rendering.
 - v0.14 adds additive configuration fields for global named addresses, address

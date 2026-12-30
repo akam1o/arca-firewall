@@ -6,8 +6,9 @@ v0.13 では Junos SRX を参考にした階層型の設定操作を追加しま
 階層移動、現在階層に限定した表示、設定の読み込み、省略入力、`commit and-quit`、
 出力フィルタを改善しました。v0.14 ではグローバル名前付きアドレス、DNS 名、アドレス
 セット、スケジュール、組み込みアプリケーション、ポリシーの説明・ログ指定、ポリシー
-診断を追加しました（[policies.ja.md](policies.ja.md) 参照）。従来の短縮構文も互換
-エイリアスとして利用できます。
+診断を追加しました（[policies.ja.md](policies.ja.md) 参照）。v0.26.1 では共通の
+階層スキーマが全設定階層の階層移動、補完、`?`、省略入力、階層別表示を統一します。
+従来の短縮構文も互換エイリアスとして利用できます。
 
 ## 対話モード
 
@@ -29,18 +30,28 @@ arca-fw# exit
 ```
 
 - 現在の `[edit ...]` コンテキストは入力プロンプトの前の行に表示されます。
-- `edit <path>` で階層パスへ移動します（相対パスは現在のコンテキストに連結、絶対パスも
-  指定可能）。
+- `edit <path>` で任意の階層パスへ移動します（相対パスは現在のコンテキストに連結、
+  絶対パスも指定可能）。同じスキーマが `system`、`management`、`telemetry`、`routing`、
+  `interfaces`、`vrf`、`applications`、`suricata`、`security` の zones、policies、
+  address-book、schedules、NAT、IPsec、flow、threat-feed の検証と省略入力の解決に
+  使われます。
 - `up` は名前を含む論理階層を 1 段削除します。`security zones security-zone trust`
   からは `security zones` へ、`security policies from-zone trust to-zone untrust policy allow-web`
-  からはゾーンの組へ戻ります。`top` は設定モードの最上位へ戻ります。
+  からはゾーンの組へ、`routing bgp neighbor 192.0.2.2` からは `routing bgp` へ戻ります。
+  `top` は設定モードの最上位へ戻ります。
 - コンテキスト内の `set`/`delete`/`activate`/`deactivate`/`insert`/`rename` は
   その階層からの相対入力として扱われます。例えば
   `edit security policies from-zone trust to-zone untrust policy allow-web` 内の
   `set match protocol tcp` は最上位からの完全なコマンドと同じ設定になります。
+  `edit interfaces host-eth1` 内の `set zone trust` は
+  `set interfaces host-eth1 zone trust` と同じで、
+  `edit security nat snat snat1` 内の `set destination-port 8443` はそのフィールドだけを
+  更新します。
 - Tab 補完はコマンド、キーワード、設定済みの値（ゾーン、インターフェース、アドレス帳、
-  アプリケーション、アプリケーションセット、ポリシー）を候補表示します。`?` は現在位置の
-  候補と説明を一覧表示します。
+  名前付きアドレス、アドレスセット、アプリケーション、アプリケーションセット、
+  スケジュール、ポリシー、VRF、NAT プール、IPsec プロファイル、脅威情報フィード、BGP
+  ネイバー、RBAC ユーザー）を候補表示します。`?` は現在位置の候補と説明を一覧表示
+  します。
 - 上下キーで履歴を呼び出し、左右キー、Home/End、Backspace/Delete、Ctrl-A/E/K/U/W で
   現在行を編集できます。
 
@@ -80,7 +91,45 @@ set security nat <snat|dnat|static> <name> ...
 set security ipsec profile <name> ...
 set security flow session-limit <n>
 set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
+set security threat-feed <name> url <url> [interval <seconds>]
+
+set system hostname <name>
+set system rbac enabled <true|false> | default-role <role> | user <name> role <role>
+set management allowed-source <ip-or-cidr>
+set telemetry ipfix collector <host> port <port> [protocol <udp|tcp>] [source-id <id>] [interval <seconds>]
+set telemetry syslog host <host> port <port> [protocol <udp|tcp>] [facility <name>]
+set interfaces <iface> zone <zone> | vrf <name> | vlan <id> [unit <name>] [zone <zone>] | lacp mode <active|passive|on> members <iface>...
+set vrf <name> table <id>
+set routing frr <enabled|config-file|reload-command|sync-routes> <value>
+set routing bgp local-as <asn> | router-id <ipv4> | neighbor <ip> remote-as <asn> ... | network <cidr> [route-map <name>]
+set routing ospf router-id <ipv4> | interface <iface> area <area> [passive] [bfd] [cost <n>]
+set routing bfd enabled <true|false> | min-rx <ms> | min-tx <ms> | multiplier <n> | timers <min-rx> <min-tx> <multiplier>
+set suricata enabled <true|false> | eve-log <path> | block-alerts <true|false> | block-timeout <seconds> | mode <ids|ips> | failure-policy <pass|drop>
 ```
+
+すべての階層で同じ `edit` / `up` / `top`、相対 `set` / `delete`、階層別 `show` と
+`show | display set`、補完、一意な省略入力が使えます。設定表示と階層別表示はコマンド
+解析と同じ階層定義を使います。例:
+
+```
+arca-fw# edit routing bgp neighbor 192.0.2.2
+[edit routing bgp neighbor 192.0.2.2]
+arca-fw# set description upstream
+arca-fw# delete
+arca-fw# up
+[edit routing bgp]
+arca-fw# edit security nat pool p1
+[edit security nat pool p1]
+arca-fw# set address 198.51.100.11
+arca-fw# show | display set
+set address 198.51.100.11
+arca-fw# top
+```
+
+インターフェースのゾーン割り当ては `show configuration | display set` では
+`security zones security-zone <zone> interfaces <iface>` として表示されますが、
+`edit interfaces <iface>` の階層別表示では同じ階層で再適用できる相対コマンド
+`set zone <zone>` を出力します。
 
 `match` は `protocol`、`destination-port`、`application`、`application-set`、
 `source-address`、`source-address-book`、`destination-address`、

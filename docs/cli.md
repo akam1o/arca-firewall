@@ -6,8 +6,11 @@ v0.13 adds a hierarchical configuration workflow modeled on Junos SRX. v0.13.1
 refines hierarchy navigation, scoped display, configuration loading,
 abbreviations, `commit and-quit` and output filters. v0.14 adds global named
 addresses, DNS names, address sets, schedules, built-in applications, policy
-metadata/log flags and policy diagnostics; see [policies.md](policies.md). The
-existing short-form commands remain available as compatibility aliases.
+metadata/log flags and policy diagnostics; see [policies.md](policies.md).
+v0.26.1 introduces a shared hierarchy schema that drives navigation,
+completion, `?`, abbreviations and scoped rendering for every configuration
+hierarchy. The existing short-form commands remain available as compatibility
+aliases.
 
 ## Interactive mode
 
@@ -30,19 +33,29 @@ arca-fw# exit
 ```
 
 - The current `[edit ...]` context is printed on the line above the prompt.
-- `edit <path>` enters a hierarchy path (relative paths are appended to the
-  current context; absolute paths are accepted).
+- `edit <path>` enters any hierarchy path (relative paths are appended to the
+  current context; absolute paths are accepted). The same schema validates and
+  resolves abbreviations for `system`, `management`, `telemetry`, `routing`,
+  `interfaces`, `vrf`, `applications`, `suricata`, `security` zones, policies,
+  address books, schedules, NAT, IPsec, flow and threat feeds.
 - `up` removes one logical level including its name: from
-  `security zones security-zone trust` it returns to `security zones`, and from
+  `security zones security-zone trust` it returns to `security zones`, from
   `security policies from-zone trust to-zone untrust policy allow-web` it
-  returns to the zone pair. `top` returns to the top of configuration mode.
+  returns to the zone pair, and from `routing bgp neighbor 192.0.2.2` it
+  returns to `routing bgp`. `top` returns to the top of configuration mode.
 - Inside a context, `set`/`delete`/`activate`/`deactivate`/`insert`/`rename`
   are relative to that context. For example, in
   `edit security policies from-zone trust to-zone untrust policy allow-web`,
-  `set match protocol tcp` is equivalent to the full top-level command.
+  `set match protocol tcp` is equivalent to the full top-level command; in
+  `edit interfaces host-eth1`, `set zone trust` is equivalent to
+  `set interfaces host-eth1 zone trust`; and in
+  `edit security nat snat snat1`, `set destination-port 8443` updates only
+  that field.
 - Tab completes commands, keywords and configured values (zones, interfaces,
-  address books, applications, application sets and policies). `?` lists the
-  candidates and descriptions for the current position.
+  address books, named addresses, address sets, applications, application sets,
+  schedules, policies, VRFs, NAT pools, IPsec profiles, threat feeds, BGP
+  neighbors, RBAC users). `?` lists the candidates and descriptions for the
+  current position.
 - Up/Down recall history; Left/Right, Home/End, Backspace/Delete and
   Ctrl-A/E/K/U/W edit the current line.
 
@@ -82,7 +95,47 @@ set security nat <snat|dnat|static> <name> ...
 set security ipsec profile <name> ...
 set security flow session-limit <n>
 set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
+set security threat-feed <name> url <url> [interval <seconds>]
+
+set system hostname <name>
+set system rbac enabled <true|false> | default-role <role> | user <name> role <role>
+set management allowed-source <ip-or-cidr>
+set telemetry ipfix collector <host> port <port> [protocol <udp|tcp>] [source-id <id>] [interval <seconds>]
+set telemetry syslog host <host> port <port> [protocol <udp|tcp>] [facility <name>]
+set interfaces <iface> zone <zone> | vrf <name> | vlan <id> [unit <name>] [zone <zone>] | lacp mode <active|passive|on> members <iface>...
+set vrf <name> table <id>
+set routing frr <enabled|config-file|reload-command|sync-routes> <value>
+set routing bgp local-as <asn> | router-id <ipv4> | neighbor <ip> remote-as <asn> ... | network <cidr> [route-map <name>]
+set routing ospf router-id <ipv4> | interface <iface> area <area> [passive] [bfd] [cost <n>]
+set routing bfd enabled <true|false> | min-rx <ms> | min-tx <ms> | multiplier <n> | timers <min-rx> <min-tx> <multiplier>
+set suricata enabled <true|false> | eve-log <path> | block-alerts <true|false> | block-timeout <seconds> | mode <ids|ips> | failure-policy <pass|drop>
 ```
+
+Every hierarchy supports the same `edit` / `up` / `top`, relative `set` /
+`delete`, scoped `show` and `show | display set`, completion and unambiguous
+abbreviations. Rendering and scoped display use the same hierarchy definitions
+as command parsing. For example:
+
+```
+arca-fw# edit routing bgp neighbor 192.0.2.2
+[edit routing bgp neighbor 192.0.2.2]
+arca-fw# set description upstream
+arca-fw# delete
+arca-fw# up
+[edit routing bgp]
+arca-fw# edit security nat pool p1
+[edit security nat pool p1]
+arca-fw# set address 198.51.100.11
+arca-fw# show | display set
+set address 198.51.100.11
+arca-fw# top
+```
+
+For interfaces, zone assignments are rendered under
+`security zones security-zone <zone> interfaces <iface>` by
+`show configuration | display set`; the scoped output in
+`edit interfaces <iface>` emits the equivalent relative `set zone <zone>`
+command so it can be reapplied at that level.
 
 `match` accepts `protocol`, `destination-port`, `application`,
 `application-set`, `source-address`, `source-address-book`,

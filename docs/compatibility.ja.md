@@ -88,10 +88,13 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `load override` は候補設定を置換します。入力エラー時は候補設定を変更しません。
   `show configuration | display set` の出力を読み戻すとポリシー順序と無効状態が保持
   されます。
-- 設定モードの `show` と `show | display set` は現在の編集階層に限定され、
-  `show`/`run show` は `match`/`except`/`count` パイプを連結できます。
-- コマンド・キーワードの曖昧な省略は拒否し、`interface` のような完全な従来エイリアスは
-  引き続き受け付けます。
+- 設定モードの `show` と `show | display set` は全設定階層（`system`、`management`、
+  `telemetry`、`routing`、`interfaces`、`vrf`、`applications`、`suricata`、`security`）で
+  現在の編集階層に限定され、相対 `show | display set` 出力は同じ階層で差分なく再適用
+  できます。`show`/`run show` は `match`/`except`/`count` パイプを連結できます。
+- v0.26.1 では階層移動、補完、`?`、省略入力、設定表示に単一の共通階層スキーマを
+  使用します。コマンド・キーワードの曖昧な省略は拒否し、`interface` のような完全な
+  従来エイリアスは引き続き受け付けます。
 - 無効化したポリシーは JSON/XML の追加任意フィールド `inactive` に保存され、
   ポリシー判定とデータプレーン描画では除外されます。
 - v0.14 ではグローバル名前付きアドレス、アドレスセット、スケジュール、ポリシーの

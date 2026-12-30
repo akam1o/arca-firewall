@@ -161,6 +161,20 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### SRX 風 CLI の共通設定スキーマ（v0.26.1）
+
+- 単一の階層スキーマが、全設定階層（`system`、`management`、`telemetry`、
+  `routing`、`interfaces`、`vrf`、`applications`、`suricata`、および
+  `security` の zones／policies／address-book／schedules／NAT／IPsec／flow／
+  threat-feed）で `edit`/`up`/`top`、相対 `set`/`delete`、階層別 `show`、
+  Tab 補完、`?`、一意な省略入力、設定表示を共通に制御します。
+- `show` と `show | display set` は任意の `[edit ...]` 階層に限定され、
+  相対 `show | display set` コマンドを同じ階層で再適用しても差分は生じません。
+  名前付きゾーン、ポリシー、インターフェース、NAT／IPsec／ルーティング対象、
+  system／RBAC ユーザーまで同様です。
+- 既存の短縮構文は互換エイリアスとして維持し、`int` のような曖昧な省略入力は
+  引き続き拒否します。階層と使用例は [docs/cli.ja.md](docs/cli.ja.md) を参照。
+
 ### 運用ベースラインと文書整理（v0.26）
 
 - Debian 12／13 amd64（VPP 26.10）向けに、短時間の管理／制御プレーンおよび ICMP
@@ -338,7 +352,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.26.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.26.1_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

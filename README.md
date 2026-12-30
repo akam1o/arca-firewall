@@ -182,6 +182,22 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### Shared configuration schema for the SRX-style CLI (v0.26.1)
+
+- A single hierarchy schema now drives `edit`/`up`/`top`, relative
+  `set`/`delete`, scoped `show`, Tab completion, `?`, unambiguous
+  abbreviations and configuration rendering across every configuration
+  hierarchy (`system`, `management`, `telemetry`, `routing`, `interfaces`,
+  `vrf`, `applications`, `suricata`, and `security` zones/policies/address-book/
+  schedules/NAT/IPsec/flow/threat-feed).
+- `show` and `show | display set` are scoped to any `[edit ...]` level;
+  relative `show | display set` commands reapply at the same level without a
+  diff, including named zones, policies, interfaces, NAT/IPsec/routing objects
+  and system/RBAC users.
+- Existing shorthand commands remain compatibility aliases, and ambiguous
+  abbreviations such as `int` continue to be rejected. See
+  [docs/cli.md](docs/cli.md) for the hierarchy and examples.
+
 ### Operational baseline and documentation review (v0.26)
 
 - Published short operational baseline procedures and results for Debian 12 and
@@ -376,7 +392,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.26.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.26.1_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
