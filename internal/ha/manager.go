@@ -29,6 +29,7 @@ type Config struct {
 	ListenAddr       string
 	PeerURL          string
 	WitnessURL       string
+	WitnessURLs      []string
 	Token            string
 	IfacesConf       string
 	Heartbeat        time.Duration
@@ -40,6 +41,8 @@ type Config struct {
 	PathInterval     time.Duration
 	PathFailures     int
 	VirtualMAC       string
+	MaintenanceFile  string
+	Maintenance      bool
 }
 
 func envDurationMS(name string, def time.Duration) time.Duration {
@@ -79,6 +82,23 @@ func ConfigFromEnv() Config {
 		PathInterval:     envDurationMS("ARCA_HA_PATH_INTERVAL_MS", time.Second),
 		PathFailures:     envInt("ARCA_HA_PATH_FAILURES", 3),
 		VirtualMAC:       strings.TrimSpace(os.Getenv("ARCA_HA_VIRTUAL_MAC")),
+	}
+	for _, raw := range strings.Split(cfg.WitnessURL, ",") {
+		u := strings.TrimRight(strings.TrimSpace(raw), "/")
+		if u != "" {
+			cfg.WitnessURLs = append(cfg.WitnessURLs, u)
+		}
+	}
+	if len(cfg.WitnessURLs) > 0 {
+		cfg.WitnessURL = cfg.WitnessURLs[0]
+	}
+	cfg.MaintenanceFile = strings.TrimSpace(os.Getenv("ARCA_HA_MAINTENANCE_FILE"))
+	if cfg.MaintenanceFile == "" {
+		cfg.MaintenanceFile = "/var/lib/arca-firewall/ha-maintenance"
+	}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ARCA_HA_MAINTENANCE"))) {
+	case "1", "true", "yes", "on":
+		cfg.Maintenance = true
 	}
 	if raw := strings.TrimSpace(os.Getenv("ARCA_HA_PATH_TARGETS")); raw != "" {
 		for _, t := range strings.Split(raw, ",") {
@@ -145,6 +165,9 @@ type Manager struct {
 	pathLastError    string
 	lastPathCheck    time.Time
 	Probe            func(target string) error
+	quorum           int
+	witnessHeld      int
+	maintenance      bool
 }
 
 // NewManager creates an HA manager.
@@ -164,6 +187,35 @@ func NewManager(cfg Config, engine *daemon.Engine, ifaces InterfaceController, l
 	if v, ok := ifaces.(*VPPInterfaceController); ok && cfg.VirtualMAC != "" && v.VirtualMAC == "" {
 		v.VirtualMAC = cfg.VirtualMAC
 	}
+	if len(cfg.WitnessURLs) == 0 {
+		for _, raw := range strings.Split(cfg.WitnessURL, ",") {
+			u := strings.TrimRight(strings.TrimSpace(raw), "/")
+			if u != "" {
+				cfg.WitnessURLs = append(cfg.WitnessURLs, u)
+			}
+		}
+	} else {
+		var cleaned []string
+		seen := map[string]bool{}
+		for _, raw := range cfg.WitnessURLs {
+			u := strings.TrimRight(strings.TrimSpace(raw), "/")
+			if u != "" && !seen[u] {
+				seen[u] = true
+				cleaned = append(cleaned, u)
+			}
+		}
+		cfg.WitnessURLs = cleaned
+	}
+	if len(cfg.WitnessURLs) > 0 {
+		cfg.WitnessURL = cfg.WitnessURLs[0]
+	}
+	if cfg.MaintenanceFile == "" {
+		cfg.MaintenanceFile = "/var/lib/arca-firewall/ha-maintenance"
+	}
+	quorum := 0
+	if len(cfg.WitnessURLs) > 0 {
+		quorum = len(cfg.WitnessURLs)/2 + 1
+	}
 	return &Manager{
 		cfg:         cfg,
 		engine:      engine,
@@ -175,6 +227,8 @@ func NewManager(cfg Config, engine *daemon.Engine, ifaces InterfaceController, l
 		needsFull:   true,
 		pathHealthy: true,
 		Probe:       defaultPathProbe,
+		quorum:      quorum,
+		maintenance: cfg.Maintenance,
 	}
 }
 
@@ -248,6 +302,9 @@ func (m *Manager) Start() error {
 		return nil
 	}
 	m.start = time.Now()
+	m.mu.Lock()
+	m.maintenance = m.maintenanceRequested()
+	m.mu.Unlock()
 	if err := m.engine.SetLease(0); err != nil {
 		m.logger.Printf("set initial lease: %v", err)
 	}
@@ -295,11 +352,14 @@ func (m *Manager) Stop() {
 	m.mu.Lock()
 	active := m.active
 	m.active = false
+	m.witnessHeld = 0
 	m.mu.Unlock()
 	if active {
-		_ = m.witnessCall("/lease/release", map[string]any{"node": m.cfg.NodeID}, nil)
+		// Stop forwarding before releasing witness leases so a peer cannot be
+		// promoted while this node is still forwarding.
 		_ = m.engine.SetLease(0)
 		_ = m.ifaces.Demote()
+		m.releaseLeases()
 	}
 }
 
@@ -355,15 +415,15 @@ func (m *Manager) handleSync(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(`{"ok":true}`))
 }
 
-func (m *Manager) witnessCall(path string, req any, respOut *leaseResponse) error {
-	if m.cfg.WitnessURL == "" {
+func (m *Manager) witnessCallURL(base, path string, req any, respOut *leaseResponse) error {
+	if base == "" {
 		return fmt.Errorf("witness URL not configured")
 	}
 	data, err := json.Marshal(req)
 	if err != nil {
 		return err
 	}
-	reqHTTP, err := http.NewRequest(http.MethodPost, m.cfg.WitnessURL+path, bytes.NewReader(data))
+	reqHTTP, err := http.NewRequest(http.MethodPost, base+path, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
@@ -387,27 +447,97 @@ func (m *Manager) witnessCall(path string, req any, respOut *leaseResponse) erro
 	return nil
 }
 
-func (m *Manager) tryAcquire() bool {
-	req := map[string]any{"node": m.cfg.NodeID, "ttl_seconds": int(m.cfg.LeaseTTL.Seconds())}
-	var lr leaseResponse
-	if err := m.witnessCall("/lease/acquire", req, &lr); err != nil {
-		m.logger.Printf("witness acquire failed: %v", err)
+func (m *Manager) releaseLeases() {
+	if len(m.cfg.WitnessURLs) == 0 {
+		return
+	}
+	req := map[string]any{"node": m.cfg.NodeID}
+	for _, base := range m.cfg.WitnessURLs {
+		_ = m.witnessCallURL(base, "/lease/release", req, nil)
+	}
+	m.mu.Lock()
+	m.witnessHeld = 0
+	m.mu.Unlock()
+}
+
+func (m *Manager) maintenanceRequested() bool {
+	if m.cfg.Maintenance {
+		return true
+	}
+	if m.cfg.MaintenanceFile == "" {
 		return false
 	}
+	if _, err := os.Stat(m.cfg.MaintenanceFile); err == nil {
+		return true
+	}
+	return false
+}
+
+func leaseExpiry(lr leaseResponse, now time.Time, ttl time.Duration) time.Time {
+	if lr.ExpiresUnix > 0 {
+		return time.UnixMilli(lr.ExpiresUnix)
+	}
+	return now.Add(ttl)
+}
+
+func earliestTime(cur, next time.Time) time.Time {
+	if cur.IsZero() || next.Before(cur) {
+		return next
+	}
+	return cur
+}
+
+func (m *Manager) tryAcquire() bool {
+	if m.maintenanceRequested() {
+		m.mu.Lock()
+		m.maintenance = true
+		m.mu.Unlock()
+		return false
+	}
+	if len(m.cfg.WitnessURLs) == 0 {
+		m.logger.Printf("witness acquire failed: witness URL not configured")
+		return false
+	}
+	req := map[string]any{"node": m.cfg.NodeID, "ttl_seconds": int(m.cfg.LeaseTTL.Seconds())}
 	now := time.Now()
+	granted := 0
+	var grantedURLs []string
+	var leaseExp time.Time
+	for _, base := range m.cfg.WitnessURLs {
+		var lr leaseResponse
+		if err := m.witnessCallURL(base, "/lease/acquire", req, &lr); err != nil {
+			m.logger.Printf("witness acquire failed (%s): %v", base, err)
+			continue
+		}
+		if lr.Holder != "" && lr.Holder != m.cfg.NodeID {
+			continue
+		}
+		granted++
+		grantedURLs = append(grantedURLs, base)
+		leaseExp = earliestTime(leaseExp, leaseExpiry(lr, now, m.cfg.LeaseTTL))
+	}
+	if granted < m.quorum {
+		m.logger.Printf("witness acquire quorum not met: %d/%d (need %d)", granted, len(m.cfg.WitnessURLs), m.quorum)
+		// Release any partial leases so they do not block the peer.
+		releaseReq := map[string]any{"node": m.cfg.NodeID}
+		for _, base := range grantedURLs {
+			_ = m.witnessCallURL(base, "/lease/release", releaseReq, nil)
+		}
+		m.mu.Lock()
+		m.witnessHeld = 0
+		m.mu.Unlock()
+		return false
+	}
 	m.mu.Lock()
 	m.active = true
+	m.witnessHeld = granted
 	if !m.lastDown.IsZero() {
 		m.lastInterruption = now.Sub(m.lastDown)
 		m.lastDown = time.Time{}
 	} else if !m.lastHB.IsZero() {
 		m.lastInterruption = now.Sub(m.lastHB)
 	}
-	if lr.ExpiresUnix > 0 {
-		m.leaseExp = time.UnixMilli(lr.ExpiresUnix)
-	} else {
-		m.leaseExp = now.Add(m.cfg.LeaseTTL)
-	}
+	m.leaseExp = leaseExp
 	m.mu.Unlock()
 	if err := m.ifaces.Promote(); err != nil {
 		m.logger.Printf("CRITICAL: promote interfaces failed: %v; demoting", err)
@@ -419,7 +549,7 @@ func (m *Manager) tryAcquire() bool {
 		m.demote("lease set failed")
 		return false
 	}
-	m.logger.Printf("promoted to ACTIVE (lease until %s)", m.leaseExp.Format(time.RFC3339))
+	m.logger.Printf("promoted to ACTIVE (lease until %s, witnesses %d/%d)", m.leaseExp.Format(time.RFC3339), granted, len(m.cfg.WitnessURLs))
 	m.sendSync()
 	return true
 }
@@ -428,6 +558,7 @@ func (m *Manager) demote(reason string) {
 	m.mu.Lock()
 	wasActive := m.active
 	m.active = false
+	m.witnessHeld = 0
 	m.lastHB = time.Now()
 	if wasActive {
 		m.lastDown = m.lastHB
@@ -436,23 +567,49 @@ func (m *Manager) demote(reason string) {
 	if wasActive {
 		m.logger.Printf("demoting from ACTIVE: %s", reason)
 	}
+	// Stop forwarding before releasing witness leases so the peer cannot be
+	// promoted while this node is still forwarding.
 	_ = m.engine.SetLease(0)
 	_ = m.ifaces.Demote()
+	if wasActive {
+		m.releaseLeases()
+	}
 }
 
 func (m *Manager) renewLease() bool {
+	if len(m.cfg.WitnessURLs) == 0 {
+		return false
+	}
 	req := map[string]any{"node": m.cfg.NodeID, "ttl_seconds": int(m.cfg.LeaseTTL.Seconds())}
-	var lr leaseResponse
-	if err := m.witnessCall("/lease/renew", req, &lr); err != nil {
-		m.logger.Printf("witness renew failed: %v", err)
+	now := time.Now()
+	granted := 0
+	var leaseExp time.Time
+	for _, base := range m.cfg.WitnessURLs {
+		var lr leaseResponse
+		err := m.witnessCallURL(base, "/lease/renew", req, &lr)
+		if err != nil {
+			// The witness may have restarted or lost the lease; try to acquire
+			// it again so a recovered witness rejoins the quorum.
+			var lr2 leaseResponse
+			if err2 := m.witnessCallURL(base, "/lease/acquire", req, &lr2); err2 != nil {
+				m.logger.Printf("witness renew failed (%s): %v", base, err)
+				continue
+			}
+			lr = lr2
+		}
+		if lr.Holder != "" && lr.Holder != m.cfg.NodeID {
+			continue
+		}
+		granted++
+		leaseExp = earliestTime(leaseExp, leaseExpiry(lr, now, m.cfg.LeaseTTL))
+	}
+	if granted < m.quorum {
+		m.logger.Printf("witness renew quorum lost: %d/%d (need %d)", granted, len(m.cfg.WitnessURLs), m.quorum)
 		return false
 	}
 	m.mu.Lock()
-	if lr.ExpiresUnix > 0 {
-		m.leaseExp = time.UnixMilli(lr.ExpiresUnix)
-	} else {
-		m.leaseExp = time.Now().Add(m.cfg.LeaseTTL)
-	}
+	m.witnessHeld = granted
+	m.leaseExp = leaseExp
 	m.mu.Unlock()
 	return true
 }
@@ -559,8 +716,16 @@ func (m *Manager) Status() (string, bool, bool) {
 	if active {
 		role = "active"
 	}
+	m.mu.Lock()
+	witnessHeld := m.witnessHeld
+	maintenance := m.maintenance
+	m.mu.Unlock()
 	var b strings.Builder
 	fmt.Fprintf(&b, "HA: enabled (node=%s preferred=%s role=%s)\n", m.cfg.NodeID, m.cfg.Preferred, role)
+	fmt.Fprintf(&b, "HA witnesses: %d quorum=%d held=%d\n", len(m.cfg.WitnessURLs), m.quorum, witnessHeld)
+	if maintenance {
+		fmt.Fprintf(&b, "HA maintenance: enabled (no promotion; file=%s)\n", m.cfg.MaintenanceFile)
+	}
 	if active {
 		fmt.Fprintf(&b, "HA lease expires: %s\n", leaseExp.Format(time.RFC3339))
 	} else if !lastHB.IsZero() {
@@ -615,8 +780,7 @@ func (m *Manager) probePath(now time.Time) {
 	active := m.active
 	m.mu.Unlock()
 	if !healthy && fails >= m.cfg.PathFailures && active {
-		m.logger.Printf("path monitor failed (%d consecutive failures): releasing lease and demoting", fails)
-		_ = m.witnessCall("/lease/release", map[string]any{"node": m.cfg.NodeID}, nil)
+		m.logger.Printf("path monitor failed (%d consecutive failures): demoting", fails)
 		m.demote("path monitor failed")
 	}
 }
@@ -629,9 +793,18 @@ func (m *Manager) loop() {
 		case <-m.stopCh:
 			return
 		case now := <-ticker.C:
+			maint := m.maintenanceRequested()
 			m.mu.Lock()
+			m.maintenance = maint
+			wasActive := m.active
 			lastPathCheck := m.lastPathCheck
 			m.mu.Unlock()
+			if maint {
+				if wasActive {
+					m.demote("maintenance mode")
+				}
+				continue
+			}
 			if len(m.cfg.PathTargets) > 0 && (lastPathCheck.IsZero() || now.Sub(lastPathCheck) >= m.cfg.PathInterval) {
 				m.probePath(now)
 			}
