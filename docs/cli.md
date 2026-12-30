@@ -4,8 +4,10 @@ English | [日本語](cli.ja.md)
 
 v0.13 adds a hierarchical configuration workflow modeled on Junos SRX. v0.13.1
 refines hierarchy navigation, scoped display, configuration loading,
-abbreviations, `commit and-quit` and output filters. The existing short-form
-commands remain available as compatibility aliases.
+abbreviations, `commit and-quit` and output filters. v0.14 adds global named
+addresses, DNS names, address sets, schedules, built-in applications, policy
+metadata/log flags and policy diagnostics; see [policies.md](policies.md). The
+existing short-form commands remain available as compatibility aliases.
 
 ## Interactive mode
 
@@ -52,6 +54,14 @@ delete security zones security-zone <name> [interfaces <iface>]
 
 set security address-book <name> address <ip-or-cidr>
 delete security address-book <name> [address <ip-or-cidr>]
+set security address-book global address <name> <ip-or-cidr>
+set security address-book global address <name> dns-name <fqdn>
+set security address-book global address-set <name> address <member>
+delete security address-book global address <name> [address <cidr> | dns-name <fqdn>]
+delete security address-book global address-set <name> [address <member>]
+
+set security schedules <name> daily start-time <HH:MM> end-time <HH:MM> [days <day>...]
+delete security schedules <name>
 
 set applications application <name> [term <term>] protocol <proto> [destination-port <port>]
 delete applications application <name>
@@ -59,8 +69,11 @@ set applications application-set <name> application <application-name>
 delete applications application-set <name> [application <application-name>]
 
 set security policies from-zone <src> to-zone <dst> policy <name> match <criteria>
+set security policies from-zone <src> to-zone <dst> policy <name> description <text>
+set security policies from-zone <src> to-zone <dst> policy <name> scheduler-name <schedule>
 set security policies from-zone <src> to-zone <dst> policy <name> then <permit|deny>
-delete security policies from-zone <src> to-zone <dst> policy <name> [match [field...] | then]
+set security policies from-zone <src> to-zone <dst> policy <name> then log <session-init|session-close>
+delete security policies from-zone <src> to-zone <dst> policy <name> [match [field...] | then [log ...] | description | scheduler-name]
 activate|deactivate security policies from-zone <src> to-zone <dst> policy <name>
 insert security policies from-zone <src> to-zone <dst> policy <name> before|after [policy] <other>
 rename security policies from-zone <src> to-zone <dst> policy <old> to [policy] <new>
@@ -73,10 +86,15 @@ set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
 
 `match` accepts `protocol`, `destination-port`, `application`,
 `application-set`, `source-address`, `source-address-book`,
-`destination-address` and `destination-address-book`. `match` and `then` are
-edited independently: setting one does not replace the other. Deleting a
-specific `match` field clears only that field; deleting `match` clears all
-match criteria; deleting `then` clears the action.
+`destination-address` and `destination-address-book`. `source-address` and
+`destination-address` accept a literal IP/CIDR, a global named address, an
+address set, a legacy address book, `any`, or a bracketed list such as
+`[ office-a office-b ]`. Built-in applications such as `arca-https` can be
+used without a definition. `match` and `then` are edited independently:
+setting one does not replace the other. Deleting a specific `match` field
+clears only that field; deleting `match` clears all match criteria; deleting
+`then` clears the action and log flags. `description`, `scheduler-name` and
+`then log session-init` / `then log session-close` are independently editable.
 
 `interfaces` is the canonical zone keyword; the legacy `interface` alias
 produces the same configuration. Keywords and commands accept unambiguous
@@ -105,6 +123,9 @@ arca-fw# run show security policies
 - In configuration mode, `show security policies` displays the candidate table
   (including `STATUS`), while `run show security policies` displays the active
   operational table.
+- `show security policies diagnostics` (or `show security policy-diagnostics`)
+  reports `inactive`, `shadowed`, `unused`, `used` and `active` policies with
+  the shadowing policy and reason.
 
 `show` and `run show` output can be filtered by chaining pipes:
 
@@ -153,8 +174,9 @@ hierarchy.
 
 ## Differences from Junos SRX
 
-- Address-book entries are flat address/CIDR values (no named address entry
-  level).
+- Address-book entries are flat address/CIDR values for legacy books; global
+  named addresses, DNS names and address sets are supported under
+  `security address-book global`.
 - Policy order is stored as a single ordered list; first-match is applied
   within each zone pair.
 - `load set` and `load merge` apply set lines on top of the current candidate;

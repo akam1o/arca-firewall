@@ -91,6 +91,21 @@ implementation structure.
 - Existing shorthand commands remain supported as compatibility aliases. See
   [docs/cli.md](docs/cli.md) for the full syntax and SRX differences.
 
+### SRX policy model, address sets, DNS, schedules and diagnostics (v0.14)
+
+- Global address book (`security address-book global`) with named addresses,
+  `dns-name` entries and `address-set` groups referenced directly by name or
+  list in policies (`source-address [ office-a office-b ]`, `any`).
+- Built-in applications such as `arca-https` available without definitions.
+- Periodic DNS resolution refresh and schedule transitions reapply the data
+  plane when resolved addresses or active policy sets change.
+- Daily schedules (`set security schedules ...`) with optional weekdays;
+  `scheduler-name`, `description`, `then log session-init` and
+  `then log session-close` are independently editable.
+- Policy diagnostics (`show security policies diagnostics`) distinguish
+  shadowed, unused, inactive and active/used rules.
+- See [docs/policies.md](docs/policies.md) for syntax, behavior and limitations.
+
 ### VPP multi-worker support (v0.12)
 
 - Thread-safe `arca_fw` plugin state under VPP worker threads, with a shared
@@ -186,7 +201,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.13.1_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.14.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -243,6 +258,23 @@ arca-fw# commit check
 arca-fw# commit
 arca-fw# run show security policies
 arca-fw# run show security flow session | match allow | count
+```
+
+### Address sets, DNS, schedules and diagnostics (v0.14)
+
+```
+arca-fw# set security address-book global address office-a 192.0.2.0/24
+arca-fw# set security address-book global address office-b 198.51.100.0/24
+arca-fw# set security address-book global address web dns-name app.example.com
+arca-fw# set security address-book global address-set office address office-a
+arca-fw# set security address-book global address-set office address office-b
+arca-fw# set security schedules work daily start-time 09:00 end-time 17:00 days mon tue wed thu fri
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-office match application arca-https source-address [ office office-a ]
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-office description allow office hours
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-office scheduler-name work
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-office then permit
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-office then log session-init
+arca-fw# show security policies diagnostics
 ```
 
 Tab completes commands, keywords and configured values; `?` lists candidates.

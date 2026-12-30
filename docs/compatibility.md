@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.13.1)
+## Supported platforms (v0.14)
 
 | Component | Supported |
 | --- | --- |
@@ -97,6 +97,13 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   such as `interface` remain accepted.
 - Inactive policies are stored with the additive optional `inactive` field in
   JSON and XML and are skipped by policy matching and data-plane rendering.
+- v0.14 adds additive configuration fields for global named addresses, address
+  sets, schedules and policy metadata/log flags (`description`,
+  `scheduler_name`, `log_session_init`, `log_session_close`); older
+  configurations remain valid. See [policies.md](policies.md).
+- `show security policies diagnostics` / `show security policy-diagnostics`
+  are additive commands. DNS refresh and schedule transitions use the daemon
+  monitor interval (5 seconds) and are not stored in the configuration file.
 
 ## Known limitations
 

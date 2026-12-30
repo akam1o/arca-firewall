@@ -105,6 +105,28 @@ touching the data plane.
   atomically with the same restore-on-failure behavior as commit, persists it,
   and clears any pending confirmed commit.
 
+## SRX policy model, DNS, schedules and diagnostics (v0.14)
+
+- `internal/config` adds global named addresses (`NamedAddress` with static
+  addresses and `dns-name`), `AddressSet` groups, daily `Schedule` windows,
+  policy `description`/`scheduler-name`/log flags and built-in applications
+  (`arca-https`, `arca-http`, `arca-ssh`, `arca-dns`, `arca-icmp`).
+- Policies reference named addresses/sets via `SourceAddressRefs` /
+  `DestinationAddressRefs` (including `[ a b ]` lists); resolution expands
+  named addresses, DNS results and address sets into concrete CIDRs for
+  `MatchFlow`, VPP rule rendering and Linux nftables management sets.
+- `Engine` resolves DNS names on commit/startup and periodically via
+  `RefreshDynamic` (called by the monitor loop every 5 seconds). When resolved
+  DNS results or schedule active states change, the active configuration is
+  reapplied without changing committed configuration definitions. Schedule
+  state is evaluated at render time (`RenderVPPConfigAt`,
+  `RenderLocalRulesetAt`).
+- `Config.PolicyDiagnostics` classifies policies as inactive, shadowed (covered
+  by an earlier policy in the same zone pair), unused (zero hits) or used;
+  `show security policies diagnostics` / `show security policy-diagnostics`
+  expose the table with shadowing policy and reason. Policy log flags add
+  explicit `session-init` / `session-close` log lines in `PollEvents`.
+
 ## Junos SRX-style CLI (v0.13)
 
 - v0.13.1 adds logical `up`/`top` navigation with the `[edit ...]` context shown

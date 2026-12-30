@@ -4,7 +4,10 @@
 
 v0.13 では Junos SRX を参考にした階層型の設定操作を追加しました。v0.13.1 では
 階層移動、現在階層に限定した表示、設定の読み込み、省略入力、`commit and-quit`、
-出力フィルタを改善しました。従来の短縮構文も互換エイリアスとして利用できます。
+出力フィルタを改善しました。v0.14 ではグローバル名前付きアドレス、DNS 名、アドレス
+セット、スケジュール、組み込みアプリケーション、ポリシーの説明・ログ指定、ポリシー
+診断を追加しました（[policies.ja.md](policies.ja.md) 参照）。従来の短縮構文も互換
+エイリアスとして利用できます。
 
 ## 対話モード
 
@@ -49,6 +52,14 @@ delete security zones security-zone <name> [interfaces <iface>]
 
 set security address-book <name> address <ip-or-cidr>
 delete security address-book <name> [address <ip-or-cidr>]
+set security address-book global address <name> <ip-or-cidr>
+set security address-book global address <name> dns-name <fqdn>
+set security address-book global address-set <name> address <member>
+delete security address-book global address <name> [address <cidr> | dns-name <fqdn>]
+delete security address-book global address-set <name> [address <member>]
+
+set security schedules <name> daily start-time <HH:MM> end-time <HH:MM> [days <day>...]
+delete security schedules <name>
 
 set applications application <name> [term <term>] protocol <proto> [destination-port <port>]
 delete applications application <name>
@@ -56,8 +67,11 @@ set applications application-set <name> application <application-name>
 delete applications application-set <name> [application <application-name>]
 
 set security policies from-zone <src> to-zone <dst> policy <name> match <criteria>
+set security policies from-zone <src> to-zone <dst> policy <name> description <text>
+set security policies from-zone <src> to-zone <dst> policy <name> scheduler-name <schedule>
 set security policies from-zone <src> to-zone <dst> policy <name> then <permit|deny>
-delete security policies from-zone <src> to-zone <dst> policy <name> [match [field...] | then]
+set security policies from-zone <src> to-zone <dst> policy <name> then log <session-init|session-close>
+delete security policies from-zone <src> to-zone <dst> policy <name> [match [field...] | then [log ...] | description | scheduler-name]
 activate|deactivate security policies from-zone <src> to-zone <dst> policy <name>
 insert security policies from-zone <src> to-zone <dst> policy <name> before|after [policy] <other>
 rename security policies from-zone <src> to-zone <dst> policy <old> to [policy] <new>
@@ -70,10 +84,14 @@ set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
 
 `match` は `protocol`、`destination-port`、`application`、`application-set`、
 `source-address`、`source-address-book`、`destination-address`、
-`destination-address-book` を受け付けます。`match` と `then` は個別に編集でき、
-一方を設定しても他方は置き換わりません。`match` の特定フィールドだけを削除するとその
+`destination-address-book` を受け付けます。`source-address` / `destination-address`
+には IP/CIDR、グローバル名前付きアドレス、アドレスセット、従来のアドレス帳、`any`、
+`[ office-a office-b ]` のようなリストを指定できます。`arca-https` などの組み込み
+アプリケーションは定義なしで利用できます。`match` と `then` は個別に編集でき、一方を
+設定しても他方は置き換わりません。`match` の特定フィールドだけを削除するとその
 フィールドだけが消え、`match` 全体を削除すると一致条件がクリアされ、`then` を削除すると
-アクションがクリアされます。
+アクションとログ指定がクリアされます。`description`、`scheduler-name`、
+`then log session-init` / `then log session-close` も個別に編集できます。
 
 `interfaces` をゾーンの標準キーワードとし、従来の `interface` エイリアスも同じ設定を
 生成します。キーワードとコマンドは一意に決まる省略入力のみ受け付け、`int`
@@ -100,6 +118,9 @@ arca-fw# run show security policies
 - `show | compare` は候補設定と確定済み設定の差分を表示します。
 - 設定モードの `show security policies` は候補設定の表（`STATUS` 列を含む）を表示し、
   `run show security policies` は稼働中の運用表を表示します。
+- `show security policies diagnostics`（または `show security policy-diagnostics`）は
+  `inactive`、`shadowed`、`unused`、`used`、`active` の分類と、シャドウ元ポリシー・
+  理由を表示します。
 
 `show` と `run show` の出力はパイプで絞り込めます:
 
@@ -142,7 +163,8 @@ show security policies | match allow | except allow-http\s | count
 
 ## Junos SRX との差異
 
-- アドレス帳のエントリは名前付き階層を持たないフラットなアドレス／CIDR です。
+- 従来のアドレス帳はフラットなアドレス／CIDR ですが、`security address-book global`
+  配下で名前付きアドレス、DNS 名、アドレスセットを利用できます。
 - ポリシー順序は単一の順序付きリストとして保持し、ゾーンの組ごとに先頭一致で評価します。
 - `load set` と `load merge` は現在の候補設定へ set 行を適用し、`load override` は
   候補設定を置き換えます。ファイルと `load ... terminal` の入力は CLI ホスト側で

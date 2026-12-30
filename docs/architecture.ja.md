@@ -93,6 +93,26 @@ arca-firewalld
   設定検証を行い、コミットと同じ失敗時復元動作で原子的に適用し、永続化して
   確定待ちコミットを解除します。
 
+## SRX ポリシーモデル・DNS・スケジュール・診断（v0.14）
+
+- `internal/config` にグローバル名前付きアドレス（静的アドレスと `dns-name` を持つ
+  `NamedAddress`）、`AddressSet`、毎日の `Schedule`、ポリシーの `description`／
+  `scheduler-name`／ログ指定、組み込みアプリケーション（`arca-https`、`arca-http`、
+  `arca-ssh`、`arca-dns`、`arca-icmp`）を追加しました。
+- ポリシーは `SourceAddressRefs` / `DestinationAddressRefs` で名前付きアドレスや
+  セット（`[ a b ]` リストを含む）を参照し、解決時に名前付きアドレス、DNS 結果、
+  アドレスセットを具体的な CIDR へ展開して `MatchFlow`、VPP ルール描画、Linux
+  nftables 管理セットに使用します。
+- `Engine` は commit／起動時に DNS を解決し、`RefreshDynamic` を定期的（監視ループで
+  5 秒ごと）に実行します。解決済み DNS 結果またはスケジュールの有効状態が変化すると、
+  確定済み設定の定義を変えずに稼働設定を再適用します。スケジュール状態は描画時に評価
+  します（`RenderVPPConfigAt`、`RenderLocalRulesetAt`）。
+- `Config.PolicyDiagnostics` はポリシーを inactive、shadowed（同じゾーンペアの先行
+  ポリシーに包含）、unused（一致 0 件）、used に分類し、
+  `show security policies diagnostics` / `show security policy-diagnostics` で
+  シャドウ元と理由を含む表を表示します。ポリシーのログ指定は `PollEvents` で明示的な
+  `session-init` / `session-close` ログ行を追加します。
+
 ## Junos SRX 風 CLI（v0.13）
 
 - v0.13.1 では論理階層単位の `up`/`top` とプロンプト前の `[edit ...]` 表示、

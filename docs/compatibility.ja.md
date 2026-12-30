@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.13.1）
+## 対応環境（v0.14）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -89,6 +89,13 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   引き続き受け付けます。
 - 無効化したポリシーは JSON/XML の追加任意フィールド `inactive` に保存され、
   ポリシー判定とデータプレーン描画では除外されます。
+- v0.14 ではグローバル名前付きアドレス、アドレスセット、スケジュール、ポリシーの
+  メタデータ／ログ指定（`description`、`scheduler_name`、`log_session_init`、
+  `log_session_close`）を追加任意フィールドとして追加しました。従来の設定は引き続き
+  有効です（[policies.ja.md](policies.ja.md) 参照）。
+- `show security policies diagnostics` / `show security policy-diagnostics` を追加
+  しました。DNS 更新とスケジュール遷移はデーモン監視間隔（5 秒）で反映され、設定
+  ファイルには保存されません。
 
 ## 既知の制約
 

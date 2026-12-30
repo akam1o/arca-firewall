@@ -4,22 +4,22 @@
 
 arca-firewall は、ゾーン間の通信をセッション単位で制御する Linux 向けファイアウォールを目指す。最初の利用例は、社内ネットワークから外部への HTTPS 接続とその応答を許可し、外部からの新規接続を拒否する構成とする。
 
-## v0.13.1 時点の実装状況
+## v0.14.0 時点の実装状況
 
 単体構成に加え、[HA](docs/ha.ja.md)、[拠点間 IPsec](docs/ipsec.ja.md)、[NETCONF](docs/netconf.ja.md)、[Suricata 連携](docs/suricata.ja.md) を実装した。現状の主な制約と対応予定は以下のとおり。
 
 - 通過 ESP はゾーンポリシー（`protocol esp`）で評価され、ローカル IPsec の ESP は維持される。管理送信元許可リストを適用し、CLI と NETCONF は切断時に解放される共有設定ロックを使用する（v0.11）。
 - CLI は文脈依存補完と `?`、論理階層単位の `edit`/`up`/`top`、`match`/`then` の個別編集、`insert`/`activate`/`deactivate`/`rename`、現在階層に限定した `show`/`show | display set`、既存候補へ原子的に適用する `load set`/`load set terminal` と置換の `load override`、標準 `interfaces` と一意な省略入力、`commit and-quit`、`match`/`except`/`count` パイプ、従来の短縮構文エイリアスを備えた Junos SRX 風階層を提供する。詳細は [docs/cli.ja.md](docs/cli.ja.md) を参照（v0.13/v0.13.1）。
+- SRX ポリシーモデルはグローバル名前付きアドレス、DNS 名、アドレスセット、組み込みアプリケーション、毎日のスケジュール、ポリシーの説明・ログ指定、シャドウ／未使用診断と DNS・スケジュールの定期更新に対応する。詳細は [docs/policies.ja.md](docs/policies.ja.md) を参照（v0.14）。
 - VPP プラグインは複数 VPP ワーカーに対応し、共有状態をスレッドセーフに保護する。ワーカー数別のスループット、接続/秒、セッション数、p99 遅延のラボ測定結果は [docs/performance.ja.md](docs/performance.ja.md) に公開（v0.12）。HA はハートビートごとにセッションテーブル全体を同期する（v0.18）。
 - Suricata の EVE JSON を読み、検知後に送信元 IP を一時遮断できる。検知したパケット自体を止めるインライン IPS は v0.22 で扱う。
 
-## v0.14 以降の開発計画案
+## v0.15 以降の開発計画案
 
 バージョンは開発順序の目安で、リリース日は未定。設定履歴、監視、API は arca-router と操作方法を揃える方針とする。
 
 | 段階 | 開発範囲 | 完了条件 |
 | --- | --- | --- |
-| v0.14 | SRX 風ポリシー構文、アドレスセット、FQDN、時間帯指定、ルール診断 | 名前解決結果と時間帯の変化を判定に反映し、先行ルールに隠れたルールと未使用ルールを区別して表示する |
 | v0.15 | VLAN、LACP、VRF | VLAN ごとにゾーンを適用し、アドレスが重複する VRF 間でセッションを分離する。リンクの一部が切れても通信を維持する |
 | v0.16 | DoS 対策、レート制限、送信元詐称対策 | ゾーンごとに閾値を設定し、超過分と詐称パケットの拒否件数を確認する。制限対象外の既存通信を維持する |
 | v0.17 | IPFIX、Syslog、通信量上位の表示、パケット処理の診断 | 出力したフローとログをセッションに対応付け、経路・NAT・ポリシーの判定予測を実際の転送結果と照合する |
@@ -43,7 +43,7 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 
 ### 後続の CLI 拡張と確認項目
 
-- **v0.14:** `security address-book global` 配下に名前付きアドレス、`dns-name`、`address-set` を定義し、ポリシーから名前で直接参照する。`any`、`[ office-a office-b ]`、組み込みアプリケーション（`arca-https` など）の一致判定を確認する。`description`、`scheduler-name`、`then log session-init` / `session-close` を個別に設定し、時間帯とログ出力を検証する。
+- **v0.14（v0.14.0 で確認済み）:** `security address-book global` 配下に名前付きアドレス、`dns-name`、`address-set` を定義し、ポリシーから名前で直接参照する。`any`、`[ office-a office-b ]`、組み込みアプリケーション（`arca-https` など）の一致判定を確認する。`description`、`scheduler-name`、`then log session-init` / `session-close` を個別に設定し、時間帯とログ出力を検証する。
 - **v0.17:** `show security policies` の詳細・ヒット数・ゾーン別表示と、`show security flow session` の集計・プレフィックス・ポート・プロトコル別の絞り込みを実データと照合する。`display json`、`display xml`、`no-more` に対応する。
 - **v0.19:** `commit comment` と `show system commit` で履歴を追跡する。`rollback 0` で未確定の編集を破棄し、`rollback 1` と `show | compare rollback 1` で前世代の復元と差分を検証する。`load merge terminal` と `save` による設定の入出力も確認する。
 

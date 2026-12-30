@@ -75,6 +75,20 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - 既存の短縮構文は互換エイリアスとして維持。構文と SRX との差異は
   [docs/cli.ja.md](docs/cli.ja.md) を参照。
 
+### SRX ポリシーモデル・アドレスセット・DNS・スケジュール・診断（v0.14）
+
+- グローバルアドレス帳（`security address-book global`）に名前付きアドレス、
+  `dns-name`、`address-set` を定義し、ポリシーから名前やリスト
+  （`source-address [ office-a office-b ]`、`any`）で直接参照可能。
+- `arca-https` などの組み込みアプリケーションを定義なしで利用可能。
+- DNS 解決結果を定期的に更新し、解決結果やスケジュール状態の変化時にデータプレーンを
+  再適用。
+- 毎日のスケジュール（`set security schedules ...`）と曜日指定。`scheduler-name`、
+  `description`、`then log session-init`、`then log session-close` を個別に編集可能。
+- `show security policies diagnostics` でシャドウ、未使用、無効、有効／使用中ルールを
+  区別して表示。
+- 構文・動作・制約は [docs/policies.ja.md](docs/policies.ja.md) を参照。
+
 ### VPP マルチワーカー対応（v0.12）
 
 - VPP ワーカースレッド下で `arca_fw` プラグイン状態を保護。セッション、NAT ポート
@@ -160,7 +174,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.13.1_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.14.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -214,6 +228,23 @@ arca-fw# commit check
 arca-fw# commit
 arca-fw# run show security policies
 arca-fw# run show security flow session | match allow | count
+```
+
+### アドレスセット・DNS・スケジュール・診断（v0.14）
+
+```
+arca-fw# set security address-book global address office-a 192.0.2.0/24
+arca-fw# set security address-book global address office-b 198.51.100.0/24
+arca-fw# set security address-book global address web dns-name app.example.com
+arca-fw# set security address-book global address-set office address office-a
+arca-fw# set security address-book global address-set office address office-b
+arca-fw# set security schedules work daily start-time 09:00 end-time 17:00 days mon tue wed thu fri
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-office match application arca-https source-address [ office office-a ]
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-office description allow office hours
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-office scheduler-name work
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-office then permit
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-office then log session-init
+arca-fw# show security policies diagnostics
 ```
 
 Tab はコマンド・キーワード・設定済みの値を補完し、`?` は候補を一覧表示します。
