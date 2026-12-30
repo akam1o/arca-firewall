@@ -110,12 +110,17 @@ func main() {
 	go func() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
+		ticks := 0
 		for {
 			select {
 			case <-ticker.C:
+				ticks++
 				engine.CheckNATFailures()
 				engine.PollEvents()
 				engine.ExpireSuricataBlocks()
+				if ticks%5 == 0 {
+					engine.RefreshDynamic()
+				}
 			case <-stopMonitor:
 				return
 			}

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -873,5 +874,155 @@ func TestCommandAbbreviationRules(t *testing.T) {
 	}
 	if _, err := e.Execute("s system status", "operational"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
 		t.Fatalf("ambiguous command abbreviation should fail, got %v", err)
+	}
+}
+
+func TestEngineDNSAndScheduleDynamicRefresh(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	loc := time.FixedZone("test", 9*3600)
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, loc) // Monday 10:00
+	e.Now = func() time.Time { return now }
+	dnsIP := "203.0.113.10"
+	e.DNSLookup = func(host string) ([]string, error) {
+		if host == "app.example.com" {
+			return []string{dnsIP}, nil
+		}
+		return nil, fmt.Errorf("unexpected host %s", host)
+	}
+	base := strings.Join([]string{
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone trust interfaces eth1",
+		"set security zones security-zone untrust interfaces eth2",
+		"set security address-book global address web dns-name app.example.com",
+		"set security schedules work daily start-time 09:00 end-time 17:00 days mon tue wed thu fri",
+		"set security policies from-zone trust to-zone untrust policy allow-web match application arca-https source-address web",
+		"set security policies from-zone trust to-zone untrust policy allow-web scheduler-name work",
+		"set security policies from-zone trust to-zone untrust policy allow-web then permit",
+	}, "\n")
+	if _, err := e.LoadFor("", "load set", base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Committed.DNSResolved["app.example.com"]; len(got) != 1 || got[0] != "203.0.113.10" {
+		t.Fatalf("commit did not resolve DNS: %+v", e.Committed.DNSResolved)
+	}
+	appliedBefore := dp.applyCalls
+	// Same DNS/schedule state: no reapply.
+	e.RefreshDynamic()
+	if dp.applyCalls != appliedBefore {
+		t.Fatalf("unchanged dynamic state reapplied: %d -> %d", appliedBefore, dp.applyCalls)
+	}
+	// DNS change triggers reapply with new resolution.
+	dnsIP = "203.0.113.99"
+	e.RefreshDynamic()
+	if dp.applyCalls != appliedBefore+1 {
+		t.Fatalf("DNS change did not reapply: %d -> %d", appliedBefore, dp.applyCalls)
+	}
+	if got := dp.applied.DNSResolved["app.example.com"]; len(got) != 1 || got[0] != "203.0.113.99" {
+		t.Fatalf("applied DNS not updated: %+v", dp.applied.DNSResolved)
+	}
+	// Schedule transition triggers reapply.
+	appliedBefore = dp.applyCalls
+	now = time.Date(2026, 12, 28, 18, 0, 0, 0, loc)
+	e.RefreshDynamic()
+	if dp.applyCalls != appliedBefore+1 {
+		t.Fatalf("schedule transition did not reapply: %d -> %d", appliedBefore, dp.applyCalls)
+	}
+	appliedBefore = dp.applyCalls
+	e.RefreshDynamic()
+	if dp.applyCalls != appliedBefore {
+		t.Fatalf("steady schedule state reapplied: %d -> %d", appliedBefore, dp.applyCalls)
+	}
+}
+
+func TestShowPolicyDiagnosticsCommand(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	base := strings.Join([]string{
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security policies from-zone trust to-zone untrust policy allow-all match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-all then permit",
+		"set security policies from-zone trust to-zone untrust policy shadowed match protocol tcp destination-port 443 source-address 192.0.2.0/24",
+		"set security policies from-zone trust to-zone untrust policy shadowed then deny",
+		"set security policies from-zone trust to-zone untrust policy unused match protocol tcp destination-port 80",
+		"set security policies from-zone trust to-zone untrust policy unused then deny",
+		"set security policies from-zone trust to-zone untrust policy off match protocol udp destination-port 5000",
+		"set security policies from-zone trust to-zone untrust policy off then permit",
+		"deactivate security policies from-zone trust to-zone untrust policy off",
+	}, "\n")
+	if _, err := e.LoadFor("", "load set", base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	dp.counters = map[string]uint64{
+		dataplane.RuleCommentPrefix + "trust|untrust|allow-all": 7,
+	}
+	out, err := e.Execute("show security policies diagnostics", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"trust/untrust/allow-all", "used",
+		"trust/untrust/shadowed", "shadowed", "trust/untrust/allow-all",
+		"trust/untrust/unused", "unused",
+		"trust/untrust/off", "inactive",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diagnostics missing %q:\n%s", want, out)
+		}
+	}
+	out, err = e.Execute("show security policy-diagnostics", "operational")
+	if err != nil || !strings.Contains(out, "shadowed") {
+		t.Fatalf("policy-diagnostics alias failed: %v\n%s", err, out)
+	}
+}
+
+func TestPollEventsHonorsPolicyLogFlags(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	var buf bytes.Buffer
+	e.Logger = log.New(&buf, "", 0)
+	base := strings.Join([]string{
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security policies from-zone trust to-zone untrust policy allow-init match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-init then permit",
+		"set security policies from-zone trust to-zone untrust policy allow-init then log session-init",
+		"set security policies from-zone trust to-zone untrust policy allow-close match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-close then permit",
+		"set security policies from-zone trust to-zone untrust policy allow-close then log session-close",
+	}, "\n")
+	if _, err := e.LoadFor("", "load set", base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	dp.events = []dataplane.SessionEvent{
+		{Kind: "START", Protocol: "tcp", Src: "192.0.2.10", Dst: "198.51.100.10", Rule: "trust/untrust/allow-init"},
+		{Kind: "START", Protocol: "tcp", Src: "192.0.2.10", Dst: "198.51.100.10", Rule: "trust/untrust/allow-close"},
+		{Kind: "CLOSE", Protocol: "tcp", Src: "192.0.2.10", Dst: "198.51.100.10", Rule: "trust/untrust/allow-init", Reason: "timeout"},
+		{Kind: "CLOSE", Protocol: "tcp", Src: "192.0.2.10", Dst: "198.51.100.10", Rule: "trust/untrust/allow-close", Reason: "timeout"},
+	}
+	e.PollEvents()
+	out := buf.String()
+	if !strings.Contains(out, "session-init rule=trust/untrust/allow-init") {
+		t.Fatalf("missing session-init log:\n%s", out)
+	}
+	if strings.Contains(out, "session-init rule=trust/untrust/allow-close") {
+		t.Fatalf("unexpected session-init log for allow-close:\n%s", out)
+	}
+	if !strings.Contains(out, "session-close rule=trust/untrust/allow-close") {
+		t.Fatalf("missing session-close log:\n%s", out)
+	}
+	if strings.Contains(out, "session-close rule=trust/untrust/allow-init") {
+		t.Fatalf("unexpected session-close log for allow-init:\n%s", out)
 	}
 }

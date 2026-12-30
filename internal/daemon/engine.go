@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -46,6 +47,10 @@ type Engine struct {
 	DP         dataplane.DataPlane
 	Logger     *log.Logger
 	Version    string
+	// DNSLookup resolves dns-name address-book entries; nil uses net.LookupHost.
+	DNSLookup func(host string) ([]string, error)
+	// Now returns the current time; nil uses time.Now.
+	Now func() time.Time
 	// HAStatus optionally reports HA state for status output and metrics.
 	HAStatus        func() (text string, enabled bool, active bool)
 	RecentEvents    []dataplane.SessionEvent
@@ -57,6 +62,7 @@ type Engine struct {
 	timer           *time.Timer
 	timerDeadline   time.Time
 	lastNATFailures uint64
+	lastDynamicSig  string
 
 	SuricataAlerts      []suricata.Alert
 	SuricataAlertCounts map[string]uint64
@@ -84,9 +90,23 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 		SuricataAlertCounts: map[string]uint64{},
 		SuricataBlocked:     map[string]time.Time{},
 	}
+	if e.DNSLookup == nil {
+		e.DNSLookup = func(host string) ([]string, error) {
+			return net.DefaultResolver.LookupHost(context.Background(), host)
+		}
+	}
+	if e.Now == nil {
+		e.Now = time.Now
+	}
 	if err := e.load(); err != nil {
 		e.Logger.Printf("warning: loading state: %v", err)
 	}
+	e.resolveConfigDNS(&e.Committed, nil)
+	if e.Pending != nil {
+		e.resolveConfigDNS(&e.Pending.Applied, e.Committed.DNSResolved)
+		e.resolveConfigDNS(&e.Pending.Previous, e.Committed.DNSResolved)
+	}
+	e.resolveConfigDNS(&e.Candidate, e.Committed.DNSResolved)
 	var startupErr error
 	if err := e.DP.InstallFailClosed(); err != nil {
 		e.Logger.Printf("error: install fail-closed rule: %v", err)
@@ -134,6 +154,7 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 	if st, err := e.DP.ConntrackStats(); err == nil {
 		e.lastNATFailures = st.TranslationFailures()
 	}
+	e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
 	if startupErr != nil {
 		return e, fmt.Errorf("startup data plane apply failed: %w", startupErr)
 	}
@@ -153,6 +174,94 @@ func (e *Engine) CheckNATFailures() {
 		e.Logger.Printf("NAT translation failure: %d new failure(s) (conntrack insert_failed=%d)", cur-e.lastNATFailures, cur)
 	}
 	e.lastNATFailures = cur
+}
+
+func (e *Engine) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
+}
+
+func cloneStringMap(in map[string][]string) map[string][]string {
+	out := make(map[string][]string, len(in))
+	for k, v := range in {
+		out[k] = append([]string(nil), v...)
+	}
+	return out
+}
+
+// resolveConfigDNS resolves all configured dns-name entries into cfg.DNSResolved.
+// On lookup failure it keeps the previous resolution for that name if present.
+func (e *Engine) resolveConfigDNS(cfg *config.Config, previous map[string][]string) {
+	old := cfg.DNSResolved
+	resolved := map[string][]string{}
+	for _, name := range cfg.DNSNames() {
+		ips, err := e.DNSLookup(name)
+		if err != nil || len(ips) == 0 {
+			if prev, ok := old[name]; ok && len(prev) > 0 {
+				resolved[name] = append([]string(nil), prev...)
+			} else if prev, ok := previous[name]; ok && len(prev) > 0 {
+				resolved[name] = append([]string(nil), prev...)
+			}
+			if err != nil {
+				e.Logger.Printf("dns lookup %s failed: %v", name, err)
+			}
+			continue
+		}
+		seen := map[string]bool{}
+		var clean []string
+		for _, ip := range ips {
+			if ip == "" || seen[ip] {
+				continue
+			}
+			seen[ip] = true
+			clean = append(clean, ip)
+		}
+		sort.Strings(clean)
+		resolved[name] = clean
+	}
+	cfg.DNSResolved = resolved
+}
+
+func dynamicSignature(cfg config.Config, now time.Time) string {
+	var b strings.Builder
+	for _, name := range cfg.DNSNames() {
+		fmt.Fprintf(&b, "dns:%s=%s;", name, strings.Join(cfg.DNSResolved[name], ","))
+	}
+	for _, p := range cfg.Policies {
+		if p.Inactive || p.SchedulerName == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "sched:%s=%t;", p.Key(), cfg.PolicyScheduledActive(p, now))
+	}
+	return b.String()
+}
+
+// RefreshDynamic re-resolves DNS names and reapplies the active configuration
+// when DNS results or schedule state change.
+func (e *Engine) RefreshDynamic() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	active := e.activeConfigLocked()
+	next := active.Clone()
+	e.resolveConfigDNS(&next, active.DNSResolved)
+	now := e.now()
+	sig := dynamicSignature(next, now)
+	if sig == e.lastDynamicSig {
+		return
+	}
+	previous := active.Clone()
+	if err := e.DP.Apply(next, previous); err != nil {
+		e.Logger.Printf("dynamic update apply failed: %v", err)
+		return
+	}
+	e.Committed.DNSResolved = cloneStringMap(next.DNSResolved)
+	if e.Pending != nil {
+		e.Pending.Applied.DNSResolved = cloneStringMap(next.DNSResolved)
+	}
+	e.lastDynamicSig = sig
+	e.LastError = ""
 }
 
 func (e *Engine) load() error {
@@ -331,6 +440,7 @@ func (e *Engine) rollbackActiveLocked() error {
 		return nil
 	}
 	target := e.Pending.Previous
+	e.resolveConfigDNS(&target, e.Pending.Applied.DNSResolved)
 	previous := e.Pending.Applied
 	if err := e.DP.Apply(target, previous); err != nil {
 		e.installFailClosedLocked("rollback apply failed: " + err.Error())
@@ -349,6 +459,7 @@ func (e *Engine) rollbackActiveLocked() error {
 		e.timer = nil
 	}
 	e.Candidate = e.Committed.Clone()
+	e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
 	e.clearFailClosedLocked()
 	_ = e.persistLocked()
 	return nil
@@ -376,6 +487,16 @@ func (e *Engine) PollEvents() {
 		} else {
 			e.Logger.Printf("session close rule=%s proto=%s source=%s destination=%s reason=%s",
 				ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort), ev.Reason)
+		}
+		if p, ok := e.activeConfigLocked().FindPolicy(ev.Rule); ok {
+			if ev.Kind == "START" && p.LogSessionInit {
+				e.Logger.Printf("session-init rule=%s proto=%s source=%s destination=%s",
+					ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort))
+			}
+			if ev.Kind != "START" && p.LogSessionClose {
+				e.Logger.Printf("session-close rule=%s proto=%s source=%s destination=%s reason=%s",
+					ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort), ev.Reason)
+			}
 		}
 		e.RecentEvents = append(e.RecentEvents, ev)
 	}
@@ -1176,7 +1297,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		tokens[1] = kw
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
-		kw, err := resolveToken(tokens[2], "policies", "policy-match", "flow", "nat", "ipsec", "suricata", "address-book", "applications")
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ipsec", "suricata", "address-book", "applications")
 		if err != nil {
 			return "", fmt.Errorf("unknown show security command: %v", err)
 		}
@@ -1244,6 +1365,12 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		}
 		return e.activeConfigLocked().RenderSet(), nil
 	}
+	if len(tokens) >= 4 && tokens[1] == "security" && tokens[2] == "policies" && tokens[3] == "diagnostics" {
+		return e.showPolicyDiagnosticsLocked(mode)
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "policy-diagnostics" {
+		return e.showPolicyDiagnosticsLocked(mode)
+	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "policies" {
 		return e.showPoliciesLocked(mode)
 	}
@@ -1310,6 +1437,42 @@ func (e *Engine) showPoliciesLocked(mode string) (string, error) {
 		fmt.Fprintf(&b, "Session table: %d/%d\n", st.Count, st.Max)
 		fmt.Fprintf(&b, "Session table full drops: %d\n", st.TableFullDrops())
 	}
+	return b.String(), nil
+}
+
+func (e *Engine) showPolicyDiagnosticsLocked(mode string) (string, error) {
+	cfg := e.activeConfigLocked()
+	if mode == "configure" {
+		cfg = e.Candidate
+	}
+	counters, err := e.DP.Counters()
+	if err != nil {
+		return "", err
+	}
+	hits := map[string]uint64{}
+	for _, p := range cfg.Policies {
+		prefix := dataplane.RuleCommentPrefix
+		if p.Action == "deny" {
+			prefix = dataplane.DenyCommentPrefix
+		}
+		hits[p.Key()] = counters[prefix+p.CommentKey()]
+	}
+	diags := cfg.PolicyDiagnostics(hits, e.now())
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "POLICY\tFROM\tTO\tSTATUS\tSHADOWED-BY\tHITS\tREASON")
+	for _, d := range diags {
+		shadowedBy := "-"
+		if d.ShadowedBy != "" {
+			shadowedBy = d.ShadowedBy
+		}
+		h := "-"
+		if d.HasHits {
+			h = strconv.FormatUint(d.Hits, 10)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.Key, d.FromZone, d.ToZone, d.Status, shadowedBy, h, d.Reason)
+	}
+	w.Flush()
 	return b.String(), nil
 }
 
@@ -1542,23 +1705,55 @@ func parseFlowQuery(args []string) (config.FlowQuery, error) {
 
 func (e *Engine) showAddressBooksLocked() (string, error) {
 	cfg := e.activeConfigLocked()
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "ADDRESS\tTYPE\tENTRY")
+	namedNames := make([]string, 0, len(cfg.NamedAddresses))
+	for name := range cfg.NamedAddresses {
+		namedNames = append(namedNames, name)
+	}
+	sort.Strings(namedNames)
+	for _, name := range namedNames {
+		addr := cfg.NamedAddresses[name]
+		entries := append([]string(nil), addr.Addresses...)
+		sort.Strings(entries)
+		for _, entry := range entries {
+			fmt.Fprintf(w, "%s\taddress\t%s\n", name, entry)
+		}
+		dnsNames := append([]string(nil), addr.DNSNames...)
+		sort.Strings(dnsNames)
+		for _, dns := range dnsNames {
+			resolved := strings.Join(cfg.DNSResolved[dns], ",")
+			if resolved == "" {
+				resolved = "(unresolved)"
+			}
+			fmt.Fprintf(w, "%s\tdns-name\t%s -> %s\n", name, dns, resolved)
+		}
+	}
+	setNames := make([]string, 0, len(cfg.AddressSets))
+	for name := range cfg.AddressSets {
+		setNames = append(setNames, name)
+	}
+	sort.Strings(setNames)
+	for _, name := range setNames {
+		members := append([]string(nil), cfg.AddressSets[name].Members...)
+		sort.Strings(members)
+		fmt.Fprintf(w, "%s\taddress-set\t%s\n", name, strings.Join(members, ","))
+	}
 	names := make([]string, 0, len(cfg.AddressBooks))
 	for name := range cfg.AddressBooks {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	var b strings.Builder
-	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ADDRESS-BOOK\tENTRY")
 	for _, name := range names {
 		entries := append([]string(nil), cfg.AddressBooks[name]...)
 		sort.Strings(entries)
 		if len(entries) == 0 {
-			fmt.Fprintf(w, "%s\t(none)\n", name)
+			fmt.Fprintf(w, "%s\taddress-book\t(none)\n", name)
 			continue
 		}
 		for _, entry := range entries {
-			fmt.Fprintf(w, "%s\t%s\n", name, entry)
+			fmt.Fprintf(w, "%s\taddress-book\t%s\n", name, entry)
 		}
 	}
 	w.Flush()
@@ -1601,6 +1796,17 @@ func (e *Engine) showApplicationsLocked() (string, error) {
 		for _, member := range members {
 			fmt.Fprintf(w, "%s\t%s\n", name, member)
 		}
+	}
+	w.Flush()
+	fmt.Fprintln(&b, "BUILTIN APPLICATION\tPROTOCOL\tPORT")
+	w = tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	for _, name := range config.BuiltinApplications() {
+		app, _ := cfg.LookupApplication(name)
+		port := "-"
+		if app.DestinationPort != 0 {
+			port = strconv.Itoa(app.DestinationPort)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", name, app.Protocol, port)
 	}
 	w.Flush()
 	return b.String(), nil
@@ -1706,8 +1912,10 @@ func (e *Engine) commitLocked(tokens []string) (string, error) {
 			return "", fmt.Errorf("configuration check failed: %w", err)
 		}
 		previousActive := e.activeConfigLocked()
-		rollbackTarget := e.Committed
-		if err := e.applyWithRestore(e.Candidate, previousActive); err != nil {
+		next := e.Candidate.Clone()
+		e.resolveConfigDNS(&next, previousActive.DNSResolved)
+		rollbackTarget := e.Committed.Clone()
+		if err := e.applyWithRestore(next, previousActive); err != nil {
 			return "", err
 		}
 		now := time.Now()
@@ -1715,9 +1923,10 @@ func (e *Engine) commitLocked(tokens []string) (string, error) {
 			Deadline: now.Add(time.Duration(minutes) * time.Minute),
 			Minutes:  minutes,
 			Previous: rollbackTarget.Clone(),
-			Applied:  e.Candidate.Clone(),
+			Applied:  next.Clone(),
 		}
-		e.Candidate = e.Candidate.Clone()
+		e.Candidate = next.Clone()
+		e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
 		e.schedulePendingLocked()
 		if err := e.persistLocked(); err != nil {
 			return "", fmt.Errorf("persist state: %w", err)
@@ -1732,11 +1941,14 @@ func (e *Engine) commitLocked(tokens []string) (string, error) {
 		return "", fmt.Errorf("configuration check failed: %w", err)
 	}
 	previousActive := e.activeConfigLocked()
-	if err := e.applyWithRestore(e.Candidate, previousActive); err != nil {
+	next := e.Candidate.Clone()
+	e.resolveConfigDNS(&next, previousActive.DNSResolved)
+	if err := e.applyWithRestore(next, previousActive); err != nil {
 		return "", err
 	}
-	e.Committed = e.Candidate.Clone()
+	e.Committed = next.Clone()
 	e.Candidate = e.Committed.Clone()
+	e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
 	if e.Pending != nil {
 		if e.timer != nil {
 			e.timer.Stop()
@@ -1772,13 +1984,19 @@ const helpText = `Commands:
   run show <command>                run an operational show command from configuration mode
   set security zones security-zone <name> [interfaces <iface>]
   delete security zones security-zone <name> [interfaces <iface>]
-  set security policies from-zone <src> to-zone <dst> policy <name> [match ...] [then <permit|deny>]
-  delete security policies from-zone <src> to-zone <dst> policy <name> [match [field...] | then]
+  set security policies from-zone <src> to-zone <dst> policy <name> [match ...] [then <permit|deny> | then log <session-init|session-close>]
+  set security policies ... policy <name> description <text> | scheduler-name <schedule>
+  delete security policies from-zone <src> to-zone <dst> policy <name> [match [field...] | then [log ...] | description | scheduler-name]
   activate|deactivate security policies from-zone <src> to-zone <dst> policy <name>
   insert security policies from-zone <src> to-zone <dst> policy <name> before|after [policy] <other>
   rename security policies from-zone <src> to-zone <dst> policy <old> to [policy] <new>
   set security address-book <name> address <ip-or-cidr>
   delete security address-book <name> [address <ip-or-cidr>]
+  set security address-book global address <name> <ip-or-cidr|dns-name <fqdn>>
+  set security address-book global address-set <name> address <member>
+  delete security address-book global address|address-set <name> [...]
+  set security schedules <name> daily start-time <HH:MM> end-time <HH:MM> [days <day>...]
+  delete security schedules <name>
   set applications application <name> [term <term>] protocol <tcp|udp|icmp|icmpv6|any> [destination-port <port>]
   delete applications application <name>
   set applications application-set <name> application <application-name>
@@ -1798,6 +2016,8 @@ const helpText = `Commands:
   backup                            export committed configuration as JSON backup
   restore <file>                    validate and apply a backup file (CLI command)
   show security policies            policy rules, status and hit counters
+  show security policies diagnostics  shadowed/unused/inactive policy diagnostics
+  show security policy-diagnostics  alias for policy diagnostics
   show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp|icmpv6>
       source <ip> destination <ip> [destination-port <port>]
   show security flow session        active sessions with original/translated endpoints, rule, expiry and reason
