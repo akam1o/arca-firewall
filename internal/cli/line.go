@@ -249,6 +249,30 @@ func (e *Editor) ReadLine(prompt string, complete func(string) (int, []Candidate
 	}
 }
 
+// ReadBlock reads configuration lines until a line containing EOF or "." or
+// end-of-input. It is used by "load ... terminal".
+func (e *Editor) ReadBlock() (string, error) {
+	var lines []string
+	for {
+		line, err := e.getReader().ReadString('\n')
+		trimmed := strings.TrimRight(line, "\r\n")
+		if trimmed == "EOF" || trimmed == "." {
+			break
+		}
+		if err != nil {
+			if trimmed != "" {
+				lines = append(lines, trimmed)
+			}
+			if err == io.EOF {
+				break
+			}
+			return "", err
+		}
+		lines = append(lines, trimmed)
+	}
+	return strings.Join(lines, "\n") + "\n", nil
+}
+
 func replaceToken(buf *[]rune, cursor *int, startByte int, text string) {
 	// startByte is a byte offset in the current buffer's string form.
 	s := string(*buf)

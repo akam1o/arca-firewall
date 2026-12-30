@@ -116,3 +116,49 @@ func TestParseDynamicFromRenderSet(t *testing.T) {
 		t.Fatalf("unexpected policies: %+v", dyn.Policies)
 	}
 }
+
+func TestParentContextLogicalLevels(t *testing.T) {
+	cases := []struct {
+		in   []string
+		want []string
+	}{
+		{[]string{"security", "zones", "security-zone", "trust"}, []string{"security", "zones"}},
+		{[]string{"security", "zones", "security-zone", "trust", "interfaces", "eth1"}, []string{"security", "zones", "security-zone", "trust"}},
+		{[]string{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-web"}, []string{"security", "policies", "from-zone", "trust", "to-zone", "untrust"}},
+		{[]string{"security", "policies", "from-zone", "trust", "to-zone", "untrust"}, []string{"security", "policies", "from-zone", "trust"}},
+		{[]string{"applications", "application", "https"}, []string{"applications"}},
+	}
+	for _, tc := range cases {
+		got := ParentContext(tc.in)
+		if strings.Join(got, " ") != strings.Join(tc.want, " ") {
+			t.Errorf("ParentContext(%v) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestNormalizeContextAbbreviationsAndInterfaces(t *testing.T) {
+	got, err := NormalizeContext([]string{"sec", "zon", "security-z", "trust"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, " ") != "security zones security-zone trust" {
+		t.Fatalf("unexpected normalized context: %v", got)
+	}
+	got, err = NormalizeContext([]string{"security", "zones", "security-zone", "trust", "interface", "eth1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, " ") != "security zones security-zone trust interface eth1" {
+		t.Fatalf("legacy interface alias not normalized: %v", got)
+	}
+	if _, err := NormalizeContext([]string{"security", "zones", "security-zone", "trust", "int", "eth1"}); err == nil {
+		t.Fatal("ambiguous interface abbreviation should be rejected")
+	}
+	if _, err := NormalizeContext([]string{"security", "zones", "security-zone", "trust", "interf", "eth1"}); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("ambiguous interface abbreviation should be rejected, got %v", err)
+	}
+	got, err = NormalizeContext([]string{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "p"})
+	if err != nil || strings.Join(got, " ") != "security policies from-zone trust to-zone untrust policy p" {
+		t.Fatalf("policy context normalize: %v %v", got, err)
+	}
+}

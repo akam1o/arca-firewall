@@ -45,7 +45,7 @@ func ParseDynamic(text string) Dynamic {
 		switch {
 		case f[1] == "security" && f[2] == "zones" && f[3] == "security-zone":
 			add(&d.Zones, f[4])
-			if len(f) >= 7 && f[5] == "interface" {
+			if len(f) >= 7 && (f[5] == "interfaces" || f[5] == "interface") {
 				add(&d.Interfaces, f[6])
 			}
 		case f[1] == "security" && f[2] == "address-book":
@@ -325,9 +325,9 @@ func completeSecurity(verb string, args []string, dyn Dynamic) []Candidate {
 				return values(dyn.Zones, "zone")
 			}
 			if len(args) == 3 {
-				return list(c("interface", "zone interface"))
+				return list(c("interfaces", "zone interfaces"))
 			}
-			if len(args) == 4 && args[3] == "interface" {
+			if len(args) == 4 && (args[3] == "interfaces" || args[3] == "interface") {
 				return values(dyn.Interfaces, "interface")
 			}
 		}
@@ -601,9 +601,9 @@ func completeEditPath(args []string, dyn Dynamic) []Candidate {
 			return values(dyn.Zones, "zone")
 		}
 		if sub[0] == "zones" && len(sub) == 3 {
-			return list(c("interface", "zone interface"))
+			return list(c("interfaces", "zone interfaces"))
 		}
-		if sub[0] == "zones" && len(sub) == 4 && sub[3] == "interface" {
+		if sub[0] == "zones" && len(sub) == 4 && (sub[3] == "interfaces" || sub[3] == "interface") {
 			return values(dyn.Interfaces, "interface")
 		}
 		if sub[0] == "address-book" && len(sub) == 2 {
@@ -660,6 +660,9 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 				c("applications", "applications"),
 			)
 		}
+		if args[len(args)-1] == "|" {
+			return list(c("match", "include matching lines"), c("except", "exclude matching lines"), c("count", "count lines"))
+		}
 		if args[1] == "flow" && len(args) == 2 {
 			return list(c("session", "active sessions"))
 		}
@@ -672,6 +675,9 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 	case "system":
 		if len(args) == 1 {
 			return list(c("status", "daemon status"), c("events", "recent events"))
+		}
+		if args[len(args)-1] == "|" {
+			return list(c("match", "include matching lines"), c("except", "exclude matching lines"), c("count", "count lines"))
 		}
 	}
 	return nil
@@ -747,7 +753,7 @@ func ValidContext(tokens []string) bool {
 		if tokens[2] != "security-zone" {
 			return false
 		}
-		return len(tokens) == 4 || (len(tokens) == 6 && tokens[4] == "interface")
+		return len(tokens) == 4 || (len(tokens) == 6 && (tokens[4] == "interfaces" || tokens[4] == "interface"))
 	case "policies":
 		if len(tokens) == 2 {
 			return true

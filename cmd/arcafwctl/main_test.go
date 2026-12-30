@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/akam1o/arca-firewall/internal/daemon"
@@ -70,7 +71,7 @@ func TestShellContextAndLoad(t *testing.T) {
 	if start, cands := s.complete("set then "); start < 0 || len(cands) != 2 {
 		t.Fatalf("completion under context: start=%d cands=%v", start, cands)
 	}
-	if ok, _ := s.runLine("up"); !ok || len(s.ctx) != 7 {
+	if ok, _ := s.runLine("up"); !ok || len(s.ctx) != 6 {
 		t.Fatalf("up failed: %v", s.ctx)
 	}
 	if ok, _ := s.runLine("top"); !ok || len(s.ctx) != 0 {
@@ -117,4 +118,113 @@ func TestShellContextAndLoad(t *testing.T) {
 	if loadReq == nil || loadReq.Content == "" {
 		t.Fatalf("load content not sent: %+v", got)
 	}
+}
+
+func TestShellV131(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "test.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var got []daemon.Request
+	var failCommit bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		dec := json.NewDecoder(conn)
+		enc := json.NewEncoder(conn)
+		for {
+			var req daemon.Request
+			if err := dec.Decode(&req); err != nil {
+				return
+			}
+			got = append(got, req)
+			resp := daemon.Response{OK: true}
+			if failCommit && req.Line == "commit and-quit" {
+				resp = daemon.Response{OK: false, Error: "configuration check failed"}
+			}
+			if err := enc.Encode(resp); err != nil {
+				return
+			}
+		}
+	}()
+	c := &client{socket: sock}
+	if err := c.connect(); err != nil {
+		t.Fatal(err)
+	}
+	s := newShell(c)
+	if ok, _ := s.runLine("configure"); !ok || s.mode != "configure" {
+		t.Fatalf("configure failed: %v %s", ok, s.mode)
+	}
+	if ok, _ := s.runLine("edit security policies from-zone trust to-zone untrust policy p1"); !ok || len(s.ctx) != 8 {
+		t.Fatalf("edit failed: %v", s.ctx)
+	}
+	if ok, _ := s.runLine("up"); !ok || len(s.ctx) != 6 {
+		t.Fatalf("up did not remove policy level: %v", s.ctx)
+	}
+	if !strings.Contains(s.contextLine(), "[edit security policies from-zone trust to-zone untrust]") {
+		t.Fatalf("unexpected context line: %q", s.contextLine())
+	}
+	if ok, _ := s.runLine("edit policy allow-web"); !ok || len(s.ctx) != 8 {
+		t.Fatalf("relative edit failed: %v", s.ctx)
+	}
+	if ok, _ := s.runLine("show configuration | display set"); !ok {
+		t.Fatal("scoped show failed")
+	}
+	if last := got[len(got)-1]; last.Context == nil || len(last.Context) != 8 || last.Line != "show configuration | display set" {
+		t.Fatalf("show did not carry context: %+v", last)
+	}
+	// load set terminal reads commands until EOF and transforms them relative
+	// to the current context.
+	inFile := filepath.Join(dir, "terminal.txt")
+	if err := os.WriteFile(inFile, []byte("set match protocol tcp\nset then permit\nEOF\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(inFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	s.editor.In = f
+	if ok, _ := s.runLine("load set terminal"); !ok {
+		t.Fatal("load set terminal failed")
+	}
+	var loadReq *daemon.Request
+	for i := range got {
+		if got[i].Line == "load set" {
+			loadReq = &got[i]
+		}
+	}
+	if loadReq == nil {
+		t.Fatal("load set request not sent")
+	}
+	wantContent := "set security policies from-zone trust to-zone untrust policy allow-web match protocol tcp\nset security policies from-zone trust to-zone untrust policy allow-web then permit\n"
+	if loadReq.Content != wantContent {
+		t.Fatalf("unexpected terminal load content:\nwant: %q\ngot:  %q", wantContent, loadReq.Content)
+	}
+	// Failed commit and-quit must remain in configuration mode.
+	failCommit = true
+	if ok, _ := s.runLine("commit and-quit"); ok || s.mode != "configure" {
+		t.Fatalf("failed commit and-quit should keep configure mode: ok=%v mode=%s", ok, s.mode)
+	}
+	failCommit = false
+	if ok, _ := s.runLine("commit and-quit"); !ok || s.mode != "operational" || s.ctx != nil {
+		t.Fatalf("successful commit and-quit did not exit: ok=%v mode=%s ctx=%v", ok, s.mode, s.ctx)
+	}
+	// Unambiguous command abbreviation and ambiguous rejection.
+	if ok, _ := s.runLine("sh system status"); !ok {
+		t.Fatal("unambiguous show abbreviation failed")
+	}
+	if ok, _ := s.runLine("s system status"); ok {
+		t.Fatal("ambiguous command abbreviation should fail")
+	}
+	c.close()
+	<-done
 }

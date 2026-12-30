@@ -64,8 +64,8 @@ func (c *client) exec(line, mode string) (daemon.Response, error) {
 	return c.execRequest(daemon.Request{Line: line, Mode: mode})
 }
 
-func (c *client) run(line, mode string) bool {
-	resp, err := c.exec(line, mode)
+func (c *client) runContext(line, mode string, ctx []string) bool {
+	resp, err := c.execRequest(daemon.Request{Line: line, Mode: mode, Context: ctx})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return false
@@ -81,6 +81,10 @@ func (c *client) run(line, mode string) bool {
 		}
 	}
 	return true
+}
+
+func (c *client) run(line, mode string) bool {
+	return c.runContext(line, mode, nil)
 }
 
 func (c *client) handleBackup(args []string, mode string) bool {
@@ -133,24 +137,8 @@ func (c *client) handleRestore(args []string) bool {
 	return true
 }
 
-func (c *client) handleLoad(args []string, mode string) bool {
-	if len(args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: load set|merge|override <file>")
-		return false
-	}
-	action := args[0]
-	switch action {
-	case "set", "merge", "override":
-	default:
-		fmt.Fprintln(os.Stderr, "usage: load set|merge|override <file>")
-		return false
-	}
-	data, err := os.ReadFile(args[1])
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		return false
-	}
-	resp, err := c.execRequest(daemon.Request{Line: "load " + action, Content: string(data), Mode: mode})
+func (c *client) loadContent(action, content, mode string, ctx []string) bool {
+	resp, err := c.execRequest(daemon.Request{Line: "load " + action, Content: content, Mode: mode, Context: ctx})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return false
@@ -168,12 +156,17 @@ func (c *client) handleLoad(args []string, mode string) bool {
 	return true
 }
 
+var shellCommands = []string{
+	"configure", "exit", "quit", "help", "backup", "restore", "load",
+	"show", "run", "set", "delete", "activate", "deactivate", "insert", "rename",
+	"commit", "rollback", "edit", "up", "top",
+}
+
 type shell struct {
 	c      *client
 	mode   string
 	ctx    []string
 	dyn    cli.Dynamic
-	dynOK  bool
 	editor *cli.Editor
 }
 
@@ -189,10 +182,14 @@ func (s *shell) prompt() string {
 	if s.mode != "configure" {
 		return "arca-fw> "
 	}
-	if len(s.ctx) > 0 {
-		return "arca-fw# [edit " + strings.Join(s.ctx, " ") + "] "
-	}
 	return "arca-fw# "
+}
+
+func (s *shell) contextLine() string {
+	if s.mode == "configure" && len(s.ctx) > 0 {
+		return "[edit " + strings.Join(s.ctx, " ") + "]"
+	}
+	return ""
 }
 
 func (s *shell) refreshDynamic() {
@@ -201,7 +198,6 @@ func (s *shell) refreshDynamic() {
 		return
 	}
 	s.dyn = cli.ParseDynamic(resp.Output)
-	s.dynOK = true
 }
 
 func (s *shell) complete(line string) (int, []cli.Candidate) {
@@ -209,16 +205,80 @@ func (s *shell) complete(line string) (int, []cli.Candidate) {
 	return cli.Complete(line, s.ctx, s.mode, s.dyn)
 }
 
-// runLine executes one CLI line and returns false on error. The second result
-// is false when the interactive session should quit.
+func transformContent(content string, ctx []string) string {
+	if len(ctx) == 0 {
+		return content
+	}
+	lines := strings.Split(content, "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		lines[i] = cli.ApplyContext(trimmed, ctx)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (s *shell) handleLoad(args []string) bool {
+	if len(args) < 1 || len(args) > 2 {
+		fmt.Fprintln(os.Stderr, "usage: load set|merge|override <file|terminal>")
+		return false
+	}
+	action, err := cli.Resolve(args[0], "set", "merge", "override")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return false
+	}
+	var content string
+	if len(args) == 2 && args[1] == "terminal" {
+		fmt.Println("Enter configuration commands, one per line. End with EOF.")
+		block, err := s.editor.ReadBlock()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return false
+		}
+		content = block
+	} else if len(args) == 2 {
+		data, err := os.ReadFile(args[1])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return false
+		}
+		content = string(data)
+	} else {
+		fmt.Fprintln(os.Stderr, "usage: load set|merge|override <file|terminal>")
+		return false
+	}
+	content = transformContent(content, s.ctx)
+	return s.c.loadContent(action, content, s.mode, s.ctx)
+}
+
+func isAndQuit(fields []string) bool {
+	if len(fields) != 2 || fields[0] != "commit" {
+		return false
+	}
+	sub, err := cli.Resolve(fields[1], "check", "confirmed", "and-quit")
+	return err == nil && sub == "and-quit"
+}
+
+// runLine executes one CLI line and returns (ok, keepRunning).
 func (s *shell) runLine(line string) (bool, bool) {
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return true, true
 	}
 	fields := strings.Fields(line)
+	cmd, err := cli.Resolve(fields[0], shellCommands...)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return false, true
+	}
+	fields[0] = cmd
+	line = strings.Join(fields, " ")
+
 	if s.mode == "configure" {
-		switch fields[0] {
+		switch cmd {
 		case "edit":
 			if len(fields) == 1 {
 				return true, true
@@ -227,16 +287,15 @@ func (s *shell) runLine(line string) (bool, bool) {
 			if len(s.ctx) > 0 && !hasPrefix(path, s.ctx) {
 				path = append(append([]string(nil), s.ctx...), path...)
 			}
-			if !cli.ValidContext(path) {
-				fmt.Fprintln(os.Stderr, "error: invalid configuration path")
+			normalized, err := cli.NormalizeContext(path)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "error:", err)
 				return false, true
 			}
-			s.ctx = append([]string(nil), path...)
+			s.ctx = normalized
 			return true, true
 		case "up":
-			if len(s.ctx) > 0 {
-				s.ctx = s.ctx[:len(s.ctx)-1]
-			}
+			s.ctx = cli.ParentContext(s.ctx)
 			return true, true
 		case "top":
 			s.ctx = nil
@@ -270,9 +329,19 @@ func (s *shell) runLine(line string) (bool, bool) {
 	case "restore":
 		return s.c.handleRestore(fields[1:]), true
 	case "load":
-		return s.c.handleLoad(fields[1:], s.mode), true
+		return s.handleLoad(fields[1:]), true
+	case "commit":
+		andQuit := isAndQuit(fields)
+		if !s.c.runContext(line, s.mode, s.ctx) {
+			return false, true
+		}
+		if andQuit {
+			s.mode = "operational"
+			s.ctx = nil
+		}
+		return true, true
 	}
-	return s.c.run(line, s.mode), true
+	return s.c.runContext(line, s.mode, s.ctx), true
 }
 
 func (s *shell) interactive() {
@@ -282,16 +351,18 @@ func (s *shell) interactive() {
 	}
 	defer s.c.close()
 	for {
+		if cl := s.contextLine(); cl != "" {
+			fmt.Fprintln(os.Stdout, cl)
+		}
 		line, err := s.editor.ReadLine(s.prompt(), s.complete)
 		if err != nil {
 			fmt.Println()
 			return
 		}
-		ok, cont := s.runLine(line)
+		_, cont := s.runLine(line)
 		if !cont {
 			return
 		}
-		_ = ok
 	}
 }
 
