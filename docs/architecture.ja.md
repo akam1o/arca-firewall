@@ -303,6 +303,31 @@ arca-firewalld
   `edit-config` は候補全体を置換し、startup データストア、サブツリーフィルタは
   未実装です。候補の `<lock>`/`<unlock>` は CLI の設定ロックと共有されます（v0.11）。
 
+## REST API・Terraform・Ansible（v0.24）
+
+- `internal/restapi` が `--rest-addr`（既定で無効）で HTTPS 専用 REST API を提供し、
+  TLS 証明書／鍵とユーザーファイルによる HTTP Basic 認証を必須とします。宣言的な
+  完全設定エンドポイント（`PUT /api/v1/config`、`POST /api/v1/validate`）、
+  status／config 読み取り、監視読み取り（sessions、policies、NAT、zones、network、
+  system、audit）を公開します。
+- `daemon.Engine` に `RESTConfig`、`RESTValidate`、`RESTApply` を追加しました。
+  正規化した提案設定を確定設定と比較し、同一の適用はデータプレーン適用や新規
+  リビジョンなしで `changed:false` を返します。検証は変更前に実行するため、無効な
+  更新は確定／候補／確定待ち／稼働状態を変更しません。データプレーン適用失敗時は
+  既存の復元経路を使用します。有効な変更は確定待ちを解除し、リビジョンを記録し、
+  状態を永続化して監査します。
+- REST の書き込み／検証は RBAC 有効が必要（適用は `admin`、検証は `operator`）、
+  読み取りは認証済みユーザーなら可能です。完全な config／set 出力は
+  `include_secrets=true` を指定した RBAC 有効な admin にのみ返し、それ以外は秘密情報を
+  伏せます。
+- `integrations/terraform-provider-arca-firewall` は REST API を使う独立した
+  Terraform Plugin SDK v2 モジュールで、`arca_firewall_config` リソース／データソースを
+  提供します。同一設定は no-op、JSON 差分は意味的に比較し、Read でドリフト検出、
+  destroy は state のみ削除します。
+- `integrations/ansible` に `akam1o.arca_firewall` モジュール
+  `arca_firewall_config`（JSON／set 適用、validate による check mode、冪等な changed
+  結果）と `arca_firewall_info` を追加しました。
+
 ## Web UI（v0.23）
 
 - `internal/webui` が `--web-addr`（既定で無効）で HTTPS 専用の Web UI と JSON API を

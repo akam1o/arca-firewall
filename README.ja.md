@@ -161,6 +161,25 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### REST API・Terraform プロバイダー・Ansible モジュール（v0.24）
+
+- 認証付き HTTPS REST API（`--rest-addr`、`--rest-tls-cert`、`--rest-tls-key`、
+  `--rest-users`、既定で無効）で宣言的な `PUT /api/v1/config`、検証、status、
+  config、sessions、policies、NAT、zones、network、system、audit エンドポイントを
+  提供。
+- 完全設定の冪等適用: 同一設定の再適用はデータプレーン適用や新規リビジョンなしで
+  `changed:false` を返し、無効な更新は確定／候補／確定待ち／稼働設定を変更しません。
+  適用失敗時は直前の設定へ復元します。
+- RBAC をサーバー側で適用（書き込み／検証は RBAC 有効が必要、適用は admin、検証は
+  operator）。秘密情報は admin が `include_secrets=true` を指定しない限り伏せ、操作を
+  監査します。
+- Terraform プロバイダー（`integrations/terraform-provider-arca-firewall`）:
+  `arca_firewall_config` リソース／データソース、JSON の意味的差分抑制、ドリフト検出、
+  非破壊的な destroy。
+- Ansible コレクションモジュール（`integrations/ansible`）:
+  check mode／検証対応の `arca_firewall_config` と `arca_firewall_info`。
+- 詳細は [docs/rest-api.ja.md](docs/rest-api.ja.md) を参照。
+
 ### Web UI ダッシュボード・セッション表示・候補設定ワークフロー（v0.23）
 
 - 認証付き HTTPS Web UI（`--web-addr`、`--web-tls-cert`、`--web-tls-key`、
@@ -291,7 +310,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.23.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.24.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

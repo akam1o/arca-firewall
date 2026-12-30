@@ -1,0 +1,168 @@
+# REST API・Terraform・Ansible（v0.24）
+
+[English](rest-api.md) | 日本語
+
+v0.24 では、宣言的な設定管理のための認証付き HTTPS REST API と、Terraform
+プロバイダー／Ansible モジュール連携を追加しました。同じ設定を再適用しても変更は
+発生せず、無効な更新は稼働設定・候補設定・確定待ち期限・データプレーンを変更しません。
+
+## REST API の有効化
+
+REST API は既定で無効です。`--rest-addr` と TLS 証明書／鍵、ユーザーファイル
+（Web UI と同じ形式）を指定して有効化します:
+
+```
+arca-firewalld --rest-addr 127.0.0.1:9445 \
+  --rest-tls-cert /etc/arca-firewall/web-tls.crt \
+  --rest-tls-key /etc/arca-firewall/web-tls.key \
+  --rest-users /etc/arca-firewall/web_users
+```
+
+- HTTPS（TLS 1.2 以上）と HTTP Basic 認証は必須です。証明書／鍵やユーザーが
+  なければ起動を拒否します。
+- ユーザーファイル（0600）は `username:password` または
+  `username:sha256:<hex>`（`#` コメント可）の 1 行 1 件です。
+- Debian のサービスは `ARCA_REST_ADDR`、`ARCA_REST_TLS_CERT`、`ARCA_REST_TLS_KEY`、
+  `ARCA_REST_USERS` を渡します（既定は Web UI の証明書／ユーザーファイル。
+  `web.env.example` 参照）。
+- 設定の書き込みと検証には RBAC の有効化（`set system rbac enabled true`）が必要です。
+  読み取りは認証済みユーザーなら可能です。検証は `operator` 以上、適用は `admin` が
+  必要です。
+- 秘密情報は既定で伏せます（`set` 出力）。`GET /api/v1/config?include_secrets=true`
+  は RBAC 有効な `admin` のみに完全な JSON 設定と伏せ字なしの set 出力を返します。
+
+## エンドポイント
+
+| メソッド | パス | 説明 |
+| --- | --- | --- |
+| GET | `/api/v1/health` | 死活確認（`{"status":"ok"}`） |
+| GET | `/api/v1/status` | システム／ダッシュボード概要、設定ハッシュ、リビジョン |
+| GET | `/api/v1/config` | 確定設定: `hash`、`revision`、伏せ字の `set`。admin は `?include_secrets=true` で完全な `config`／`set` |
+| PUT | `/api/v1/config` | 完全設定を検証して冪等に適用 |
+| POST | `/api/v1/validate` | 提案設定を変更せずに検証 |
+| GET | `/api/v1/sessions` | アクティブ／終了済みセッション（任意で `source`、`protocol`、`limit`） |
+| GET | `/api/v1/policies` | 稼働ポリシーとヒット／診断 |
+| GET | `/api/v1/nat` | 稼働 NAT ルールと試行回数 |
+| GET | `/api/v1/zones` | ゾーンマトリクス（有効な許可／全ルール数） |
+| GET | `/api/v1/network` | 設定済みインターフェースとゾーン |
+| GET | `/api/v1/system` | 装置／HA／確定待ち／ロック／RBAC 状態 |
+| GET | `/api/v1/audit` | 直近の監査エントリ（新しい順） |
+
+### 設定リクエスト形式
+
+`PUT /api/v1/config` と `POST /api/v1/validate` はラッパー形式または生の JSON 設定を
+受け付けます:
+
+```json
+{
+  "format": "json",
+  "config": {"schema_version": 1, "hostname": "fw1", "zones": ["trust"], "interfaces": {"eth1": "trust"}},
+  "comment": "terraform apply",
+  "dry_run": false
+}
+```
+
+```json
+{"format": "set", "content": "set system hostname fw1\nset zone trust\nset interface eth1 zone trust"}
+```
+
+- `format: "json"` は完全な設定オブジェクトを扱います（ラッパーなしの生 JSON も可）。
+- `format: "set"` は SRX 風の `set`／`delete` コマンドを新しい既定設定へ適用します
+  （完全な希望設定）。
+- `comment` は設定変更時のリビジョンコメントになります。
+- `dry_run: true`（または `?dry_run=true`）は適用せずに検証結果のみ返します。
+
+### 冪等性と無効な更新
+
+- サーバーは提案設定を正規化して確定設定と比較します。同一（かつ確定待ちの一時適用が
+  ない）場合はデータプレーン適用・新規リビジョン・候補変更なしで
+  `{"changed":false,"hash":"...","revision":N,"message":"no changes"}` を返します。
+- 無効な設定は変更前に検証し、HTTP 400（設定パスと理由を含む
+  `configuration check failed: ...`）を返します。確定設定、候補設定、確定待ち期限、
+  リビジョン、稼働データプレーンは変更されません。
+- 有効な設定のデータプレーン適用に失敗した場合は `commit` と同じ復元経路で直前の
+  設定へ戻し、確定設定とリビジョンは更新しません。
+- 有効な変更は原子的に適用し、確定待ちの一時適用を解除し、認証ユーザーとコメントで
+  リビジョンを記録し、`{"changed":true,"hash":"...","revision":N,"message":"configuration applied","diff":"..."}`
+  （差分は伏せ字）を返します。
+- 操作と失敗は監査ログ（`commit`／`validate` の実行者、時刻、結果）に記録します。
+
+### ステータスコード
+
+- `200`: 成功（`changed:false` と検証結果を含む）
+- `400`: JSON／設定の不正、未対応形式、設定検証エラー
+- `401`: Basic 認証の欠落／不一致
+- `403`: RBAC 無効での書き込み／検証、権限不足
+- `409`: stale candidate 競合（予約）
+- `500`: データプレーン適用／永続化失敗
+
+## 使用例
+
+```sh
+curl -u admin:secret https://127.0.0.1:9445/api/v1/status
+curl -u admin:secret https://127.0.0.1:9445/api/v1/config
+
+curl -u admin:secret -X POST https://127.0.0.1:9445/api/v1/validate \
+  -H 'Content-Type: application/json' \
+  -d '{"format":"json","config":{"hostname":"fw1","zones":["trust"],"interfaces":{"eth1":"trust"}}}'
+
+# 2 回目の同一リクエストは changed:false を返す
+curl -u admin:secret -X PUT https://127.0.0.1:9445/api/v1/config \
+  -H 'Content-Type: application/json' \
+  -d '{"format":"json","config":{"hostname":"fw1","zones":["trust"],"interfaces":{"eth1":"trust"}},"comment":"deploy"}'
+```
+
+## Terraform プロバイダー
+
+ソース: `integrations/terraform-provider-arca-firewall/`（独立 Go モジュール）。
+
+- リソース `arca_firewall_config`: `configuration`（JSON 文字列または
+  `format = "set"` のコマンド）、`comment`、計算属性 `hash`／`revision`／`diff`。
+- Create/Update は `PUT /api/v1/config` を呼びます。同一設定は no-op
+  （`changed:false`）。無効な更新は失敗し、サーバー状態を変更しません。JSON の
+  意味的等価性は plan の差分抑制に使います。
+- Read は `GET /api/v1/config?include_secrets=true` でドリフトを検出します。
+- `terraform destroy` は state のみ削除し、ファイアウォール設定は保持します。
+- データソース `arca_firewall_config` は稼働設定を読み取ります。
+
+ビルド: `cd integrations/terraform-provider-arca-firewall && go build -o terraform-provider-arca .`
+詳細は同ディレクトリの `README.md` と `examples/main.tf` を参照。
+
+## Ansible モジュール
+
+ソース: `integrations/ansible/`（コレクション `akam1o.arca_firewall`）。
+
+- `arca_firewall_config`: 完全な JSON／set 形式設定を `PUT /api/v1/config` で適用し、
+  `changed`、`hash`、`revision`、`diff` を返します。check mode は
+  `POST /api/v1/validate` を呼び、適用せずに `changed`／`diff` を返します。無効な
+  設定はサーバーを変更せず失敗します。
+- `arca_firewall_info`: status、config、sessions、policies、NAT、ゾーン、
+  ネットワーク、システム、監査を読み取ります。
+
+`integrations/ansible/README.md` と `playbooks/example.yml` を参照。
+
+## 検証結果（v0.24）
+
+- REST API テストで HTTPS／認証、設定 GET（伏せ字／admin の秘密情報）、PUT の
+  JSON／生 JSON／set 形式、dry-run 検証、不正 JSON／設定のステータスコード、
+  権限エラーのマッピング、読み取りエンドポイントを確認しました。
+- デーモンテストで REST の RBAC、秘密情報の伏せ字、無効更新が確定／候補／確定待ち／
+  データプレーンを変更しないこと、同一設定の再適用が適用呼び出し・リビジョンを増やさ
+  ないこと、有効な適用のリビジョン／差分記録、適用失敗時の復元、RBAC 無効時の拒否を
+  確認しました。
+- Terraform プロバイダーテストで JSON／set の差分抑制、リソースの Create/Read/無効
+  Update の安全性、Delete no-op、データソース読み取りを TLS REST テストサーバーで
+  確認しました。
+- Ansible モジュールの Python ファイルを `py_compile` で構文確認しました。
+
+## 制約
+
+- REST API は完全設定の宣言的更新（`PUT /api/v1/config`）であり、オブジェクト単位の
+  CRUD ではありません。候補ロック・編集・確定待ちの操作は CLI／NETCONF／Web UI／
+  gRPC に残ります。
+- REST API は必須 HTTPS 上の HTTP Basic 認証のみで、Bearer トークン／OAuth／mTLS や
+  サーバーセッションは未実装です。
+- Terraform プロバイダーは秘密情報を含む読み取りと書き込みに RBAC admin 認証情報が
+  必要です。`destroy` はファイアウォール設定をリセットしません。
+- Ansible モジュールは Python の Ansible 実行環境と REST API 有効化が必要で、ライブ
+  `ansible-playbook` を使った専用コレクションテストは同梱していません。

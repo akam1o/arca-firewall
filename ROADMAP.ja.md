@@ -4,7 +4,7 @@
 
 arca-firewall は、ゾーン間の通信をセッション単位で制御する Linux 向けファイアウォールを目指す。最初の利用例は、社内ネットワークから外部への HTTPS 接続とその応答を許可し、外部からの新規接続を拒否する構成とする。
 
-## v0.23.0 時点の実装状況
+## v0.24.0 時点の実装状況
 
 単体構成に加え、[HA](docs/ha.ja.md)、[拠点間 IPsec](docs/ipsec.ja.md)、[NETCONF](docs/netconf.ja.md)、[Suricata 連携](docs/suricata.ja.md) を実装した。現状の主な制約と対応予定は以下のとおり。
 
@@ -20,15 +20,15 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 - IPsec の NAT-T／ESP over UDP、証明書（RSA 署名）認証、IPv6 端点・セレクタ、複数トラフィックセレクタペアを実装した。トンネル停止時は保護対象通信をトンネルの drop ルートに留める。詳細は [docs/ipsec.ja.md](docs/ipsec.ja.md) を参照（v0.21）。
 - Suricata インライン IPS モードは検知した 5-tuple フローを遮断し、検査障害時のフェイルオープン／フェイルクローズと通知に対応する。脅威情報フィードは IPv4/IPv6/CIDR の送信元ブロックを登録し、更新失敗時に前回の正常データを保持する。詳細は [docs/suricata.ja.md](docs/suricata.ja.md) と [docs/threat-feeds.ja.md](docs/threat-feeds.ja.md) を参照（v0.22）。
 - 認証付き HTTPS Web UI がダッシュボード、ポリシー／NAT へのセッション追跡、ゾーンマトリクス、ネットワーク／システム／監査表示、共有ロックと RBAC／CSRF 検証付きの候補編集（Compare、Commit Check、Commit Confirmed、Commit）を提供する。詳細は [docs/web-ui.ja.md](docs/web-ui.ja.md) を参照（v0.23）。
+- 認証付き HTTPS REST API が冪等な完全設定適用と検証（無効更新時の安全性を含む）を提供し、Terraform プロバイダーと Ansible モジュールを追加した。詳細は [docs/rest-api.ja.md](docs/rest-api.ja.md) を参照（v0.24）。
 - VPP プラグインは複数 VPP ワーカーに対応し、共有状態をスレッドセーフに保護する。ワーカー数別のスループット、接続/秒、セッション数、p99 遅延のラボ測定結果は [docs/performance.ja.md](docs/performance.ja.md) に公開（v0.12）。HA はセッションを差分同期し、定期および失敗時に全体再同期する（v0.18）。
 
-## v0.24 以降の開発計画案
+## v0.25 以降の開発計画案
 
 バージョンは開発順序の目安で、リリース日は未定。設定履歴、監視、API は arca-router と操作方法を揃える方針とする。
 
 | 段階 | 開発範囲 | 完了条件 |
 | --- | --- | --- |
-| v0.24 | REST API、Terraform、Ansible | 同じ設定を再適用しても差分が生じず、無効な変更は稼働設定に影響を与えない |
 | v0.25 | FRR 連携、BGP、OSPF、BFD | 経路の学習・撤回と障害時の収束を確認し、経路変更後も正しいゾーンポリシーを適用する |
 | v0.26 | 本番運用試験 | 対応環境別に長時間負荷、障害復旧、更新、切り戻しの試験条件と結果、既知の制約を公開する |
 

@@ -334,6 +334,32 @@ touching the data plane.
   startup datastore and subtree filtering are not implemented. Candidate
   `<lock>`/`<unlock>` shares the CLI configuration lock (v0.11).
 
+## REST API, Terraform and Ansible (v0.24)
+
+- `internal/restapi` serves an HTTPS-only REST API on `--rest-addr` (disabled by
+  default) with mandatory TLS certificate/key and HTTP Basic auth from a users
+  file. It exposes declarative full-configuration endpoints (`PUT
+  /api/v1/config`, `POST /api/v1/validate`), status/config reads and
+  monitoring reads (sessions, policies, NAT, zones, network, system, audit).
+- `daemon.Engine` adds `RESTConfig`, `RESTValidate` and `RESTApply`. Normalized
+  proposed configuration is compared with the committed configuration; an
+  identical apply returns `changed:false` without a data-plane apply or new
+  revision. Validation runs before any mutation, so invalid updates leave the
+  committed/candidate/pending/running state intact; data-plane apply failures
+  use the existing restore-on-failure path. Valid changes clear pending
+  confirmed commits, append a revision, persist state and are audited.
+- REST writes/validation require RBAC enabled (`admin` for apply, `operator`
+  for validate); reads allow any authenticated user. Full config/set output is
+  returned only to an RBAC-enabled admin requesting `include_secrets=true`;
+  otherwise secrets are redacted.
+- `integrations/terraform-provider-arca-firewall` is a standalone Terraform
+  Plugin SDK v2 module with an `arca_firewall_config` resource/data source
+  using the REST API; identical configs are no-ops, JSON diffs are compared
+  semantically, Read detects drift, and destroy only removes state.
+- `integrations/ansible` contains `akam1o.arca_firewall` modules:
+  `arca_firewall_config` (JSON/set apply, check mode via validate, idempotent
+  changed result) and `arca_firewall_info`.
+
 ## Web UI (v0.23)
 
 - `internal/webui` serves an HTTPS-only Web UI and JSON API on `--web-addr`

@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.23）
+## 対応環境（v0.24）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -145,6 +145,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   ロック・編集・検証・ハッシュ検証付き確定を行う Web 用デーモンメソッドを追加しました。
   既存の CLI／NETCONF／gRPC の挙動と設定スキーマは互換です
   （[web-ui.ja.md](web-ui.ja.md) 参照）。
+- v0.24 では任意の REST API HTTPS サーバ（`--rest-addr`、`--rest-tls-cert`、
+  `--rest-tls-key`、`--rest-users`、既定で無効）、冪等な完全設定エンドポイント
+  （`/api/v1/config`、`/api/v1/validate`、status／監視読み取り）、`integrations/`
+  配下の独立した Terraform／Ansible 連携を追加しました。既存の設定スキーマと管理
+  インターフェースは互換です（[rest-api.ja.md](rest-api.ja.md) 参照）。
 
 ## 既知の制約
 

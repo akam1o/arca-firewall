@@ -1,0 +1,180 @@
+# REST API, Terraform and Ansible (v0.24)
+
+English | [日本語](rest-api.ja.md)
+
+v0.24 adds an authenticated HTTPS REST API for declarative configuration
+management, plus Terraform provider and Ansible module integrations. Applying
+an identical configuration is a no-op, and invalid updates leave the running
+configuration, candidate, pending deadline and data plane untouched.
+
+## Enabling the REST API
+
+The REST API is disabled by default. Enable it with `--rest-addr` and provide
+TLS certificate/key files and a users file (the same format as the Web UI):
+
+```
+arca-firewalld --rest-addr 127.0.0.1:9445 \
+  --rest-tls-cert /etc/arca-firewall/web-tls.crt \
+  --rest-tls-key /etc/arca-firewall/web-tls.key \
+  --rest-users /etc/arca-firewall/web_users
+```
+
+- HTTPS (TLS 1.2+) and HTTP Basic authentication are mandatory; `Start`
+  refuses to listen without a certificate/key and at least one user.
+- The users file (mode 0600) contains `username:password` or
+  `username:sha256:<hex>` entries (`#` comments allowed).
+- The Debian service passes `ARCA_REST_ADDR`, `ARCA_REST_TLS_CERT`,
+  `ARCA_REST_TLS_KEY` and `ARCA_REST_USERS` (defaults point at the Web UI
+  certificate/users; see `web.env.example`).
+- Configuration writes and validation require RBAC to be enabled
+  (`set system rbac enabled true`). Reads work for any authenticated user.
+  Validation requires `operator` or `admin`; applying configuration requires
+  `admin`.
+- Secrets are redacted by default (`set` output); `GET /api/v1/config?include_secrets=true`
+  returns the full JSON config and unredacted set output only for an
+  RBAC-enabled `admin`.
+
+## Endpoints
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/v1/health` | Liveness (`{"status":"ok"}`) |
+| GET | `/api/v1/status` | System/dashboard summary, config hash and revision |
+| GET | `/api/v1/config` | Committed config: `hash`, `revision`, redacted `set`; add `?include_secrets=true` as admin for full `config`/`set` |
+| PUT | `/api/v1/config` | Idempotently validate and apply a complete configuration |
+| POST | `/api/v1/validate` | Validate a proposed configuration without changing anything |
+| GET | `/api/v1/sessions` | Active/recently ended sessions (optional `source`, `protocol`, `limit` query) |
+| GET | `/api/v1/policies` | Running policies with hits/diagnostics |
+| GET | `/api/v1/nat` | Running NAT rules with attempts |
+| GET | `/api/v1/zones` | Zone matrix (enabled permit/total rule counts) |
+| GET | `/api/v1/network` | Configured interfaces and zones |
+| GET | `/api/v1/system` | Device/HA/pending/lock/RBAC status |
+| GET | `/api/v1/audit` | Recent audit entries (newest first) |
+
+### Configuration request format
+
+`PUT /api/v1/config` and `POST /api/v1/validate` accept either a wrapper or a
+raw JSON config:
+
+```json
+{
+  "format": "json",
+  "config": {"schema_version": 1, "hostname": "fw1", "zones": ["trust"], "interfaces": {"eth1": "trust"}},
+  "comment": "terraform apply",
+  "dry_run": false
+}
+```
+
+```json
+{"format": "set", "content": "set system hostname fw1\nset zone trust\nset interface eth1 zone trust"}
+```
+
+- `format: "json"` takes a complete configuration object (also accepted as the
+  raw request body without a wrapper).
+- `format: "set"` applies SRX-style `set`/`delete` commands to a fresh default
+  configuration (complete desired configuration).
+- `comment` is recorded as the revision comment when the configuration changes.
+- `dry_run: true` (or `?dry_run=true`) runs validation and returns the
+  `ValidateResult` without applying.
+
+### Idempotency and invalid updates
+
+- The server normalizes the proposed configuration and compares it with the
+  committed configuration. If identical (and no pending confirmed commit is
+  active), it returns `{"changed":false,"hash":"...","revision":N,"message":"no changes"}`
+  without a data-plane apply, new revision or candidate change.
+- Invalid configuration is validated before any mutation: the server returns
+  HTTP 400 (`configuration check failed: ...` with the configuration path and
+  reason) and leaves the committed configuration, candidate, pending deadline,
+  revisions and running data plane intact.
+- If applying a valid configuration fails in the data plane, the previous
+  configuration is restored using the same fail-safe path as `commit`; the
+  committed configuration and revision are not updated.
+- A valid changed update applies atomically, clears any pending confirmed
+  commit, records a revision with the authenticated username and comment, and
+  returns `{"changed":true,"hash":"...","revision":N,"message":"configuration applied","diff":"..."}`
+  (diff redacted).
+- Actions and failures are recorded in the audit log (`commit`/`validate`
+  actions with author, time and outcome).
+
+### Status codes
+
+- `200`: success (including `changed:false` and validation results)
+- `400`: malformed JSON/config, unsupported format, or invalid configuration
+- `401`: missing/invalid HTTP Basic credentials
+- `403`: RBAC disabled for writes/validation, or insufficient role
+- `409`: reserved for stale-candidate conflicts
+- `500`: data-plane apply/persist failure
+
+## Examples
+
+```sh
+# Read status and redacted config
+curl -u admin:secret https://127.0.0.1:9445/api/v1/status
+curl -u admin:secret https://127.0.0.1:9445/api/v1/config
+
+# Validate (does not change running configuration)
+curl -u admin:secret -X POST https://127.0.0.1:9445/api/v1/validate \
+  -H 'Content-Type: application/json' \
+  -d '{"format":"json","config":{"hostname":"fw1","zones":["trust"],"interfaces":{"eth1":"trust"}}}'
+
+# Idempotent apply: second identical request returns changed:false
+curl -u admin:secret -X PUT https://127.0.0.1:9445/api/v1/config \
+  -H 'Content-Type: application/json' \
+  -d '{"format":"json","config":{"hostname":"fw1","zones":["trust"],"interfaces":{"eth1":"trust"}},"comment":"deploy"}'
+```
+
+## Terraform provider
+
+Source: `integrations/terraform-provider-arca-firewall/` (standalone Go module).
+
+- Resource `arca_firewall_config` with `configuration` (JSON string or
+  `format = "set"` commands), `comment`, computed `hash`/`revision`/`diff`.
+- Create/Update calls `PUT /api/v1/config`; identical configuration is a
+  no-op (`changed:false`). Invalid updates fail and do not change state or the
+  server. JSON semantic equality is suppressed in plans.
+- Read uses `GET /api/v1/config?include_secrets=true` to detect drift.
+- `terraform destroy` only removes state (retains firewall configuration).
+- Data source `arca_firewall_config` reads running configuration.
+
+Build: `cd integrations/terraform-provider-arca-firewall && go build -o terraform-provider-arca .`
+See its `README.md` and `examples/main.tf`.
+
+## Ansible modules
+
+Source: `integrations/ansible/` (collection `akam1o.arca_firewall`).
+
+- `arca_firewall_config`: applies a complete JSON or set-format configuration
+  through `PUT /api/v1/config`; returns `changed`, `hash`, `revision`, `diff`.
+  Check mode calls `POST /api/v1/validate` and reports `changed`/`diff` without
+  applying; invalid configuration fails without changing the server.
+- `arca_firewall_info`: reads status, config, sessions, policies, NAT rules,
+  zone matrix, network, system or audit entries.
+
+See `integrations/ansible/README.md` and `playbooks/example.yml`.
+
+## Verification (v0.24)
+
+- REST API tests cover HTTPS/auth, config GET (redacted/secret admin), PUT
+  JSON/raw JSON/set formats, dry-run validation, invalid JSON/config status
+  codes, permission mapping and read endpoints.
+- Daemon tests cover RBAC on REST reads/writes, secret redaction, invalid
+  update leaving committed/candidate/pending/data plane intact, idempotent
+  reapply producing no apply call or revision, valid apply recording a revision
+  and diff, apply-failure restore, and RBAC-disabled denial.
+- Terraform provider tests cover semantic JSON/set diff suppression, resource
+  Create/Read/Update error safety, Delete no-op and data source read against a
+  TLS REST test server.
+- Ansible module Python files are syntax-checked (`py_compile`).
+
+## Limitations
+
+- REST API is full-configuration declarative (`PUT /api/v1/config`), not a
+  per-object CRUD API; candidate lock/edit/commit-confirmed workflows remain in
+  CLI/NETCONF/Web UI/gRPC.
+- REST API uses HTTP Basic auth over mandatory HTTPS; bearer tokens/OAuth/mTLS
+  and server-side sessions are not implemented.
+- Terraform provider requires an RBAC admin credential for reads with secrets
+  and writes; `destroy` does not reset firewall configuration.
+- Ansible modules require Python Ansible runtime and the REST API enabled; no
+  dedicated collection tests with a live `ansible-playbook` are bundled.

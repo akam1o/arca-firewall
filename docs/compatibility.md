@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.23)
+## Supported platforms (v0.24)
 
 | Component | Supported |
 | --- | --- |
@@ -153,6 +153,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   routes, and Web-specific daemon methods for candidate locking, editing,
   validation and hash-checked commits. Existing CLI/NETCONF/gRPC behavior and
   configuration schema remain compatible. See [web-ui.md](web-ui.md).
+- v0.24 adds the optional REST API HTTPS server (`--rest-addr`,
+  `--rest-tls-cert`, `--rest-tls-key`, `--rest-users`; disabled by default),
+  idempotent full-configuration endpoints (`/api/v1/config`,
+  `/api/v1/validate`, status/monitoring reads) and standalone Terraform/Ansible
+  integrations under `integrations/`. Existing configuration schema and
+  management interfaces remain compatible. See [rest-api.md](rest-api.md).
 
 ## Known limitations
 

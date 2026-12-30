@@ -182,6 +182,27 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### REST API, Terraform provider and Ansible modules (v0.24)
+
+- Authenticated HTTPS REST API (`--rest-addr`, `--rest-tls-cert`,
+  `--rest-tls-key`, `--rest-users`; disabled by default) with declarative
+  `PUT /api/v1/config`, validation, status, config, session, policy, NAT,
+  zone, network, system and audit endpoints.
+- Idempotent full-configuration apply: reapplying identical configuration
+  returns `changed:false` with no data-plane apply or new revision; invalid
+  updates leave committed/candidate/pending/running configuration intact;
+  apply failures restore the previous configuration.
+- RBAC enforced server-side (writes/validation require RBAC enabled; admin for
+  apply, operator for validate); secrets redacted unless admin requests
+  `include_secrets=true`; actions audited.
+- Terraform provider (`integrations/terraform-provider-arca-firewall`) with
+  `arca_firewall_config` resource/data source, semantic JSON diff suppression,
+  drift detection and non-destructive destroy.
+- Ansible collection modules (`integrations/ansible`): `arca_firewall_config`
+  with check mode/validate and `arca_firewall_info`.
+- See [docs/rest-api.md](docs/rest-api.md) for endpoints, examples and
+  limitations.
+
 ### Web UI dashboard, session viewer and candidate workflow (v0.23)
 
 - Authenticated HTTPS Web UI (`--web-addr`, `--web-tls-cert`, `--web-tls-key`,
@@ -324,7 +345,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.23.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.24.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

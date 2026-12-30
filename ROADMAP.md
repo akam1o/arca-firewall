@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.23.0
+## Status at v0.24.0
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -20,15 +20,15 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - IPsec NAT-T and ESP over UDP, certificate (RSA signature) authentication, IPv6 endpoints/selectors, and multiple traffic-selector pairs are implemented; tunnel failure keeps protected traffic on the tunnel drop route; see [docs/ipsec.md](docs/ipsec.md) (v0.21).
 - Suricata inline IPS mode blocks the triggering 5-tuple flow with fail-open/fail-closed inspection failure handling and notification; threat intelligence feeds install IPv4/IPv6/CIDR source blocks and retain the last good feed on update failure; see [docs/suricata.md](docs/suricata.md) and [docs/threat-feeds.md](docs/threat-feeds.md) (v0.22).
 - The authenticated HTTPS Web UI provides dashboard, session tracing to policy/NAT, zone matrix, network/system/audit views and candidate editing with Compare, Commit Check, Commit Confirmed and Commit under RBAC/CSRF enforcement and shared locking; see [docs/web-ui.md](docs/web-ui.md) (v0.23).
+- The authenticated HTTPS REST API provides idempotent full-configuration apply and validation with invalid-update safety, plus Terraform provider and Ansible modules; see [docs/rest-api.md](docs/rest-api.md) (v0.24).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.24
+## Proposed milestones from v0.25
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.24 | REST API, Terraform, Ansible | Reapplying identical configuration produces no changes. Invalid updates leave the running configuration intact. |
 | v0.25 | FRR integration, BGP, OSPF, BFD | Verify route learning, withdrawal and convergence after failure. Apply the correct zone policy after route changes. |
 | v0.26 | Production readiness tests | Publish conditions, results and known limitations for sustained load, recovery, upgrade and downgrade tests on each supported platform. |
 
