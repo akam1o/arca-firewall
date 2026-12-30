@@ -290,3 +290,50 @@ func TestSharedSchemaNormalizeAndParentAcrossHierarchies(t *testing.T) {
 		}
 	}
 }
+
+func TestIntegratedInterfaceCompletionAndContexts(t *testing.T) {
+	dyn := testDynamic()
+	cases := []struct {
+		line string
+		ctx  []string
+		want []string
+	}{
+		{"set interfaces host-eth1 ", nil, []string{"mtu", "unit", "ether-options", "aggregated-ether-options", "tunnel", "zone", "vrf"}},
+		{"set interfaces host-eth1 unit 0 ", nil, []string{"vlan-id", "family", "zone", "vrf"}},
+		{"set interfaces host-eth1 unit 0 family ", nil, []string{"inet", "inet6"}},
+		{"set interfaces host-eth1 unit 0 family inet ", nil, []string{"address"}},
+		{"set interfaces ge-0/0/0 ether-options ", nil, []string{"802.3ad"}},
+		{"set interfaces ae0 aggregated-ether-options lacp ", nil, []string{"active", "on", "passive"}},
+		{"set interfaces st0 tunnel ", nil, []string{"source", "destination", "protocol"}},
+		{"set family inet ", []string{"interfaces", "host-eth1", "unit", "0"}, []string{"address"}},
+		{"edit interfaces host-eth1 unit 0 ", nil, []string{"vlan-id", "family", "zone", "vrf"}},
+		{"edit interfaces host-eth1 unit 0 family inet ", nil, []string{"address"}},
+		{"edit interfaces ge-0/0/0 ether-options ", nil, []string{"802.3ad"}},
+		{"show interfaces ", nil, []string{"terse"}},
+	}
+	for _, tc := range cases {
+		_, cands := Complete(tc.line, tc.ctx, "configure", dyn)
+		for _, want := range tc.want {
+			if !hasCandidate(cands, want) {
+				t.Errorf("Complete(%q, ctx=%v) missing %q; got %v", tc.line, tc.ctx, want, texts(cands))
+			}
+		}
+	}
+	for _, ctx := range [][]string{
+		{"interfaces", "host-eth1", "unit", "0", "family", "inet"},
+		{"interfaces", "ge-0/0/0", "ether-options", "802.3ad"},
+		{"interfaces", "ae0", "aggregated-ether-options", "lacp"},
+		{"interfaces", "st0", "tunnel"},
+	} {
+		if !ValidContext(ctx) {
+			t.Errorf("ValidContext(%v) = false", ctx)
+		}
+		if _, err := NormalizeContext(ctx); err != nil {
+			t.Errorf("NormalizeContext(%v): %v", ctx, err)
+		}
+	}
+	got := ParentContext([]string{"interfaces", "host-eth1", "unit", "0", "family", "inet"})
+	if strings.Join(got, " ") != "interfaces host-eth1 unit 0" {
+		t.Fatalf("ParentContext unit family = %v", got)
+	}
+}
