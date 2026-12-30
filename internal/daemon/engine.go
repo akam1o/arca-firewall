@@ -629,6 +629,13 @@ func (e *Engine) ImportSessions(text string) error {
 	return e.DP.ImportSessions(text)
 }
 
+// SyncSessions applies an incremental session synchronization delta.
+func (e *Engine) SyncSessions(text string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.DP.SyncSessions(text)
+}
+
 // GetDatastore returns a copy of the named configuration datastore
 // ("running" or "candidate").
 func (e *Engine) GetDatastore(name string) (config.Config, error) {

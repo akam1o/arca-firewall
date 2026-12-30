@@ -68,6 +68,7 @@ func (f *fakeDP) DrainEvents() ([]dataplane.SessionEvent, error) { return f.even
 func (f *fakeDP) SetLease(seconds int) error                     { f.leaseSeconds = seconds; return nil }
 func (f *fakeDP) ExportSessions() (string, error)                { return f.exported, nil }
 func (f *fakeDP) ImportSessions(text string) error               { f.imported = text; return nil }
+func (f *fakeDP) SyncSessions(text string) error                 { f.imported = text; return nil }
 func (f *fakeDP) IPsecStatus(details bool) (string, error)       { return "No active IPsec SAs.\n", nil }
 func (f *fakeDP) SetBlockedSources(sources []string) error {
 	f.blocked = append([]string(nil), sources...)

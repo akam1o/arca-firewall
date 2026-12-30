@@ -519,3 +519,21 @@ END
 		t.Fatalf("unexpected parsed sessions: %+v", sessions)
 	}
 }
+
+func TestSyncSessionsCommand(t *testing.T) {
+	var got string
+	d := &VPPDataPlane{
+		VppctlPath: "vppctl",
+		Runner: func(name string, args ...string) ([]byte, error) {
+			got = name + " " + strings.Join(args, " ")
+			return []byte("OK\n"), nil
+		},
+	}
+	delta := "SYNC tcp 10.0.0.1 1234 10.0.0.2 443 10.0.0.1 1234 10.0.0.2 443 rule 60 1 0 0\nDEL tcp 10.0.0.3 2000 10.0.0.4 80 0\nEND\n"
+	if err := d.SyncSessions(delta); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got, "vppctl arca-fw sync sessions ") {
+		t.Fatalf("unexpected command: %q", got)
+	}
+}

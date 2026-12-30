@@ -534,6 +534,35 @@ func parseVPPEvents(output string) []SessionEvent {
 	return events
 }
 
+// SyncSessions applies an incremental session delta (SYNC upserts and DEL
+// removals) without replacing unrelated sessions.
+func (d *VPPDataPlane) SyncSessions(text string) error {
+	if strings.TrimSpace(text) == "" {
+		text = "END\n"
+	}
+	tmp, err := os.CreateTemp("", "arca-fw-session-delta-*.txt")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.WriteString(text); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	out, err := d.run(d.VppctlPath, "arca-fw", "sync", "sessions", name)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(out)) != "OK" {
+		return fmt.Errorf("vpp arca-fw sync sessions failed: %s", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 // SetLease sets the data plane lease deadline used for HA fencing. Seconds
 // <= 0 makes the lease active but expired (drop forwarding immediately).
 // A negative value disables lease enforcement entirely (standalone mode).

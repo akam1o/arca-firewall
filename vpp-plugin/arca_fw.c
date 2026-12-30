@@ -2374,6 +2374,156 @@ import_sessions_file (vlib_main_t *vm, const char *path)
   return 0;
 }
 
+static int
+session_matches_orig (arca_session_t *s, int family, int proto, const char *src, const char *dst,
+                      u16 sport, u16 dport, u16 from_vrf)
+{
+  if (!s->used || s->family != family || s->proto != proto || s->from_vrf != from_vrf)
+    return 0;
+  if (s->o_sport != sport || s->o_dport != dport)
+    return 0;
+  if (family == 6) {
+    u8 a[16], b[16];
+    if (inet_pton (AF_INET6, src, a) != 1 || inet_pton (AF_INET6, dst, b) != 1)
+      return 0;
+    return memcmp (s->o_src6, a, 16) == 0 && memcmp (s->o_dst6, b, 16) == 0;
+  }
+  struct in_addr a, b;
+  if (inet_pton (AF_INET, src, &a) != 1 || inet_pton (AF_INET, dst, &b) != 1)
+    return 0;
+  return s->o_src == ntohl (a.s_addr) && s->o_dst == ntohl (b.s_addr);
+}
+
+static int
+sync_sessions_file (vlib_main_t *vm, const char *path)
+{
+  FILE *f = fopen (path, "r");
+  if (!f) {
+    vlib_cli_output (vm, "ERR open %s failed", path);
+    return -1;
+  }
+  clib_spinlock_lock (&fw_main.lock);
+  u32 now = arca_now ();
+  char line[4096];
+  while (fgets (line, sizeof (line), f)) {
+    char *toks[32];
+    int nt = 0;
+    char *save = NULL;
+    for (char *t = strtok_r (line, " \t\r\n", &save); t && nt < 32; t = strtok_r (NULL, " \t\r\n", &save))
+      toks[nt++] = t;
+    if (nt == 0)
+      continue;
+    if (strcmp (toks[0], "DEL") == 0 && nt == 7) {
+      int proto = parse_proto_name (toks[1]);
+      if (proto < 0)
+        continue;
+      int family = strchr (toks[2], ':') ? 6 : 4;
+      u16 osp = strcmp (toks[3], "-") ? (u16) atoi (toks[3]) : 0;
+      u16 odp = strcmp (toks[5], "-") ? (u16) atoi (toks[5]) : 0;
+      u16 vrf = (u16) strtoul (toks[6], NULL, 10);
+      for (int i = 0; i < ARCA_MAX_SESSIONS; i++) {
+        if (session_matches_orig (&fw_main.sessions[i], family, proto, toks[2], toks[4], osp, odp, vrf)) {
+          fw_session_free_reason (i, "ha-sync");
+          break;
+        }
+      }
+      continue;
+    }
+    if (strcmp (toks[0], "SYNC") != 0 || (nt != 13 && nt != 15))
+      continue;
+    int proto = parse_proto_name (toks[1]);
+    if (proto < 0)
+      continue;
+    u8 src6[16], dst6[16], tsrc6[16], tdst6[16];
+    int family = strchr (toks[2], ':') ? 6 : 4;
+    int ok = 1;
+    if (family == 6) {
+      if (inet_pton (AF_INET6, toks[2], src6) != 1 || inet_pton (AF_INET6, toks[4], dst6) != 1 ||
+          inet_pton (AF_INET6, toks[6], tsrc6) != 1 || inet_pton (AF_INET6, toks[8], tdst6) != 1)
+        ok = 0;
+    } else {
+      if (inet_pton (AF_INET, toks[2], src6) != 1 || inet_pton (AF_INET, toks[4], dst6) != 1 ||
+          inet_pton (AF_INET, toks[6], tsrc6) != 1 || inet_pton (AF_INET, toks[8], tdst6) != 1)
+        ok = 0;
+    }
+    if (!ok)
+      continue;
+    u16 osp = strcmp (toks[3], "-") ? (u16) atoi (toks[3]) : 0;
+    u16 odp = strcmp (toks[5], "-") ? (u16) atoi (toks[5]) : 0;
+    u16 tsp = strcmp (toks[7], "-") ? (u16) atoi (toks[7]) : 0;
+    u16 tdp = strcmp (toks[9], "-") ? (u16) atoi (toks[9]) : 0;
+    u32 rem = (u32) strtoul (toks[11], NULL, 10);
+    if (rem == 0)
+      rem = 1;
+    u16 from_vrf = nt == 15 ? (u16) strtoul (toks[13], NULL, 10) : 0;
+    u16 to_vrf = nt == 15 ? (u16) strtoul (toks[14], NULL, 10) : 0;
+    int idx = -1;
+    for (int i = 0; i < ARCA_MAX_SESSIONS; i++) {
+      if (session_matches_orig (&fw_main.sessions[i], family, proto, toks[2], toks[4], osp, odp, from_vrf)) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) {
+      idx = fw_session_alloc ();
+      if (idx < 0)
+        break;
+      arca_session_t *s = &fw_main.sessions[idx];
+      memset (s, 0, sizeof (*s));
+      s->used = 1;
+      s->family = (u8) family;
+      s->proto = (u8) proto;
+      fw_main.active_sessions++;
+    } else {
+      arca_session_t *s = &fw_main.sessions[idx];
+      fw_session_del_keys (s);
+      u64 keep_packets = s->packets;
+      u64 keep_bytes = s->bytes;
+      u8 keep_zone = s->from_zone;
+      memset (s, 0, sizeof (*s));
+      s->used = 1;
+      s->family = (u8) family;
+      s->proto = (u8) proto;
+      s->packets = keep_packets;
+      s->bytes = keep_bytes;
+      s->from_zone = keep_zone;
+    }
+    arca_session_t *s = &fw_main.sessions[idx];
+    if (family == 6) {
+      memcpy (s->o_src6, src6, 16);
+      memcpy (s->o_dst6, dst6, 16);
+      memcpy (s->t_src6, tsrc6, 16);
+      memcpy (s->t_dst6, tdst6, 16);
+    } else {
+      memcpy (&s->o_src, src6, 4);
+      memcpy (&s->o_dst, dst6, 4);
+      memcpy (&s->t_src, tsrc6, 4);
+      memcpy (&s->t_dst, tdst6, 4);
+      s->o_src = ntohl (s->o_src);
+      s->o_dst = ntohl (s->o_dst);
+      s->t_src = ntohl (s->t_src);
+      s->t_dst = ntohl (s->t_dst);
+    }
+    s->o_sport = osp;
+    s->o_dport = odp;
+    s->t_sport = tsp;
+    s->t_dport = tdp;
+    s->last_seen = now;
+    s->timeout = rem;
+    s->seen_reply = (u8) atoi (toks[12]);
+    s->from_vrf = from_vrf;
+    s->to_vrf = to_vrf;
+    snprintf (s->rule_key, sizeof (s->rule_key), "%s", toks[10]);
+    if (family == 4 && (s->o_src != s->t_src || s->o_sport != s->t_sport))
+      s->nat_flags = 1;
+    fw_session_add_keys (idx, s);
+  }
+  fclose (f);
+  clib_spinlock_unlock (&fw_main.lock);
+  vlib_cli_output (vm, "OK");
+  return 0;
+}
+
 static void
 show_events (vlib_main_t *vm, int drain)
 {
@@ -2460,6 +2610,10 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   }
   if (unformat (input, "import sessions %s", &path)) {
     import_sessions_file (vm, path);
+    return 0;
+  }
+  if (unformat (input, "sync sessions %s", &path)) {
+    sync_sessions_file (vm, path);
     return 0;
   }
   if (unformat (input, "block %s", &path)) {

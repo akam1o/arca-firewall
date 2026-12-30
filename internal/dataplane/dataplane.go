@@ -35,6 +35,7 @@ type DataPlane interface {
 	SetLease(seconds int) error
 	ExportSessions() (string, error)
 	ImportSessions(text string) error
+	SyncSessions(text string) error
 	IPsecStatus(details bool) (string, error)
 	SetBlockedSources(sources []string) error
 }
