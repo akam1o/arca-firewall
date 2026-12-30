@@ -472,3 +472,40 @@ func TestRenderVPPConfigVLANBondVRF(t *testing.T) {
 		t.Errorf("non-VRF IFACE format changed:\n%s", out)
 	}
 }
+
+func TestRenderZoneProtectionAndParseZoneCounters(t *testing.T) {
+	c := sampleConfig(t)
+	for _, args := range [][]string{
+		{"security", "zones", "security-zone", "trust", "protection", "max-sessions", "100"},
+		{"security", "zones", "security-zone", "trust", "protection", "session-rate", "20"},
+		{"security", "zones", "security-zone", "trust", "protection", "session-burst", "40"},
+		{"security", "zones", "security-zone", "trust", "protection", "packet-rate", "1000"},
+		{"security", "zones", "security-zone", "trust", "protection", "packet-burst", "2000"},
+		{"security", "zones", "security-zone", "trust", "protection", "anti-spoof"},
+		{"security", "zones", "security-zone", "trust", "protection", "allowed-source", "192.0.2.0/24"},
+	} {
+		if err := c.Set(args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	out := RenderVPPConfig(c)
+	want := "ZONE_PROTECT trust 100 20 40 1000 2000 1 192.0.2.0/24"
+	if !strings.Contains(out, want) {
+		t.Fatalf("VPP config missing %q:\n%s", want, out)
+	}
+	show := "RULE trust|untrust|allow-https 7\nZONE trust 2 3 4 5 6\nSTATS 0 0 0 1 100000\n"
+	counters, _, ok := parseVPPShowRules(show)
+	if !ok {
+		t.Fatal("missing stats")
+	}
+	if counters[ZoneCounterKey("trust", "session-limit-drops")] != 2 ||
+		counters[ZoneCounterKey("trust", "rate-drops")] != 3 ||
+		counters[ZoneCounterKey("trust", "packet-drops")] != 4 ||
+		counters[ZoneCounterKey("trust", "spoof-drops")] != 5 {
+		t.Fatalf("unexpected zone counters: %#v", counters)
+	}
+}

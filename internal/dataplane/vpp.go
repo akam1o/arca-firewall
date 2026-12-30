@@ -209,6 +209,29 @@ func RenderVPPConfigAt(cfg config.Config, now time.Time) string {
 		cfg.Flow.SessionLimit, cfg.Flow.TCPEstablished, cfg.Flow.TCPUnreplied,
 		cfg.Flow.UDPTimeout, cfg.Flow.ICMPTimeout)
 
+	protectZones := make([]string, 0, len(cfg.ZoneProtections))
+	for z := range cfg.ZoneProtections {
+		protectZones = append(protectZones, z)
+	}
+	sort.Strings(protectZones)
+	for _, zone := range protectZones {
+		p := cfg.ZoneProtections[zone]
+		anti := 0
+		if p.AntiSpoof {
+			anti = 1
+		}
+		allowed := cfg.ZoneProtectionAllowedCIDRs(zone)
+		allowedCSV := "any"
+		if len(allowed) > 0 {
+			allowedCSV = strings.Join(allowed, ",")
+		} else if p.AntiSpoof {
+			allowedCSV = "none"
+		}
+		fmt.Fprintf(&b, "ZONE_PROTECT %s %d %d %d %d %d %d %s\n",
+			zone, p.MaxSessions, p.SessionRate, p.SessionBurst,
+			p.PacketRate, p.PacketBurst, anti, allowedCSV)
+	}
+
 	zones := vppZones(cfg)
 	ifaces := make([]string, 0, len(cfg.Interfaces))
 	for name := range cfg.Interfaces {
@@ -294,6 +317,11 @@ type vppStats struct {
 	SessionLimit      int
 }
 
+// ZoneCounterKey returns the counter map key for a per-zone drop reason.
+func ZoneCounterKey(zone, reason string) string {
+	return "zone:" + zone + ":" + reason
+}
+
 func parseVPPShowRules(output string) (map[string]uint64, vppStats, bool) {
 	result := map[string]uint64{}
 	var st vppStats
@@ -325,6 +353,19 @@ func parseVPPShowRules(output string) (map[string]uint64, vppStats, bool) {
 				continue
 			}
 			result[NATCommentPrefix+fields[1]] = attempts
+		case "ZONE":
+			if len(fields) != 7 {
+				continue
+			}
+			zone := fields[1]
+			sess, _ := strconv.ParseUint(fields[2], 10, 64)
+			rate, _ := strconv.ParseUint(fields[3], 10, 64)
+			pkt, _ := strconv.ParseUint(fields[4], 10, 64)
+			spoof, _ := strconv.ParseUint(fields[5], 10, 64)
+			result[ZoneCounterKey(zone, "session-limit-drops")] = sess
+			result[ZoneCounterKey(zone, "rate-drops")] = rate
+			result[ZoneCounterKey(zone, "packet-drops")] = pkt
+			result[ZoneCounterKey(zone, "spoof-drops")] = spoof
 		case "STATS":
 			if len(fields) != 6 {
 				continue

@@ -60,6 +60,24 @@ typedef struct {
 } arca_cidr_set_t;
 
 typedef struct {
+  u32 max_sessions;
+  u32 session_rate;
+  u32 session_burst;
+  u32 packet_rate;
+  u32 packet_burst;
+  u8 anti_spoof;
+  arca_cidr_set_t allowed_sources;
+  u64 session_tokens;
+  u64 packet_tokens;
+  u32 session_last;
+  u32 packet_last;
+  u64 session_limit_drops;
+  u64 rate_drops;
+  u64 packet_drops;
+  u64 spoof_drops;
+} arca_zone_protect_t;
+
+typedef struct {
   char key[ARCA_KEY_RULE];
   u8 from_zone;
   u8 to_zone;
@@ -151,6 +169,8 @@ typedef struct {
   u16 vrf_by_iface[ARCA_MAX_IFACES];
   char zone_names[ARCA_MAX_ZONES][ARCA_MAX_ZONE_NAME];
   int n_zones;
+  arca_zone_protect_t zone_protect[ARCA_MAX_ZONES + 1];
+  u32 zone_active_sessions[ARCA_MAX_ZONES + 1];
 
   arca_rule_t rules[ARCA_MAX_RULES];
   int n_rules;
@@ -734,6 +754,8 @@ fw_session_free_reason (int idx, const char *reason)
   if (s->rule_key[0] != 0)
     fw_event_add (2, s, reason ? reason : "close");
   fw_session_del_keys (s);
+  if (s->from_zone > 0 && s->from_zone <= ARCA_MAX_ZONES && fw_main.zone_active_sessions[s->from_zone] > 0)
+    fw_main.zone_active_sessions[s->from_zone]--;
   s->used = 0;
   fw_main.active_sessions--;
   if (fw_main.free_top < ARCA_MAX_SESSIONS)
@@ -946,6 +968,29 @@ load_config_file (const char *path, char *err, int err_len)
       int idx = next->n_ipsec_local++;
       next->ipsec_local[idx] = ntohl (a.s_addr);
       next->ipsec_remote[idx] = ntohl (b.s_addr);
+    } else if (strcmp (toks[0], "ZONE_PROTECT") == 0 && nt == 9) {
+      int z = zone_id (next, toks[1]);
+      if (z <= 0 || z > ARCA_MAX_ZONES) {
+        snprintf (err, err_len, "line %d: invalid zone_protect zone", lineno);
+        rc = -1;
+        break;
+      }
+      arca_zone_protect_t *zp = &next->zone_protect[z];
+      zp->max_sessions = (u32) strtoul (toks[2], NULL, 10);
+      zp->session_rate = (u32) strtoul (toks[3], NULL, 10);
+      zp->session_burst = (u32) strtoul (toks[4], NULL, 10);
+      zp->packet_rate = (u32) strtoul (toks[5], NULL, 10);
+      zp->packet_burst = (u32) strtoul (toks[6], NULL, 10);
+      zp->anti_spoof = (u8) atoi (toks[7]);
+      if (zp->session_rate && !zp->session_burst)
+        zp->session_burst = zp->session_rate;
+      if (zp->packet_rate && !zp->packet_burst)
+        zp->packet_burst = zp->packet_rate;
+      if (parse_cidr_csv (toks[8], &zp->allowed_sources) != 0) {
+        snprintf (err, err_len, "line %d: invalid zone_protect cidr", lineno);
+        rc = -1;
+        break;
+      }
     } else if (strcmp (toks[0], "IFACE") == 0 && (nt == 3 || nt == 4)) {
       u32 idx;
       if (iface_sw_if_index (toks[1], &idx) != 0) {
@@ -1110,6 +1155,23 @@ load_config_file (const char *path, char *err, int err_len)
   memcpy (fw_main.zone_names, next->zone_names, sizeof (fw_main.zone_names));
   memcpy (fw_main.zone_by_iface, next->zone_by_iface, sizeof (fw_main.zone_by_iface));
   memcpy (fw_main.vrf_by_iface, next->vrf_by_iface, sizeof (fw_main.vrf_by_iface));
+  memcpy (fw_main.zone_protect, next->zone_protect, sizeof (fw_main.zone_protect));
+  memset (fw_main.zone_active_sessions, 0, sizeof (fw_main.zone_active_sessions));
+  {
+    u32 reload_now = arca_now ();
+    for (int z = 1; z <= ARCA_MAX_ZONES; z++) {
+      arca_zone_protect_t *zp = &fw_main.zone_protect[z];
+      zp->session_tokens = zp->session_burst;
+      zp->packet_tokens = zp->packet_burst;
+      zp->session_last = reload_now;
+      zp->packet_last = reload_now;
+    }
+    for (int si = 0; si < ARCA_MAX_SESSIONS; si++) {
+      arca_session_t *ss = &fw_main.sessions[si];
+      if (ss->used && ss->from_zone > 0 && ss->from_zone <= ARCA_MAX_ZONES)
+        fw_main.zone_active_sessions[ss->from_zone]++;
+    }
+  }
   memcpy (fw_main.rules, next->rules, sizeof (fw_main.rules));
   fw_main.n_rules = next->n_rules;
   memcpy (fw_main.nat, next->nat, sizeof (fw_main.nat));
@@ -1146,6 +1208,76 @@ load_config_file (const char *path, char *err, int err_len)
     vnet_feature_enable_disable ("ip6-output", "arca-fw-postrouting-v6", sw->sw_if_index, 1, 0, 0);
   }
   return 0;
+}
+
+static int
+zone_take_tokens (u64 *tokens, u32 *last, u32 rate, u32 burst, u32 now)
+{
+  if (rate == 0)
+    return 1;
+  if (burst == 0)
+    burst = rate;
+  if (now > *last) {
+    u64 add = (u64) (now - *last) * (u64) rate;
+    *tokens += add;
+    if (*tokens > (u64) burst)
+      *tokens = (u64) burst;
+    *last = now;
+  }
+  if (*tokens > 0) {
+    (*tokens)--;
+    return 1;
+  }
+  return 0;
+}
+
+static int
+zone_anti_spoof_drop (u8 zone, u8 family, const u8 *src)
+{
+  if (zone == 0 || zone > ARCA_MAX_ZONES)
+    return 0;
+  arca_zone_protect_t *zp = &fw_main.zone_protect[zone];
+  if (!zp->anti_spoof)
+    return 0;
+  if (cidr_set_contains (&zp->allowed_sources, family, src))
+    return 0;
+  zp->spoof_drops++;
+  return 1;
+}
+
+static int
+zone_packet_allow (u8 zone, u32 now)
+{
+  if (zone == 0 || zone > ARCA_MAX_ZONES)
+    return 1;
+  arca_zone_protect_t *zp = &fw_main.zone_protect[zone];
+  if (zp->packet_rate == 0)
+    return 1;
+  if (!zone_take_tokens (&zp->packet_tokens, &zp->packet_last,
+                         zp->packet_rate, zp->packet_burst, now)) {
+    zp->packet_drops++;
+    return 0;
+  }
+  return 1;
+}
+
+static int
+zone_session_allow (u8 zone, u32 now)
+{
+  if (zone == 0 || zone > ARCA_MAX_ZONES)
+    return 1;
+  arca_zone_protect_t *zp = &fw_main.zone_protect[zone];
+  if (zp->max_sessions && fw_main.zone_active_sessions[zone] >= zp->max_sessions) {
+    zp->session_limit_drops++;
+    return 0;
+  }
+  if (zp->session_rate &&
+      !zone_take_tokens (&zp->session_tokens, &zp->session_last,
+                         zp->session_rate, zp->session_burst, now)) {
+    zp->rate_drops++;
+    return 0;
+  }
+  return 1;
 }
 
 /* ---------------- packet processing ---------------- */
@@ -1185,9 +1317,15 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
     }
     u32 rx6 = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u16 vrf6 = (rx6 < ARCA_MAX_IFACES) ? fw_main.vrf_by_iface[rx6] : 0;
+    u8 from_zone6 = rx6 < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[rx6] : 0;
+    if (zone_anti_spoof_drop (from_zone6, 6, src)) {
+      nexts[i] = 0;
+      continue;
+    }
     arca_key_t k;
     make_key6 (src, dst, sport, dport, proto, vrf6, &k);
     u64 val = 0;
+    int found6 = 0;
     if (hash_lookup (&k, &val) && val > 0 && val <= ARCA_MAX_SESSIONS) {
       int sidx = (int) val - 1;
       arca_session_t *s = &fw_main.sessions[sidx];
@@ -1195,6 +1333,7 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
         if (s->used)
           fw_session_free (sidx);
       } else {
+        found6 = 1;
         int reverse = (memcmp (src, s->o_dst6, 16) == 0 && memcmp (dst, s->o_src6, 16) == 0 &&
                        sport == s->o_dport && dport == s->o_sport);
         if (reverse)
@@ -1203,6 +1342,10 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
         s->timeout = fw_session_timeout (s->proto, s->seen_reply);
         fw_session_tcp_event (sidx, !reverse, tcp_flags);
       }
+    }
+    if (!found6 && !zone_packet_allow (from_zone6, now)) {
+      nexts[i] = 0;
+      continue;
     }
   }
   clib_spinlock_unlock (&fw_main.lock);
@@ -1295,6 +1438,10 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
         continue;
       }
     }
+    if (!zone_session_allow (from_zone, now)) {
+      nexts[i] = 0;
+      continue;
+    }
     int idx = fw_session_alloc ();
     if (idx < 0) {
       fw_main.session_limit_drops++;
@@ -1310,6 +1457,8 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     s->to_zone = to_zone;
     s->from_vrf = from_vrf;
     s->to_vrf = to_vrf;
+    if (from_zone > 0 && from_zone <= ARCA_MAX_ZONES)
+      fw_main.zone_active_sessions[from_zone]++;
     memcpy (s->o_src6, src, 16);
     memcpy (s->o_dst6, dst, 16);
     memcpy (s->t_src6, src, 16);
@@ -1626,6 +1775,13 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
     }
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u16 from_vrf = rx < ARCA_MAX_IFACES ? fw_main.vrf_by_iface[rx] : 0;
+    u8 from_zone = rx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[rx] : 0;
+    u8 src_b[4];
+    u32_to_bytes (src, src_b);
+    if (zone_anti_spoof_drop (from_zone, 4, src_b)) {
+      nexts[i] = 0;
+      continue;
+    }
     arca_key_t k;
     make_key4 (src, dst, sport, dport, proto, from_vrf, &k);
     u64 val = 0;
@@ -1663,7 +1819,10 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
     }
 
     /* New flow: destination NAT / static inbound before route lookup. */
-    u8 from_zone = rx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[rx] : 0;
+    if (!zone_packet_allow (from_zone, now)) {
+      nexts[i] = 0;
+      continue;
+    }
     if (from_zone && has_ports) {
       u32 new_dst = dst;
       u16 new_dport = dport;
@@ -1839,6 +1998,12 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
         continue;
       }
     }
+    if (!zone_session_allow (from_zone, now)) {
+      if (s)
+        fw_session_free (sidx);
+      nexts[i] = 0;
+      continue;
+    }
 
     u32 o_src, o_dst;
     u16 o_sport, o_dport;
@@ -1875,10 +2040,17 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
     }
 
     if (s) {
+      u8 old_zone = s->from_zone;
       fw_session_del_keys (s);
       s->pending = 0;
       s->from_zone = from_zone;
       s->to_zone = to_zone;
+      if (old_zone != from_zone) {
+        if (old_zone > 0 && old_zone <= ARCA_MAX_ZONES && fw_main.zone_active_sessions[old_zone] > 0)
+          fw_main.zone_active_sessions[old_zone]--;
+        if (from_zone > 0 && from_zone <= ARCA_MAX_ZONES)
+          fw_main.zone_active_sessions[from_zone]++;
+      }
       s->from_vrf = from_vrf;
       s->to_vrf = to_vrf;
       s->nat_flags = nat_flags;
@@ -1907,6 +2079,8 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       s->to_zone = to_zone;
       s->from_vrf = from_vrf;
       s->to_vrf = to_vrf;
+      if (from_zone > 0 && from_zone <= ARCA_MAX_ZONES)
+        fw_main.zone_active_sessions[from_zone]++;
       s->nat_flags = nat_flags;
       s->o_src = o_src;
       s->o_dst = o_dst;
@@ -1986,6 +2160,12 @@ show_rules (vlib_main_t *vm)
     vlib_cli_output (vm, "RULE %s %llu", fw_main.rules[i].key, fw_main.rules[i].hits);
   for (int i = 0; i < fw_main.n_nat; i++)
     vlib_cli_output (vm, "NAT %s %llu", fw_main.nat[i].name, fw_main.nat[i].attempts);
+  for (int z = 1; z <= fw_main.n_zones; z++) {
+    arca_zone_protect_t *zp = &fw_main.zone_protect[z];
+    vlib_cli_output (vm, "ZONE %s %llu %llu %llu %llu %u", fw_main.zone_names[z - 1],
+                     zp->session_limit_drops, zp->rate_drops, zp->packet_drops,
+                     zp->spoof_drops, fw_main.zone_active_sessions[z]);
+  }
   vlib_cli_output (vm, "STATS %llu %llu %llu %d %u", fw_main.default_drops,
                    fw_main.session_limit_drops, fw_main.nat_failures,
                    fw_main.active_sessions, fw_main.session_limit);
@@ -2079,6 +2259,7 @@ reset_sessions_silent (void)
     s->used = 0;
   }
   fw_main.active_sessions = 0;
+  memset (fw_main.zone_active_sessions, 0, sizeof (fw_main.zone_active_sessions));
   fw_main.free_top = 0;
   for (int i = ARCA_MAX_SESSIONS - 1; i >= 0; i--)
     fw_main.free_list[fw_main.free_top++] = i;
