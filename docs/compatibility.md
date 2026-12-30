@@ -133,6 +133,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.34 adds additive `wan_links` and `policy_based_routes` fields under
+  `routing` in JSON/NETCONF XML, the `routing-options wan-link` /
+  `policy-based-route` hierarchies, the `show security wan` command, WAN
+  metrics and plugin `PBR` directives. Existing routing, FRR, NAT and bridge
+  configuration remain unchanged; old 13/15-token HA session snapshots remain
+  accepted and default to no PBR pinning.
 - v0.33 adds additive `bridge_domains` configuration and the
   `bridge-domain <name> domain-id <id> interface <iface>...` hierarchy in
   JSON/NETCONF XML, plus VPP L2 bridge provisioning and plugin `BRIDGE`

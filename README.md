@@ -182,6 +182,32 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### Multi-WAN and policy-based routing (v0.34)
+
+- Added `routing-options wan-link <name>` configuration for multiple uplinks:
+  interface, gateway, optional ICMP health probe, interval/timeout,
+  failure/success thresholds, priority, VPP table and disabled flag.
+- Added `routing-options policy-based-route <name>` matching from-zone,
+  source/destination address or address book, protocol and destination port,
+  with `then wan-link <name>`. Rules are evaluated in order by the VPP plugin
+  before route lookup.
+- The daemon probes WAN links (default `ping` via the mapped host interface,
+  injectable for tests), selects the preferred healthy WAN or the next healthy
+  WAN of the same family by priority, updates effective PBR rules in the VPP
+  plugin and installs default routes in each WAN table plus the active WAN in
+  the main table.
+- Established sessions stay pinned to the WAN table stored when they were
+  created (`pbr_table` in the VPP session, also carried in HA session sync),
+  while new flows follow current link health and policy. Per-WAN table default
+  routes remain installed so pinned sessions keep their return path; SNAT
+  translations remain bound to the session and port allocation stays unique
+  per source VRF.
+- Added `show security wan`, WAN metrics (`arca_firewall_wan_link_healthy`,
+  `arca_firewall_wan_probes_total`, `arca_firewall_policy_routes`), JSON/NETCONF
+  XML round-trip, CLI schema/completion, and English/Japanese routing, CLI,
+  architecture, compatibility, operations, README and roadmap docs; version
+  metadata bumped to 0.34.0.
+
 ### Transparent bridge firewall (v0.33)
 
 - Added `bridge-domain` configuration to place zone-assigned VPP interfaces
@@ -572,7 +598,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.33.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.34.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -902,6 +928,11 @@ arca-fw# show security nat
   neighbor discovery working. Use separate VLAN subinterfaces and bridge
   domains per VLAN; provider bridging (QinQ) is not supported. See
   [docs/network.md](docs/network.md).
+- Multi-WAN health probes use the host `ping` command by default; install
+  `iputils-ping` or inject a custom prober. Failover reroutes new flows and the
+  main default route, while established sessions remain pinned to their
+  original WAN until expiry/TCP close. Per-WAN SNAT requires matching rules for
+  the selected egress zone; see [docs/routing.md](docs/routing.md).
 - Operational baseline numbers are short VM observations, not performance
   guarantees; the 168-hour sustained load test is planned after v1.0. See
   [docs/operations.md](docs/operations.md).

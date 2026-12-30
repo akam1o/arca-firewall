@@ -123,6 +123,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.34 では `routing` 配下の `wan_links`、`policy_based_routes` フィールドを
+  JSON／NETCONF XML に追加し、`routing-options wan-link`／`policy-based-route` 階層、
+  `show security wan`、WAN メトリクス、プラグイン `PBR` ディレクティブを追加します。
+  既存のルーティング、FRR、NAT、ブリッジ設定は変更せず、旧 13／15 トークンの HA
+  セッションスナップショットは PBR 固定なしとして受け付けます。
 - v0.33 では `bridge_domains` 設定と `bridge-domain <name> domain-id <id>
   interface <iface>...` 階層を JSON／NETCONF XML に追加し、VPP L2 ブリッジ設定と
   プラグインの `BRIDGE` ディレクティブを追加します。既存のルーティング転送、NAT、

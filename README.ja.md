@@ -161,6 +161,30 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### マルチ WAN・ポリシーベースルーティング（v0.34）
+
+- 複数回線を管理する `routing-options wan-link <name>` 設定を追加しました。
+  インターフェース、ゲートウェイ、任意の ICMP ヘルスプローブ、間隔／タイムアウト、
+  失敗／成功しきい値、優先度、VPP テーブル、無効化フラグを指定できます。
+- `routing-options policy-based-route <name>` で送信元ゾーン、送信元／宛先アドレス
+  またはアドレスブック、プロトコル、宛先ポートを条件に `then wan-link <name>` を
+  指定できます。ルールは VPP プラグインがルート検索前に設定順で評価します。
+- デーモンは WAN リンクをプローブし（既定は対応ホストインターフェース経由の `ping`、
+  テストでは差し替え可能）、優先 WAN が正常ならそれを使用し、異常時は同じアドレス
+  ファミリの次に優先度の高い正常 WAN へフォールバックします。有効な PBR ルールを
+  VPP プラグインへ反映し、各 WAN テーブルとメインテーブルの現用 WAN にデフォルト
+  ルートを登録します。
+- 確立済みセッションは作成時に保存した WAN テーブル（VPP セッションの
+  `pbr_table`、HA セッション同期にも含む）へ固定され、新規フローだけが現在の回線
+  状態とポリシーに従います。固定セッションの戻り経路を維持するため各 WAN テーブルの
+  デフォルトルートは残し、SNAT 変換はセッションに紐付き、ポート割り当ても送信元 VRF
+  ごとに一意です。
+- `show security wan`、WAN メトリクス（`arca_firewall_wan_link_healthy`、
+  `arca_firewall_wan_probes_total`、`arca_firewall_policy_routes`）、JSON／NETCONF
+  XML 往復、CLI スキーマ・補完、英語・日本語のルーティング、CLI、アーキテクチャ、
+  互換性、運用、README、ロードマップ文書を更新し、バージョン情報を 0.34.0 に更新
+  しました。
+
 ### 透過型ブリッジファイアウォール（v0.33）
 
 - ゾーン割り当て済みの VPP インターフェースを透過 L2 ブリッジドメインへ収容し、
@@ -521,7 +545,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.33.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.34.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -844,6 +868,11 @@ arca-fw# show security nat
   近隣探索を維持するため通過します。VLAN ごとに別々の VLAN サブインターフェースと
   ブリッジドメインを使用してください。プロバイダブリッジ（QinQ）は未対応です
   （[docs/network.ja.md](docs/network.ja.md) 参照）。
+- マルチ WAN のヘルスプローブは既定でホストの `ping` を使用します。`iputils-ping`
+  を導入するか、プローバーを差し替えてください。フェイルオーバーは新規フローと
+  メインテーブルのデフォルトルートを切り替え、確立済みセッションは期限切れ／TCP
+  クローズまで元の WAN に固定されます。WAN ごとの SNAT には選択された出力ゾーンに
+  一致するルールが必要です（[docs/routing.ja.md](docs/routing.ja.md) 参照）。
 - 運用ベースラインの値は短時間の VM 観測値であり性能保証ではありません。168 時間連続
   負荷試験は v1.0 公開後の計画です（[docs/operations.ja.md](docs/operations.ja.md)
   参照）。

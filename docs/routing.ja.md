@@ -1,4 +1,4 @@
-# FRR 連携・BGP・OSPF・BFD・共通経路設定（v0.25、v0.28 更新）
+# FRR 連携・BGP・OSPF・BFD・共通経路設定・マルチ WAN／PBR（v0.25、v0.34 更新）
 
 [English](routing.md) | 日本語
 
@@ -13,6 +13,8 @@ v0.28 では arca-router と共通の経路設定階層を追加します。`rou
 `routing-instances` の VRF を設定できます。静的ルートと動的ルートは next-hop IP と
 出力インターフェース（ECMP の複数パス、VRF テーブル ID を含む）を VPP FIB へ反映します。
 v0.25 の `set routing ...` 構文は互換エイリアスとして引き続き利用できます。
+v0.34 では ICMP ヘルス監視付きマルチ WAN リンクとポリシーベースルーティング（PBR）を
+追加します。
 
 ## 共通経路設定階層（v0.28）
 
@@ -74,6 +76,80 @@ set routing-instances BLUE interface eth2
   を使用し、`table` を省略した場合は空きテーブル ID を自動割り当てします。
 - 同じ階層は最上位からも `edit` 後からも利用でき、`show`／`show | display set` の
   階層表示、補完、`?`、一意な省略入力は共通スキーマから生成されます。
+
+## マルチ WAN・ポリシーベースルーティング（v0.34）
+
+```
+set routing-options wan-link wan1 interface host-eth2 gateway 198.51.100.1 \
+    probe 192.0.2.254 interval 2 timeout 1 failure-threshold 3 success-threshold 2 \
+    priority 10 table 1001
+set routing-options wan-link wan2 interface host-eth3 gateway 203.0.113.1 \
+    probe 198.51.100.254 interval 2 timeout 1 failure-threshold 3 success-threshold 2 \
+    priority 20 table 1002
+set routing-options policy-based-route web \
+    from-zone trust source-address 192.0.2.0/24 destination-address 203.0.113.0/24 \
+    protocol tcp destination-port 443 then wan-link wan1
+```
+
+- `wan-link <name> interface <iface> gateway <ip>` は WAN 回線を定義します。
+  インターフェースはゾーン割り当て済みで、VRF に所属していないことが必要です。
+  `gateway`（別名 `next-hop`）はその回線の VPP テーブルへ登録するデフォルト
+  ゲートウェイです。
+- `probe <ip>` で ICMP ヘルスプローブを有効化します（ゲートウェイと同じアドレス
+  ファミリ）。`interval` の既定は 5 秒、`timeout` は 2 秒、`failure-threshold` は 3、
+  `success-threshold` は 2 です。初回成功で正常になり、連続失敗が
+  `failure-threshold` に達するとダウン、連続成功が `success-threshold` に達すると
+  復旧します。`priority` の既定は 100（小さいほど優先）です。
+- `table <id>` は WAN 用の VPP FIB テーブル（1〜65535、WAN と VRF 全体で一意）を
+  指定します。省略時は 1000 以降の空きテーブルを自動割り当てします。`disabled` は
+  設定を保持したままプローブ、有効 PBR ルール、デフォルトルート選択から除外します。
+- `policy-based-route <name>` は任意の `from-zone`、`source-address`／
+  `destination-address`（IP／CIDR、名前付きアドレス、アドレスセット、アドレスブック。
+  アドレスファミリは参照 WAN と一致必須）、`protocol`（`tcp`、`udp`、`icmp`、
+  `icmpv6`、`any`）、`destination-port` に一致し、`then wan-link <name>` を選択します。
+  ルールは VPP プラグインがルート検索前に設定順で評価します。優先 WAN が異常な場合は
+  同じアドレスファミリの正常な有効 WAN を優先度順に選択し、正常な WAN がない場合は
+  その PBR ルールを省略してメインテーブルのルーティング（正常 WAN があれば）を適用
+  します。
+- デーモンは監視ループ（およびコミット／起動後）で WAN プローブを実行します。既定の
+  プローバーは `ping -n -c 1 -W <timeout> -I <linux-if> <probe>`（IPv6 は `-6`）を
+  実行し、`host-<iface>` または `host-interface` を Linux インターフェースへ対応付け
+  ます。テストではプローバーを差し替え可能です。本番では `iputils-ping` を導入して
+  ください。
+- 有効な PBR ルールは `PBR <from-zone|any> <src-csv> <dst-csv> <proto> <port> <table>`
+  として描画され、回線状態や設定変更時に VPP プラグインへ再読み込みされます。プラグインは
+  ルート検索前にパケットの VPP FIB テーブルを設定し、選択テーブルをセッションの
+  `pbr_table` に保存します。
+- 各アドレスファミリについて、デーモンは有効な各 WAN テーブルへデフォルトルートを
+  登録し、最も優先度の高い正常 WAN をメインテーブルのデフォルトルートにします。
+  `show security wan` が回線状態、有効 PBR ルール、エラーを表示し、Prometheus は
+  `arca_firewall_wan_link_healthy{link}`、`arca_firewall_wan_probes_total{link,result}`、
+  `arca_firewall_policy_routes` を公開します。
+
+### フェイルオーバー・既存セッション・戻り経路・SNAT
+
+- **新規フロー**は現在の正常 WAN 選択と PBR ルールに従います。優先 WAN の障害／復旧
+  時にデーモンが有効 PBR ルールとメインテーブルのデフォルトルートを更新し、新規
+  セッションは新しい WAN テーブルを使用します。
+- **確立済みセッション**は作成時に保存した WAN テーブル（`pbr_table`）へタイムアウト
+  または TCP クローズ／リセットまで固定され、フェイルオーバーで移行しません。固定
+  セッションのパケットは元の WAN テーブルを使い続けるため、その WAN が停止中は破棄
+  されますが、新規フローは正常 WAN を使用します。固定経路用に、有効な WAN の
+  テーブルデフォルトルートは維持されます。セッション同期は `pbr_table` を任意の 16
+  番目のトークンとして含み、旧 13／15 トークンのスナップショットはテーブル 0 として
+  受け付けます。
+- **戻り経路**は既存の逆セッション検索を利用します。WAN インターフェースへ到着した
+  応答はセッションの逆キー（インターフェース VRF 0）に一致し、逆 NAT 後にメイン
+  テーブル／VRF の内部ネットワークへルーティングされます。順方向を固定することで、
+  旧 WAN に到着した応答が別 WAN から送出されるのを防ぎます。WAN インターフェースを
+  別ゾーンへ配置する場合は、各 WAN ゾーンのポリシーと戻り通信を許可してください。
+- **SNAT** は通常のゾーンポリシーで適用され、セッションに紐付いた変換送信元アドレス／
+  ポートと `nat_port_claimed` はフェイルオーバーで変更されません。ポート割り当ては
+  プロトコル／送信元 IP／送信元 VRF ごとに WAN をまたいで一意なため、既存 SNAT 変換が
+  別 WAN の新規フローと衝突しません。WAN が同じゾーン（例: `untrust`）なら 1 つの
+  SNAT ルールで両方をカバーし、別ゾーンなら出力ゾーンごとに SNAT ルールを設定します。
+- ブリッジドメインの透過通信は PBR を使用せず、[network.ja.md](network.ja.md) の
+  L2 フィルタリングのままです。
 
 ## 従来の経路設定（v0.25）
 
@@ -243,8 +319,31 @@ VPP ルートが選択されたルートのインターフェースを指すた�
 - エンジンテストでルート学習、バックアップゾーンへのルート変更・収束、ルート変更後の
   正しいゾーンポリシー選択、撤回、エラー報告／メトリクス、ルーティングログを確認しました。
 
+## 検証結果（v0.34 追加分）
+
+- 設定テストで WAN リンクの解析・既定値・テーブル自動割り当て、PBR ルール、検証
+  （テーブル重複、プローブファミリ、未定義 WAN／ゾーン、アドレスファミリ不一致）、
+  JSON／RenderSet 往復、削除操作を確認しました。
+- ルーティングテストでヘルスしきい値、同一ファミリへのフォールバック、復旧、無効／
+  プローブなしリンク、有効 PBR ルール、WAN 別／メインテーブルのデフォルトルート
+  パスを確認しました。
+- データプレーンテストでフェイルオーバーテーブルを含む `PBR` 描画と
+  `SyncPolicyRoutes` によるプラグイン設定再読み込み、デーモンテストでコミット／起動時
+  WAN 同期、有効 PBR とメインデフォルトルートのフェイルオーバー、WAN 別テーブル
+  ルート維持、復旧、`show security wan`、`show security routing`、メトリクスを
+  確認しました。
+- NETCONF テストで WAN／PBR の XML 往復、プラグインソーステストで `PBR` パーサ、
+  `pbr_lookup`、セッション `pbr_table` 固定フックを確認しました。
+
 ## 制約
 
+- マルチ WAN のヘルスチェックはホストの `ping` による ICMP エコーを使用します。
+  HTTP／TCP などのプローブは未実装です。PBR の一致条件は送信元ゾーン、送信元／宛先、
+  プロトコル、宛先ポートのみで、入力インターフェース、DSCP、利用者 ID には一致しません。
+  確立済みセッションは元の WAN に固定され、フェイルオーバーで移行しません。WAN は
+  IPv4 または IPv6 ゲートウェイと同一ファミリのプローブを使用し、PBR のアドレス制約は
+  WAN のファミリと一致する必要があります。HA セッション同期は両ノードが v0.34 以降の
+  場合に `pbr_table` を保持し、旧ノードは固定情報なしでセッションを取り込みます。
 - FRR は外部プロセスです。arca-firewall は設定を生成し設定済みの `frr-reload.py`
   互換コマンドでリロードしますが、FRR 本体の同梱やデーモン／ユニット管理は行いません。
 - ルート同期は next-hop IP と出力インターフェース

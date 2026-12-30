@@ -108,6 +108,30 @@ arca-firewalld
   ルーティング（許可後）で送信元変換を同じセッションエントリで行い、双方向変換を
   提供します。`TraceFlow` もプール／twice／hairpin の変換を予測します。
 
+## マルチ WAN・ポリシーベースルーティング（v0.34）
+
+- `config.WANLink`（`routing-options wan-link`）がアップリンクのインターフェース、
+  ゲートウェイ、任意の ICMP プローブとしきい値、優先度、一意な VPP FIB テーブル
+  （省略時は 1000 以降を自動割り当て）を保持します。`config.PolicyBasedRoute`
+  （`routing-options policy-based-route`）は送信元ゾーン、送信元／宛先、プロトコル、
+  宛先ポートに一致して WAN リンクを選択します。
+- `routing.WANMonitor` が失敗／成功しきい値と間隔に従って回線状態を追跡します。
+  `Engine.PollWAN`（コミット／起動後にも呼び出し）がプローブし、同一ファミリの正常
+  WAN へのフォールバックを含む有効 PBR ルールを計算して
+  `DataPlane.SyncPolicyRoutes` を呼び、WAN 別とメインテーブルのデフォルトルートを
+  `SyncRoutes` へ統合します。`show security wan` と Prometheus メトリクスが回線
+  状態、プローブ数、有効 PBR 数を公開します。
+- `VPPDataPlane.SyncPolicyRoutes` は
+  `PBR <from-zone|any> <src-csv> <dst-csv> <proto> <port> <table>` 行を含むプラグイン
+  設定を再描画します。VPP プラグインは `PBR` を順序付きルールとして解析し、IPv4／
+  IPv6 prerouting フィーチャノードでルート検索前に
+  `sw_if_index[VLIB_TX]` を選択 FIB テーブルへ設定し、選択テーブルをセッションの
+  `pbr_table` に保存します。確立済みの順方向パケットは固定されたセッションテーブルを
+  使用し、逆方向パケットは通常の逆セッション／戻り経路検索を使用します。固定
+  セッションの経路を維持するため、有効な WAN のテーブルデフォルトルートは保持し、
+  メインデフォルトルートは最も優先度の高い正常 WAN に従います。HA セッション同期は
+  `pbr_table` を任意の 16 番目のトークンとして運びます。
+
 ## 透過型ブリッジファイアウォール（v0.33）
 
 - `config.BridgeDomain` が一意な VPP ドメイン ID（`1..16777215`）とゾーン割り当て

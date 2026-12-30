@@ -122,6 +122,30 @@ touching the data plane.
   same session entry, giving bidirectional translation. `TraceFlow` predicts
   pool/twice/hairpin translations.
 
+## Multi-WAN and policy-based routing (v0.34)
+
+- `config.WANLink` (`routing-options wan-link`) defines an uplink interface,
+  gateway, optional ICMP probe and thresholds, priority and a unique VPP FIB
+  table (auto-allocated from 1000 when omitted). `config.PolicyBasedRoute`
+  (`routing-options policy-based-route`) matches from-zone, source/destination,
+  protocol and destination port and selects a WAN link.
+- `routing.WANMonitor` tracks per-link health with failure/success thresholds
+  and interval scheduling. `Engine.PollWAN` (also called after commit/startup)
+  probes links, computes effective PBR rules with same-family healthy fallback,
+  calls `DataPlane.SyncPolicyRoutes`, and merges per-WAN and main-table default
+  routes into `SyncRoutes`. `show security wan` and Prometheus metrics expose
+  link health, probe counts and effective PBR count.
+- `VPPDataPlane.SyncPolicyRoutes` re-renders the plugin configuration with
+  `PBR <from-zone|any> <src-csv> <dst-csv> <proto> <port> <table>` lines. The
+  VPP plugin parses `PBR` into an ordered rule list, evaluates it in the IPv4
+  and IPv6 prerouting feature nodes before route lookup by setting
+  `sw_if_index[VLIB_TX]` to the chosen FIB table, and stores the chosen table in
+  the session (`pbr_table`). Established forward packets use the pinned session
+  table; reverse packets use the normal reverse-session/return lookup. Per-WAN
+  table default routes remain installed while a link is enabled so pinned
+  sessions keep a route; the main default route follows the best healthy WAN.
+  HA session sync carries `pbr_table` as an optional 16th token.
+
 ## Transparent bridge firewall (v0.33)
 
 - `config.BridgeDomain` stores named transparent L2 bridge domains with a unique

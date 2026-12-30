@@ -1,4 +1,4 @@
-# FRR integration, BGP, OSPF, BFD and shared routing syntax (v0.25, updated v0.28)
+# FRR integration, BGP, OSPF, BFD, shared routing syntax and multi-WAN/PBR (v0.25, updated v0.34)
 
 English | [日本語](routing.ja.md)
 
@@ -13,7 +13,8 @@ profiles under `protocols`, prefix lists and policy statements under
 `policy-options`, and VRFs under `routing-instances`. Static and dynamic routes
 install the next-hop IP and output interface (including multiple ECMP paths and
 VRF table IDs) in the VPP FIB. The v0.25 `set routing ...` syntax remains
-available as a compatibility alias.
+available as a compatibility alias. v0.34 adds multi-WAN links with ICMP health
+monitoring and policy-based routing (PBR).
 
 ## Shared routing hierarchy (v0.28)
 
@@ -78,6 +79,88 @@ set routing-instances BLUE interface eth2
 - The same hierarchies work from the top level or after `edit`; scoped
   `show`/`show | display set`, completion, `?` and unambiguous abbreviations
   are generated from the shared schema.
+
+## Multi-WAN and policy-based routing (v0.34)
+
+```
+set routing-options wan-link wan1 interface host-eth2 gateway 198.51.100.1 \
+    probe 192.0.2.254 interval 2 timeout 1 failure-threshold 3 success-threshold 2 \
+    priority 10 table 1001
+set routing-options wan-link wan2 interface host-eth3 gateway 203.0.113.1 \
+    probe 198.51.100.254 interval 2 timeout 1 failure-threshold 3 success-threshold 2 \
+    priority 20 table 1002
+set routing-options policy-based-route web \
+    from-zone trust source-address 192.0.2.0/24 destination-address 203.0.113.0/24 \
+    protocol tcp destination-port 443 then wan-link wan1
+```
+
+- `wan-link <name> interface <iface> gateway <ip>` defines a WAN uplink. The
+  interface must already be assigned to a zone and must not be in a VRF.
+  `gateway` (alias `next-hop`) is the default gateway installed in the link's
+  VPP table.
+- `probe <ip>` enables ICMP health probing (same address family as the
+  gateway). `interval` defaults to 5 seconds, `timeout` to 2 seconds,
+  `failure-threshold` to 3 and `success-threshold` to 2. A link becomes healthy
+  on its first successful probe, goes down after consecutive failures reach
+  `failure-threshold`, and recovers after consecutive successes reach
+  `success-threshold`. `priority` defaults to 100 (lower is preferred).
+- `table <id>` sets the VPP FIB table for the WAN (1..65535, unique across WAN
+  links and VRFs). If omitted, a free table starting at 1000 is allocated.
+  `disabled` keeps the configuration but excludes the link from probes,
+  effective PBR rules and default-route selection.
+- `policy-based-route <name>` matches optional `from-zone`, `source-address`
+  and `destination-address` (literal IP/CIDR, named address, address set or
+  address book; address family must match the referenced WAN), `protocol`
+  (`tcp`, `udp`, `icmp`, `icmpv6`, `any`) and `destination-port`, then selects
+  `wan-link <name>`. Rules are evaluated in configuration order by the VPP
+  plugin before route lookup. If the preferred WAN is unhealthy, the next
+  healthy enabled WAN of the same address family is selected by priority; if
+  none is healthy, that PBR rule is omitted and main-table routing (if any
+  healthy WAN exists) applies.
+- The daemon runs WAN probes in the monitor loop (and after commit/startup).
+  The default prober executes `ping -n -c 1 -W <timeout> -I <linux-if> <probe>`
+  (`-6` for IPv6), mapping `host-<iface>` or `host-interface` to the Linux
+  interface. Tests can inject a prober; install `iputils-ping` in production.
+- Effective PBR rules are rendered as `PBR <from-zone|any> <src-csv>
+  <dst-csv> <proto> <port> <table>` and reloaded into the VPP plugin when link
+  health or configuration changes. The plugin sets the packet's VPP FIB table
+  before route lookup and stores the selected table in the session
+  (`pbr_table`).
+- For each address family, the daemon installs a default route in every enabled
+  WAN table and a main-table default route via the highest-priority healthy
+  WAN. `show security wan` shows link health, effective PBR rules and errors;
+  Prometheus exports `arca_firewall_wan_link_healthy{link}`,
+  `arca_firewall_wan_probes_total{link,result}` and
+  `arca_firewall_policy_routes`.
+
+### Failover, established sessions, return paths and SNAT
+
+- **New flows** follow the current healthy WAN selection and PBR rules. When
+  the preferred WAN fails (or recovers), the daemon updates effective PBR
+  rules and the main-table default route; new sessions use the new WAN table.
+- **Established sessions** remain pinned to the WAN table stored in the
+  session at creation (`pbr_table`) until timeout or TCP close/reset. They are
+  not migrated by failover; packets for a pinned session continue to use its
+  original WAN table (and therefore drop if that WAN is down) while new flows
+  use the healthy WAN. The per-WAN table default routes are retained while the
+  link is enabled so the pinned path still has a route. Session sync carries
+  `pbr_table` as an optional 16th token; older 13/15-token snapshots remain
+  accepted with table 0.
+- **Return paths** rely on the existing reverse-session lookup: replies arriving
+  on the WAN interface match the session's reverse key (interface VRF 0),
+  reverse NAT is applied, and the packet is routed to the internal network in
+  the main table/VRF. Pinning the forward path prevents a reply arriving on the
+  old WAN from being sent out a different WAN. If WAN interfaces are placed in
+  different zones, return traffic and policy must permit each WAN's zone.
+- **SNAT** is applied by the normal zone-pair policy and remains attached to
+  the session; translated source address/port and `nat_port_claimed` are not
+  changed on failover. Port allocation is unique per protocol/source IP/source
+  VRF across WANs, so an existing SNAT mapping cannot collide with a new flow
+  selected onto another WAN. When WANs share one zone (for example `untrust`),
+  a single SNAT rule covers both; when they use separate zones, configure SNAT
+  rules for each egress zone.
+- Bridge-domain transparent traffic does not use PBR; it remains L2-filtered as
+  described in [network.md](network.md).
 
 ## Legacy routing configuration (v0.25)
 
@@ -255,8 +338,31 @@ mapping.
   correct zone policy selection after the route change, withdrawal, error
   reporting/metrics, and routing logs.
 
+## Verification (v0.34 additions)
+
+- Config tests cover WAN link parsing/defaults/auto table allocation, PBR rules,
+  validation (duplicate table, probe family, undefined WAN/zone, address family
+  mismatch), JSON/RenderSet round-trip and delete operations.
+- Routing tests cover health thresholds, same-family fallback selection,
+  recovery, disabled/no-probe links, effective PBR rules and per-WAN/main-table
+  default route paths.
+- Dataplane tests cover `PBR` rendering with failover tables and plugin config
+  reload via `SyncPolicyRoutes`; daemon tests cover commit/startup WAN sync,
+  failover of effective PBR and main default route, retained per-WAN table
+  route, recovery, `show security wan`, `show security routing` and metrics.
+- NETCONF tests cover WAN/PBR XML round-trip; plugin source tests verify the
+  `PBR` parser, `pbr_lookup` and session `pbr_table` pinning hooks.
+
 ## Limitations
 
+- Multi-WAN health checks use ICMP echo via host `ping`; other probe types
+  (HTTP/TCP) are not implemented. PBR matches from-zone, source/destination,
+  protocol and destination port only; it does not match ingress interface,
+  DSCP or user identity. Established sessions are pinned to their original WAN
+  and are not migrated on failover. WAN links must use IPv4 or IPv6 gateways
+  with probes of the same family; PBR address constraints must match the WAN
+  family. HA session sync preserves `pbr_table` when both peers run v0.34 or
+  later; older peers import sessions without pinning.
 - FRR runs as an external process; arca-firewall generates its config and
   reloads it via the configured `frr-reload.py`-compatible command. It does not
   embed FRR or manage FRR daemons/unit lifecycle.

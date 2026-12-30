@@ -197,6 +197,11 @@ This list consolidates limitations from the feature guides:
   admin credential; Terraform `destroy` only removes state (retains firewall
   configuration); live `ansible-playbook` collection tests are not bundled
   (see [rest-api.md](rest-api.md)).
+- Multi-WAN health probes use host `ping` (install `iputils-ping`). Failover
+  updates new-flow PBR/default routes while established sessions stay pinned to
+  their original WAN table until expiry/TCP close; SNAT mappings stay bound to
+  the session. Per-WAN SNAT needs rules for each egress zone (see
+  [routing.md](routing.md)).
 - Transparent bridge filtering applies zone policies and stateful sessions to
   bridged IPv4/IPv6 traffic without NAT; ARP/non-IP frames and IPv6 ND/ICMPv6
   errors pass for neighbor discovery and PMTUD. Use separate dot1q

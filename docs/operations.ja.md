@@ -191,6 +191,11 @@ VPP を再起動し、サービス／status を待って `/etc/arca-firewall/con
   必要です。Terraform の `destroy` は state のみ削除しファイアウォール設定を保持し、
   ライブ `ansible-playbook` によるコレクションテストは同梱していません
   （[rest-api.ja.md](rest-api.ja.md) 参照）。
+- マルチ WAN のヘルスプローブはホストの `ping` を使用します（`iputils-ping` を導入）。
+  フェイルオーバーは新規フローの PBR／デフォルトルートを更新し、確立済みセッションは
+  期限切れ／TCP クローズまで元の WAN テーブルに固定されます。SNAT 変換はセッションに
+  紐付いたままです。WAN ごとの SNAT には出力ゾーンごとのルールが必要です
+  （[routing.ja.md](routing.ja.md) 参照）。
 - 透過ブリッジのフィルタリングは NAT を適用せず、ブリッジされる IPv4／IPv6 通信へ
   ゾーンポリシーとステートフルセッションを適用します。ARP／非 IP フレームと IPv6 ND／
   ICMPv6 エラーは近隣探索と PMTUD のため通過します。VLAN ごとに別々の dot1q
