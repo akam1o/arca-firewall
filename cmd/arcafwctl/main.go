@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -9,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/akam1o/arca-firewall/internal/cli"
 	"github.com/akam1o/arca-firewall/internal/daemon"
 )
 
@@ -133,60 +133,178 @@ func (c *client) handleRestore(args []string) bool {
 	return true
 }
 
-func (c *client) runLine(line, mode string) bool {
-	fields := strings.Fields(line)
-	if len(fields) > 0 {
-		switch fields[0] {
-		case "backup":
-			return c.handleBackup(fields[1:], mode)
-		case "restore":
-			return c.handleRestore(fields[1:])
+func (c *client) handleLoad(args []string, mode string) bool {
+	if len(args) != 2 {
+		fmt.Fprintln(os.Stderr, "usage: load set|merge|override <file>")
+		return false
+	}
+	action := args[0]
+	switch action {
+	case "set", "merge", "override":
+	default:
+		fmt.Fprintln(os.Stderr, "usage: load set|merge|override <file>")
+		return false
+	}
+	data, err := os.ReadFile(args[1])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return false
+	}
+	resp, err := c.execRequest(daemon.Request{Line: "load " + action, Content: string(data), Mode: mode})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return false
+	}
+	if !resp.OK {
+		fmt.Fprintln(os.Stderr, "error:", resp.Error)
+		return false
+	}
+	if resp.Output != "" {
+		fmt.Print(resp.Output)
+		if !strings.HasSuffix(resp.Output, "\n") {
+			fmt.Println()
 		}
 	}
-	return c.run(line, mode)
+	return true
 }
 
-func (c *client) interactive() {
-	if err := c.connect(); err != nil {
+type shell struct {
+	c      *client
+	mode   string
+	ctx    []string
+	dyn    cli.Dynamic
+	dynOK  bool
+	editor *cli.Editor
+}
+
+func newShell(c *client) *shell {
+	return &shell{
+		c:      c,
+		mode:   "operational",
+		editor: &cli.Editor{In: os.Stdin, Out: os.Stdout},
+	}
+}
+
+func (s *shell) prompt() string {
+	if s.mode != "configure" {
+		return "arca-fw> "
+	}
+	if len(s.ctx) > 0 {
+		return "arca-fw# [edit " + strings.Join(s.ctx, " ") + "] "
+	}
+	return "arca-fw# "
+}
+
+func (s *shell) refreshDynamic() {
+	resp, err := s.c.exec("show configuration | display set", s.mode)
+	if err != nil || !resp.OK {
+		return
+	}
+	s.dyn = cli.ParseDynamic(resp.Output)
+	s.dynOK = true
+}
+
+func (s *shell) complete(line string) (int, []cli.Candidate) {
+	s.refreshDynamic()
+	return cli.Complete(line, s.ctx, s.mode, s.dyn)
+}
+
+// runLine executes one CLI line and returns false on error. The second result
+// is false when the interactive session should quit.
+func (s *shell) runLine(line string) (bool, bool) {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return true, true
+	}
+	fields := strings.Fields(line)
+	if s.mode == "configure" {
+		switch fields[0] {
+		case "edit":
+			if len(fields) == 1 {
+				return true, true
+			}
+			path := fields[1:]
+			if len(s.ctx) > 0 && !hasPrefix(path, s.ctx) {
+				path = append(append([]string(nil), s.ctx...), path...)
+			}
+			if !cli.ValidContext(path) {
+				fmt.Fprintln(os.Stderr, "error: invalid configuration path")
+				return false, true
+			}
+			s.ctx = append([]string(nil), path...)
+			return true, true
+		case "up":
+			if len(s.ctx) > 0 {
+				s.ctx = s.ctx[:len(s.ctx)-1]
+			}
+			return true, true
+		case "top":
+			s.ctx = nil
+			return true, true
+		}
+	}
+	line = cli.ApplyContext(line, s.ctx)
+	fields = strings.Fields(line)
+	switch fields[0] {
+	case "configure":
+		if !s.c.run("configure", s.mode) {
+			return false, true
+		}
+		s.mode = "configure"
+		s.ctx = nil
+		return true, true
+	case "exit":
+		if s.mode == "configure" {
+			if !s.c.run("exit", "configure") {
+				return false, true
+			}
+			s.mode = "operational"
+			s.ctx = nil
+			return true, true
+		}
+		return true, false
+	case "quit":
+		return true, false
+	case "backup":
+		return s.c.handleBackup(fields[1:], s.mode), true
+	case "restore":
+		return s.c.handleRestore(fields[1:]), true
+	case "load":
+		return s.c.handleLoad(fields[1:], s.mode), true
+	}
+	return s.c.run(line, s.mode), true
+}
+
+func (s *shell) interactive() {
+	if err := s.c.connect(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return
 	}
-	defer c.close()
-	mode := "operational"
-	in := bufio.NewScanner(os.Stdin)
+	defer s.c.close()
 	for {
-		if mode == "configure" {
-			fmt.Print("arca-fw# ")
-		} else {
-			fmt.Print("arca-fw> ")
-		}
-		if !in.Scan() {
+		line, err := s.editor.ReadLine(s.prompt(), s.complete)
+		if err != nil {
 			fmt.Println()
 			return
 		}
-		line := strings.TrimSpace(in.Text())
-		if line == "" {
-			continue
-		}
-		switch line {
-		case "exit":
-			if mode == "configure" {
-				c.run("exit", "configure")
-				mode = "operational"
-			} else {
-				return
-			}
-			continue
-		case "quit":
+		ok, cont := s.runLine(line)
+		if !cont {
 			return
-		case "configure":
-			if c.run("configure", "operational") {
-				mode = "configure"
-			}
-			continue
 		}
-		c.runLine(line, mode)
+		_ = ok
 	}
+}
+
+func hasPrefix(args, prefix []string) bool {
+	if len(args) < len(prefix) {
+		return false
+	}
+	for i := range prefix {
+		if args[i] != prefix[i] {
+			return false
+		}
+	}
+	return true
 }
 
 var version = "dev"
@@ -209,13 +327,15 @@ func main() {
 			os.Exit(1)
 		}
 		defer c.close()
+		s := newShell(c)
 		ok := true
 		for _, part := range strings.Split(*command, ";") {
 			part = strings.TrimSpace(part)
 			if part == "" {
 				continue
 			}
-			if !c.runLine(part, "operational") {
+			lineOK, _ := s.runLine(part)
+			if !lineOK {
 				ok = false
 			}
 		}
@@ -225,11 +345,23 @@ func main() {
 		return
 	}
 	if len(args) == 0 || (len(args) == 1 && args[0] == "configure") {
-		c.interactive()
+		s := newShell(c)
+		if len(args) == 1 && args[0] == "configure" {
+			if err := c.connect(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			if ok, _ := s.runLine("configure"); !ok {
+				os.Exit(1)
+			}
+		}
+		s.interactive()
 		return
 	}
+	s := newShell(c)
 	line := strings.Join(args, " ")
-	if !c.runLine(line, "operational") {
+	ok, _ := s.runLine(line)
+	if !ok {
 		os.Exit(1)
 	}
 }

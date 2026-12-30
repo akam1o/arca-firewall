@@ -1,0 +1,775 @@
+// Package cli implements interactive CLI helpers: hierarchical context
+// handling, completion and line editing.
+package cli
+
+import (
+	"sort"
+	"strings"
+)
+
+// Candidate is one completion candidate and its short description.
+type Candidate struct {
+	Text string
+	Desc string
+}
+
+// Dynamic holds configured names used to complete values.
+type Dynamic struct {
+	Zones           []string
+	Interfaces      []string
+	AddressBooks    []string
+	Applications    []string
+	ApplicationSets []string
+	Policies        map[string][]string
+}
+
+// ParseDynamic extracts names from "show configuration | display set" output.
+func ParseDynamic(text string) Dynamic {
+	d := Dynamic{Policies: map[string][]string{}}
+	add := func(dst *[]string, v string) {
+		if v == "" {
+			return
+		}
+		for _, existing := range *dst {
+			if existing == v {
+				return
+			}
+		}
+		*dst = append(*dst, v)
+	}
+	for _, line := range strings.Split(text, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 5 || f[0] != "set" {
+			continue
+		}
+		switch {
+		case f[1] == "security" && f[2] == "zones" && f[3] == "security-zone":
+			add(&d.Zones, f[4])
+			if len(f) >= 7 && f[5] == "interface" {
+				add(&d.Interfaces, f[6])
+			}
+		case f[1] == "security" && f[2] == "address-book":
+			add(&d.AddressBooks, f[3])
+		case f[1] == "applications" && f[2] == "application":
+			add(&d.Applications, f[3])
+		case f[1] == "applications" && f[2] == "application-set":
+			add(&d.ApplicationSets, f[3])
+		case f[1] == "security" && f[2] == "policies" && len(f) >= 9 &&
+			f[3] == "from-zone" && f[5] == "to-zone" && f[7] == "policy":
+			key := f[4] + "/" + f[6]
+			found := false
+			for _, p := range d.Policies[key] {
+				if p == f[8] {
+					found = true
+					break
+				}
+			}
+			if !found {
+				d.Policies[key] = append(d.Policies[key], f[8])
+			}
+		}
+	}
+	sort.Strings(d.Zones)
+	sort.Strings(d.Interfaces)
+	sort.Strings(d.AddressBooks)
+	sort.Strings(d.Applications)
+	sort.Strings(d.ApplicationSets)
+	for k := range d.Policies {
+		sort.Strings(d.Policies[k])
+	}
+	return d
+}
+
+func c(text, desc string) Candidate { return Candidate{Text: text, Desc: desc} }
+
+func list(pairs ...Candidate) []Candidate { return pairs }
+
+// Complete returns the token start offset and candidates for the token at the
+// end of line. line is the text before the cursor.
+func Complete(line string, ctx []string, mode string, dyn Dynamic) (int, []Candidate) {
+	start := len(line)
+	for start > 0 && line[start-1] != ' ' && line[start-1] != '\t' {
+		start--
+	}
+	prefix := line[start:]
+	tokens := strings.Fields(line[:start])
+
+	if mode == "configure" && len(ctx) > 0 && len(tokens) > 0 && isEditCommand(tokens[0]) {
+		args := tokens[1:]
+		if !hasPrefix(args, ctx) {
+			tokens = append([]string{tokens[0]}, append(append([]string(nil), ctx...), args...)...)
+		}
+	}
+
+	var cands []Candidate
+	if len(tokens) == 0 {
+		if mode == "configure" {
+			cands = configureCommands()
+		} else {
+			cands = operationalCommands()
+		}
+	} else {
+		cands = completeTokens(tokens, mode, dyn)
+	}
+	out := make([]Candidate, 0, len(cands))
+	seen := map[string]bool{}
+	for _, cand := range cands {
+		if !strings.HasPrefix(cand.Text, prefix) || seen[cand.Text] {
+			continue
+		}
+		seen[cand.Text] = true
+		out = append(out, cand)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Text < out[j].Text })
+	return start, out
+}
+
+func isEditCommand(cmd string) bool {
+	switch cmd {
+	case "set", "delete", "activate", "deactivate", "insert", "rename":
+		return true
+	}
+	return false
+}
+
+func configureCommands() []Candidate {
+	return list(
+		c("edit", "navigate configuration hierarchy"),
+		c("up", "move up one hierarchy level"),
+		c("top", "move to top of configuration"),
+		c("set", "edit candidate configuration"),
+		c("delete", "delete candidate configuration"),
+		c("activate", "activate a policy"),
+		c("deactivate", "deactivate a policy"),
+		c("insert", "reorder a policy"),
+		c("rename", "rename a policy"),
+		c("run", "run operational command"),
+		c("show", "show configuration or status"),
+		c("commit", "check or commit candidate configuration"),
+		c("rollback", "discard candidate changes"),
+		c("load", "load set-format configuration"),
+		c("exit", "leave configuration mode"),
+		c("quit", "exit CLI"),
+		c("help", "command help"),
+	)
+}
+
+func operationalCommands() []Candidate {
+	return list(
+		c("configure", "enter configuration mode"),
+		c("show", "show status and configuration"),
+		c("backup", "export configuration backup"),
+		c("restore", "restore configuration backup"),
+		c("help", "command help"),
+		c("exit", "exit CLI"),
+		c("quit", "exit CLI"),
+	)
+}
+
+func completeTokens(tokens []string, mode string, dyn Dynamic) []Candidate {
+	switch tokens[0] {
+	case "set", "delete":
+		return completeConfigTargets(tokens[0], tokens[1:], dyn)
+	case "activate", "deactivate":
+		return completePolicyPath(tokens[0], tokens[1:], dyn)
+	case "insert", "rename":
+		return completePolicyPath(tokens[0], tokens[1:], dyn)
+	case "edit":
+		return completeEditPath(tokens[1:], dyn)
+	case "load":
+		if len(tokens) == 1 {
+			return list(c("set", "load set-format commands"), c("merge", "merge into candidate"), c("override", "replace candidate"))
+		}
+		return nil
+	case "commit":
+		if len(tokens) == 1 {
+			return list(c("check", "validate candidate"), c("confirmed", "confirmed commit"))
+		}
+		if len(tokens) == 2 && tokens[1] == "confirmed" {
+			return list(c("1", "minutes"), c("5", "minutes"))
+		}
+		return nil
+	case "show":
+		return completeShow(tokens[1:], dyn)
+	case "run":
+		if len(tokens) == 1 {
+			return list(c("show", "operational show command"))
+		}
+		if tokens[1] == "show" {
+			return completeShow(tokens[2:], dyn)
+		}
+		return nil
+	case "backup", "restore", "help", "exit", "quit", "up", "top", "rollback", "configure":
+		return nil
+	}
+	return nil
+}
+
+func completeConfigTargets(verb string, args []string, dyn Dynamic) []Candidate {
+	if len(args) == 0 {
+		if verb == "set" {
+			return list(
+				c("security", "security hierarchy"),
+				c("applications", "application definitions"),
+				c("system", "system settings"),
+				c("policy", "legacy policy alias"),
+				c("zone", "legacy zone alias"),
+				c("interface", "legacy interface alias"),
+				c("address-book", "legacy address-book alias"),
+				c("application", "legacy application alias"),
+				c("application-set", "legacy application-set alias"),
+				c("nat", "legacy NAT alias"),
+				c("ipsec", "legacy IPsec alias"),
+				c("flow", "legacy flow alias"),
+				c("suricata", "Suricata settings"),
+				c("management", "management access settings"),
+			)
+		}
+		return list(
+			c("security", "security hierarchy"),
+			c("applications", "application definitions"),
+			c("system", "system settings"),
+			c("policy", "legacy policy alias"),
+			c("zone", "legacy zone alias"),
+			c("interface", "legacy interface alias"),
+			c("address-book", "legacy address-book alias"),
+			c("application", "legacy application alias"),
+			c("application-set", "legacy application-set alias"),
+			c("nat", "legacy NAT alias"),
+			c("ipsec", "legacy IPsec alias"),
+			c("flow", "legacy flow alias"),
+			c("suricata", "Suricata settings"),
+			c("management", "management access settings"),
+		)
+	}
+	switch args[0] {
+	case "security":
+		return completeSecurity(verb, args[1:], dyn)
+	case "applications":
+		return completeApplications(verb, args[1:], dyn)
+	case "system":
+		if len(args) == 1 {
+			return list(c("hostname", "system hostname"))
+		}
+	case "zone":
+		if len(args) == 1 {
+			return values(dyn.Zones, "zone")
+		}
+	case "interface":
+		if len(args) == 1 {
+			return values(dyn.Interfaces, "interface")
+		}
+		if len(args) == 2 {
+			return list(c("zone", "assigned zone"))
+		}
+		if len(args) == 3 {
+			return values(dyn.Zones, "zone")
+		}
+	case "policy":
+		return completeLegacyPolicy(verb, args[1:], dyn)
+	case "address-book":
+		if len(args) == 1 {
+			return values(dyn.AddressBooks, "address book")
+		}
+		if len(args) == 2 {
+			return list(c("address", "address entry"))
+		}
+	case "application":
+		if len(args) == 1 {
+			return values(dyn.Applications, "application")
+		}
+		if len(args) == 2 {
+			return list(c("protocol", "protocol"))
+		}
+	case "application-set":
+		if len(args) == 1 {
+			return values(dyn.ApplicationSets, "application set")
+		}
+		if len(args) == 2 {
+			return list(c("application", "member application"))
+		}
+		if len(args) == 3 {
+			return values(dyn.Applications, "application")
+		}
+	case "nat":
+		return completeLegacyNAT(args[1:], dyn)
+	case "flow":
+		if len(args) == 1 {
+			return list(c("session-limit", "session table limit"), c("timeout", "session timeouts"))
+		}
+		if len(args) == 2 && args[1] == "timeout" {
+			return list(c("tcp-established", ""), c("tcp-unreplied", ""), c("udp", ""), c("icmp", ""))
+		}
+	}
+	return nil
+}
+
+func completeSecurity(verb string, args []string, dyn Dynamic) []Candidate {
+	if len(args) == 0 {
+		return list(
+			c("zones", "security zones"),
+			c("policies", "security policies"),
+			c("address-book", "address books"),
+			c("nat", "NAT rules"),
+			c("ipsec", "IPsec profiles"),
+			c("flow", "flow settings"),
+		)
+	}
+	switch args[0] {
+	case "zones":
+		if len(args) == 1 {
+			return list(c("security-zone", "security zone"))
+		}
+		if args[1] == "security-zone" {
+			if len(args) == 2 {
+				return values(dyn.Zones, "zone")
+			}
+			if len(args) == 3 {
+				return list(c("interface", "zone interface"))
+			}
+			if len(args) == 4 && args[3] == "interface" {
+				return values(dyn.Interfaces, "interface")
+			}
+		}
+	case "policies":
+		return completePolicyPath(verb, append([]string{"security", "policies"}, args[1:]...), dyn)
+	case "address-book":
+		if len(args) == 1 {
+			return values(dyn.AddressBooks, "address book")
+		}
+		if len(args) == 2 {
+			return list(c("address", "address entry"))
+		}
+	case "nat":
+		return completeLegacyNAT(args[1:], dyn)
+	case "ipsec":
+		if len(args) == 1 {
+			return list(c("profile", "IPsec profile"))
+		}
+	case "flow":
+		if len(args) == 1 {
+			return list(c("session-limit", "session table limit"), c("timeout", "session timeouts"))
+		}
+		if len(args) == 2 && args[1] == "timeout" {
+			return list(c("tcp-established", ""), c("tcp-unreplied", ""), c("udp", ""), c("icmp", ""))
+		}
+	}
+	return nil
+}
+
+func completePolicyPath(verb string, args []string, dyn Dynamic) []Candidate {
+	// args must start with security policies ...
+	if len(args) == 0 {
+		return list(c("security", "security hierarchy"))
+	}
+	if args[0] != "security" {
+		return nil
+	}
+	if len(args) == 1 {
+		return list(c("policies", "security policies"))
+	}
+	if args[1] != "policies" {
+		return nil
+	}
+	rest := args[2:]
+	if len(rest) == 0 {
+		return list(c("from-zone", "source zone"))
+	}
+	if rest[0] != "from-zone" {
+		return nil
+	}
+	if len(rest) == 1 {
+		return values(dyn.Zones, "from-zone")
+	}
+	if len(rest) == 2 {
+		return list(c("to-zone", "destination zone"))
+	}
+	if rest[2] != "to-zone" {
+		return nil
+	}
+	if len(rest) == 3 {
+		return values(dyn.Zones, "to-zone")
+	}
+	if len(rest) == 4 {
+		return list(c("policy", "policy name"))
+	}
+	if rest[4] != "policy" {
+		return nil
+	}
+	from, to := rest[1], rest[3]
+	names := policyValues(dyn, from, to)
+	if len(rest) == 5 {
+		return names
+	}
+	policyName := rest[5]
+	tail := rest[6:]
+	if len(tail) == 0 {
+		switch verb {
+		case "activate", "deactivate":
+			return nil
+		case "insert":
+			return list(c("before", "insert before policy"), c("after", "insert after policy"))
+		case "rename":
+			return list(c("to", "new policy name"))
+		default:
+			return list(c("match", "match criteria"), c("then", "policy action"))
+		}
+	}
+	switch tail[0] {
+	case "match":
+		return completeMatch(verb, tail[1:], dyn)
+	case "then":
+		if len(tail) == 1 && (verb == "set" || verb == "delete") {
+			return list(c("permit", "permit matching traffic"), c("deny", "deny matching traffic"))
+		}
+	case "before", "after":
+		if len(tail) == 1 {
+			return names
+		}
+		if len(tail) == 2 && tail[1] == "policy" {
+			return names
+		}
+	case "to":
+		_ = policyName
+		if len(tail) == 1 {
+			return nil
+		}
+		if len(tail) == 2 && tail[1] == "policy" {
+			return nil
+		}
+	}
+	return nil
+}
+
+func completeMatch(verb string, args []string, dyn Dynamic) []Candidate {
+	keywords := func() []Candidate {
+		return list(
+			c("protocol", "protocol"),
+			c("destination-port", "destination port"),
+			c("application", "application name"),
+			c("application-set", "application set"),
+			c("source-address", "source address or address book"),
+			c("source-address-book", "source address book"),
+			c("destination-address", "destination address or address book"),
+			c("destination-address-book", "destination address book"),
+		)
+	}
+	if len(args) == 0 {
+		return keywords()
+	}
+	last := args[len(args)-1]
+	if len(args)%2 == 1 {
+		switch last {
+		case "protocol":
+			return list(c("tcp", ""), c("udp", ""), c("icmp", ""), c("icmpv6", ""), c("esp", ""), c("any", ""))
+		case "application":
+			return values(dyn.Applications, "application")
+		case "application-set":
+			return values(dyn.ApplicationSets, "application set")
+		case "source-address", "source-address-book", "destination-address", "destination-address-book":
+			return values(dyn.AddressBooks, "address book")
+		case "destination-port", "port":
+			return list(c("22", "ssh"), c("80", "http"), c("443", "https"), c("500", "isakmp"))
+		}
+		return nil
+	}
+	if verb == "delete" {
+		return keywords()
+	}
+	return append(keywords(), c("then", "policy action"))
+}
+
+func completeApplications(verb string, args []string, dyn Dynamic) []Candidate {
+	if len(args) == 0 {
+		return list(c("application", "application definition"), c("application-set", "application set"))
+	}
+	switch args[0] {
+	case "application":
+		if len(args) == 1 {
+			return values(dyn.Applications, "application")
+		}
+		if len(args) == 2 {
+			if verb == "delete" {
+				return nil
+			}
+			return list(c("protocol", "protocol"), c("term", "application term"))
+		}
+		// skip optional term <name>
+		i := 2
+		if i+1 < len(args) && args[i] == "term" {
+			i += 2
+		}
+		if i == len(args) {
+			return list(c("protocol", "protocol"))
+		}
+		if args[i] == "protocol" {
+			if i+1 == len(args) {
+				return list(c("tcp", ""), c("udp", ""), c("icmp", ""), c("icmpv6", ""), c("any", ""))
+			}
+			if i+2 == len(args) {
+				return list(c("destination-port", "destination port"))
+			}
+		}
+	case "application-set":
+		if len(args) == 1 {
+			return values(dyn.ApplicationSets, "application set")
+		}
+		if len(args) == 2 {
+			if verb == "delete" {
+				return list(c("application", "member application"))
+			}
+			return list(c("application", "member application"))
+		}
+		if len(args) == 3 {
+			return values(dyn.Applications, "application")
+		}
+	}
+	return nil
+}
+
+func completeLegacyPolicy(verb string, args []string, dyn Dynamic) []Candidate {
+	if len(args) == 0 {
+		return values(dyn.Zones, "from-zone")
+	}
+	if len(args) == 1 {
+		return values(dyn.Zones, "to-zone")
+	}
+	if len(args) == 2 {
+		names := policyValues(dyn, args[0], args[1])
+		return names
+	}
+	if len(args) == 3 {
+		if verb == "delete" {
+			return nil
+		}
+		return list(c("match", "match criteria"), c("then", "policy action"))
+	}
+	switch args[3] {
+	case "match":
+		return completeMatch(verb, args[4:], dyn)
+	case "then":
+		if len(args) == 4 {
+			return list(c("permit", ""), c("deny", ""))
+		}
+	}
+	return nil
+}
+
+func completeLegacyNAT(args []string, dyn Dynamic) []Candidate {
+	if len(args) == 0 {
+		return list(c("snat", "source NAT"), c("dnat", "destination NAT"), c("static", "static NAT"))
+	}
+	if len(args) == 1 {
+		return nil
+	}
+	switch args[1] {
+	case "internal-zone", "external-zone", "from-zone", "to-zone":
+		if len(args) == 2 {
+			return values(dyn.Zones, "zone")
+		}
+	}
+	if len(args) == 2 {
+		return list(c("from-zone", ""), c("to-zone", ""), c("protocol", ""), c("translate", ""))
+	}
+	return nil
+}
+
+func completeEditPath(args []string, dyn Dynamic) []Candidate {
+	if len(args) == 0 {
+		return list(
+			c("security", "security hierarchy"),
+			c("applications", "application definitions"),
+			c("system", "system settings"),
+		)
+	}
+	if args[0] == "security" {
+		if len(args) == 1 {
+			return completeSecurity("set", nil, dyn)
+		}
+		sub := args[1:]
+		if len(sub) == 1 {
+			switch sub[0] {
+			case "zones":
+				return list(c("security-zone", "security zone"))
+			case "policies":
+				return list(c("from-zone", "source zone"))
+			case "address-book":
+				return values(dyn.AddressBooks, "address book")
+			}
+		}
+		if sub[0] == "zones" && len(sub) == 2 && sub[1] == "security-zone" {
+			return values(dyn.Zones, "zone")
+		}
+		if sub[0] == "zones" && len(sub) == 3 {
+			return list(c("interface", "zone interface"))
+		}
+		if sub[0] == "zones" && len(sub) == 4 && sub[3] == "interface" {
+			return values(dyn.Interfaces, "interface")
+		}
+		if sub[0] == "address-book" && len(sub) == 2 {
+			return list(c("address", "address entry"))
+		}
+		if sub[0] == "policies" {
+			return completePolicyPath("set", append([]string{"security", "policies"}, sub[1:]...), dyn)
+		}
+	}
+	if args[0] == "applications" {
+		return completeApplications("set", args[1:], dyn)
+	}
+	return nil
+}
+
+func completeShow(args []string, dyn Dynamic) []Candidate {
+	if len(args) == 0 {
+		return list(
+			c("configuration", "show configuration"),
+			c("|", "pipe output"),
+			c("security", "security status"),
+			c("system", "system status"),
+			c("compare", "compare candidate with committed"),
+		)
+	}
+	switch args[0] {
+	case "|":
+		if len(args) == 1 {
+			return list(c("compare", "candidate diff"), c("display", "display format"))
+		}
+		if len(args) == 2 && args[1] == "display" {
+			return list(c("set", "set commands"))
+		}
+	case "configuration":
+		if len(args) == 1 {
+			return list(c("|", "pipe output"))
+		}
+		if len(args) == 2 && args[1] == "|" {
+			return list(c("display", "display format"))
+		}
+		if len(args) == 3 && args[1] == "|" && args[2] == "display" {
+			return list(c("set", "set commands"))
+		}
+	case "security":
+		if len(args) == 1 {
+			return list(
+				c("policies", "policy table"),
+				c("policy-match", "policy lookup"),
+				c("flow", "flow sessions"),
+				c("nat", "NAT table"),
+				c("ipsec", "IPsec status"),
+				c("suricata", "Suricata status"),
+				c("address-book", "address books"),
+				c("applications", "applications"),
+			)
+		}
+		if args[1] == "flow" && len(args) == 2 {
+			return list(c("session", "active sessions"))
+		}
+		if args[1] == "ipsec" && len(args) == 2 {
+			return list(c("sa", "IKEv2 SAs"))
+		}
+		if args[1] == "policy-match" && len(args) == 2 {
+			return list(c("from-zone", ""))
+		}
+	case "system":
+		if len(args) == 1 {
+			return list(c("status", "daemon status"), c("events", "recent events"))
+		}
+	}
+	return nil
+}
+
+func values(items []string, desc string) []Candidate {
+	out := make([]Candidate, 0, len(items))
+	for _, item := range items {
+		out = append(out, c(item, desc))
+	}
+	return out
+}
+
+func policyValues(dyn Dynamic, from, to string) []Candidate {
+	if dyn.Policies == nil {
+		return nil
+	}
+	return values(dyn.Policies[from+"/"+to], "policy")
+}
+
+// ApplyContext prefixes a relative configuration edit command with the current
+// edit context. Commands that already contain the context path are unchanged.
+func ApplyContext(line string, ctx []string) string {
+	if len(ctx) == 0 {
+		return line
+	}
+	fields := strings.Fields(line)
+	if len(fields) == 0 || !isEditCommand(fields[0]) {
+		return line
+	}
+	args := fields[1:]
+	if hasPrefix(args, ctx) {
+		return line
+	}
+	return fields[0] + " " + strings.Join(append(append([]string(nil), ctx...), args...), " ")
+}
+
+func hasPrefix(args, prefix []string) bool {
+	if len(args) < len(prefix) {
+		return false
+	}
+	for i := range prefix {
+		if args[i] != prefix[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidContext reports whether tokens form a supported configuration hierarchy
+// path for edit.
+func ValidContext(tokens []string) bool {
+	if len(tokens) == 0 {
+		return true
+	}
+	if tokens[0] == "applications" {
+		if len(tokens) == 1 {
+			return true
+		}
+		return tokens[1] == "application" || tokens[1] == "application-set"
+	}
+	if tokens[0] != "security" {
+		return false
+	}
+	if len(tokens) == 1 {
+		return true
+	}
+	switch tokens[1] {
+	case "zones":
+		if len(tokens) == 2 {
+			return true
+		}
+		if tokens[2] != "security-zone" {
+			return false
+		}
+		return len(tokens) == 4 || (len(tokens) == 6 && tokens[4] == "interface")
+	case "policies":
+		if len(tokens) == 2 {
+			return true
+		}
+		// security policies from-zone <src> to-zone <dst> policy <name> [match|then]
+		if len(tokens) < 6 || tokens[2] != "from-zone" || tokens[4] != "to-zone" {
+			return false
+		}
+		if len(tokens) == 6 {
+			return true
+		}
+		if tokens[6] != "policy" {
+			return false
+		}
+		if len(tokens) == 8 {
+			return true
+		}
+		return len(tokens) >= 9 && (tokens[8] == "match" || tokens[8] == "then")
+	case "address-book":
+		return len(tokens) <= 4
+	case "nat", "ipsec", "flow":
+		return true
+	}
+	return false
+}
