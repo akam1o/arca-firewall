@@ -12,8 +12,11 @@ completion, `?`, abbreviations and scoped rendering for every configuration
 hierarchy. v0.27 adds integrated interface management using arca-router's
 `interfaces … unit … family …` syntax (see [network.md](network.md)).
 v0.27.1 adds NAT rule-set, security screen and host-inbound-traffic hierarchies
-(see [nat.md](nat.md), [dos.md](dos.md), [management.md](management.md)). The
-existing short-form commands remain available as compatibility aliases.
+(see [nat.md](nat.md), [dos.md](dos.md), [management.md](management.md)). v0.28
+adds the routing hierarchy shared with arca-router (`routing-options`,
+`protocols`, `policy-options`, `routing-instances`; see
+[routing.md](routing.md)) plus `show route` and `show bgp summary`. The existing
+short-form commands remain available as compatibility aliases.
 
 ## Interactive mode
 
@@ -120,6 +123,13 @@ set routing frr <enabled|config-file|reload-command|sync-routes> <value>
 set routing bgp local-as <asn> | router-id <ipv4> | neighbor <ip> remote-as <asn> ... | network <cidr> [route-map <name>]
 set routing ospf router-id <ipv4> | interface <iface> area <area> [passive] [bfd] [cost <n>]
 set routing bfd enabled <true|false> | min-rx <ms> | min-tx <ms> | multiplier <n> | timers <min-rx> <min-tx> <multiplier>
+set routing-options autonomous-system <asn> | router-id <ipv4> | static route <prefix> next-hop <ip> [distance <n>] [bfd]
+set protocols bgp router-id <ipv4> | network <cidr> [route-map <name>] | group <name> type <internal|external> | import <policy> | export <policy> | neighbor <ip> peer-as <asn> ... | network <cidr>
+set protocols ospf|ospf3 router-id <ipv4> | area <area> interface <iface> [passive] [metric <n>] [priority <n>] [bfd]
+set protocols bfd profile <name> receive-interval <ms> transmit-interval <ms> detect-multiplier <n>
+set policy-options prefix-list <name> <prefix>...
+set policy-options policy-statement <name> term <term> from prefix-list|protocol|neighbor|validation-state|as-path ... then accept|reject|local-preference|community ...
+set routing-instances <name> instance-type vrf | route-distinguisher <rd> | vrf-target [import|export] <target> | vrf-import|vrf-export <policy> | interface <iface> | table <id>
 set suricata enabled <true|false> | eve-log <path> | block-alerts <true|false> | block-timeout <seconds> | mode <ids|ips> | failure-policy <pass|drop>
 ```
 
@@ -129,12 +139,12 @@ abbreviations. Rendering and scoped display use the same hierarchy definitions
 as command parsing. For example:
 
 ```
-arca-fw# edit routing bgp neighbor 192.0.2.2
-[edit routing bgp neighbor 192.0.2.2]
+arca-fw# edit protocols bgp group EBGP neighbor 192.0.2.2
+[edit protocols bgp group EBGP neighbor 192.0.2.2]
 arca-fw# set description upstream
 arca-fw# delete
 arca-fw# up
-[edit routing bgp]
+[edit protocols bgp group EBGP]
 arca-fw# edit security nat pool p1
 [edit security nat pool p1]
 arca-fw# set address 198.51.100.11

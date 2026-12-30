@@ -334,27 +334,30 @@ touching the data plane.
   startup datastore and subtree filtering are not implemented. Candidate
   `<lock>`/`<unlock>` shares the CLI configuration lock (v0.11).
 
-## FRR integration, BGP, OSPF and BFD (v0.25)
+## FRR integration, BGP, OSPF, BFD and shared routing syntax (v0.25, v0.28)
 
 - `config.RoutingConfig` holds FRR process settings (config file, reload command,
-  route sync), BGP (local AS/router-id/neighbors/networks), OSPF (router-id and
-  zone-assigned interfaces/areas) and BFD timers. BGP passwords are masked in
-  rendered config and redacted in audit/Web output.
+  route sync), BGP (local AS/router-id/groups/neighbors/networks), OSPF
+  (router-id and zone-assigned interfaces/areas), BFD timers, shared-hierarchy
+  static routes with ECMP next hops, prefix lists, policy statements and VRF
+  routing instances. BGP passwords are masked in rendered config and redacted
+  in audit/Web output.
 - `internal/routing` renders FRR configuration and parses `show ip route json`
   / IPv6 output into selected BGP/OSPF/OSPFv3/IS-IS routes; `RouteTable` tracks
   learned/changed/withdrawn routes.
 - `VPPDataPlane.Apply` writes the generated FRR config atomically (0600) and
   runs `<reload-command> --reload <config-file>` only when content changes
   (using the fail-safe apply/restore path on failure). `ReadRoutes` queries
-  `vtysh`; `SyncRoutes` reconciles managed prefixes into the VPP FIB via
-  `ip route del/add <prefix> via <interface>` without touching IPsec/static
-  routes.
-- `Engine.PollRouting` runs in the daemon monitor loop: it maps learned route
-  interfaces to firewall zones, logs/counts learned/changed/withdrawn events,
+  `vtysh`; `SyncRoutes` reconciles each managed path into the VPP FIB via
+  `ip route del/add <prefix> [table <id>] via <next-hop> <interface> [weight
+  <n>] [preference <n>]` without touching IPsec routes.
+- `Engine.PollRouting` runs in the daemon monitor loop: it merges configured
+  static routes with learned dynamic routes, resolves next-hop interfaces, VRF
+  tables and firewall zones, logs/counts learned/changed/withdrawn events,
   records errors and synchronizes the route table to VPP. Since VPP routes point
   at the active egress interface, zone-pair policy follows the active route's
-  zone after convergence. `show security routing` and routing Prometheus metrics
-  expose state.
+  zone after convergence. `show security routing`, `show route`,
+  `show bgp summary` and routing Prometheus metrics expose state.
 
 ## REST API, Terraform and Ansible (v0.24)
 

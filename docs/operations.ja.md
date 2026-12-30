@@ -154,11 +154,12 @@ VPP を再起動し、サービス／status を待って `/etc/arca-firewall/con
   ワーカー別セッション／NAT／カウンタ分割とロックレススケーリングは今後の課題です
   （[performance.ja.md](performance.ja.md) 参照）。
 - FRR 連携は外部プロセスです。arca-firewall は FRR 設定を生成し設定済みの
-  `frr-reload.py` 互換コマンドでリロードします。ルート同期は出力インターフェース
-  （`ip route ... via <interface>`）を設定しますが next-hop IP は VPP FIB に反映せず
-  （v0.28 予定）、同期対象は BGP／OSPF／ISIS の動的ルートのみ、route-map／prefix-list は
-  名前参照のみで定義せず、ルートテーブル／カウンタはメモリ上のみで HA 同期されません
-  （[routing.ja.md](routing.ja.md) 参照）。
+  `frr-reload.py` 互換コマンドでリロードします。ルート同期は BGP／OSPF／IS-IS の
+  動的ルートと設定済み静的ルートについて、next-hop IP、出力インターフェース、ECMP
+  パス、VRF テーブル ID（`ip route ... table <id> via <next-hop> <interface>`）を
+  VPP FIB へ反映します。prefix-list／policy-statement は arca-firewall 設定で定義し
+  FRR の route-map へ描画します。ルートテーブル／カウンタはメモリ上のみで HA 同期
+  されません（[routing.ja.md](routing.ja.md) 参照）。
 - Suricata 連携は EVE ログ駆動です。IPS モードはアラート観測後に検知 5-tuple を遮断
   する方式で同期パケット判定ではなく、検査状態は EVE ログの利用可否・読み取り可否に
   基づきます。Suricata 本体の同梱や通信ミラーはなく、ブロックはメモリ上のみで HA

@@ -1,4 +1,4 @@
-# FRR integration, BGP, OSPF and BFD (v0.25)
+# FRR integration, BGP, OSPF, BFD and shared routing syntax (v0.25, updated v0.28)
 
 English | [日本語](routing.ja.md)
 
@@ -7,7 +7,79 @@ arca-firewall renders the FRR configuration for BGP, OSPF and BFD, reloads FRR
 on commit, reads learned routes from `vtysh`, and synchronizes them into the
 VPP FIB so zone policies apply to the interface/zone of the active route.
 
-## Configuration
+v0.28 adds the routing hierarchy shared with arca-router: static routes under
+`routing-options`, BGP groups/neighbors/networks, OSPF interfaces and BFD
+profiles under `protocols`, prefix lists and policy statements under
+`policy-options`, and VRFs under `routing-instances`. Static and dynamic routes
+install the next-hop IP and output interface (including multiple ECMP paths and
+VRF table IDs) in the VPP FIB. The v0.25 `set routing ...` syntax remains
+available as a compatibility alias.
+
+## Shared routing hierarchy (v0.28)
+
+```
+set routing frr enabled true
+
+set routing-options autonomous-system 65001
+set routing-options router-id 192.0.2.1
+set routing-options static route 203.0.113.0/24 next-hop 192.0.2.2 distance 10
+set routing-options static route 203.0.113.0/24 next-hop 192.0.2.3
+set routing-options static route 2001:db8:100::/64 next-hop 2001:db8:1::2
+
+set protocols bgp group EBGP type external
+set protocols bgp group EBGP import IMPORT
+set protocols bgp group EBGP export EXPORT
+set protocols bgp group EBGP neighbor 192.0.2.2 peer-as 65002 description uplink local-address 192.0.2.1 bfd
+set protocols bgp network 203.0.113.0/24 route-map EXPORT
+
+set protocols ospf router-id 192.0.2.1
+set protocols ospf area 0.0.0.0 interface eth1 passive metric 10 priority 5 bfd
+set protocols bfd profile arca receive-interval 200 transmit-interval 250 detect-multiplier 4
+
+set policy-options prefix-list PL 203.0.113.0/24
+set policy-options prefix-list PL 198.51.100.0/24
+set policy-options policy-statement IMPORT term 10 from prefix-list PL
+set policy-options policy-statement IMPORT term 10 then accept
+set policy-options policy-statement IMPORT term 20 from protocol bgp
+set policy-options policy-statement IMPORT term 20 then local-preference 200
+set policy-options policy-statement EXPORT term 10 from prefix-list PL
+set policy-options policy-statement EXPORT term 10 then accept
+
+set routing-instances BLUE instance-type vrf
+set routing-instances BLUE route-distinguisher 65001:100
+set routing-instances BLUE vrf-target target:65001:100
+set routing-instances BLUE vrf-import IMPORT
+set routing-instances BLUE vrf-export EXPORT
+set routing-instances BLUE interface eth2
+```
+
+- `routing-options static route <prefix> next-hop <ip> [distance <n>] [bfd]`
+  accepts repeated `next-hop` clauses for ECMP; the first next hop is mirrored
+  in legacy output. Next-hop IPs are resolved to configured interfaces and
+  their VRF table IDs when installed in VPP.
+- `protocols bgp group <name>` supports `type internal|external`, `import` and
+  `export` policies, group `neighbor` and `network` entries; group policies are
+  applied to member neighbors.
+- `protocols ospf` supports `router-id`, `area <area> interface <iface>`
+  with `passive`, `metric`/`cost`, `priority` and `bfd`.
+- `protocols bfd profile <name>` supports `receive-interval`,
+  `transmit-interval` and `detect-multiplier` (aliases `min-rx`, `min-tx`,
+  `multiplier`).
+- `policy-options prefix-list <name> <prefix>...` and
+  `policy-statement <name> term <term> from ... then ...` define FRR prefix
+  lists and route maps. Supported `from` conditions: `prefix-list`, `protocol`,
+  `neighbor`, `validation-state`, `as-path`; actions: `accept`, `reject`,
+  `local-preference`, `community`.
+- `routing-instances <name>` defines a VRF with `instance-type vrf`,
+  `route-distinguisher`, `vrf-target [import|export]`, `vrf-import`,
+  `vrf-export`, `interface` and `table`. Interfaces bound to a VRF use its
+  table ID for VPP route installation; if `table` is omitted a free table ID is
+  allocated.
+- The same hierarchies work from the top level or after `edit`; scoped
+  `show`/`show | display set`, completion, `?` and unambiguous abbreviations
+  are generated from the shared schema.
+
+## Legacy routing configuration (v0.25)
 
 ```
 arca-fw# set routing frr enabled true
@@ -48,6 +120,11 @@ Commands:
 | `set routing bfd enabled <true\|false>` | Enable BFD profile |
 | `set routing bfd timers <min-rx> <min-tx> <multiplier>` | BFD timers in ms and detect multiplier (also `min-rx`, `min-tx`, `multiplier`) |
 | `delete routing [frr [enabled]\|bgp [neighbor <ip>\|network <cidr>]\|ospf [interface <iface>]\|bfd]` | Remove routing configuration |
+| `set routing-options ...` | Shared routing-options (`autonomous-system`, `router-id`, `static route`) |
+| `set protocols bgp\|ospf\|bfd ...` | Shared protocol hierarchy (BGP groups/neighbors/networks, OSPF areas/interfaces, BFD profiles) |
+| `set policy-options prefix-list\|policy-statement ...` | Shared routing policy hierarchy |
+| `set routing-instances <name> ...` | VRF instance and interface binding |
+| `delete routing-options\|protocols\|policy-options\|routing-instances ...` | Remove shared routing entries |
 
 Validation checks absolute FRR/reload paths, AS numbers, IPv4 router IDs,
 neighbor addresses/duplicates, BGP prefixes, OSPF interfaces assigned to zones,
@@ -105,20 +182,22 @@ for example through FRR's VPP plugin or Linux/VPP mapping).
 ## Route learning, withdrawal and zone policy
 
 The daemon monitor loop calls `Engine.PollRouting` every second (when FRR is
-enabled):
+enabled; static routes are also synchronized when FRR is disabled):
 
 1. Runs `vtysh -c "show ip route json"` and `vtysh -c "show ipv6 route json"`.
-2. Parses selected dynamic routes (`bgp`, `ospf`, `ospf6`, `isis`); connected,
-   kernel and static routes are ignored. Active next-hop/interface and metric
-   are recorded.
-3. Maps the route's outgoing interface to its firewall zone using
-   `interfaces`.
+2. Parses selected dynamic routes (`bgp`, `ospf`, `ospf6`, `isis`) including all
+   active ECMP next hops. Connected, kernel and static routes from FRR are
+   ignored because static routes are taken from `routing-options`.
+3. Merges configured static routes (each with all configured next hops),
+   resolves each next hop to an output interface and VRF table ID using
+   `interfaces` and `routing-instances`, and maps the interface to its firewall
+   zone.
 4. Compares with the in-memory route table and logs/counts learned, changed and
    withdrawn routes (`routing learned|changed|withdrawn ...`).
 5. Synchronizes the complete managed route set to the VPP FIB via
-   `vppctl ip route del/add <prefix> via <interface>`. Only prefixes previously
-   managed by arca-firewall are removed on withdrawal; IPsec/static routes are
-   untouched.
+   `vppctl ip route del/add <prefix> [table <id>] via <next-hop> <interface>
+   [weight <n>] [preference <n>]`. Only paths previously managed by
+   arca-firewall are removed on withdrawal; IPsec routes are untouched.
 
 Because the VPP route points to the interface of the active route, VPP's
 interface zone and the normal zone-pair policy decide forwarding after a route
@@ -133,6 +212,10 @@ mapping.
 - `arcafwctl show security routing` shows FRR/BGP/OSPF/BFD configuration, route
   sync state, last routing error, learned route count/change count and a route
   table with prefix, protocol, next-hop, interface, zone and metric.
+- `arcafwctl show route [terse|<prefix>]` lists dynamic and static routes with
+  prefix, protocol, next-hop, interface, zone, VRF table and metric (one row per
+  ECMP path); `arcafwctl show bgp summary` lists configured BGP neighbors with
+  remote AS, group and state.
 - `arcafwctl show system status` includes `Routing: enabled|disabled
   (routes=N changes=M)` and routing errors when configured.
 - Prometheus metrics:
@@ -142,6 +225,21 @@ mapping.
   - `arca_firewall_route_changes_total`
 - `show configuration | display set` and NETCONF XML round-trip the routing
   configuration.
+
+## Verification (v0.28 additions)
+
+- Config tests cover shared `routing-options`, `protocols`, `policy-options`
+  and `routing-instances` parsing, static ECMP, BGP groups/neighbors,
+  OSPF priority/BFD, BFD profiles, prefix-list/policy-statement rendering,
+  validation failures, scoped show/display set, delete operations and
+  RenderSet round-trip.
+- FRR rendering tests cover static IPv4/IPv6 routes, VRF declarations, BGP
+  groups and route maps, prefix lists, policy route maps and OSPF priority/BFD.
+- Dataplane tests cover next-hop IP + interface + VRF table + weight ECMP
+  installation, per-path updates/withdrawals.
+- Daemon tests cover static route resolution/sync, `show route`,
+  `show bgp summary` and zone mapping; CLI tests cover completion and context
+  validation; NETCONF tests cover XML round-trip.
 
 ## Verification (v0.25)
 
@@ -162,15 +260,20 @@ mapping.
 - FRR runs as an external process; arca-firewall generates its config and
   reloads it via the configured `frr-reload.py`-compatible command. It does not
   embed FRR or manage FRR daemons/unit lifecycle.
-- Route synchronization installs `ip route ... via <interface>` in VPP using
-  the outgoing interface only; next-hop IP is stored and shown but not passed to
-  VPP. Ensure the VPP interface/adjacency (ARP/ND/neighbor) for the next-hop is
-  configured.
-- Only BGP, OSPF/OSPFv3 and IS-IS dynamic routes are synchronized; connected,
-  static, kernel and blackhole routes are not.
-- Route maps/prefix lists are referenced by name in generated FRR config but
-  are not themselves defined by arca-firewall config (manage them in FRR or
-  extend config separately).
+- Route synchronization installs the next-hop IP and output interface
+  (`ip route ... via <next-hop> <interface> [table <id>]`), including ECMP
+  paths and VRF table IDs. The VPP adjacency for the next hop (ARP/ND/neighbor)
+  must still be reachable through that interface.
+- BGP, OSPF/OSPFv3 and IS-IS dynamic routes plus configured static routes are
+  synchronized; connected, kernel, blackhole and FRR-managed static routes are
+  not synchronized.
+- Prefix lists and policy statements are defined by arca-firewall and rendered
+  into FRR route maps/prefix lists. BGP neighbors use their resolved
+  import/export route maps; route redistribution outside BGP group import/export
+  is not generated.
+- FRR config rendering applies group import/export to member neighbors and
+  global BGP networks; advanced FRR features (EVPN, VRRP, route reflection,
+  communities beyond set, AS-path prepend, etc.) are not modeled.
 - BFD global profile timers are applied to BGP neighbors via `bfd profile
   arca`; OSPF interface BFD uses FRR defaults/profile support depending on the
   FRR version.

@@ -161,6 +161,27 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### 共通経路設定階層・ECMP・VRF（v0.28）
+
+- arca-router と共通の経路設定階層を追加しました:
+  - `routing-options`（`autonomous-system`、`router-id`、複数 next-hop による ECMP、
+    distance、BFD 付き静的ルート）
+  - `protocols`（`bgp` のグループ／ネイバー／ネットワーク、`ospf` のエリア／
+    インターフェースと passive／metric／priority／BFD、`bfd profile`）
+  - `policy-options`（`prefix-list`、from／then を持つ `policy-statement` の term）
+  - `routing-instances`（VRF の instance-type、route-distinguisher、VRF target、
+    import／export ポリシー、インターフェース、テーブル ID）
+- 静的・動的ルートは next-hop IP、出力インターフェース、ECMP パス、VRF テーブル ID を
+  VPP FIB へ反映します（`ip route ... table <id> via <next-hop> <interface>
+  [weight <n>]`）。静的ルートは FRR 無効時にも同期します。
+- FRR 設定描画は IPv4／IPv6 静的ルート、VRF、prefix-list、ポリシー route-map、
+  BGP グループ import／export ポリシーの所属ネイバーへの適用、OSPF インターフェースの
+  priority／BFD を出力します。
+- `show route [terse|<prefix>]`、`show bgp summary`、共通スキーマの補完・階層表示、
+  JSON／NETCONF XML 往復、従来の `set routing ...` 互換エイリアスを追加しました。
+  英語・日本語の経路設定、CLI、互換性、運用、README、ロードマップを更新し、
+  バージョン情報を 0.28.0 に更新しました。
+
 ### NAT ルールセット、Security Screen、装置宛て通信（v0.27.1）
 
 - `security nat source|destination|static rule-set <name>` と
@@ -390,7 +411,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.27.1_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.28.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -658,10 +679,11 @@ arca-fw# show security nat
   単一の共有スピンロックを使用します。ワーカー別テーブル分割とロックレススケーリングは
   今後の課題です（[docs/performance.ja.md](docs/performance.ja.md) 参照）。
 - FRR 連携は外部プロセスです。デーモンは FRR 設定を生成し設定済みの
-  `frr-reload.py` 互換コマンドでリロードします。ルート同期は出力インターフェース
-  （`ip route ... via <interface>`）を設定しますが next-hop IP は VPP FIB に反映せず
-  （v0.28 予定）、同期対象は BGP／OSPF／ISIS の動的ルートのみ、route-map／prefix-list は
-  名前参照のみで定義せず、ルート状態／カウンタはメモリ上のみで HA 同期されません
+  `frr-reload.py` 互換コマンドでリロードします。ルート同期は BGP／OSPF／IS-IS の
+  動的ルートと設定済み静的ルートについて、next-hop IP、出力インターフェース、ECMP
+  パス、VRF テーブル ID（`ip route ... table <id> via <next-hop> <interface>`）を
+  VPP FIB へ反映します。prefix-list と policy-statement は arca-firewall 設定で定義し
+  FRR の route-map へ描画します。ルート状態／カウンタはメモリ上のみで HA 同期されません
   （[docs/routing.ja.md](docs/routing.ja.md) 参照）。
 - Suricata 連携は EVE ログ駆動です。IPS モードはアラート観測後に検知 5-tuple を遮断
   する方式で、パケットを保持して同期判定する方式ではありません。検査状態は EVE ログの

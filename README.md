@@ -182,6 +182,29 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### Shared routing hierarchy, ECMP and VRFs (v0.28)
+
+- Added the routing hierarchy shared with arca-router:
+  - `routing-options` (`autonomous-system`, `router-id`, static routes with
+    repeated next hops for ECMP, distance and BFD)
+  - `protocols` (`bgp` groups/neighbors/networks, `ospf` areas/interfaces with
+    passive/metric/priority/BFD, `bfd profile`)
+  - `policy-options` (`prefix-list`, `policy-statement` terms with from/then)
+  - `routing-instances` (VRF instance type, route distinguisher, VRF targets,
+    import/export policies, interfaces and table ID)
+- Static and dynamic routes install next-hop IP, output interface, ECMP paths
+  and VRF table IDs in the VPP FIB (`ip route ... table <id> via <next-hop>
+  <interface> [weight <n>]`). Static routes are synchronized even when FRR is
+  disabled.
+- FRR rendering now emits static IPv4/IPv6 routes, VRFs, prefix lists, policy
+  route maps, BGP group import/export policies on member neighbors and OSPF
+  interface priority/BFD.
+- Added `show route [terse|<prefix>]` and `show bgp summary`, shared schema
+  completion/scoped show, JSON/NETCONF XML round-trip, and legacy `set routing
+  ...` compatibility aliases. Updated English/Japanese routing, CLI,
+  compatibility, operations, README and roadmap docs and bumped version metadata
+  to 0.28.0.
+
 ### NAT rule sets, security screens and traffic to the device (v0.27.1)
 
 - Added `security nat source|destination|static rule-set <name>` with
@@ -431,7 +454,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.27.1_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.28.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -707,11 +730,12 @@ arca-fw# show security nat
   are future work. See [docs/performance.md](docs/performance.md).
 - FRR integration is external: the daemon renders FRR configuration and reloads
   it via a configured `frr-reload.py`-compatible command. Route sync installs
-  the output interface (`ip route ... via <interface>`) but not the next-hop IP
-  in the VPP FIB (planned for v0.28); only BGP/OSPF/ISIS dynamic routes are
-  synced, route-maps/prefix-lists are referenced but not defined by
-  arca-firewall, and route state/counters are in-memory and not HA-synchronized.
-  See [docs/routing.md](docs/routing.md).
+  next-hop IPs, output interfaces, ECMP paths and VRF table IDs
+  (`ip route ... table <id> via <next-hop> <interface>`) in the VPP FIB for
+  BGP/OSPF/IS-IS dynamic routes and configured static routes; prefix lists and
+  policy statements are defined by arca-firewall and rendered as FRR route
+  maps. Route state/counters remain in-memory and are not HA-synchronized. See
+  [docs/routing.md](docs/routing.md).
 - Suricata integration is EVE-log-driven; IPS mode blocks the triggering
   5-tuple after the alert is observed rather than holding packets for synchronous
   verdicts, inspection health is based on EVE log availability/readability,

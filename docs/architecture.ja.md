@@ -303,7 +303,7 @@ arca-firewalld
   `edit-config` は候補全体を置換し、startup データストア、サブツリーフィルタは
   未実装です。候補の `<lock>`/`<unlock>` は CLI の設定ロックと共有されます（v0.11）。
 
-## FRR 連携・BGP・OSPF・BFD（v0.25）
+## FRR 連携・BGP・OSPF・BFD・共通経路設定（v0.25、v0.28）
 
 - `config.RoutingConfig` が FRR プロセス設定（設定ファイル、リロードコマンド、ルート
   同期）、BGP（ローカル AS／ルーター ID／ネイバー／ネットワーク）、OSPF（ルーター ID、
@@ -315,14 +315,15 @@ arca-firewalld
 - `VPPDataPlane.Apply` は生成 FRR 設定を原子的に書き込み（0600）、内容変更時のみ
   `<reload-command> --reload <config-file>` を実行します（失敗時は既存のフェイルセーフ
   適用／復元経路を使用）。`ReadRoutes` は `vtysh` へ問い合わせ、`SyncRoutes` は管理
-  プレフィックスを `ip route del/add <prefix> via <interface>` で VPP FIB へ同期し、
-  IPsec／static ルートには触れません。
-- `Engine.PollRouting` はデーモン監視ループで実行され、学習ルートのインターフェースを
-  ファイアウォールゾーンへ対応付け、学習／変更／撤回イベントをログ・集計し、エラーを
-  記録し、ルートテーブルを VPP へ同期します。VPP ルートがアクティブな出力
-  インターフェースを指すため、収束後のゾーンペアポリシーはアクティブルートのゾーンに
-  従います。`show security routing` とルーティング Prometheus メトリクスで状態を
-  公開します。
+  パスを `ip route del/add <prefix> [table <id>] via <next-hop> <interface> [weight
+  <n>] [preference <n>]` で VPP FIB へ同期し、IPsec ルートには触れません。
+- `Engine.PollRouting` はデーモン監視ループで実行され、設定済み静的ルートと学習した
+  動的ルートをマージし、next-hop のインターフェース・VRF テーブル・ファイアウォール
+  ゾーンを解決して、学習／変更／撤回イベントをログ・集計し、エラーを記録し、
+  ルートテーブルを VPP へ同期します。VPP ルートがアクティブな出力インターフェースを
+  指すため、収束後のゾーンペアポリシーはアクティブルートのゾーンに従います。
+  `show security routing`、`show route`、`show bgp summary` とルーティング Prometheus
+  メトリクスで状態を公開します。
 
 ## REST API・Terraform・Ansible（v0.24）
 

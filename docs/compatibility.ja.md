@@ -107,6 +107,15 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `zone_host_inbound`、NAT ルールの `rule_set`／`translate_destination_pool`）は
   JSON/XML／バックアップで追加のみで、従来のフラット NAT とゾーン構文も受け付け、
   host-inbound-traffic 未設定ゾーンは従来の動作を維持します。
+- v0.28 では共通の経路設定階層（`routing-options`、`protocols`、`policy-options`、
+  `routing-instances`）、ECMP 付き静的ルート、BGP グループ／ネイバー／ネットワーク、
+  OSPF priority／BFD、BFD プロファイル、prefix-list、policy-statement、VRF
+  インスタンス、`show route [terse|<prefix>]`、`show bgp summary` を追加します。
+  設定フィールド（`router_id`、`static_routes`、`prefix_lists`、`policy_statements`、
+  `routing_instances`、BGP `groups` とネイバーの `group`、OSPF `priority`）は
+  JSON/XML／バックアップで追加のみで、v0.25 の `set routing ...` 構文も引き続き
+  受け付けます。ルート同期は next-hop IP、出力インターフェース、ECMP パス、VRF
+  テーブル ID を VPP へ渡し、設定済み静的ルートも同期します。
 - 無効化したポリシーは JSON/XML の追加任意フィールド `inactive` に保存され、
   ポリシー判定とデータプレーン描画では除外されます。
 - v0.14 ではグローバル名前付きアドレス、アドレスセット、スケジュール、ポリシーの
@@ -220,10 +229,10 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 - 管理プレーン（`to-zone local`）は Linux の nftables と conntrack で適用します。
   転送・NAT 通信は Linux を経由しません。
 - Prometheus メトリクスは既定でループバック待ち受けで、認証はありません。
-- FRR 連携は外部プロセスで、現在は出力インターフェースのみを VPP FIB に反映し
-  next-hop IP は反映しません。同期対象は BGP／OSPF／ISIS の動的ルートのみで、
-  route-map／prefix-list は arca-firewall 設定では定義しません
-  （[routing.ja.md](routing.ja.md) 参照）。
+- FRR 連携は外部プロセスで、BGP／OSPF／IS-IS の動的ルートと設定済み静的ルートに
+  ついて next-hop IP、出力インターフェース、ECMP パス、VRF テーブル ID を VPP FIB へ
+  反映します。prefix-list／policy-statement は arca-firewall 設定で定義し FRR の
+  route-map へ描画します（[routing.ja.md](routing.ja.md) 参照）。
 - Web UI／REST API は HTTPS／Basic 認証と変更時の RBAC 有効化が必要で、Bearer
   トークン／OAuth／mTLS は未実装です。REST は完全設定の宣言的 API です
   （[web-ui.ja.md](web-ui.ja.md)、[rest-api.ja.md](rest-api.ja.md) 参照）。

@@ -115,6 +115,16 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   `zone_host_inbound` and NAT rule `rule_set`/`translate_destination_pool`) are
   additive in JSON/XML/backups; existing flat NAT and zone syntax remain
   accepted, and zones without host-inbound-traffic keep prior behavior.
+- v0.28 adds the shared routing hierarchy (`routing-options`, `protocols`,
+  `policy-options`, `routing-instances`), static routes with ECMP, BGP
+  groups/neighbors/networks, OSPF priority/BFD, BFD profiles, prefix lists,
+  policy statements, VRF instances, `show route [terse|<prefix>]` and
+  `show bgp summary`. These fields are additive in JSON/XML/backups
+  (`router_id`, `static_routes`, `prefix_lists`, `policy_statements`,
+  `routing_instances`, BGP `groups` and neighbor `group`, OSPF `priority`);
+  the v0.25 `set routing ...` syntax remains accepted. Route sync now passes
+  next-hop IPs, output interfaces, ECMP paths and VRF table IDs to VPP, and
+  configured static routes are synchronized as well.
 - Inactive policies are stored with the additive optional `inactive` field in
   JSON and XML and are skipped by policy matching and data-plane rendering.
 - v0.14 adds additive configuration fields for global named addresses, address
@@ -235,10 +245,10 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 - Management plane (`to-zone local`) filtering uses Linux nftables/conntrack;
   transit/NAT traffic bypasses Linux.
 - Prometheus metrics listen on loopback by default and have no authentication.
-- FRR integration is external and currently installs output interfaces (not
-  next-hop IPs) in the VPP FIB; only BGP/OSPF/ISIS dynamic routes are synced,
-  and route-maps/prefix-lists are not defined by arca-firewall. See
-  [routing.md](routing.md).
+- FRR integration is external and installs next-hop IPs, output interfaces,
+  ECMP paths and VRF table IDs in the VPP FIB for BGP/OSPF/IS-IS dynamic routes
+  and configured static routes; prefix lists/policy statements are defined by
+  arca-firewall and rendered as FRR route maps. See [routing.md](routing.md).
 - Web UI/REST API require HTTPS/Basic auth and RBAC enabled for changes; bearer
   tokens/OAuth/mTLS are not implemented, and REST is a full-configuration
   declarative API. See [web-ui.md](web-ui.md) and [rest-api.md](rest-api.md).

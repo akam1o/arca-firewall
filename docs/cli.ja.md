@@ -12,7 +12,10 @@ v0.27 では arca-router の `interfaces … unit … family …` 構文を使�
 フェース管理を追加しました（[network.ja.md](network.ja.md) 参照）。v0.27.1 では
 NAT ルールセット、Security Screen、host-inbound-traffic の階層を追加しました
 （[nat.ja.md](nat.ja.md)、[dos.ja.md](dos.ja.md)、[management.ja.md](management.ja.md)
-参照）。従来の短縮構文も互換エイリアスとして利用できます。
+参照）。v0.28 では arca-router と共通の経路設定階層（`routing-options`、`protocols`、
+`policy-options`、`routing-instances`。[routing.ja.md](routing.ja.md) 参照）と
+`show route`、`show bgp summary` を追加しました。従来の短縮構文も互換エイリアスとして
+利用できます。
 
 ## 対話モード
 
@@ -117,6 +120,13 @@ set routing frr <enabled|config-file|reload-command|sync-routes> <value>
 set routing bgp local-as <asn> | router-id <ipv4> | neighbor <ip> remote-as <asn> ... | network <cidr> [route-map <name>]
 set routing ospf router-id <ipv4> | interface <iface> area <area> [passive] [bfd] [cost <n>]
 set routing bfd enabled <true|false> | min-rx <ms> | min-tx <ms> | multiplier <n> | timers <min-rx> <min-tx> <multiplier>
+set routing-options autonomous-system <asn> | router-id <ipv4> | static route <prefix> next-hop <ip> [distance <n>] [bfd]
+set protocols bgp router-id <ipv4> | network <cidr> [route-map <name>] | group <name> type <internal|external> | import <policy> | export <policy> | neighbor <ip> peer-as <asn> ... | network <cidr>
+set protocols ospf|ospf3 router-id <ipv4> | area <area> interface <iface> [passive] [metric <n>] [priority <n>] [bfd]
+set protocols bfd profile <name> receive-interval <ms> transmit-interval <ms> detect-multiplier <n>
+set policy-options prefix-list <name> <prefix>...
+set policy-options policy-statement <name> term <term> from prefix-list|protocol|neighbor|validation-state|as-path ... then accept|reject|local-preference|community ...
+set routing-instances <name> instance-type vrf | route-distinguisher <rd> | vrf-target [import|export] <target> | vrf-import|vrf-export <policy> | interface <iface> | table <id>
 set suricata enabled <true|false> | eve-log <path> | block-alerts <true|false> | block-timeout <seconds> | mode <ids|ips> | failure-policy <pass|drop>
 ```
 
@@ -125,12 +135,12 @@ set suricata enabled <true|false> | eve-log <path> | block-alerts <true|false> |
 解析と同じ階層定義を使います。例:
 
 ```
-arca-fw# edit routing bgp neighbor 192.0.2.2
-[edit routing bgp neighbor 192.0.2.2]
+arca-fw# edit protocols bgp group EBGP neighbor 192.0.2.2
+[edit protocols bgp group EBGP neighbor 192.0.2.2]
 arca-fw# set description upstream
 arca-fw# delete
 arca-fw# up
-[edit routing bgp]
+[edit protocols bgp group EBGP]
 arca-fw# edit security nat pool p1
 [edit security nat pool p1]
 arca-fw# set address 198.51.100.11

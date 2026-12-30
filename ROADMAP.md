@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.27.1
+## Status at v0.28.0
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -21,6 +21,7 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - Suricata inline IPS mode blocks the triggering 5-tuple flow with fail-open/fail-closed inspection failure handling and notification; threat intelligence feeds install IPv4/IPv6/CIDR source blocks and retain the last good feed on update failure; see [docs/suricata.md](docs/suricata.md) and [docs/threat-feeds.md](docs/threat-feeds.md) (v0.22).
 - The authenticated HTTPS Web UI provides dashboard, session tracing to policy/NAT, zone matrix, network/system/audit views and candidate editing with Compare, Commit Check, Commit Confirmed and Commit under RBAC/CSRF enforcement and shared locking; see [docs/web-ui.md](docs/web-ui.md) (v0.23).
 - The authenticated HTTPS REST API provides idempotent full-configuration apply and validation with invalid-update safety, plus Terraform provider and Ansible modules; see [docs/rest-api.md](docs/rest-api.md) (v0.24).
+- Routing syntax shared with arca-router (`routing-options`, `protocols`, `policy-options`, `routing-instances`) supports static routes with ECMP, BGP groups/neighbors/networks, OSPF interfaces, BFD profiles, prefix lists, policy statements and VRFs; static and dynamic routes install next-hop IPs, output interfaces, ECMP paths and VRF table IDs in the VPP FIB, and `show route`/`show bgp summary` expose the results; see [docs/routing.md](docs/routing.md) (v0.28).
 - FRR integration generates BGP/OSPF/BFD configuration, reloads FRR on change, reads learned routes via vtysh, synchronizes them into the VPP FIB with zone mapping so route changes/convergence apply the correct zone policy; see [docs/routing.md](docs/routing.md) (v0.25).
 - Operational baseline procedures/results for short load, recovery, upgrade and downgrade on Debian 12/13 amd64 are published with a reproducible baseline script, and README/feature-guide limitations are reconciled; see [docs/operations.md](docs/operations.md) (v0.26).
 - NAT rule sets (`security nat source|destination|static rule-set`) preserve translation order, reusable `security screen ids-option` profiles can be shared across zones, and zone `host-inbound-traffic` permissions intersect with `to-zone local` policies for traffic to the firewall; see [docs/nat.md](docs/nat.md), [docs/dos.md](docs/dos.md) and [docs/management.md](docs/management.md) (v0.27.1).
@@ -28,13 +29,12 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - A shared configuration hierarchy schema now drives `edit`/`up`/`top`, relative `set`/`delete`, scoped `show`, completion, `?`, unambiguous abbreviations and rendering across all configuration hierarchies; legacy shorthand remains available as compatibility aliases; see [docs/cli.md](docs/cli.md) (v0.26.1).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.28
+## Proposed milestones from v0.28.1
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.28 | Routing syntax shared with arca-router, FRR synchronization and ECMP | Configure static routes, BGP, OSPF, routing policies and VRFs under `routing-options`, `protocols`, `policy-options` and `routing-instances`. Install next-hop IPs and output interfaces in the VPP FIB. Verify route selection, withdrawal and zone decisions after failover with multiple adjacent routers. |
 | v0.28.1 | Separate IKE and IPsec hierarchies | Edit `proposal`, `policy` and `gateway` under `security ike` and `proposal`, `policy` and `vpn` under `security ipsec` independently. Verify reuse across sites, binding to `st0.0` and prevention of cleartext leaks on tunnel failure. |
 | v0.29 | Per-worker VPP sessions, NAT and counters | Reduce shared lock contention while preserving bidirectional session ownership and unique NAT port allocations. Compare performance before and after by worker count. |
 | v0.30 | Redundant witnesses, maintenance mode and rolling upgrades | Continue forwarding after losing one witness when quorum remains. Prevent dual forwarding during partitions and measure interruption while upgrading one node at a time. |

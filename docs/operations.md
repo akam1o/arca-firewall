@@ -157,12 +157,13 @@ This list consolidates limitations from the feature guides:
   per-worker session/NAT/counter sharding and lock-free scaling are future work
   (see [performance.md](performance.md)).
 - FRR integration is external: arca-firewall renders FRR config and reloads it
-  via a configured `frr-reload.py`-compatible command; route sync installs the
-  output interface (`ip route ... via <interface>`) but not the next-hop IP in
-  the VPP FIB (planned for v0.28), only BGP/OSPF/ISIS dynamic routes are
-  synced, route-maps/prefix-lists are referenced but not defined by
-  arca-firewall, and the route table/counters are in-memory and not
-  HA-synchronized (see [routing.md](routing.md)).
+  via a configured `frr-reload.py`-compatible command; route sync installs
+  next-hop IPs, output interfaces, ECMP paths and VRF table IDs (`ip route ...
+  table <id> via <next-hop> <interface>`) in the VPP FIB for BGP/OSPF/IS-IS
+  dynamic routes and configured static routes, prefix lists and policy
+  statements are defined by arca-firewall and rendered as FRR route maps, and
+  the route table/counters are in-memory and not HA-synchronized (see
+  [routing.md](routing.md)).
 - Suricata integration is EVE-log-driven; IPS mode blocks the triggering
   5-tuple after the alert is observed (not synchronous packet verdicts),
   inspection health is based on EVE log availability/readability, Suricata is
