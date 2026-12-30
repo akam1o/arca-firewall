@@ -601,3 +601,110 @@ func TestSRXDeleteThenAndFullRenderSetRoundTrip(t *testing.T) {
 		t.Fatalf("full round-trip changed RenderSet:\noriginal:\n%s\nloaded:\n%s", text, loaded.RenderSet())
 	}
 }
+
+func TestZoneInterfacesCanonicalAliasAndAbbreviations(t *testing.T) {
+	a := NewDefault()
+	applyLines(t, &a,
+		"set security zones security-zone trust",
+		"set security zones security-zone trust interfaces eth1",
+	)
+	b := NewDefault()
+	applyLines(t, &b,
+		"set security zones security-zone trust",
+		"set security zones security-zone trust interface eth1",
+	)
+	if a.RenderSet() != b.RenderSet() {
+		t.Fatalf("interfaces alias differs:\n%s\n%s", a.RenderSet(), b.RenderSet())
+	}
+	if !strings.Contains(a.RenderSet(), "set security zones security-zone trust interfaces eth1") {
+		t.Fatalf("RenderSet should use canonical interfaces:\n%s", a.RenderSet())
+	}
+	if err := b.ApplyConfigLine("set security zones security-zone trust int eth2"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("ambiguous interface abbreviation should fail, got %v", err)
+	}
+	c := NewDefault()
+	applyLines(t, &c,
+		"set sec zon security-z trust",
+		"set sec zon security-z trust interfaces eth1",
+	)
+	if strings.Join(c.Zones, ",") != "trust" || c.Interfaces["eth1"] != "trust" {
+		t.Fatalf("unambiguous abbreviation failed: %+v %+v", c.Zones, c.Interfaces)
+	}
+}
+
+func TestRenderSetSubtreeReapplyPreservesConfig(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone trust interfaces eth1",
+		"set security zones security-zone untrust interfaces eth2",
+		"set security address-book corp address 192.0.2.0/24",
+		"set applications application https protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-https match protocol tcp destination-port 443 source-address-book corp",
+		"set security policies from-zone trust to-zone untrust policy allow-https then permit",
+		"set security policies from-zone trust to-zone untrust policy deny-http match protocol tcp destination-port 80",
+		"set security policies from-zone trust to-zone untrust policy deny-http then deny",
+	)
+	contexts := [][]string{
+		{"security", "zones"},
+		{"security", "zones", "security-zone", "trust"},
+		{"security", "policies", "from-zone", "trust", "to-zone", "untrust"},
+		{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-https"},
+		{"security", "address-book", "corp"},
+		{"applications"},
+		{"applications", "application", "https"},
+	}
+	original := c.RenderSet()
+	for _, ctx := range contexts {
+		rel := c.RenderSetSubtree(ctx)
+		if rel == "" {
+			t.Fatalf("empty subtree for %v", ctx)
+		}
+		if strings.Contains(rel, "set system") || strings.Contains(rel, "set suricata") {
+			t.Fatalf("subtree %v leaked unrelated config:\n%s", ctx, rel)
+		}
+		next := c.Clone()
+		for _, line := range strings.Split(strings.TrimSpace(rel), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			full := append([]string{fields[0]}, append(append([]string(nil), ctx...), fields[1:]...)...)
+			if err := next.ApplyConfigLine(strings.Join(full, " ")); err != nil {
+				t.Fatalf("ctx %v reapply %q: %v", ctx, strings.Join(full, " "), err)
+			}
+		}
+		next.Normalize()
+		if next.RenderSet() != original {
+			t.Fatalf("ctx %v reapply changed config:\nwant:\n%s\ngot:\n%s", ctx, original, next.RenderSet())
+		}
+	}
+}
+
+func TestRenderSubtreeScopesShow(t *testing.T) {
+	c := NewDefault()
+	c.Hostname = "fw"
+	applyLines(t, &c,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone trust interfaces eth1",
+		"set security address-book corp address 192.0.2.0/24",
+		"set security policies from-zone trust to-zone untrust policy allow-web match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-web then permit",
+		"set security policies from-zone trust to-zone untrust policy deny-http match protocol tcp destination-port 80",
+		"set security policies from-zone trust to-zone untrust policy deny-http then deny",
+	)
+	zones := c.RenderSubtree([]string{"security", "zones"})
+	if !strings.Contains(zones, "trust") || strings.Contains(zones, "allow-web") || strings.Contains(zones, "address-book") {
+		t.Fatalf("unexpected zones subtree:\n%s", zones)
+	}
+	zone := c.RenderSubtree([]string{"security", "zones", "security-zone", "trust"})
+	if !strings.Contains(zone, "security-zone trust") || !strings.Contains(zone, "interfaces eth1") || strings.Contains(zone, "untrust") {
+		t.Fatalf("unexpected zone subtree:\n%s", zone)
+	}
+	pol := c.RenderSubtree([]string{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-web"})
+	if !strings.Contains(pol, "policy allow-web") || strings.Contains(pol, "deny-http") || strings.Contains(pol, "address-book") {
+		t.Fatalf("unexpected policy subtree:\n%s", pol)
+	}
+}

@@ -897,15 +897,24 @@ func (c *Config) Set(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("incomplete set command")
 	}
-	switch args[0] {
+	target, err := resolveKeyword(args[0],
+		"security", "applications", "system", "zone", "interface", "flow",
+		"address-book", "application", "application-set", "ipsec", "suricata",
+		"management", "policy", "nat")
+	if err != nil {
+		return fmt.Errorf("set: %v", err)
+	}
+	switch target {
 	case "security":
 		return c.setSecurity(args[1:])
 	case "applications":
 		return c.setApplications(args[1:])
 	case "system":
-		if len(args) == 3 && args[1] == "hostname" {
-			c.Hostname = args[2]
-			return nil
+		if len(args) == 3 {
+			if kw, err := resolveKeyword(args[1], "hostname"); err == nil && kw == "hostname" {
+				c.Hostname = args[2]
+				return nil
+			}
 		}
 		return fmt.Errorf("usage: set system hostname <name>")
 	case "zone":
@@ -920,7 +929,10 @@ func (c *Config) Set(args []string) error {
 		c.Zones = append(c.Zones, args[1])
 		return nil
 	case "interface":
-		if len(args) != 4 || args[2] != "zone" {
+		if len(args) != 4 {
+			return fmt.Errorf("usage: set interface <iface> zone <zone>")
+		}
+		if kw, err := resolveKeyword(args[2], "zone"); err != nil || kw != "zone" {
 			return fmt.Errorf("usage: set interface <iface> zone <zone>")
 		}
 		if c.Interfaces == nil {
@@ -929,36 +941,45 @@ func (c *Config) Set(args []string) error {
 		c.Interfaces[args[1]] = args[3]
 		return nil
 	case "flow":
-		if len(args) == 3 && args[1] == "session-limit" {
-			n, err := strconv.Atoi(args[2])
-			if err != nil {
-				return fmt.Errorf("session-limit must be an integer")
+		if len(args) == 3 {
+			if kw, err := resolveKeyword(args[1], "session-limit"); err == nil && kw == "session-limit" {
+				n, err := strconv.Atoi(args[2])
+				if err != nil {
+					return fmt.Errorf("session-limit must be an integer")
+				}
+				c.Flow.SessionLimit = n
+				return nil
 			}
-			c.Flow.SessionLimit = n
-			return nil
 		}
-		if len(args) == 4 && args[1] == "timeout" {
-			n, err := strconv.Atoi(args[3])
-			if err != nil {
-				return fmt.Errorf("timeout must be an integer")
+		if len(args) == 4 {
+			if kw, err := resolveKeyword(args[1], "timeout"); err == nil && kw == "timeout" {
+				n, err := strconv.Atoi(args[3])
+				if err != nil {
+					return fmt.Errorf("timeout must be an integer")
+				}
+				timeout, err := resolveKeyword(args[2], "tcp-established", "tcp-unreplied", "udp", "icmp")
+				if err != nil {
+					return fmt.Errorf("timeout: %v", err)
+				}
+				switch timeout {
+				case "tcp-established":
+					c.Flow.TCPEstablished = n
+				case "tcp-unreplied":
+					c.Flow.TCPUnreplied = n
+				case "udp":
+					c.Flow.UDPTimeout = n
+				case "icmp":
+					c.Flow.ICMPTimeout = n
+				}
+				return nil
 			}
-			switch args[2] {
-			case "tcp-established":
-				c.Flow.TCPEstablished = n
-			case "tcp-unreplied":
-				c.Flow.TCPUnreplied = n
-			case "udp":
-				c.Flow.UDPTimeout = n
-			case "icmp":
-				c.Flow.ICMPTimeout = n
-			default:
-				return fmt.Errorf("unknown timeout %q (want tcp-established, tcp-unreplied, udp or icmp)", args[2])
-			}
-			return nil
 		}
 		return fmt.Errorf("usage: set flow session-limit <n> | set flow timeout <name> <seconds>")
 	case "address-book":
-		if len(args) != 4 || args[2] != "address" {
+		if len(args) != 4 {
+			return fmt.Errorf("usage: set address-book <name> address <ip-or-cidr>")
+		}
+		if kw, err := resolveKeyword(args[2], "address"); err != nil || kw != "address" {
 			return fmt.Errorf("usage: set address-book <name> address <ip-or-cidr>")
 		}
 		if c.AddressBooks == nil {
@@ -977,16 +998,27 @@ func (c *Config) Set(args []string) error {
 		sort.Strings(c.AddressBooks[args[1]])
 		return nil
 	case "application":
-		if len(args) < 4 || args[2] != "protocol" {
+		if len(args) < 4 {
 			return fmt.Errorf("usage: set application <name> protocol <tcp|udp|icmp|any> [destination-port <port>]")
 		}
-		app := Application{Protocol: args[3]}
-		if len(args) == 6 && (args[4] == "destination-port" || args[4] == "port") {
-			n, err := strconv.Atoi(args[5])
-			if err != nil {
-				return fmt.Errorf("destination-port must be an integer")
+		if kw, err := resolveKeyword(args[2], "protocol"); err != nil || kw != "protocol" {
+			return fmt.Errorf("usage: set application <name> protocol <tcp|udp|icmp|any> [destination-port <port>]")
+		}
+		proto, err := resolveProtocol(args[3])
+		if err != nil {
+			return err
+		}
+		app := Application{Protocol: proto}
+		if len(args) == 6 {
+			if kw, err := resolveKeyword(args[4], "destination-port", "port"); err == nil && (kw == "destination-port" || kw == "port") {
+				n, err := strconv.Atoi(args[5])
+				if err != nil {
+					return fmt.Errorf("destination-port must be an integer")
+				}
+				app.DestinationPort = n
+			} else {
+				return fmt.Errorf("usage: set application <name> protocol <tcp|udp|icmp|any> [destination-port <port>]")
 			}
-			app.DestinationPort = n
 		} else if len(args) != 4 {
 			return fmt.Errorf("usage: set application <name> protocol <tcp|udp|icmp|any> [destination-port <port>]")
 		}
@@ -996,7 +1028,10 @@ func (c *Config) Set(args []string) error {
 		c.Applications[args[1]] = app
 		return nil
 	case "application-set":
-		if len(args) != 4 || args[2] != "application" {
+		if len(args) != 4 {
+			return fmt.Errorf("usage: set application-set <name> application <application-name>")
+		}
+		if kw, err := resolveKeyword(args[2], "application"); err != nil || kw != "application" {
 			return fmt.Errorf("usage: set application-set <name> application <application-name>")
 		}
 		if c.ApplicationSets == nil {
@@ -1352,7 +1387,14 @@ func (c *Config) Delete(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("incomplete delete command")
 	}
-	switch args[0] {
+	target, err := resolveKeyword(args[0],
+		"security", "applications", "system", "zone", "interface", "flow",
+		"address-book", "application", "application-set", "ipsec", "suricata",
+		"management", "policy", "nat")
+	if err != nil {
+		return fmt.Errorf("delete: %v", err)
+	}
+	switch target {
 	case "security":
 		return c.deleteSecurity(args[1:])
 	case "applications":

@@ -7,6 +7,18 @@ import (
 	"strings"
 )
 
+var (
+	securityTargets     = []string{"zones", "policies", "address-book", "nat", "ipsec", "flow"}
+	securityZoneTargets = []string{"security-zone"}
+	interfaceKeywords   = []string{"interfaces", "interface"}
+	matchKeywords       = []string{
+		"protocol", "destination-port", "port", "application", "application-set",
+		"source-address", "source", "source-address-book", "source-book",
+		"destination-address", "destination", "destination-address-book", "destination-book",
+	}
+	policyActions = []string{"permit", "deny"}
+)
+
 // setSecurity implements the Junos SRX-style security hierarchy:
 // security zones security-zone, security policies, security address-book,
 // security nat, security ipsec and security flow.
@@ -14,27 +26,48 @@ func (c *Config) setSecurity(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("incomplete security set command")
 	}
-	switch args[0] {
+	target, err := resolveKeyword(args[0], securityTargets...)
+	if err != nil {
+		return fmt.Errorf("security set: %v", err)
+	}
+	switch target {
 	case "zones":
-		if len(args) >= 3 && args[1] == "security-zone" {
-			name := args[2]
-			if len(args) == 3 {
-				return c.Set([]string{"zone", name})
+		if len(args) >= 2 {
+			kw, err := resolveKeyword(args[1], securityZoneTargets...)
+			if err != nil {
+				return fmt.Errorf("security zones: %v", err)
 			}
-			if len(args) == 5 && args[3] == "interface" {
-				if c.Interfaces == nil {
-					c.Interfaces = map[string]string{}
+			if kw == "security-zone" {
+				if len(args) == 3 {
+					return c.Set([]string{"zone", args[2]})
 				}
-				c.Interfaces[args[4]] = name
-				return nil
+				if len(args) == 5 {
+					ifaceKw, err := resolveKeyword(args[3], interfaceKeywords...)
+					if err != nil {
+						return fmt.Errorf("security zones security-zone: %v", err)
+					}
+					if ifaceKw == "interfaces" || ifaceKw == "interface" {
+						if c.Interfaces == nil {
+							c.Interfaces = map[string]string{}
+						}
+						c.Interfaces[args[4]] = args[2]
+						return nil
+					}
+				}
 			}
 		}
-		return fmt.Errorf("usage: set security zones security-zone <name> [interface <iface>]")
+		return fmt.Errorf("usage: set security zones security-zone <name> [interfaces <iface>]")
 	case "policies":
 		return c.setPolicySRX(args[1:])
 	case "address-book":
-		if len(args) == 4 && args[2] == "address" {
-			return c.Set([]string{"address-book", args[1], "address", args[3]})
+		if len(args) == 4 {
+			kw, err := resolveKeyword(args[2], "address")
+			if err != nil {
+				return err
+			}
+			if kw == "address" {
+				return c.Set([]string{"address-book", args[1], "address", args[3]})
+			}
 		}
 		return fmt.Errorf("usage: set security address-book <name> address <ip-or-cidr>")
 	case "nat":
@@ -43,32 +76,55 @@ func (c *Config) setSecurity(args []string) error {
 		return c.setIPsec(args[1:])
 	case "flow":
 		return c.Set(append([]string{"flow"}, args[1:]...))
-	default:
-		return fmt.Errorf("unknown security set target %q", args[0])
 	}
+	return fmt.Errorf("unknown security set target %q", args[0])
 }
 
 func (c *Config) setApplications(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("incomplete applications set command")
 	}
-	switch args[0] {
+	target, err := resolveKeyword(args[0], "application", "application-set")
+	if err != nil {
+		return fmt.Errorf("applications set: %v", err)
+	}
+	switch target {
 	case "application":
 		if len(args) < 3 {
 			return fmt.Errorf("usage: set applications application <name> [term <term>] protocol <proto> [destination-port <port>]")
 		}
 		name := args[1]
 		i := 2
-		if i+1 < len(args) && args[i] == "term" {
-			i += 2
+		if i < len(args) {
+			if kw, err := resolveKeyword(args[i], "term", "protocol"); err == nil && kw == "term" {
+				i += 2
+			}
 		}
-		if i+1 >= len(args) || args[i] != "protocol" {
+		if i+1 >= len(args) {
 			return fmt.Errorf("usage: set applications application <name> [term <term>] protocol <proto> [destination-port <port>]")
 		}
-		app := Application{Protocol: args[i+1]}
+		kw, err := resolveKeyword(args[i], "protocol")
+		if err != nil || kw != "protocol" {
+			if err == nil {
+				err = fmt.Errorf("expected protocol")
+			}
+			return fmt.Errorf("usage: set applications application <name> [term <term>] protocol <proto> [destination-port <port>]: %v", err)
+		}
+		proto, err := resolveProtocol(args[i+1])
+		if err != nil {
+			return err
+		}
+		app := Application{Protocol: proto}
 		i += 2
 		if i < len(args) {
-			if i+1 >= len(args) || (args[i] != "destination-port" && args[i] != "port") {
+			if i+1 >= len(args) {
+				return fmt.Errorf("unexpected keyword %q", args[i])
+			}
+			portKw, err := resolveKeyword(args[i], "destination-port", "port")
+			if err != nil {
+				return err
+			}
+			if portKw != "destination-port" && portKw != "port" {
 				return fmt.Errorf("unexpected keyword %q", args[i])
 			}
 			n, err := strconv.Atoi(args[i+1])
@@ -87,41 +143,63 @@ func (c *Config) setApplications(args []string) error {
 		c.Applications[name] = app
 		return nil
 	case "application-set":
-		if len(args) != 4 || args[2] != "application" {
+		if len(args) != 4 {
+			return fmt.Errorf("usage: set applications application-set <name> application <application-name>")
+		}
+		kw, err := resolveKeyword(args[2], "application")
+		if err != nil || kw != "application" {
 			return fmt.Errorf("usage: set applications application-set <name> application <application-name>")
 		}
 		return c.Set([]string{"application-set", args[1], "application", args[3]})
-	default:
-		return fmt.Errorf("unknown applications set target %q", args[0])
 	}
+	return fmt.Errorf("unknown applications set target %q", args[0])
 }
 
 func (c *Config) deleteSecurity(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("incomplete security delete command")
 	}
-	switch args[0] {
+	target, err := resolveKeyword(args[0], securityTargets...)
+	if err != nil {
+		return fmt.Errorf("security delete: %v", err)
+	}
+	switch target {
 	case "zones":
-		if len(args) >= 3 && args[1] == "security-zone" {
-			if len(args) == 3 {
-				return c.Delete([]string{"zone", args[2]})
+		if len(args) >= 2 {
+			kw, err := resolveKeyword(args[1], securityZoneTargets...)
+			if err != nil {
+				return fmt.Errorf("security zones: %v", err)
 			}
-			if len(args) == 5 && args[3] == "interface" {
-				if c.Interfaces[args[4]] == args[2] {
-					delete(c.Interfaces, args[4])
+			if kw == "security-zone" {
+				if len(args) == 3 {
+					return c.Delete([]string{"zone", args[2]})
 				}
-				return nil
+				if len(args) == 5 {
+					ifaceKw, err := resolveKeyword(args[3], interfaceKeywords...)
+					if err != nil {
+						return fmt.Errorf("security zones security-zone: %v", err)
+					}
+					if ifaceKw == "interfaces" || ifaceKw == "interface" {
+						if c.Interfaces[args[4]] == args[2] {
+							delete(c.Interfaces, args[4])
+						}
+						return nil
+					}
+				}
 			}
 		}
-		return fmt.Errorf("usage: delete security zones security-zone <name> [interface <iface>]")
+		return fmt.Errorf("usage: delete security zones security-zone <name> [interfaces <iface>]")
 	case "policies":
 		return c.deletePolicySRX(args[1:])
 	case "address-book":
 		if len(args) == 2 {
 			return c.Delete([]string{"address-book", args[1]})
 		}
-		if len(args) == 4 && args[2] == "address" {
-			return c.Delete([]string{"address-book", args[1], "address", args[3]})
+		if len(args) == 4 {
+			kw, err := resolveKeyword(args[2], "address")
+			if err == nil && kw == "address" {
+				return c.Delete([]string{"address-book", args[1], "address", args[3]})
+			}
 		}
 		return fmt.Errorf("usage: delete security address-book <name> [address <ip-or-cidr>]")
 	case "nat":
@@ -130,16 +208,19 @@ func (c *Config) deleteSecurity(args []string) error {
 		return c.Delete(append([]string{"ipsec"}, args[1:]...))
 	case "flow":
 		return c.Delete(append([]string{"flow"}, args[1:]...))
-	default:
-		return fmt.Errorf("unknown security delete target %q", args[0])
 	}
+	return fmt.Errorf("unknown security delete target %q", args[0])
 }
 
 func (c *Config) deleteApplications(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("incomplete applications delete command")
 	}
-	switch args[0] {
+	target, err := resolveKeyword(args[0], "application", "application-set")
+	if err != nil {
+		return fmt.Errorf("applications delete: %v", err)
+	}
+	switch target {
 	case "application":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: delete applications application <name>")
@@ -149,20 +230,36 @@ func (c *Config) deleteApplications(args []string) error {
 		if len(args) == 2 {
 			return c.Delete([]string{"application-set", args[1]})
 		}
-		if len(args) == 4 && args[2] == "application" {
-			return c.Delete([]string{"application-set", args[1], "application", args[3]})
+		if len(args) == 4 {
+			kw, err := resolveKeyword(args[2], "application")
+			if err == nil && kw == "application" {
+				return c.Delete([]string{"application-set", args[1], "application", args[3]})
+			}
 		}
 		return fmt.Errorf("usage: delete applications application-set <name> [application <application-name>]")
-	default:
-		return fmt.Errorf("unknown applications delete target %q", args[0])
 	}
+	return fmt.Errorf("unknown applications delete target %q", args[0])
 }
 
 // parsePolicyPath parses:
 // security policies from-zone <src> to-zone <dst> policy <name> [rest...]
 func parsePolicyPath(args []string) (from, to, name string, rest []string, err error) {
-	if len(args) < 8 || args[0] != "security" || args[1] != "policies" ||
-		args[2] != "from-zone" || args[4] != "to-zone" || args[6] != "policy" {
+	if len(args) < 8 {
+		return "", "", "", nil, fmt.Errorf("expected: security policies from-zone <src> to-zone <dst> policy <name>")
+	}
+	if _, err := resolveKeyword(args[0], "security"); err != nil {
+		return "", "", "", nil, fmt.Errorf("expected: security policies from-zone <src> to-zone <dst> policy <name>")
+	}
+	if _, err := resolveKeyword(args[1], "policies"); err != nil {
+		return "", "", "", nil, fmt.Errorf("expected: security policies from-zone <src> to-zone <dst> policy <name>")
+	}
+	if kw, err := resolveKeyword(args[2], "from-zone"); err != nil || kw != "from-zone" {
+		return "", "", "", nil, fmt.Errorf("expected: security policies from-zone <src> to-zone <dst> policy <name>")
+	}
+	if kw, err := resolveKeyword(args[4], "to-zone"); err != nil || kw != "to-zone" {
+		return "", "", "", nil, fmt.Errorf("expected: security policies from-zone <src> to-zone <dst> policy <name>")
+	}
+	if kw, err := resolveKeyword(args[6], "policy"); err != nil || kw != "policy" {
 		return "", "", "", nil, fmt.Errorf("expected: security policies from-zone <src> to-zone <dst> policy <name>")
 	}
 	return args[3], args[5], args[7], args[8:], nil
@@ -192,7 +289,11 @@ func (c *Config) setPolicySRX(args []string) error {
 	if len(rest) == 0 {
 		return nil
 	}
-	switch rest[0] {
+	kw, err := resolveKeyword(rest[0], "match", "then")
+	if err != nil {
+		return fmt.Errorf("expected match or then after policy %q: %v", name, err)
+	}
+	switch kw {
 	case "match":
 		if err := applyPolicyMatch(p, rest[1:]); err != nil {
 			return err
@@ -201,12 +302,11 @@ func (c *Config) setPolicySRX(args []string) error {
 		if len(rest) != 2 {
 			return fmt.Errorf("usage: set security policies ... policy <name> then <permit|deny>")
 		}
-		if rest[1] != "permit" && rest[1] != "deny" {
-			return fmt.Errorf("unsupported action %q (want permit or deny)", rest[1])
+		action, err := resolveKeyword(rest[1], policyActions...)
+		if err != nil {
+			return fmt.Errorf("policy action: %v", err)
 		}
-		p.Action = rest[1]
-	default:
-		return fmt.Errorf("expected match or then after policy %q", name)
+		p.Action = action
 	}
 	return nil
 }
@@ -217,15 +317,23 @@ func applyPolicyMatch(p *Policy, terms []string) error {
 	}
 	i := 0
 	for i < len(terms) {
-		key := terms[i]
+		rawKey := terms[i]
 		if i+1 >= len(terms) {
-			return fmt.Errorf("missing value for %q", key)
+			return fmt.Errorf("missing value for %q", rawKey)
+		}
+		key, err := resolveKeyword(rawKey, matchKeywords...)
+		if err != nil {
+			return fmt.Errorf("match: %v", err)
 		}
 		val := terms[i+1]
 		i += 2
 		switch key {
 		case "protocol":
-			p.Protocol = val
+			proto, err := resolveProtocol(val)
+			if err != nil {
+				return err
+			}
+			p.Protocol = proto
 			p.Application = ""
 		case "destination-port", "port":
 			n, err := strconv.Atoi(val)
@@ -266,8 +374,6 @@ func applyPolicyMatch(p *Policy, terms []string) error {
 		case "destination-address-book", "destination-book":
 			p.DestinationAddressBook = val
 			p.DestinationAddress = ""
-		default:
-			return fmt.Errorf("unknown match keyword %q", key)
 		}
 	}
 	if p.Application == "" && p.Protocol == "" {
@@ -277,13 +383,8 @@ func applyPolicyMatch(p *Policy, terms []string) error {
 }
 
 func isMatchKeyword(key string) bool {
-	switch key {
-	case "protocol", "destination-port", "port", "application", "application-set",
-		"source-address", "source", "source-address-book", "source-book",
-		"destination-address", "destination", "destination-address-book", "destination-book":
-		return true
-	}
-	return false
+	_, err := resolveKeyword(key, matchKeywords...)
+	return err == nil
 }
 
 func clearPolicyMatchField(p *Policy, key string) {
@@ -330,7 +431,11 @@ func (c *Config) deletePolicySRX(args []string) error {
 		return nil
 	}
 	p := &c.Policies[idx]
-	switch rest[0] {
+	kw, err := resolveKeyword(rest[0], "match", "then")
+	if err != nil {
+		return fmt.Errorf("expected match or then in policy delete: %v", err)
+	}
+	switch kw {
 	case "then":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: delete security policies ... policy <name> then")
@@ -342,16 +447,16 @@ func (c *Config) deletePolicySRX(args []string) error {
 			clearPolicyMatchField(p, "")
 			return nil
 		}
-		for _, key := range rest[1:] {
-			if !isMatchKeyword(key) {
-				return fmt.Errorf("unknown match keyword %q", key)
+		for _, rawKey := range rest[1:] {
+			key, err := resolveKeyword(rawKey, matchKeywords...)
+			if err != nil {
+				return fmt.Errorf("match: %v", err)
 			}
 			clearPolicyMatchField(p, key)
 		}
 		return nil
-	default:
-		return fmt.Errorf("expected match or then in policy delete")
 	}
+	return nil
 }
 
 // SetPolicyActiveCommand implements activate/deactivate security policies ...
@@ -377,14 +482,21 @@ func (c *Config) InsertPolicyCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(rest) < 2 || (rest[0] != "before" && rest[0] != "after") {
+	if len(rest) < 2 {
 		return fmt.Errorf("usage: insert security policies ... policy <name> before|after [policy] <other>")
 	}
-	pos := rest[0]
+	pos, err := resolveKeyword(rest[0], "before", "after")
+	if err != nil {
+		return fmt.Errorf("usage: insert security policies ... policy <name> before|after [policy] <other>: %v", err)
+	}
 	target := ""
 	if len(rest) == 2 {
 		target = rest[1]
-	} else if len(rest) == 3 && rest[1] == "policy" {
+	} else if len(rest) == 3 {
+		kw, err := resolveKeyword(rest[1], "policy")
+		if err != nil || kw != "policy" {
+			return fmt.Errorf("usage: insert security policies ... policy <name> before|after [policy] <other>")
+		}
 		target = rest[2]
 	} else {
 		return fmt.Errorf("usage: insert security policies ... policy <name> before|after [policy] <other>")
@@ -419,13 +531,21 @@ func (c *Config) RenamePolicyCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(rest) < 2 || rest[0] != "to" {
+	if len(rest) < 2 {
+		return fmt.Errorf("usage: rename security policies ... policy <old> to [policy] <new>")
+	}
+	kw, err := resolveKeyword(rest[0], "to")
+	if err != nil || kw != "to" {
 		return fmt.Errorf("usage: rename security policies ... policy <old> to [policy] <new>")
 	}
 	newName := ""
 	if len(rest) == 2 {
 		newName = rest[1]
-	} else if len(rest) == 3 && rest[1] == "policy" {
+	} else if len(rest) == 3 {
+		pk, err := resolveKeyword(rest[1], "policy")
+		if err != nil || pk != "policy" {
+			return fmt.Errorf("usage: rename security policies ... policy <old> to [policy] <new>")
+		}
 		newName = rest[2]
 	} else {
 		return fmt.Errorf("usage: rename security policies ... policy <old> to [policy] <new>")
@@ -451,7 +571,11 @@ func (c *Config) ApplyConfigLine(line string) error {
 	if len(fields) == 0 {
 		return nil
 	}
-	switch fields[0] {
+	verb, err := resolveKeyword(fields[0], "set", "delete", "activate", "deactivate", "insert", "rename")
+	if err != nil {
+		return fmt.Errorf("unsupported configuration command %q", fields[0])
+	}
+	switch verb {
 	case "set":
 		return c.Set(fields[1:])
 	case "delete":
@@ -464,9 +588,8 @@ func (c *Config) ApplyConfigLine(line string) error {
 		return c.InsertPolicyCommand(fields[1:])
 	case "rename":
 		return c.RenamePolicyCommand(fields[1:])
-	default:
-		return fmt.Errorf("unsupported configuration command %q", fields[0])
 	}
+	return fmt.Errorf("unsupported configuration command %q", fields[0])
 }
 
 // ApplyConfigContent applies display-set configuration lines.
@@ -497,7 +620,7 @@ func (c Config) RenderSet() string {
 	}
 	sort.Strings(ifaces)
 	for _, iface := range ifaces {
-		fmt.Fprintf(&b, "set security zones security-zone %s interface %s\n", c.Interfaces[iface], iface)
+		fmt.Fprintf(&b, "set security zones security-zone %s interfaces %s\n", c.Interfaces[iface], iface)
 	}
 	bookNames := make([]string, 0, len(c.AddressBooks))
 	for name := range c.AddressBooks {
