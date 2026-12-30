@@ -108,6 +108,8 @@ typedef struct {
   u8 pending;
   u8 tcp_fin_fwd;
   u8 tcp_fin_rev;
+  u16 from_vrf;
+  u16 to_vrf;
   u16 nat_rule;
   u32 o_src, o_dst, t_src, t_dst;
   u8 o_src6[16], o_dst6[16], t_src6[16], t_dst6[16];
@@ -146,6 +148,7 @@ typedef struct {
 typedef struct {
   vlib_main_t *vm;
   u32 zone_by_iface[ARCA_MAX_IFACES];
+  u16 vrf_by_iface[ARCA_MAX_IFACES];
   char zone_names[ARCA_MAX_ZONES][ARCA_MAX_ZONE_NAME];
   int n_zones;
 
@@ -200,7 +203,7 @@ typedef struct {
   u16 dport;
   u8 src[16];
   u8 dst[16];
-  u8 pad[2];
+  u16 vrf;
 } arca_key_t;
 
 static u32
@@ -553,25 +556,27 @@ iface_sw_if_index (const char *name, u32 *out)
 }
 
 static void
-make_key4 (u32 src, u32 dst, u16 sport, u16 dport, u8 proto, arca_key_t *k)
+make_key4 (u32 src, u32 dst, u16 sport, u16 dport, u8 proto, u16 vrf, arca_key_t *k)
 {
   memset (k, 0, sizeof (*k));
   k->family = 4;
   k->proto = proto;
   k->sport = sport;
   k->dport = dport;
+  k->vrf = vrf;
   u32_to_bytes (src, k->src);
   u32_to_bytes (dst, k->dst);
 }
 
 static void
-make_key6 (const u8 *src, const u8 *dst, u16 sport, u16 dport, u8 proto, arca_key_t *k)
+make_key6 (const u8 *src, const u8 *dst, u16 sport, u16 dport, u8 proto, u16 vrf, arca_key_t *k)
 {
   memset (k, 0, sizeof (*k));
   k->family = 6;
   k->proto = proto;
   k->sport = sport;
   k->dport = dport;
+  k->vrf = vrf;
   memcpy (k->src, src, 16);
   memcpy (k->dst, dst, 16);
 }
@@ -641,23 +646,23 @@ fw_session_add_keys (int idx, arca_session_t *s)
   u64 val = (u64) idx + 1;
   arca_key_t k;
   if (s->family == 6) {
-    make_key6 (s->o_src6, s->o_dst6, s->o_sport, s->o_dport, s->proto, &k);
+    make_key6 (s->o_src6, s->o_dst6, s->o_sport, s->o_dport, s->proto, s->from_vrf, &k);
     hash_add (&k, val);
-    make_key6 (s->t_src6, s->t_dst6, s->t_sport, s->t_dport, s->proto, &k);
+    make_key6 (s->t_src6, s->t_dst6, s->t_sport, s->t_dport, s->proto, s->from_vrf, &k);
     hash_add (&k, val);
-    make_key6 (s->o_dst6, s->o_src6, s->o_dport, s->o_sport, s->proto, &k);
+    make_key6 (s->o_dst6, s->o_src6, s->o_dport, s->o_sport, s->proto, s->to_vrf, &k);
     hash_add (&k, val);
-    make_key6 (s->t_dst6, s->t_src6, s->t_dport, s->t_sport, s->proto, &k);
+    make_key6 (s->t_dst6, s->t_src6, s->t_dport, s->t_sport, s->proto, s->to_vrf, &k);
     hash_add (&k, val);
     return;
   }
-  make_key4 (s->o_src, s->o_dst, s->o_sport, s->o_dport, s->proto, &k);
+  make_key4 (s->o_src, s->o_dst, s->o_sport, s->o_dport, s->proto, s->from_vrf, &k);
   hash_add (&k, val);
-  make_key4 (s->t_src, s->t_dst, s->t_sport, s->t_dport, s->proto, &k);
+  make_key4 (s->t_src, s->t_dst, s->t_sport, s->t_dport, s->proto, s->from_vrf, &k);
   hash_add (&k, val);
-  make_key4 (s->o_dst, s->o_src, s->o_dport, s->o_sport, s->proto, &k);
+  make_key4 (s->o_dst, s->o_src, s->o_dport, s->o_sport, s->proto, s->to_vrf, &k);
   hash_add (&k, val);
-  make_key4 (s->t_dst, s->t_src, s->t_dport, s->t_sport, s->proto, &k);
+  make_key4 (s->t_dst, s->t_src, s->t_dport, s->t_sport, s->proto, s->to_vrf, &k);
   hash_add (&k, val);
 }
 
@@ -666,23 +671,23 @@ fw_session_del_keys (arca_session_t *s)
 {
   arca_key_t k;
   if (s->family == 6) {
-    make_key6 (s->o_src6, s->o_dst6, s->o_sport, s->o_dport, s->proto, &k);
+    make_key6 (s->o_src6, s->o_dst6, s->o_sport, s->o_dport, s->proto, s->from_vrf, &k);
     hash_del (&k);
-    make_key6 (s->t_src6, s->t_dst6, s->t_sport, s->t_dport, s->proto, &k);
+    make_key6 (s->t_src6, s->t_dst6, s->t_sport, s->t_dport, s->proto, s->from_vrf, &k);
     hash_del (&k);
-    make_key6 (s->o_dst6, s->o_src6, s->o_dport, s->o_sport, s->proto, &k);
+    make_key6 (s->o_dst6, s->o_src6, s->o_dport, s->o_sport, s->proto, s->to_vrf, &k);
     hash_del (&k);
-    make_key6 (s->t_dst6, s->t_src6, s->t_dport, s->t_sport, s->proto, &k);
+    make_key6 (s->t_dst6, s->t_src6, s->t_dport, s->t_sport, s->proto, s->to_vrf, &k);
     hash_del (&k);
     return;
   }
-  make_key4 (s->o_src, s->o_dst, s->o_sport, s->o_dport, s->proto, &k);
+  make_key4 (s->o_src, s->o_dst, s->o_sport, s->o_dport, s->proto, s->from_vrf, &k);
   hash_del (&k);
-  make_key4 (s->t_src, s->t_dst, s->t_sport, s->t_dport, s->proto, &k);
+  make_key4 (s->t_src, s->t_dst, s->t_sport, s->t_dport, s->proto, s->from_vrf, &k);
   hash_del (&k);
-  make_key4 (s->o_dst, s->o_src, s->o_dport, s->o_sport, s->proto, &k);
+  make_key4 (s->o_dst, s->o_src, s->o_dport, s->o_sport, s->proto, s->to_vrf, &k);
   hash_del (&k);
-  make_key4 (s->t_dst, s->t_src, s->t_dport, s->t_sport, s->proto, &k);
+  make_key4 (s->t_dst, s->t_src, s->t_dport, s->t_sport, s->proto, s->to_vrf, &k);
   hash_del (&k);
 }
 
@@ -788,7 +793,7 @@ fw_session_alloc (void)
 }
 
 static int
-port_in_use (u32 src_ip, u16 sport, u8 proto, int exclude)
+port_in_use (u32 src_ip, u16 sport, u8 proto, u16 vrf, int exclude)
 {
   for (int i = 0; i < ARCA_MAX_SESSIONS; i++) {
     arca_session_t *s = &fw_main.sessions[i];
@@ -796,17 +801,17 @@ port_in_use (u32 src_ip, u16 sport, u8 proto, int exclude)
       continue;
     if (fw_session_expired (s, arca_now ()))
       continue;
-    if (s->proto == proto && s->t_src == src_ip && s->t_sport == sport)
+    if (s->proto == proto && s->t_src == src_ip && s->t_sport == sport && s->from_vrf == vrf)
       return 1;
   }
   return 0;
 }
 
 static int
-alloc_snat_port (u32 src_ip, u8 proto, u16 start, u16 end)
+alloc_snat_port (u32 src_ip, u8 proto, u16 start, u16 end, u16 vrf)
 {
   for (u32 p = start; p <= end; p++) {
-    if (!port_in_use (src_ip, (u16) p, proto, -1))
+    if (!port_in_use (src_ip, (u16) p, proto, vrf, -1))
       return (int) p;
   }
   return -1;
@@ -941,7 +946,7 @@ load_config_file (const char *path, char *err, int err_len)
       int idx = next->n_ipsec_local++;
       next->ipsec_local[idx] = ntohl (a.s_addr);
       next->ipsec_remote[idx] = ntohl (b.s_addr);
-    } else if (strcmp (toks[0], "IFACE") == 0 && nt == 3) {
+    } else if (strcmp (toks[0], "IFACE") == 0 && (nt == 3 || nt == 4)) {
       u32 idx;
       if (iface_sw_if_index (toks[1], &idx) != 0) {
         snprintf (err, err_len, "line %d: interface %s not found", lineno, toks[1]);
@@ -954,7 +959,17 @@ load_config_file (const char *path, char *err, int err_len)
         rc = -1;
         break;
       }
+      u32 vrf = 0;
+      if (nt == 4) {
+        vrf = (u32) strtoul (toks[3], NULL, 10);
+        if (vrf > 65535) {
+          snprintf (err, err_len, "line %d: invalid vrf table", lineno);
+          rc = -1;
+          break;
+        }
+      }
       next->zone_by_iface[idx] = (u32) z;
+      next->vrf_by_iface[idx] = (u16) vrf;
     } else if (strcmp (toks[0], "RULE") == 0 && nt == 9) {
       if (next->n_rules >= ARCA_MAX_RULES) {
         snprintf (err, err_len, "line %d: too many rules", lineno);
@@ -1094,6 +1109,7 @@ load_config_file (const char *path, char *err, int err_len)
   fw_main.n_zones = next->n_zones;
   memcpy (fw_main.zone_names, next->zone_names, sizeof (fw_main.zone_names));
   memcpy (fw_main.zone_by_iface, next->zone_by_iface, sizeof (fw_main.zone_by_iface));
+  memcpy (fw_main.vrf_by_iface, next->vrf_by_iface, sizeof (fw_main.vrf_by_iface));
   memcpy (fw_main.rules, next->rules, sizeof (fw_main.rules));
   fw_main.n_rules = next->n_rules;
   memcpy (fw_main.nat, next->nat, sizeof (fw_main.nat));
@@ -1167,8 +1183,10 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
       nexts[i] = 0;
       continue;
     }
+    u32 rx6 = vnet_buffer (b)->sw_if_index[VLIB_RX];
+    u16 vrf6 = (rx6 < ARCA_MAX_IFACES) ? fw_main.vrf_by_iface[rx6] : 0;
     arca_key_t k;
-    make_key6 (src, dst, sport, dport, proto, &k);
+    make_key6 (src, dst, sport, dport, proto, vrf6, &k);
     u64 val = 0;
     if (hash_lookup (&k, &val) && val > 0 && val <= ARCA_MAX_SESSIONS) {
       int sidx = (int) val - 1;
@@ -1227,8 +1245,10 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
       continue; /* allow ICMPv6 errors for PMTUD/ND control */
     u8 from_zone = rx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[rx] : 0;
     u8 to_zone = tx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[tx] : 0;
+    u16 from_vrf = rx < ARCA_MAX_IFACES ? fw_main.vrf_by_iface[rx] : 0;
+    u16 to_vrf = tx < ARCA_MAX_IFACES ? fw_main.vrf_by_iface[tx] : 0;
     arca_key_t k;
-    make_key6 (src, dst, sport, dport, proto, &k);
+    make_key6 (src, dst, sport, dport, proto, from_vrf, &k);
     u64 val = 0;
     if (hash_lookup (&k, &val) && val > 0 && val <= ARCA_MAX_SESSIONS) {
       int sidx = (int) val - 1;
@@ -1288,6 +1308,8 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     s->proto = proto;
     s->from_zone = from_zone;
     s->to_zone = to_zone;
+    s->from_vrf = from_vrf;
+    s->to_vrf = to_vrf;
     memcpy (s->o_src6, src, 16);
     memcpy (s->o_dst6, dst, 16);
     memcpy (s->t_src6, src, 16);
@@ -1536,7 +1558,7 @@ apply_dnat_rules (u8 from_zone, u8 proto, u32 src, u32 dst, u16 dport,
 
 static int
 apply_snat_rules (u8 from_zone, u8 to_zone, u8 proto, u32 o_src, u32 o_dst,
-                  u16 o_sport, u16 o_dport, u32 *new_src, u16 *new_sport,
+                  u16 o_sport, u16 o_dport, u16 from_vrf, u32 *new_src, u16 *new_sport,
                   u8 *nat_flags, char *nat_name, int nat_name_len)
 {
   *new_src = o_src;
@@ -1552,7 +1574,7 @@ apply_snat_rules (u8 from_zone, u8 to_zone, u8 proto, u32 o_src, u32 o_dst,
       *nat_flags |= 1;
       snprintf (nat_name, nat_name_len, "%s", n->name);
       if (n->port_start && (proto == 6 || proto == 17)) {
-        int p = alloc_snat_port (n->translate_ip, proto, n->port_start, n->port_end);
+        int p = alloc_snat_port (n->translate_ip, proto, n->port_start, n->port_end, from_vrf);
         if (p < 0) {
           fw_main.nat_failures++;
           return -1;
@@ -1602,8 +1624,10 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
       nexts[i] = 0;
       continue;
     }
+    u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
+    u16 from_vrf = rx < ARCA_MAX_IFACES ? fw_main.vrf_by_iface[rx] : 0;
     arca_key_t k;
-    make_key4 (src, dst, sport, dport, proto, &k);
+    make_key4 (src, dst, sport, dport, proto, from_vrf, &k);
     u64 val = 0;
     int found = hash_lookup (&k, &val);
     int sidx = -1;
@@ -1639,7 +1663,6 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
     }
 
     /* New flow: destination NAT / static inbound before route lookup. */
-    u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u8 from_zone = rx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[rx] : 0;
     if (from_zone && has_ports) {
       u32 new_dst = dst;
@@ -1665,6 +1688,8 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
         ns->used = 1;
         ns->pending = 1;
         ns->proto = proto;
+        ns->from_vrf = from_vrf;
+        ns->to_vrf = 0;
         ns->o_src = src;
         ns->o_dst = dst;
         ns->o_sport = sport;
@@ -1733,8 +1758,10 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       continue;
     u8 from_zone = rx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[rx] : 0;
     u8 to_zone = tx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[tx] : 0;
+    u16 from_vrf = rx < ARCA_MAX_IFACES ? fw_main.vrf_by_iface[rx] : 0;
+    u16 to_vrf = tx < ARCA_MAX_IFACES ? fw_main.vrf_by_iface[tx] : 0;
     arca_key_t k;
-    make_key4 (cur_src, cur_dst, cur_sport, cur_dport, proto, &k);
+    make_key4 (cur_src, cur_dst, cur_sport, cur_dport, proto, from_vrf, &k);
     u64 val = 0;
     int found = hash_lookup (&k, &val);
     int sidx = -1;
@@ -1839,7 +1866,7 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
     if (s && s->nat_name[0])
       snprintf (nat_name, sizeof (nat_name), "%s", s->nat_name);
     if (apply_snat_rules (from_zone, to_zone, proto, o_src, o_dst,
-                          o_sport, o_dport, &t_src, &t_sport,
+                          o_sport, o_dport, from_vrf, &t_src, &t_sport,
                           &nat_flags, nat_name, sizeof (nat_name)) != 0) {
       if (s)
         fw_session_free (sidx);
@@ -1852,6 +1879,8 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       s->pending = 0;
       s->from_zone = from_zone;
       s->to_zone = to_zone;
+      s->from_vrf = from_vrf;
+      s->to_vrf = to_vrf;
       s->nat_flags = nat_flags;
       s->t_src = t_src;
       s->t_sport = t_sport;
@@ -1876,6 +1905,8 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       s->proto = proto;
       s->from_zone = from_zone;
       s->to_zone = to_zone;
+      s->from_vrf = from_vrf;
+      s->to_vrf = to_vrf;
       s->nat_flags = nat_flags;
       s->o_src = o_src;
       s->o_dst = o_dst;
@@ -2030,9 +2061,9 @@ export_sessions (vlib_main_t *vm)
       snprintf (tsp, sizeof (tsp), "%u", s->t_sport);
       snprintf (tdp, sizeof (tdp), "%u", s->t_dport);
     }
-    vlib_cli_output (vm, "SYNC %s %s %s %s %s %s %s %s %s %s %u %u",
+    vlib_cli_output (vm, "SYNC %s %s %s %s %s %s %s %s %s %s %u %u %u %u",
                      proto_name (s->proto), os, osp, od, odp, ts, tsp, td, tdp,
-                     s->rule_key, rem, s->seen_reply);
+                     s->rule_key, rem, s->seen_reply, s->from_vrf, s->to_vrf);
   }
   clib_spinlock_unlock (&fw_main.lock);
   vlib_cli_output (vm, "END");
@@ -2078,7 +2109,7 @@ import_sessions_file (vlib_main_t *vm, const char *path)
     char *save = NULL;
     for (char *t = strtok_r (line, " \t\r\n", &save); t && nt < 32; t = strtok_r (NULL, " \t\r\n", &save))
       toks[nt++] = t;
-    if (nt != 13 || strcmp (toks[0], "SYNC") != 0)
+    if ((nt != 13 && nt != 15) || strcmp (toks[0], "SYNC") != 0)
       continue;
     int proto = parse_proto_name (toks[1]);
     if (proto < 0)
@@ -2134,6 +2165,10 @@ import_sessions_file (vlib_main_t *vm, const char *path)
     s->last_seen = now;
     s->timeout = rem;
     s->seen_reply = (u8) atoi (toks[12]);
+    if (nt == 15) {
+      s->from_vrf = (u16) strtoul (toks[13], NULL, 10);
+      s->to_vrf = (u16) strtoul (toks[14], NULL, 10);
+    }
     snprintf (s->rule_key, sizeof (s->rule_key), "%s", toks[10]);
     if (family == 4 && (s->o_src != s->t_src || s->o_sport != s->t_sport))
       s->nat_flags = 1;

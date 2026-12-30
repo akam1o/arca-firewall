@@ -434,3 +434,41 @@ func TestRenderDynamicAddressRefsAndSchedules(t *testing.T) {
 		t.Errorf("local ruleset should omit scheduled-off policy:\n%s", localInactive)
 	}
 }
+
+func TestRenderVPPConfigVLANBondVRF(t *testing.T) {
+	c := sampleConfig(t)
+	for _, args := range [][]string{
+		{"security", "zones", "security-zone", "trust", "interfaces", "host-eth1.100"},
+		{"security", "zones", "security-zone", "untrust", "interfaces", "host-eth2.100"},
+		{"vrf", "blue", "table", "10"},
+		{"vrf", "red", "table", "20"},
+		{"interfaces", "host-eth1.100", "vrf", "blue"},
+		{"interfaces", "host-eth2.100", "vrf", "red"},
+		{"interfaces", "host-eth1", "vlan", "100", "unit", "host-eth1.100"},
+		{"interfaces", "host-eth2", "vlan", "100", "unit", "host-eth2.100"},
+		{"interfaces", "bond0", "lacp", "mode", "active", "members", "ens19", "ens20", "zone", "trust"},
+		{"interfaces", "bond0", "vrf", "blue"},
+	} {
+		if err := c.Set(args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	out := RenderVPPConfig(c)
+	for _, want := range []string{
+		"IFACE host-eth1.100 trust 10",
+		"IFACE host-eth2.100 untrust 20",
+		"IFACE bond0 trust 10",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("vpp config missing %q:\n%s", want, out)
+		}
+	}
+	// Interfaces without VRF retain the 3-field format.
+	if !strings.Contains(out, "IFACE host-eth1 trust\n") {
+		t.Errorf("non-VRF IFACE format changed:\n%s", out)
+	}
+}

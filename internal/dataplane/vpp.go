@@ -220,7 +220,11 @@ func RenderVPPConfigAt(cfg config.Config, now time.Time) string {
 		if !zones[zone] {
 			continue
 		}
-		fmt.Fprintf(&b, "IFACE %s %s\n", iface, zone)
+		if table := cfg.InterfaceVRFTable(iface); table > 0 {
+			fmt.Fprintf(&b, "IFACE %s %s %d\n", iface, zone, table)
+		} else {
+			fmt.Fprintf(&b, "IFACE %s %s\n", iface, zone)
+		}
 	}
 	for _, p := range cfg.IPsecProfiles {
 		fmt.Fprintf(&b, "IFACE %s %s\n", p.TunnelInterface(), p.Zone)
