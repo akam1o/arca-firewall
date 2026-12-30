@@ -1,0 +1,546 @@
+package dataplane
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/akam1o/arca-firewall/internal/config"
+)
+
+type interfacePlan struct {
+	Name        string
+	Kind        string // host, bond, tunnel
+	LinuxIf     string
+	MTU         int
+	BondMode    string
+	Members     []string
+	Source      string
+	Destination string
+	Protocol    string
+	Addrs       []string
+	Subs        []*subinterfacePlan
+}
+
+type subinterfacePlan struct {
+	Name   string
+	Parent string
+	SubID  int
+	VLANID int
+	MTU    int
+	Addrs  []string
+}
+
+func unitAddrList(unit *config.InterfaceUnit) []string {
+	if unit == nil {
+		return nil
+	}
+	var out []string
+	fams := make([]string, 0, len(unit.Families))
+	for fam := range unit.Families {
+		fams = append(fams, fam)
+	}
+	sort.Strings(fams)
+	for _, fam := range fams {
+		addrs := append([]string(nil), unit.Families[fam]...)
+		sort.Strings(addrs)
+		out = append(out, addrs...)
+	}
+	return out
+}
+
+func addPlanAddrs(plan *interfacePlan, ic *config.InterfaceConfig, unit *config.InterfaceUnit) {
+	plan.Addrs = append(plan.Addrs, unitAddrList(unit)...)
+}
+
+func unitAddresses(ic *config.InterfaceConfig) []string {
+	if ic == nil {
+		return nil
+	}
+	var out []string
+	for _, num := range sortedUnitNumbers(ic) {
+		u := ic.Units[num]
+		if u == nil {
+			continue
+		}
+		fams := make([]string, 0, len(u.Families))
+		for fam := range u.Families {
+			fams = append(fams, fam)
+		}
+		sort.Strings(fams)
+		for _, fam := range fams {
+			addrs := append([]string(nil), u.Families[fam]...)
+			sort.Strings(addrs)
+			out = append(out, addrs...)
+		}
+	}
+	return out
+}
+
+func sortedUnitNumbers(ic *config.InterfaceConfig) []int {
+	if ic == nil {
+		return nil
+	}
+	nums := make([]int, 0, len(ic.Units))
+	for n := range ic.Units {
+		nums = append(nums, n)
+	}
+	sort.Ints(nums)
+	return nums
+}
+
+func logicalUnitName(parent string, unit int) string {
+	if unit == 0 {
+		return parent
+	}
+	return parent + "." + strconv.Itoa(unit)
+}
+
+func planKind(name string, cfg config.Config) string {
+	if _, ok := cfg.Bonds[name]; ok {
+		return "bond"
+	}
+	if strings.HasPrefix(name, "ae") || strings.HasPrefix(name, "bond") {
+		return "bond"
+	}
+	if strings.HasPrefix(name, "st") {
+		return "tunnel"
+	}
+	return "host"
+}
+
+func hostLinuxIf(name string, ic *config.InterfaceConfig) string {
+	if ic != nil && ic.HostInterface != "" {
+		return ic.HostInterface
+	}
+	if strings.HasPrefix(name, "host-") {
+		return strings.TrimPrefix(name, "host-")
+	}
+	if strings.Contains(name, "/") {
+		return ""
+	}
+	return name
+}
+
+func buildInterfacePlans(cfg config.Config) []*interfacePlan {
+	plans := map[string]*interfacePlan{}
+	ensure := func(name string) *interfacePlan {
+		if p, ok := plans[name]; ok {
+			return p
+		}
+		p := &interfacePlan{Name: name, Kind: planKind(name, cfg)}
+		plans[name] = p
+		return p
+	}
+	// Explicit integrated interface configurations (skip VLAN logical names;
+	// they are handled as subinterfaces below).
+	for name, ic := range cfg.InterfaceConfigs {
+		if ic == nil {
+			continue
+		}
+		if _, isVLAN := cfg.VLANs[name]; isVLAN || strings.Contains(name, ".") {
+			continue
+		}
+		p := ensure(name)
+		p.MTU = ic.MTU
+		if p.Kind == "host" {
+			p.LinuxIf = hostLinuxIf(name, ic)
+		}
+		if ic.Tunnel != nil {
+			p.Kind = "tunnel"
+			p.Source = ic.Tunnel.Source
+			p.Destination = ic.Tunnel.Destination
+			p.Protocol = ic.Tunnel.Protocol
+		}
+		for _, num := range sortedUnitNumbers(ic) {
+			u := ic.Units[num]
+			if u == nil {
+				continue
+			}
+			if num == 0 && u.VLANID == 0 {
+				addPlanAddrs(p, ic, u)
+				continue
+			}
+			sub := &subinterfacePlan{
+				Name:   logicalUnitName(name, num),
+				Parent: name,
+				SubID:  num,
+				VLANID: u.VLANID,
+				MTU:    ic.MTU,
+				Addrs:  unitAddrList(u),
+			}
+			p.Subs = append(p.Subs, sub)
+		}
+	}
+	// Bond definitions (both legacy and aggregated ethernet).
+	for name, bond := range cfg.Bonds {
+		p := ensure(name)
+		p.Kind = "bond"
+		p.BondMode = bond.Mode
+		if p.BondMode == "" {
+			p.BondMode = "active"
+		}
+		for _, m := range bond.Members {
+			found := false
+			for _, existing := range p.Members {
+				if existing == m {
+					found = true
+				}
+			}
+			if !found {
+				p.Members = append(p.Members, m)
+			}
+			mp := ensure(m)
+			if mp.Kind == "bond" {
+				// A member name matching ae/bond is still a member host
+				// interface only if explicitly configured as an aggregate.
+				if _, isBond := cfg.Bonds[m]; !isBond {
+					mp.Kind = "host"
+				}
+			}
+			if mp.LinuxIf == "" && mp.Kind == "host" {
+				mp.LinuxIf = hostLinuxIf(m, cfg.InterfaceConfigs[m])
+			}
+		}
+	}
+	// Existing zone-assigned host-* interfaces should also be restored after
+	// VPP restarts.
+	for name := range cfg.Interfaces {
+		if _, isVLAN := cfg.VLANs[name]; isVLAN || strings.Contains(name, ".") {
+			continue
+		}
+		if _, ok := plans[name]; ok {
+			continue
+		}
+		if strings.HasPrefix(name, "host-") || strings.HasPrefix(name, "ae") || strings.HasPrefix(name, "st") {
+			p := ensure(name)
+			if p.Kind == "host" {
+				p.LinuxIf = hostLinuxIf(name, cfg.InterfaceConfigs[name])
+			}
+		}
+	}
+	// Legacy VLAN entries map to subinterfaces under their parent.
+	for name, v := range cfg.VLANs {
+		parent := ensure(v.Parent)
+		if parent.Kind == "host" && parent.LinuxIf == "" {
+			parent.LinuxIf = hostLinuxIf(v.Parent, cfg.InterfaceConfigs[v.Parent])
+		}
+		subID := v.Unit
+		if subID == 0 {
+			if v.Junos && v.Unit == 0 {
+				subID = v.ID
+			} else if idx := strings.LastIndex(name, "."); idx >= 0 {
+				if n, err := strconv.Atoi(name[idx+1:]); err == nil {
+					subID = n
+				}
+			}
+			if subID == 0 {
+				subID = v.ID
+			}
+		}
+		if subID == 0 {
+			subID = v.ID
+		}
+		var existing *subinterfacePlan
+		for _, s := range parent.Subs {
+			if s.Name == name {
+				existing = s
+				break
+			}
+		}
+		if existing == nil {
+			sub := &subinterfacePlan{Name: name, Parent: v.Parent, SubID: subID, VLANID: v.ID}
+			if ic := cfg.InterfaceConfigs[name]; ic != nil {
+				sub.MTU = ic.MTU
+				sub.Addrs = unitAddresses(ic)
+			}
+			parent.Subs = append(parent.Subs, sub)
+		} else if existing.VLANID == 0 {
+			existing.VLANID = v.ID
+		}
+	}
+	// Ensure every subinterface parent plan exists (including parents only
+	// referenced by InterfaceConfigs units).
+	for _, p := range plans {
+		for _, s := range p.Subs {
+			if s.Parent == "" {
+				s.Parent = p.Name
+			}
+		}
+	}
+	names := make([]string, 0, len(plans))
+	for name := range plans {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]*interfacePlan, 0, len(names))
+	for _, name := range names {
+		out = append(out, plans[name])
+	}
+	return out
+}
+
+func parseInterfaceNames(out string) map[string]bool {
+	names := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		if fields[2] != "up" && fields[2] != "down" {
+			continue
+		}
+		names[fields[0]] = true
+	}
+	return names
+}
+
+func (d *VPPDataPlane) showInterfaceNames() (map[string]bool, error) {
+	out, err := d.vppctl("show", "interface")
+	if err != nil {
+		return nil, err
+	}
+	return parseInterfaceNames(out), nil
+}
+
+func benignVPPError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "already exists") || strings.Contains(msg, "already present") || strings.Contains(msg, "already has") || strings.Contains(msg, "exists")
+}
+
+func (d *VPPDataPlane) vppCommand(args ...string) error {
+	out, err := d.vppctl(args...)
+	if err := commandError(out, err); err != nil && !benignVPPError(err) {
+		return err
+	}
+	return nil
+}
+
+func (d *VPPDataPlane) ensureTunnelInterface(name, src, dst string) error {
+	if _, exists := d.interfaceIndexByName(name); exists {
+		return nil
+	}
+	out, err := d.vppctl("create", "ipip", "tunnel", "src", src, "dst", dst)
+	if err := commandError(out, err); err != nil && !benignVPPError(err) {
+		return fmt.Errorf("create tunnel %s: %w", name, err)
+	}
+	renamed := false
+	if idx, ok := d.findIPIPTunnel(src, dst); ok {
+		if cur, ok := d.interfaceNameByIndex(idx); ok && cur != "" && cur != name {
+			if err := d.vppCommand("set", "interface", "name", cur, name); err != nil {
+				return fmt.Errorf("rename tunnel %s to %s: %w", cur, name, err)
+			}
+			renamed = true
+		} else if cur == name {
+			renamed = true
+		}
+	}
+	if !renamed {
+		// Best-effort fallback for the first IPIP tunnel created by VPP.
+		_ = d.vppCommand("set", "interface", "name", "ipip0", name)
+	}
+	return nil
+}
+
+func trailingID(name string) int {
+	i := len(name)
+	for i > 0 && name[i-1] >= '0' && name[i-1] <= '9' {
+		i--
+	}
+	if i == len(name) {
+		return 0
+	}
+	n, err := strconv.Atoi(name[i:])
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// reconcileInterfaces creates/restores configured VPP interfaces, addresses,
+// MTU, VLAN subinterfaces, aggregates and tunnels before policy is loaded.
+func (d *VPPDataPlane) reconcileInterfaces(cfg config.Config) error {
+	plans := buildInterfacePlans(cfg)
+	if len(plans) == 0 {
+		return nil
+	}
+	live, err := d.showInterfaceNames()
+	if err != nil {
+		return fmt.Errorf("show interface: %w", err)
+	}
+	available := map[string]bool{}
+	for name := range live {
+		available[name] = true
+	}
+	// Pass 1: create base interfaces in dependency-friendly order.
+	for _, p := range plans {
+		if p.Kind == "host" {
+			if available[p.Name] {
+				continue
+			}
+			linux := p.LinuxIf
+			if linux == "" {
+				linux = hostLinuxIf(p.Name, cfg.InterfaceConfigs[p.Name])
+			}
+			if linux == "" {
+				continue
+			}
+			_, _ = d.run("ip", "link", "set", linux, "up")
+			if err := d.vppCommand("create", "host-interface", "name", linux); err != nil && !benignVPPError(err) {
+				return fmt.Errorf("create host-interface %s: %w", linux, err)
+			}
+			defaultName := "host-" + linux
+			if p.Name != defaultName {
+				if err := d.vppCommand("set", "interface", "name", defaultName, p.Name); err != nil && !benignVPPError(err) {
+					return fmt.Errorf("rename %s to %s: %w", defaultName, p.Name, err)
+				}
+			}
+			available[p.Name] = true
+		}
+	}
+	for _, p := range plans {
+		if p.Kind == "bond" {
+			if available[p.Name] {
+				continue
+			}
+			id := trailingID(p.Name)
+			if err := d.vppCommand("create", "bond", "mode", "lacp", "id", strconv.Itoa(id)); err != nil && !benignVPPError(err) {
+				return fmt.Errorf("create bond %s: %w", p.Name, err)
+			}
+			actual := "BondEthernet" + strconv.Itoa(id)
+			if actual != p.Name {
+				if err := d.vppCommand("set", "interface", "name", actual, p.Name); err != nil && !benignVPPError(err) {
+					return fmt.Errorf("rename %s to %s: %w", actual, p.Name, err)
+				}
+			}
+			available[p.Name] = true
+		}
+	}
+	for _, p := range plans {
+		if p.Kind == "tunnel" {
+			if available[p.Name] {
+				continue
+			}
+			if p.Source == "" || p.Destination == "" {
+				continue
+			}
+			if err := d.ensureTunnelInterface(p.Name, p.Source, p.Destination); err != nil {
+				return err
+			}
+			available[p.Name] = true
+		}
+	}
+	// Pass 2: configure base interfaces and aggregate members.
+	for _, p := range plans {
+		if !available[p.Name] {
+			continue
+		}
+		if p.Kind == "bond" {
+			members := append([]string(nil), p.Members...)
+			sort.Strings(members)
+			for _, m := range members {
+				if err := d.vppCommand("bond", "add", p.Name, m); err != nil && !benignVPPError(err) {
+					return fmt.Errorf("bond add %s %s: %w", p.Name, m, err)
+				}
+			}
+		}
+		if p.MTU > 0 {
+			if err := d.vppCommand("set", "interface", "mtu", "packet", strconv.Itoa(p.MTU), p.Name); err != nil {
+				return fmt.Errorf("set mtu %s: %w", p.Name, err)
+			}
+		}
+		addrs := append([]string(nil), p.Addrs...)
+		sort.Strings(addrs)
+		for _, addr := range addrs {
+			if err := d.vppCommand("set", "interface", "ip", "address", p.Name, addr); err != nil && !benignVPPError(err) {
+				return fmt.Errorf("set address %s %s: %w", p.Name, addr, err)
+			}
+		}
+		if err := d.vppCommand("set", "interface", "state", p.Name, "up"); err != nil && !benignVPPError(err) {
+			return fmt.Errorf("set state %s: %w", p.Name, err)
+		}
+	}
+	// Pass 3: create/configure subinterfaces after parents and bonds exist.
+	for _, p := range plans {
+		if !available[p.Name] {
+			continue
+		}
+		for _, s := range p.Subs {
+			if !available[s.Name] {
+				args := []string{"create", "sub-interfaces", s.Parent, strconv.Itoa(s.SubID)}
+				if s.VLANID != 0 && s.VLANID != s.SubID {
+					args = append(args, "dot1q", strconv.Itoa(s.VLANID), "exact-match")
+				}
+				if err := d.vppCommand(args...); err != nil && !benignVPPError(err) {
+					return fmt.Errorf("create subinterface %s: %w", s.Name, err)
+				}
+				available[s.Name] = true
+			}
+			if s.MTU > 0 {
+				if err := d.vppCommand("set", "interface", "mtu", "packet", strconv.Itoa(s.MTU), s.Name); err != nil && !benignVPPError(err) {
+					return fmt.Errorf("set mtu %s: %w", s.Name, err)
+				}
+			}
+			addrs := append([]string(nil), s.Addrs...)
+			sort.Strings(addrs)
+			for _, addr := range addrs {
+				if err := d.vppCommand("set", "interface", "ip", "address", s.Name, addr); err != nil && !benignVPPError(err) {
+					return fmt.Errorf("set address %s %s: %w", s.Name, addr, err)
+				}
+			}
+			if err := d.vppCommand("set", "interface", "state", s.Name, "up"); err != nil && !benignVPPError(err) {
+				return fmt.Errorf("set state %s: %w", s.Name, err)
+			}
+		}
+	}
+	return nil
+}
+
+// RecoverInterfaces restores configured interfaces and zone/policy bindings
+// after a VPP restart. It is a no-op while all managed interfaces and the VPP
+// plugin configuration are already present.
+func (d *VPPDataPlane) RecoverInterfaces(cfg config.Config) error {
+	plans := buildInterfacePlans(cfg)
+	if len(plans) == 0 {
+		return nil
+	}
+	live, err := d.showInterfaceNames()
+	if err != nil {
+		return fmt.Errorf("show interface: %w", err)
+	}
+	missing := false
+	for _, p := range plans {
+		if !live[p.Name] {
+			missing = true
+		}
+		for _, s := range p.Subs {
+			if !live[s.Name] {
+				missing = true
+			}
+		}
+	}
+	pluginOK := true
+	out, err := d.vppctl("arca-fw", "show", "rules")
+	if err != nil || !strings.Contains(out, "STATS") {
+		pluginOK = false
+	}
+	if !missing && pluginOK {
+		return nil
+	}
+	if err := d.reconcileInterfaces(cfg); err != nil {
+		return err
+	}
+	if missing || !pluginOK {
+		if d.ConfigPath == "" {
+			d.ConfigPath = "/run/arca-firewall/vpp.conf"
+		}
+		if err := d.loadVPPConfig(d.ConfigPath, RenderVPPConfig(cfg)); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -878,6 +878,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 	if len(args) == 0 {
 		return list(
 			c("configuration", "show configuration"),
+			c("interfaces", "configured interfaces"),
 			c("|", "pipe output"),
 			c("security", "security status"),
 			c("system", "system status"),
@@ -901,6 +902,10 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		}
 		if len(args) == 3 && args[1] == "|" && args[2] == "display" {
 			return list(c("set", "set commands"), c("json", "JSON output"), c("xml", "XML output"))
+		}
+	case "interfaces":
+		if len(args) == 1 {
+			return list(c("terse", "brief interface summary"))
 		}
 	case "security":
 		if len(args) == 1 {

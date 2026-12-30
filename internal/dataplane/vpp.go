@@ -110,6 +110,10 @@ func (d *VPPDataPlane) Apply(cfg, previous config.Config) error {
 		d.ipsecDirty = true
 		return err
 	}
+	if err := d.reconcileInterfaces(cfg); err != nil {
+		d.ipsecDirty = true
+		return err
+	}
 	if err := d.reconcileIPsec(cfg, previous); err != nil {
 		d.ipsecDirty = true
 		return err

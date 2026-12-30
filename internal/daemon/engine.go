@@ -269,6 +269,21 @@ func dynamicSignature(cfg config.Config, now time.Time) string {
 	return b.String()
 }
 
+// RecoverInterfaces asks a data plane that manages VPP interfaces to restore
+// configured interfaces and zone bindings after a VPP restart. Data planes
+// that do not implement recovery are ignored.
+func (e *Engine) RecoverInterfaces() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r, ok := e.DP.(interface{ RecoverInterfaces(config.Config) error })
+	if !ok {
+		return
+	}
+	if err := r.RecoverInterfaces(e.activeConfigLocked()); err != nil {
+		e.Logger.Printf("interface recovery: %v", err)
+	}
+}
+
 // RefreshDynamic re-resolves DNS names and reapplies the active configuration
 // when DNS results or schedule state change.
 func (e *Engine) RefreshDynamic() {
@@ -1634,7 +1649,7 @@ func applyPipeline(out string, pipeline []string) (string, error) {
 func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string, error) {
 	tokens = append([]string(nil), tokens...)
 	if len(tokens) >= 2 && tokens[1] != "|" {
-		kw, err := resolveToken(tokens[1], "configuration", "security", "system", "compare")
+		kw, err := resolveToken(tokens[1], "configuration", "security", "system", "interfaces", "compare")
 		if err != nil {
 			return "", fmt.Errorf("unknown show command %q: %v", strings.Join(tokens, " "), err)
 		}
@@ -1739,6 +1754,9 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		}
 		return e.activeConfigLocked().RenderSet(), nil
 	}
+	if len(tokens) >= 2 && tokens[1] == "interfaces" {
+		return e.showInterfacesLocked(mode, tokens[2:])
+	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "zones" {
 		return e.showZoneProtectionLocked(mode)
 	}
@@ -1801,6 +1819,154 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		return e.showStatusLocked()
 	}
 	return "", fmt.Errorf("unknown show command %q", strings.Join(tokens, " "))
+}
+
+func (e *Engine) showInterfacesLocked(mode string, args []string) (string, error) {
+	if len(args) > 1 {
+		return "", fmt.Errorf("usage: show interfaces [terse|<name>]")
+	}
+	filter := ""
+	if len(args) == 1 && args[0] != "terse" {
+		filter = args[0]
+	}
+	cfg := e.activeConfigLocked()
+	type row struct {
+		name, zone, addr, extra string
+		mtu                     int
+	}
+	rows := map[string]*row{}
+	addRow := func(name string) *row {
+		if r, ok := rows[name]; ok {
+			return r
+		}
+		r := &row{name: name, zone: "-", mtu: 1500}
+		rows[name] = r
+		return r
+	}
+	baseNames := map[string]bool{}
+	for name := range cfg.Interfaces {
+		baseNames[name] = true
+	}
+	for name := range cfg.InterfaceConfigs {
+		baseNames[name] = true
+	}
+	for name := range cfg.Bonds {
+		baseNames[name] = true
+	}
+	for name := range baseNames {
+		if _, isVLAN := cfg.VLANs[name]; isVLAN || strings.Contains(name, ".") {
+			continue
+		}
+		r := addRow(name)
+		if z := cfg.Interfaces[name]; z != "" {
+			r.zone = z
+		}
+		if ic := cfg.InterfaceConfigs[name]; ic != nil {
+			if ic.MTU > 0 {
+				r.mtu = ic.MTU
+			}
+			for _, num := range sortedInterfaceUnitNumbers(ic) {
+				if num != 0 {
+					continue
+				}
+				if u := ic.Units[num]; u != nil {
+					r.addr = strings.Join(interfaceUnitAddresses(u), ",")
+				}
+			}
+		}
+		if bond, ok := cfg.Bonds[name]; ok {
+			r.extra = "ae(" + strings.Join(bond.Members, ",") + ")"
+		}
+		if ic := cfg.InterfaceConfigs[name]; ic != nil && ic.Tunnel != nil {
+			r.extra = "tunnel " + ic.Tunnel.Source + "->" + ic.Tunnel.Destination
+		}
+	}
+	for parent, ic := range cfg.InterfaceConfigs {
+		if ic == nil {
+			continue
+		}
+		for _, num := range sortedInterfaceUnitNumbers(ic) {
+			u := ic.Units[num]
+			if u == nil || (num == 0 && u.VLANID == 0) {
+				continue
+			}
+			name := parent
+			if num != 0 {
+				name = fmt.Sprintf("%s.%d", parent, num)
+			}
+			r := addRow(name)
+			if u.Zone != "" {
+				r.zone = u.Zone
+			} else if z := cfg.Interfaces[name]; z != "" {
+				r.zone = z
+			}
+			r.mtu = ic.MTU
+			if r.mtu == 0 {
+				r.mtu = 1500
+			}
+			r.addr = strings.Join(interfaceUnitAddresses(u), ",")
+			if u.VLANID != 0 {
+				r.extra = fmt.Sprintf("vlan %d", u.VLANID)
+			}
+		}
+	}
+	for name, v := range cfg.VLANs {
+		r := addRow(name)
+		if z := cfg.Interfaces[name]; z != "" {
+			r.zone = z
+		}
+		r.extra = fmt.Sprintf("vlan %d", v.ID)
+		if ic := cfg.InterfaceConfigs[name]; ic != nil {
+			if ic.MTU > 0 {
+				r.mtu = ic.MTU
+			}
+			for _, num := range sortedInterfaceUnitNumbers(ic) {
+				if u := ic.Units[num]; u != nil {
+					r.addr = strings.Join(interfaceUnitAddresses(u), ",")
+				}
+			}
+		}
+	}
+	names := make([]string, 0, len(rows))
+	for name := range rows {
+		if filter != "" && name != filter {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	fmt.Fprintf(&b, "%-20s %-5s %-5s %-6s %-10s %-18s %s\n", "Interface", "Admin", "Link", "MTU", "Zone", "Address", "Description")
+	for _, name := range names {
+		r := rows[name]
+		desc := r.extra
+		fmt.Fprintf(&b, "%-20s %-5s %-5s %-6d %-10s %-18s %s\n", r.name, "up", "up", r.mtu, r.zone, r.addr, desc)
+	}
+	return b.String(), nil
+}
+
+func sortedInterfaceUnitNumbers(ic *config.InterfaceConfig) []int {
+	nums := make([]int, 0, len(ic.Units))
+	for n := range ic.Units {
+		nums = append(nums, n)
+	}
+	sort.Ints(nums)
+	return nums
+}
+
+func interfaceUnitAddresses(u *config.InterfaceUnit) []string {
+	var out []string
+	fams := make([]string, 0, len(u.Families))
+	for fam := range u.Families {
+		fams = append(fams, fam)
+	}
+	sort.Strings(fams)
+	for _, fam := range fams {
+		addrs := append([]string(nil), u.Families[fam]...)
+		sort.Strings(addrs)
+		out = append(out, addrs...)
+	}
+	return out
 }
 
 func (e *Engine) showZoneProtectionLocked(mode string) (string, error) {
@@ -2565,6 +2731,7 @@ const helpText = `Commands:
   show security packet-trace ...    alias for flow trace
   show security policies [detail] [from-zone <zone>] [to-zone <zone>]
   show security flow session ... | display json|xml / | no-more
+  show interfaces [terse|<name>]    configured interfaces, MTU, addresses and zones
   show system telemetry             IPFIX/Syslog exporter configuration
   show security nat                 NAT rules, translation attempts and failures
   show security ipsec               IPsec profiles and IKEv2 SA status

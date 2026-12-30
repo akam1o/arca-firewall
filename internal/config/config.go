@@ -28,34 +28,35 @@ const (
 // Config is the complete firewall configuration. Policies are evaluated in
 // first-match order within each from-zone/to-zone pair.
 type Config struct {
-	SchemaVersion   int                       `json:"schema_version,omitempty"`
-	Hostname        string                    `json:"hostname,omitempty"`
-	AddressBooks    map[string][]string       `json:"address_books,omitempty"`
-	NamedAddresses  map[string]NamedAddress   `json:"named_addresses,omitempty"`
-	AddressSets     map[string]AddressSet     `json:"address_sets,omitempty"`
-	Schedules       map[string]Schedule       `json:"schedules,omitempty"`
-	VLANs           map[string]VLANSpec       `json:"vlans,omitempty"`
-	InterfaceVRFs   map[string]string         `json:"interface_vrfs,omitempty"`
-	Bonds           map[string]BondSpec       `json:"bonds,omitempty"`
-	VRFs            map[string]VRFSpec        `json:"vrfs,omitempty"`
-	ZoneProtections map[string]ZoneProtection `json:"zone_protections,omitempty"`
-	Telemetry       *TelemetryConfig          `json:"telemetry,omitempty"`
-	RBAC            *RBACConfig               `json:"rbac,omitempty"`
-	DNSResolved     map[string][]string       `json:"-"`
-	Applications    map[string]Application    `json:"applications,omitempty"`
-	ApplicationSets map[string]ApplicationSet `json:"application_sets,omitempty"`
-	Zones           []string                  `json:"zones,omitempty"`
-	Interfaces      map[string]string         `json:"interfaces,omitempty"`
-	NATRules        []NATRule                 `json:"nat_rules,omitempty"`
-	NATPools        map[string]NATPool        `json:"nat_pools,omitempty"`
-	IPsecProfiles   []IPsecProfile            `json:"ipsec_profiles,omitempty"`
-	IPsecLocalKey   string                    `json:"ipsec_local_key,omitempty"`
-	Suricata        SuricataConfig            `json:"suricata"`
-	ThreatFeeds     map[string]ThreatFeed     `json:"threat_feeds,omitempty"`
-	Routing         *RoutingConfig            `json:"routing,omitempty"`
-	Management      *ManagementConfig         `json:"management,omitempty"`
-	Policies        []Policy                  `json:"policies,omitempty"`
-	Flow            Flow                      `json:"flow"`
+	SchemaVersion    int                         `json:"schema_version,omitempty"`
+	Hostname         string                      `json:"hostname,omitempty"`
+	AddressBooks     map[string][]string         `json:"address_books,omitempty"`
+	NamedAddresses   map[string]NamedAddress     `json:"named_addresses,omitempty"`
+	AddressSets      map[string]AddressSet       `json:"address_sets,omitempty"`
+	Schedules        map[string]Schedule         `json:"schedules,omitempty"`
+	VLANs            map[string]VLANSpec         `json:"vlans,omitempty"`
+	InterfaceConfigs map[string]*InterfaceConfig `json:"interface_configs,omitempty"`
+	InterfaceVRFs    map[string]string           `json:"interface_vrfs,omitempty"`
+	Bonds            map[string]BondSpec         `json:"bonds,omitempty"`
+	VRFs             map[string]VRFSpec          `json:"vrfs,omitempty"`
+	ZoneProtections  map[string]ZoneProtection   `json:"zone_protections,omitempty"`
+	Telemetry        *TelemetryConfig            `json:"telemetry,omitempty"`
+	RBAC             *RBACConfig                 `json:"rbac,omitempty"`
+	DNSResolved      map[string][]string         `json:"-"`
+	Applications     map[string]Application      `json:"applications,omitempty"`
+	ApplicationSets  map[string]ApplicationSet   `json:"application_sets,omitempty"`
+	Zones            []string                    `json:"zones,omitempty"`
+	Interfaces       map[string]string           `json:"interfaces,omitempty"`
+	NATRules         []NATRule                   `json:"nat_rules,omitempty"`
+	NATPools         map[string]NATPool          `json:"nat_pools,omitempty"`
+	IPsecProfiles    []IPsecProfile              `json:"ipsec_profiles,omitempty"`
+	IPsecLocalKey    string                      `json:"ipsec_local_key,omitempty"`
+	Suricata         SuricataConfig              `json:"suricata"`
+	ThreatFeeds      map[string]ThreatFeed       `json:"threat_feeds,omitempty"`
+	Routing          *RoutingConfig              `json:"routing,omitempty"`
+	Management       *ManagementConfig           `json:"management,omitempty"`
+	Policies         []Policy                    `json:"policies,omitempty"`
+	Flow             Flow                        `json:"flow"`
 }
 
 // NATRule describes SNAT, DNAT or static NAT.
@@ -182,22 +183,23 @@ type Policy struct {
 // NewDefault returns an empty configuration with default flow settings.
 func NewDefault() Config {
 	return Config{
-		SchemaVersion:   1,
-		AddressBooks:    map[string][]string{},
-		NATPools:        map[string]NATPool{},
-		NamedAddresses:  map[string]NamedAddress{},
-		AddressSets:     map[string]AddressSet{},
-		Schedules:       map[string]Schedule{},
-		VLANs:           map[string]VLANSpec{},
-		InterfaceVRFs:   map[string]string{},
-		Bonds:           map[string]BondSpec{},
-		VRFs:            map[string]VRFSpec{},
-		ZoneProtections: map[string]ZoneProtection{},
-		Applications:    map[string]Application{},
-		ApplicationSets: map[string]ApplicationSet{},
-		Interfaces:      map[string]string{},
-		Suricata:        DefaultSuricata(),
-		Flow:            DefaultFlow(),
+		SchemaVersion:    1,
+		AddressBooks:     map[string][]string{},
+		NATPools:         map[string]NATPool{},
+		NamedAddresses:   map[string]NamedAddress{},
+		AddressSets:      map[string]AddressSet{},
+		Schedules:        map[string]Schedule{},
+		VLANs:            map[string]VLANSpec{},
+		InterfaceConfigs: map[string]*InterfaceConfig{},
+		InterfaceVRFs:    map[string]string{},
+		Bonds:            map[string]BondSpec{},
+		VRFs:             map[string]VRFSpec{},
+		ZoneProtections:  map[string]ZoneProtection{},
+		Applications:     map[string]Application{},
+		ApplicationSets:  map[string]ApplicationSet{},
+		Interfaces:       map[string]string{},
+		Suricata:         DefaultSuricata(),
+		Flow:             DefaultFlow(),
 	}
 }
 
@@ -250,6 +252,9 @@ func (c *Config) EnsureDefaults() {
 	}
 	if c.VLANs == nil {
 		c.VLANs = map[string]VLANSpec{}
+	}
+	if c.InterfaceConfigs == nil {
+		c.InterfaceConfigs = map[string]*InterfaceConfig{}
 	}
 	if c.InterfaceVRFs == nil {
 		c.InterfaceVRFs = map[string]string{}
@@ -367,13 +372,43 @@ func (c Config) Clone() Config {
 	for k, v := range c.VLANs {
 		out.VLANs[k] = v
 	}
+	out.InterfaceConfigs = make(map[string]*InterfaceConfig, len(c.InterfaceConfigs))
+	for k, v := range c.InterfaceConfigs {
+		if v == nil {
+			out.InterfaceConfigs[k] = nil
+			continue
+		}
+		ic := *v
+		if v.Tunnel != nil {
+			t := *v.Tunnel
+			ic.Tunnel = &t
+		}
+		if v.Units != nil {
+			ic.Units = make(map[int]*InterfaceUnit, len(v.Units))
+			for n, u := range v.Units {
+				if u == nil {
+					ic.Units[n] = nil
+					continue
+				}
+				uc := *u
+				if u.Families != nil {
+					uc.Families = make(map[string][]string, len(u.Families))
+					for fam, addrs := range u.Families {
+						uc.Families[fam] = append([]string(nil), addrs...)
+					}
+				}
+				ic.Units[n] = &uc
+			}
+		}
+		out.InterfaceConfigs[k] = &ic
+	}
 	out.InterfaceVRFs = make(map[string]string, len(c.InterfaceVRFs))
 	for k, v := range c.InterfaceVRFs {
 		out.InterfaceVRFs[k] = v
 	}
 	out.Bonds = make(map[string]BondSpec, len(c.Bonds))
 	for k, v := range c.Bonds {
-		out.Bonds[k] = BondSpec{Mode: v.Mode, Members: append([]string(nil), v.Members...)}
+		out.Bonds[k] = BondSpec{Mode: v.Mode, Members: append([]string(nil), v.Members...), Junos: v.Junos}
 	}
 	out.VRFs = make(map[string]VRFSpec, len(c.VRFs))
 	for k, v := range c.VRFs {
@@ -440,7 +475,7 @@ func (p Policy) Mark() uint32 {
 
 var (
 	identRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
-	ifaceRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]*$`)
+	ifaceRe     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./:-]*$`)
 	ipsecNameRe = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 )
 
@@ -477,6 +512,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validateNetwork(); err != nil {
+		return err
+	}
+	if err := c.validateInterfaceConfigs(); err != nil {
 		return err
 	}
 	if err := c.validateZoneProtection(); err != nil {
@@ -947,6 +985,7 @@ func (c *Config) Normalize() {
 		}
 		c.ZoneProtections[zone] = p
 	}
+	c.normalizeInterfaceConfigs()
 	c.NormalizeTelemetry()
 	c.NormalizeRBAC()
 	for i := range c.Policies {
@@ -2248,16 +2287,27 @@ func (c Config) Render() string {
 		fmt.Fprintf(&b, "        %s;\n", z)
 	}
 	b.WriteString("    }\n    interfaces {\n")
-	ifaces := make([]string, 0, len(c.Interfaces))
+	ifaceSet := map[string]bool{}
 	for i := range c.Interfaces {
+		ifaceSet[i] = true
+	}
+	for i := range c.InterfaceConfigs {
+		ifaceSet[i] = true
+	}
+	ifaces := make([]string, 0, len(ifaceSet))
+	for i := range ifaceSet {
 		ifaces = append(ifaces, i)
 	}
 	sort.Strings(ifaces)
 	for _, iface := range ifaces {
-		fmt.Fprintf(&b, "        %s {\n            zone %s;\n", iface, c.Interfaces[iface])
+		fmt.Fprintf(&b, "        %s {\n", iface)
+		if zone := c.Interfaces[iface]; zone != "" {
+			fmt.Fprintf(&b, "            zone %s;\n", zone)
+		}
 		if vrf := c.InterfaceVRFs[iface]; vrf != "" {
 			fmt.Fprintf(&b, "            vrf %s;\n", vrf)
 		}
+		c.renderInterfaceDetailsHuman(&b, iface, "            ")
 		b.WriteString("        }\n")
 	}
 	b.WriteString("    }\n")

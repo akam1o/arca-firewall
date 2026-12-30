@@ -10,12 +10,15 @@ import (
 type VLANSpec struct {
 	Parent string `json:"parent"`
 	ID     int    `json:"vlan_id"`
+	Unit   int    `json:"unit,omitempty"`
+	Junos  bool   `json:"junos,omitempty"`
 }
 
 // BondSpec describes a LACP/aggregate interface.
 type BondSpec struct {
 	Mode    string   `json:"mode,omitempty"`
 	Members []string `json:"members,omitempty"`
+	Junos   bool     `json:"junos,omitempty"`
 }
 
 // VRFSpec describes a routing VRF and its VPP table ID.
@@ -75,7 +78,7 @@ func (c Config) validateNetwork() error {
 		if v.ID < 1 || v.ID > 4094 {
 			return fmt.Errorf("vlan interface %q: vlan id must be 1..4094", name)
 		}
-		if _, ok := c.Interfaces[name]; !ok {
+		if _, ok := c.Interfaces[name]; !ok && !v.Junos {
 			return fmt.Errorf("vlan interface %q is not assigned to a zone", name)
 		}
 		k := vlanKey{parent: v.Parent, id: v.ID}
@@ -89,7 +92,7 @@ func (c Config) validateNetwork() error {
 		if !ifaceRe.MatchString(name) {
 			return fmt.Errorf("invalid bond interface name %q", name)
 		}
-		if _, ok := c.Interfaces[name]; !ok {
+		if _, ok := c.Interfaces[name]; !ok && !b.Junos {
 			return fmt.Errorf("bond interface %q is not assigned to a zone", name)
 		}
 		mode := b.Mode
@@ -105,7 +108,7 @@ func (c Config) validateNetwork() error {
 		if !validMode {
 			return fmt.Errorf("bond %q: invalid lacp mode %q (want active, passive or on)", name, b.Mode)
 		}
-		if len(b.Members) == 0 {
+		if len(b.Members) == 0 && !b.Junos {
 			return fmt.Errorf("bond %q: at least one member interface is required", name)
 		}
 		seen := map[string]bool{}
@@ -146,10 +149,16 @@ func (c Config) RenderNetworkSet() string {
 	}
 	for _, name := range sortedKeys(c.VLANs) {
 		v := c.VLANs[name]
+		if v.Junos {
+			continue
+		}
 		fmt.Fprintf(&b, "set interfaces %s vlan %d unit %s\n", v.Parent, v.ID, name)
 	}
 	for _, name := range sortedKeys(c.Bonds) {
 		bond := c.Bonds[name]
+		if bond.Junos {
+			continue
+		}
 		mode := bond.Mode
 		if mode == "" {
 			mode = "active"
@@ -159,8 +168,12 @@ func (c Config) RenderNetworkSet() string {
 		fmt.Fprintf(&b, "set interfaces %s lacp mode %s members %s\n", name, mode, strings.Join(members, " "))
 	}
 	for _, iface := range sortedKeys(c.InterfaceVRFs) {
+		if c.unitHasRenderedVRF(iface) {
+			continue
+		}
 		fmt.Fprintf(&b, "set interfaces %s vrf %s\n", iface, c.InterfaceVRFs[iface])
 	}
+	b.WriteString(c.RenderInterfaceConfigSet())
 	return b.String()
 }
 
@@ -172,8 +185,12 @@ func (c *Config) setInterfaces(args []string) error {
 	}
 	name := args[0]
 	rest := args[1:]
-	first, err := resolveKeyword(rest[0], "zone", "vrf", "vlan", "lacp", "mode", "members")
+	first, err := resolveKeyword(rest[0], "zone", "vrf", "vlan", "lacp", "mode", "members",
+		"mtu", "description", "host-interface", "unit", "ether-options", "aggregated-ether-options", "tunnel")
 	if err != nil {
+		return err
+	}
+	if handled, err := c.setInterfaceFeature(name, rest); handled {
 		return err
 	}
 	switch first {
@@ -342,6 +359,7 @@ func (c *Config) deleteInterfaces(args []string) error {
 	name := args[0]
 	rest := args[1:]
 	if len(rest) == 0 {
+		c.deleteAllInterfaceConfig(name)
 		delete(c.Interfaces, name)
 		delete(c.InterfaceVRFs, name)
 		delete(c.VLANs, name)
@@ -364,8 +382,12 @@ func (c *Config) deleteInterfaces(args []string) error {
 		}
 		return nil
 	}
-	kw, err := resolveKeyword(rest[0], "vlan", "members", "vrf", "zone")
+	kw, err := resolveKeyword(rest[0], "vlan", "members", "vrf", "zone",
+		"mtu", "description", "host-interface", "unit", "ether-options", "aggregated-ether-options", "tunnel")
 	if err != nil {
+		return err
+	}
+	if handled, err := c.deleteInterfaceFeature(name, rest); handled {
 		return err
 	}
 	switch kw {
@@ -413,9 +435,11 @@ func (c *Config) deleteInterfaces(args []string) error {
 		return nil
 	case "vrf":
 		delete(c.InterfaceVRFs, name)
+		c.clearUnitByLogicalName(name, "vrf")
 		return nil
 	case "zone":
 		delete(c.Interfaces, name)
+		c.clearUnitByLogicalName(name, "zone")
 		return nil
 	}
 	return nil

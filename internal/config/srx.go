@@ -1046,6 +1046,9 @@ func (c Config) RenderSet() string {
 	}
 	sort.Strings(ifaces)
 	for _, iface := range ifaces {
+		if c.unitHasRenderedZone(iface) {
+			continue
+		}
 		fmt.Fprintf(&b, "set security zones security-zone %s interfaces %s\n", c.Interfaces[iface], iface)
 	}
 	b.WriteString(c.RenderZoneProtectionSet())

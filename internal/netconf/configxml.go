@@ -10,33 +10,34 @@ import (
 const ConfigNamespace = "urn:arca-firewall:config:1.0"
 
 type XMLConfig struct {
-	XMLName         xml.Name           `xml:"config"`
-	Hostname        string             `xml:"hostname,omitempty"`
-	Zones           XMLZones           `xml:"zones"`
-	Interfaces      XMLInterfaces      `xml:"interfaces"`
-	AddressBooks    XMLAddressBooks    `xml:"address-books"`
-	NamedAddresses  XMLNamedAddresses  `xml:"named-addresses"`
-	AddressSets     XMLAddressSets     `xml:"address-sets"`
-	Schedules       XMLSchedules       `xml:"schedules"`
-	VLANs           XMLVLANs           `xml:"vlans"`
-	Bonds           XMLBonds           `xml:"bonds"`
-	VRFs            XMLVRFs            `xml:"vrfs"`
-	InterfaceVRFs   XMLInterfaceVRFs   `xml:"interface-vrfs"`
-	ZoneProtections XMLZoneProtections `xml:"zone-protections"`
-	Telemetry       *XMLTelemetry      `xml:"telemetry,omitempty"`
-	RBAC            *XMLRBAC           `xml:"rbac,omitempty"`
-	Applications    XMLApplications    `xml:"applications"`
-	AppSets         XMLApplicationSets `xml:"application-sets"`
-	NATRules        XMLNATRules        `xml:"nat-rules"`
-	NATPools        XMLNATPools        `xml:"nat-pools"`
-	IPsecProfiles   XMLIPsecProfiles   `xml:"ipsec-profiles"`
-	IPsecLocalKey   string             `xml:"ipsec-local-key,attr,omitempty"`
-	Policies        XMLPolicies        `xml:"policies"`
-	Suricata        XMLSuricata        `xml:"suricata"`
-	ThreatFeeds     XMLThreatFeeds     `xml:"threat-feeds"`
-	Routing         *XMLRouting        `xml:"routing,omitempty"`
-	Management      *XMLManagement     `xml:"management,omitempty"`
-	Flow            XMLFlow            `xml:"flow"`
+	XMLName          xml.Name            `xml:"config"`
+	Hostname         string              `xml:"hostname,omitempty"`
+	Zones            XMLZones            `xml:"zones"`
+	Interfaces       XMLInterfaces       `xml:"interfaces"`
+	AddressBooks     XMLAddressBooks     `xml:"address-books"`
+	NamedAddresses   XMLNamedAddresses   `xml:"named-addresses"`
+	AddressSets      XMLAddressSets      `xml:"address-sets"`
+	Schedules        XMLSchedules        `xml:"schedules"`
+	VLANs            XMLVLANs            `xml:"vlans"`
+	InterfaceConfigs XMLInterfaceConfigs `xml:"interface-configs"`
+	Bonds            XMLBonds            `xml:"bonds"`
+	VRFs             XMLVRFs             `xml:"vrfs"`
+	InterfaceVRFs    XMLInterfaceVRFs    `xml:"interface-vrfs"`
+	ZoneProtections  XMLZoneProtections  `xml:"zone-protections"`
+	Telemetry        *XMLTelemetry       `xml:"telemetry,omitempty"`
+	RBAC             *XMLRBAC            `xml:"rbac,omitempty"`
+	Applications     XMLApplications     `xml:"applications"`
+	AppSets          XMLApplicationSets  `xml:"application-sets"`
+	NATRules         XMLNATRules         `xml:"nat-rules"`
+	NATPools         XMLNATPools         `xml:"nat-pools"`
+	IPsecProfiles    XMLIPsecProfiles    `xml:"ipsec-profiles"`
+	IPsecLocalKey    string              `xml:"ipsec-local-key,attr,omitempty"`
+	Policies         XMLPolicies         `xml:"policies"`
+	Suricata         XMLSuricata         `xml:"suricata"`
+	ThreatFeeds      XMLThreatFeeds      `xml:"threat-feeds"`
+	Routing          *XMLRouting         `xml:"routing,omitempty"`
+	Management       *XMLManagement      `xml:"management,omitempty"`
+	Flow             XMLFlow             `xml:"flow"`
 }
 
 type XMLManagement struct {
@@ -162,15 +163,44 @@ type XMLVLAN struct {
 	Name   string `xml:"name,attr"`
 	Parent string `xml:"parent,attr"`
 	ID     int    `xml:"vlan-id,attr"`
+	Unit   int    `xml:"unit,attr,omitempty"`
+	Junos  bool   `xml:"junos,attr,omitempty"`
 }
 type XMLVLANs struct {
 	VLAN []XMLVLAN `xml:"vlan"`
+}
+
+type XMLTunnel struct {
+	Source      string `xml:"source,attr,omitempty"`
+	Destination string `xml:"destination,attr,omitempty"`
+	Protocol    string `xml:"protocol,attr,omitempty"`
+}
+type XMLInterfaceUnit struct {
+	Number int      `xml:"number,attr"`
+	VLANID int      `xml:"vlan-id,attr,omitempty"`
+	Zone   string   `xml:"zone,attr,omitempty"`
+	VRF    string   `xml:"vrf,attr,omitempty"`
+	IPv4   []string `xml:"inet-address,omitempty"`
+	IPv6   []string `xml:"inet6-address,omitempty"`
+}
+type XMLInterfaceConfig struct {
+	Name          string             `xml:"name,attr"`
+	Description   string             `xml:"description,attr,omitempty"`
+	HostInterface string             `xml:"host-interface,attr,omitempty"`
+	MTU           int                `xml:"mtu,attr,omitempty"`
+	Aggregate     string             `xml:"aggregate,attr,omitempty"`
+	Tunnel        *XMLTunnel         `xml:"tunnel,omitempty"`
+	Units         []XMLInterfaceUnit `xml:"unit,omitempty"`
+}
+type XMLInterfaceConfigs struct {
+	Interface []XMLInterfaceConfig `xml:"interface"`
 }
 
 type XMLBond struct {
 	Name    string   `xml:"name,attr"`
 	Mode    string   `xml:"mode,attr,omitempty"`
 	Members []string `xml:"member"`
+	Junos   bool     `xml:"junos,attr,omitempty"`
 }
 type XMLBonds struct {
 	Bond []XMLBond `xml:"bond"`
@@ -431,7 +461,45 @@ func ConfigToXML(c config.Config) XMLConfig {
 	sort.Strings(keys)
 	for _, k := range keys {
 		v := c.VLANs[k]
-		x.VLANs.VLAN = append(x.VLANs.VLAN, XMLVLAN{Name: k, Parent: v.Parent, ID: v.ID})
+		x.VLANs.VLAN = append(x.VLANs.VLAN, XMLVLAN{Name: k, Parent: v.Parent, ID: v.ID, Unit: v.Unit, Junos: v.Junos})
+	}
+	keys = keys[:0]
+	for k := range c.InterfaceConfigs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		ic := c.InterfaceConfigs[k]
+		if ic == nil {
+			continue
+		}
+		xc := XMLInterfaceConfig{
+			Name: k, Description: ic.Description, HostInterface: ic.HostInterface,
+			MTU: ic.MTU, Aggregate: ic.Aggregate,
+		}
+		if ic.Tunnel != nil {
+			xc.Tunnel = &XMLTunnel{Source: ic.Tunnel.Source, Destination: ic.Tunnel.Destination, Protocol: ic.Tunnel.Protocol}
+		}
+		nums := make([]int, 0, len(ic.Units))
+		for n := range ic.Units {
+			nums = append(nums, n)
+		}
+		sort.Ints(nums)
+		for _, n := range nums {
+			u := ic.Units[n]
+			if u == nil {
+				continue
+			}
+			xu := XMLInterfaceUnit{
+				Number: n, VLANID: u.VLANID, Zone: u.Zone, VRF: u.VRF,
+				IPv4: append([]string(nil), u.Families["inet"]...),
+				IPv6: append([]string(nil), u.Families["inet6"]...),
+			}
+			sort.Strings(xu.IPv4)
+			sort.Strings(xu.IPv6)
+			xc.Units = append(xc.Units, xu)
+		}
+		x.InterfaceConfigs.Interface = append(x.InterfaceConfigs.Interface, xc)
 	}
 	keys = keys[:0]
 	for k := range c.Bonds {
@@ -440,7 +508,7 @@ func ConfigToXML(c config.Config) XMLConfig {
 	sort.Strings(keys)
 	for _, k := range keys {
 		b := c.Bonds[k]
-		x.Bonds.Bond = append(x.Bonds.Bond, XMLBond{Name: k, Mode: b.Mode, Members: append([]string(nil), b.Members...)})
+		x.Bonds.Bond = append(x.Bonds.Bond, XMLBond{Name: k, Mode: b.Mode, Members: append([]string(nil), b.Members...), Junos: b.Junos})
 	}
 	keys = keys[:0]
 	for k := range c.VRFs {
@@ -627,10 +695,36 @@ func ConfigFromXML(x XMLConfig) config.Config {
 		c.Schedules[s.Name] = config.Schedule{StartTime: s.StartTime, EndTime: s.EndTime, Days: append([]string(nil), s.Days...)}
 	}
 	for _, v := range x.VLANs.VLAN {
-		c.VLANs[v.Name] = config.VLANSpec{Parent: v.Parent, ID: v.ID}
+		c.VLANs[v.Name] = config.VLANSpec{Parent: v.Parent, ID: v.ID, Unit: v.Unit, Junos: v.Junos}
+	}
+	for _, xc := range x.InterfaceConfigs.Interface {
+		ic := &config.InterfaceConfig{
+			Description: xc.Description, HostInterface: xc.HostInterface,
+			MTU: xc.MTU, Aggregate: xc.Aggregate,
+		}
+		if xc.Tunnel != nil {
+			ic.Tunnel = &config.TunnelSpec{Source: xc.Tunnel.Source, Destination: xc.Tunnel.Destination, Protocol: xc.Tunnel.Protocol}
+		}
+		if len(xc.Units) > 0 {
+			ic.Units = map[int]*config.InterfaceUnit{}
+			for _, xu := range xc.Units {
+				u := &config.InterfaceUnit{VLANID: xu.VLANID, Zone: xu.Zone, VRF: xu.VRF}
+				if len(xu.IPv4) > 0 || len(xu.IPv6) > 0 {
+					u.Families = map[string][]string{}
+					if len(xu.IPv4) > 0 {
+						u.Families["inet"] = append([]string(nil), xu.IPv4...)
+					}
+					if len(xu.IPv6) > 0 {
+						u.Families["inet6"] = append([]string(nil), xu.IPv6...)
+					}
+				}
+				ic.Units[xu.Number] = u
+			}
+		}
+		c.InterfaceConfigs[xc.Name] = ic
 	}
 	for _, b := range x.Bonds.Bond {
-		c.Bonds[b.Name] = config.BondSpec{Mode: b.Mode, Members: append([]string(nil), b.Members...)}
+		c.Bonds[b.Name] = config.BondSpec{Mode: b.Mode, Members: append([]string(nil), b.Members...), Junos: b.Junos}
 	}
 	for _, v := range x.VRFs.VRF {
 		c.VRFs[v.Name] = config.VRFSpec{Table: v.Table}

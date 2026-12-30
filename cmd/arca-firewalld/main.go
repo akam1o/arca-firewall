@@ -167,6 +167,7 @@ func main() {
 				engine.ExportTelemetry()
 				if ticks%5 == 0 {
 					engine.RefreshDynamic()
+					engine.RecoverInterfaces()
 				}
 			case <-stopMonitor:
 				return

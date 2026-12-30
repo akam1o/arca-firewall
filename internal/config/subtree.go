@@ -99,6 +99,17 @@ func (c Config) RenderSetSubtree(ctx []string) string {
 						}
 					}
 				}
+			} else if len(ctx) == 4 && ctx[2] == "unit" {
+				num, err := strconv.Atoi(ctx[3])
+				if err == nil {
+					logical := logicalUnitName(iface, num)
+					if zone := c.Interfaces[logical]; zone != "" && !c.unitZoneRendered(iface, num) {
+						fmt.Fprintf(&b, "set zone %s\n", zone)
+					}
+					if vrf := c.InterfaceVRFs[logical]; vrf != "" && !c.unitVRFRendered(iface, num) {
+						fmt.Fprintf(&b, "set vrf %s\n", vrf)
+					}
+				}
 			}
 		}
 	}
@@ -276,6 +287,33 @@ func (c Config) RenderSubtree(ctx []string) string {
 			return out
 		}
 		switch ctx[2] {
+		case "unit":
+			if len(ctx) >= 4 {
+				unit := extractBlock(extractBlock(ifaces, iface), "unit "+ctx[3])
+				if len(ctx) == 4 {
+					return unit
+				}
+				if ctx[4] == "family" {
+					if len(ctx) == 5 {
+						return unit
+					}
+					fam := extractBlock(unit, "family "+ctx[5])
+					if len(ctx) >= 8 && ctx[6] == "address" {
+						return filterBlockLine(fam, "address "+ctx[7]+";")
+					}
+					return fam
+				}
+				return filterBlockLine(unit, ctx[4]+" ")
+			}
+			return extractBlock(ifaces, iface)
+		case "mtu", "description", "host-interface", "ether-options", "aggregated-ether-options":
+			return filterBlockLine(extractBlock(ifaces, iface), ctx[2]+" ")
+		case "tunnel":
+			block := extractBlock(extractBlock(ifaces, iface), "tunnel")
+			if len(ctx) == 3 {
+				return block
+			}
+			return filterBlockLine(block, ctx[3]+" ")
 		case "vlan":
 			if len(ctx) >= 4 {
 				id, err := strconv.Atoi(ctx[3])
