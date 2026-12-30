@@ -1,4 +1,4 @@
-# Interface management, VLANs, LACP bonds and VRFs (v0.15, v0.27)
+# Interface management, VLANs, LACP bonds, VRFs and transparent bridge firewall (v0.15, v0.27, v0.33)
 
 English | [日本語](network.ja.md)
 
@@ -7,7 +7,9 @@ isolation for overlapping address spaces. v0.27 integrates interface
 management into the CLI and VPP data plane with arca-router-compatible
 `interfaces … unit … family …` syntax, IPv4/IPv6 addresses, MTU, VLAN IDs,
 aggregated links (`ae`), tunnels (`st`) and automatic restoration after a VPP
-restart.
+restart. v0.33 adds a transparent L2 bridge firewall that enforces zone
+policies between bridge-domain member interfaces without changing host IP
+addresses or gateways.
 
 ## Integrated interface management (v0.27)
 
@@ -103,8 +105,10 @@ policy configuration:
 2. attach bond members, set packet MTU, assign IPv4/IPv6 addresses and bring
    interfaces up;
 3. create VLAN subinterfaces and configure their MTU/addresses/state;
-4. load the plugin configuration (`IFACE <name> <zone> [<vrf-table>]`, rules,
-   NAT and IPsec state).
+4. attach bridge-domain members with `set interface l2 bridge <iface>
+   <domain-id>` (and detach removed members with `set interface l3 <iface>`);
+5. load the plugin configuration (`IFACE <name> <zone> [<vrf-table>]`, `BRIDGE`,
+   rules, NAT and IPsec state).
 
 After a VPP restart, the daemon periodically checks for missing managed
 interfaces and missing plugin configuration. When a restart is detected it
@@ -189,6 +193,63 @@ set interfaces host-eth2.100 vrf red
 - HA session synchronization includes the VRF IDs; older session snapshots
   without them remain accepted with VRF 0.
 
+## Transparent bridge firewall (v0.33)
+
+A transparent firewall bridges interfaces in a VPP bridge domain while applying
+zone-pair policies to the IPv4/IPv6 traffic crossing between bridge members.
+Hosts keep their existing IP addresses, subnets and default gateways; the
+firewall is inserted as a Layer 2 hop.
+
+```
+set security zones security-zone trust
+set security zones security-zone untrust
+set security policies from-zone trust to-zone untrust policy allow-web match protocol tcp destination-port 443
+set security policies from-zone trust to-zone untrust policy allow-web then permit
+
+set interfaces host-eth1 unit 0 zone trust
+set interfaces host-eth2 unit 0 zone untrust
+set bridge-domain trunk domain-id 100 interface host-eth1 host-eth2
+```
+
+- `bridge-domain <name> domain-id <id> interface <iface>...` defines a bridge
+  domain with a unique VPP domain ID (`1..16777215`). Members must already be
+  assigned to zones; an interface may belong to only one bridge domain.
+- The daemon provisions each domain with `set interface l2 bridge <iface>
+  <domain-id>`. Removing a member or deleting the domain detaches the old
+  member with `set interface l3 <iface>` on the next apply. After a VPP restart
+  the interfaces, bridge membership and plugin configuration are restored.
+- The plugin hooks `l2-output-ip4` and `l2-output-ip6` feature arcs on bridge
+  members and evaluates the same first-match zone-pair policies, DoS/screen
+  protections and stateful session table as routed transit traffic. The ingress
+  bridge member's zone is `from-zone` and the egress member's zone is
+  `to-zone`; unassigned zones are dropped by default.
+- ARP and other non-IP L2 frames pass so hosts can resolve each other and their
+  gateways. ICMPv6 ND (Router Solicitation/Advertisement and Neighbor
+  Solicitation/Advertisement) and ICMPv6 errors (types 1-4) are allowed for
+  IPv6 neighbor discovery and PMTUD; other IPv6 traffic follows policy.
+- Transparent bridge traffic is not NATed; NAT rules apply to routed L3 transit
+  traffic. A bridge member is placed in L2 mode in VPP, so configure it without
+  relying on routed L3 forwarding on that interface.
+
+### VLAN isolation
+
+Put each VLAN in its own dot1q subinterfaces and its own bridge domain. The
+VPP subinterface strips the VLAN tag and isolates the bridge domain, while the
+parent interface never joins a bridge:
+
+```
+set interfaces host-eth1 unit 100 vlan-id 100 zone trust
+set interfaces host-eth2 unit 100 vlan-id 100 zone untrust
+set interfaces host-eth1 unit 200 vlan-id 200 zone trust
+set interfaces host-eth2 unit 200 vlan-id 200 zone untrust
+set bridge-domain vlan100 domain-id 100 interface host-eth1.100 host-eth2.100
+set bridge-domain vlan200 domain-id 200 interface host-eth1.200 host-eth2.200
+```
+
+VLAN 100 and VLAN 200 use separate VPP bridge domains and therefore cannot
+leak into each other. Provider bridging (`dot1ad`) and stacked/QinQ tags remain
+out of scope.
+
 ## CLI examples
 
 ```
@@ -220,6 +281,10 @@ arca-fw# show configuration | display set
 - VRF isolation is applied to transit forwarding sessions in the VPP plugin;
   Linux management-plane (`to-zone local`) rules remain in the host nftables
   table.
+- Transparent bridge filtering applies zone policy and sessions to IPv4/IPv6
+  bridged traffic without NAT. ARP/non-IP frames and IPv6 ND/ICMPv6 errors pass
+  to preserve neighbor discovery and PMTUD. VLAN isolation requires dot1q
+  subinterfaces in separate bridge domains.
 - LACP link failover behavior depends on the VPP bond implementation; this
   release configures bond membership/mode and verifies generated commands and
   zone/VRF mapping.

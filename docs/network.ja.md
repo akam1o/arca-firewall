@@ -1,4 +1,4 @@
-# インターフェース管理・VLAN・LACP ボンド・VRF（v0.15, v0.27）
+# インターフェース管理・VLAN・LACP ボンド・VRF・透過型ブリッジファイアウォール（v0.15, v0.27, v0.33）
 
 [English](network.md) | 日本語
 
@@ -6,7 +6,9 @@ v0.15 では VLAN ごとのゾーン適用、LACP／集約インターフェー�
 VRF 間のセッション分離を追加しました。v0.27 では arca-router と共通の
 `interfaces … unit … family …` 構文、IPv4/IPv6 アドレス、MTU、VLAN ID、リンク集約
 （`ae`）、トンネル（`st`）、VPP 再起動後の自動復旧を含む統合インターフェース管理を
-追加しました。
+追加しました。v0.33 では端末の IP アドレスやゲートウェイを変更せずにブリッジドメイン
+メンバー間の通信へゾーンポリシーを適用する透過 L2 ブリッジファイアウォールを追加
+しました。
 
 ## 統合インターフェース管理（v0.27）
 
@@ -93,7 +95,10 @@ set interfaces st0 unit 0 zone untrust
 2. ボンドメンバー接続、パケット MTU 設定、IPv4／IPv6 アドレス割り当て、インターフェース
    の up 化
 3. VLAN サブインターフェースの作成と MTU／アドレス／状態設定
-4. プラグイン設定（`IFACE <name> <zone> [<vrf-table>]`、ルール、NAT、IPsec）の読み込み
+4. `set interface l2 bridge <iface> <domain-id>` でブリッジドメインメンバーを接続し、
+   削除されたメンバーは `set interface l3 <iface>` で切り離し
+5. プラグイン設定（`IFACE <name> <zone> [<vrf-table>]`、`BRIDGE`、ルール、NAT、IPsec）
+   の読み込み
 
 VPP 再起動後は、デーモンが管理対象インターフェースとプラグイン設定の不足を定期確認し、
 再起動を検知するとインターフェースを作り直してプラグイン設定を再読み込みするため、
@@ -173,6 +178,62 @@ set interfaces host-eth2.100 vrf red
 - HA のセッション同期は VRF ID を含みます。VRF ID を持たない旧形式のスナップショットは
   VRF 0 として受け付けます。
 
+## 透過型ブリッジファイアウォール（v0.33）
+
+透過型ファイアウォールは VPP ブリッジドメイン内のインターフェースをブリッジしつつ、
+ブリッジメンバー間を通過する IPv4／IPv6 通信へゾーンポリシーを適用します。端末は
+既存の IP アドレス、サブネット、デフォルトゲートウェイを維持し、ファイアウォールを
+L2 ホップとして挿入します。
+
+```
+set security zones security-zone trust
+set security zones security-zone untrust
+set security policies from-zone trust to-zone untrust policy allow-web match protocol tcp destination-port 443
+set security policies from-zone trust to-zone untrust policy allow-web then permit
+
+set interfaces host-eth1 unit 0 zone trust
+set interfaces host-eth2 unit 0 zone untrust
+set bridge-domain trunk domain-id 100 interface host-eth1 host-eth2
+```
+
+- `bridge-domain <name> domain-id <id> interface <iface>...` は一意な VPP ドメイン ID
+  （`1..16777215`）を持つブリッジドメインを定義します。メンバーは事前にゾーンへ
+  割り当てられている必要があり、1 つのインターフェースは 1 つのブリッジドメインに
+  のみ所属できます。
+- デーモンは各ドメインを `set interface l2 bridge <iface> <domain-id>` で作成します。
+  メンバー削除やドメイン削除時は次回適用で `set interface l3 <iface>` により旧メンバー
+  を切り離します。VPP 再起動後はインターフェース、ブリッジ所属、プラグイン設定を
+  復旧します。
+- プラグインはブリッジメンバーへ `l2-output-ip4`／`l2-output-ip6` フィーチャアークを
+  登録し、通常の転送通信と同じ先頭一致ゾーンポリシー、DoS／Screen 保護、ステートフル
+  セッションテーブルを評価します。入力側ブリッジメンバーのゾーンが `from-zone`、
+  出力側が `to-zone` で、未割り当てゾーンは既定で破棄されます。
+- ホスト同士やゲートウェイの解決を維持するため ARP とその他の非 IP L2 フレームは
+  通過します。IPv6 近隣探索と PMTUD のため ICMPv6 ND（Router Solicitation／
+  Advertisement、Neighbor Solicitation／Advertisement）と ICMPv6 エラー（タイプ 1〜4）
+  を許可し、その他の IPv6 通信はポリシーに従います。
+- 透過ブリッジ通信には NAT を適用しません。NAT ルールはルーティングされる L3 転送通信
+  に適用されます。ブリッジメンバーは VPP で L2 モードになるため、そのインターフェース
+  の L3 ルーティング転送には依存しない構成にしてください。
+
+### VLAN 分離
+
+各 VLAN を個別の dot1q サブインターフェースとブリッジドメインへ配置します。VPP
+サブインターフェースが VLAN タグを除去してブリッジドメインを分離し、親インターフェース
+はブリッジへ参加させません:
+
+```
+set interfaces host-eth1 unit 100 vlan-id 100 zone trust
+set interfaces host-eth2 unit 100 vlan-id 100 zone untrust
+set interfaces host-eth1 unit 200 vlan-id 200 zone trust
+set interfaces host-eth2 unit 200 vlan-id 200 zone untrust
+set bridge-domain vlan100 domain-id 100 interface host-eth1.100 host-eth2.100
+set bridge-domain vlan200 domain-id 200 interface host-eth1.200 host-eth2.200
+```
+
+VLAN 100 と VLAN 200 は別々の VPP ブリッジドメインを使うため互いに漏れません。
+プロバイダブリッジ（`dot1ad`）とタグスタック（QinQ）は引き続き対象外です。
+
 ## CLI 例
 
 ```
@@ -201,5 +262,9 @@ arca-fw# show configuration | display set
   引き続きインターフェース制御／`vpp-ifaces.conf` の状態管理を使用します。
 - VRF 分離は VPP プラグインの転送セッションに適用されます。Linux 管理プレーン
   （`to-zone local`）のルールはホストの nftables テーブルに残ります。
+- 透過ブリッジのフィルタリングは NAT を適用せず、ブリッジされる IPv4／IPv6 通信へ
+  ゾーンポリシーとセッションを適用します。ARP などの非 IP フレームと IPv6 ND／
+  ICMPv6 エラーは近隣探索と PMTUD を維持するため通過します。VLAN 分離には別々の
+  ブリッジドメインの dot1q サブインターフェースが必要です。
 - LACP のリンクフェイルオーバー動作は VPP のボンド実装に依存します。本リリースでは
   ボンドのメンバー／モード設定と、生成コマンドおよびゾーン／VRF 対応を確認しています。

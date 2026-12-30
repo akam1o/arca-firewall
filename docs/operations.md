@@ -197,6 +197,10 @@ This list consolidates limitations from the feature guides:
   admin credential; Terraform `destroy` only removes state (retains firewall
   configuration); live `ansible-playbook` collection tests are not bundled
   (see [rest-api.md](rest-api.md)).
+- Transparent bridge filtering applies zone policies and stateful sessions to
+  bridged IPv4/IPv6 traffic without NAT; ARP/non-IP frames and IPv6 ND/ICMPv6
+  errors pass for neighbor discovery and PMTUD. Use separate dot1q
+  subinterfaces and bridge domains per VLAN (see [network.md](network.md)).
 - SNMPv3 is read-only Get/GetNext/GetBulk (SHA/SHA-256 + AES-128-CFB); SNMPv1/v2c,
   SET and traps are not implemented. Packet capture uses host `tcpdump` and writes
   files on the daemon host under `/var/lib/arca-firewall/captures/`. Support

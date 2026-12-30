@@ -191,6 +191,11 @@ VPP を再起動し、サービス／status を待って `/etc/arca-firewall/con
   必要です。Terraform の `destroy` は state のみ削除しファイアウォール設定を保持し、
   ライブ `ansible-playbook` によるコレクションテストは同梱していません
   （[rest-api.ja.md](rest-api.ja.md) 参照）。
+- 透過ブリッジのフィルタリングは NAT を適用せず、ブリッジされる IPv4／IPv6 通信へ
+  ゾーンポリシーとステートフルセッションを適用します。ARP／非 IP フレームと IPv6 ND／
+  ICMPv6 エラーは近隣探索と PMTUD のため通過します。VLAN ごとに別々の dot1q
+  サブインターフェースとブリッジドメインを使用してください（[network.ja.md](network.ja.md)
+  参照）。
 - SNMPv3 は読み取り専用の Get/GetNext/GetBulk（SHA/SHA-256 + AES-128-CFB）のみで、
   SNMPv1/v2c、SET、トラップは未実装です。パケットキャプチャはホストの `tcpdump` を
   使用し、`/var/lib/arca-firewall/captures/` にファイルを書き込みます。サポート

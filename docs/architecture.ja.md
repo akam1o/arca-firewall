@@ -17,7 +17,8 @@ arca-firewalld
     └── データプレーン
           ├── VPP arca_fw_plugin（VPP 26.10）
           │     ├── ip4-unicast prerouting: セッション + DNAT/静的 NAT 内向き
-          │     └── ip4-output postrouting: ポリシー、セッション、SNAT/静的 NAT 外向き
+          │     ├── ip4-output postrouting: ポリシー、セッション、SNAT/静的 NAT 外向き
+          │     └── l2-output-ip4/ip6: 透過ブリッジのポリシー + セッション
           └── Linux 管理プレーン（nftables テーブル inet arca_fw_local）
 ```
 
@@ -106,6 +107,23 @@ arca-firewalld
 - Twice／hairpin ルールはプリルーティング（ポリシー評価前）で宛先変換、ポスト
   ルーティング（許可後）で送信元変換を同じセッションエントリで行い、双方向変換を
   提供します。`TraceFlow` もプール／twice／hairpin の変換を予測します。
+
+## 透過型ブリッジファイアウォール（v0.33）
+
+- `config.BridgeDomain` が一意な VPP ドメイン ID（`1..16777215`）とゾーン割り当て
+  済みメンバーインターフェースを持つ名前付き透過 L2 ブリッジドメインを保持します。
+  CLI、スキーマ、JSON／NETCONF XML、人間向け表示・set 表示が `bridge-domain` に
+  対応します。
+- `VPPDataPlane.reconcileInterfaces` が適用時に `set interface l2 bridge <iface>
+  <domain-id>` でメンバーを接続し、削除メンバーを `set interface l3 <iface>` で
+  切り離します。`RenderVPPConfig` は `BRIDGE <name> <id> <members>` を出力します。
+  VPP 再起動後はインターフェースとプラグイン設定とともにブリッジ所属を復旧します。
+- VPP プラグインは `arca-fw-l2-ip4`／`arca-fw-l2-ip6` ノードを `l2-output-ip4`／
+  `l2-output-ip6` フィーチャアークへ登録し、設定読み込み時にインターフェースで有効化
+  します。ノードは Ethernet（任意の VLAN タグを含む）と IPv4／IPv6 ヘッダーを解析し、
+  入力側／出力側ブリッジメンバーのゾーンで先頭一致ポリシー、Screen、共有ステートフル
+  セッションを評価します。ARP／非 IP フレームと IPv6 ND（ICMPv6 タイプ 133〜136）／
+  ICMPv6 エラー（タイプ 1〜4）を許可し、ブリッジ通信には NAT を適用しません。
 
 ## SNMPv3・パケットキャプチャ・サポートバンドル（v0.32）
 

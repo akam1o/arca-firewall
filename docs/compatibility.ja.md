@@ -123,6 +123,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.33 では `bridge_domains` 設定と `bridge-domain <name> domain-id <id>
+  interface <iface>...` 階層を JSON／NETCONF XML に追加し、VPP L2 ブリッジ設定と
+  プラグインの `BRIDGE` ディレクティブを追加します。既存のルーティング転送、NAT、
+  インターフェース、ゾーン設定は変更しません。ブリッジメンバーはゾーン割り当て済みで、
+  1 つのブリッジドメインにのみ所属できます。
 - v0.32 では `snmp` 設定（`system snmp enabled|listen|engine-id|v3 user ...`）を
   JSON／XML に追加し、運用コマンド `capture`、`support-bundle`（および
   `arcafwctl support-bundle`）を追加します。既存の設定・コマンドは変更せず、

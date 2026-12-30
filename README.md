@@ -182,6 +182,28 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### Transparent bridge firewall (v0.33)
+
+- Added `bridge-domain` configuration to place zone-assigned VPP interfaces
+  into a transparent L2 bridge domain without changing host IP addresses or
+  gateways:
+  ```
+  set bridge-domain trunk domain-id 100 interface host-eth1 host-eth2
+  ```
+- The daemon provisions each bridge domain in VPP with `set interface l2
+  bridge <iface> <domain-id>` and detaches removed members with `set interface
+  l3 <iface>`. Each bridge domain is a separate VPP L2 bridge, so VLAN
+  subinterfaces placed in different domains remain isolated.
+- The VPP plugin enforces the existing zone-pair policy and stateful session
+  model on bridged IPv4 and IPv6 traffic via `l2-output-ip4`/`l2-output-ip6`
+  feature arcs, using the ingress and egress bridge-member zones. ARP and other
+  non-IP L2 frames pass, and ICMPv6 ND (RS/RA/NS/NA) plus ICMPv6 errors are
+  allowed to preserve neighbor discovery and PMTUD.
+- Configuration JSON/NETCONF XML round-trip, CLI rendering, completion,
+  VPP provisioning, restart recovery and English/Japanese network, CLI,
+  architecture, compatibility, operations, README and roadmap docs updated;
+  version metadata bumped to 0.33.0.
+
 ### SNMPv3, packet capture and support bundles (v0.32)
 
 - Added a read-only SNMPv3/USM agent configured under `system snmp`
@@ -550,7 +572,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.32.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.33.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -875,6 +897,11 @@ arca-fw# show security nat
   writes files on the daemon host under `/var/lib/arca-firewall/captures/`.
   Support bundles exclude secrets and captures by default; explicit inclusion
   flags are audited. See [docs/telemetry.md](docs/telemetry.md).
+- Transparent bridge filtering applies zone policies to bridged IPv4/IPv6
+  traffic without NAT; ARP/non-IP frames and IPv6 ND/ICMPv6 errors pass to keep
+  neighbor discovery working. Use separate VLAN subinterfaces and bridge
+  domains per VLAN; provider bridging (QinQ) is not supported. See
+  [docs/network.md](docs/network.md).
 - Operational baseline numbers are short VM observations, not performance
   guarantees; the 168-hour sustained load test is planned after v1.0. See
   [docs/operations.md](docs/operations.md).

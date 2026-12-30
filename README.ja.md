@@ -161,6 +161,27 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### 透過型ブリッジファイアウォール（v0.33）
+
+- ゾーン割り当て済みの VPP インターフェースを透過 L2 ブリッジドメインへ収容し、
+  端末の IP アドレスやゲートウェイを変更せずに制御する `bridge-domain` 設定を追加
+  しました:
+  ```
+  set bridge-domain trunk domain-id 100 interface host-eth1 host-eth2
+  ```
+- デーモンは各ブリッジドメインを VPP の `set interface l2 bridge <iface>
+  <domain-id>` で作成し、削除されたメンバーを `set interface l3 <iface>` で切り離し
+  ます。ブリッジドメインごとに別の VPP L2 ブリッジとなるため、別ドメインへ配置した
+  VLAN サブインターフェースは分離されます。
+- VPP プラグインは `l2-output-ip4`／`l2-output-ip6` フィーチャアークでブリッジされる
+  IPv4／IPv6 通信に既存のゾーンポリシーとステートフルセッションを適用し、入力側と
+  出力側ブリッジメンバーのゾーンを使用します。ARP などの非 IP L2 フレームは通過し、
+  近隣探索と PMTUD を維持するため ICMPv6 ND（RS/RA/NS/NA）と ICMPv6 エラーを許可
+  します。
+- 設定の JSON／NETCONF XML 往復、CLI 表示・補完、VPP 反映、再起動復旧、英語・日本語の
+  ネットワーク、CLI、アーキテクチャ、互換性、運用、README、ロードマップ文書を更新し、
+  バージョン情報を 0.33.0 に更新しました。
+
 ### SNMPv3・パケットキャプチャ・サポートバンドル（v0.32）
 
 - `system snmp`（`enabled`、`listen`、`engine-id`、`v3 user ...`）で読み取り専用
@@ -500,7 +521,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.32.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.33.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -818,6 +839,11 @@ arca-fw# show security nat
   使用し、`/var/lib/arca-firewall/captures/` にファイルを書き込みます。サポート
   バンドルは既定で秘密情報とキャプチャを除外し、明示指定は監査ログに記録されます
   （[docs/telemetry.ja.md](docs/telemetry.ja.md) 参照）。
+- 透過ブリッジのフィルタリングは NAT を適用せず、ブリッジされる IPv4／IPv6 通信に
+  ゾーンポリシーを適用します。ARP などの非 IP フレームと IPv6 ND／ICMPv6 エラーは
+  近隣探索を維持するため通過します。VLAN ごとに別々の VLAN サブインターフェースと
+  ブリッジドメインを使用してください。プロバイダブリッジ（QinQ）は未対応です
+  （[docs/network.ja.md](docs/network.ja.md) 参照）。
 - 運用ベースラインの値は短時間の VM 観測値であり性能保証ではありません。168 時間連続
   負荷試験は v1.0 公開後の計画です（[docs/operations.ja.md](docs/operations.ja.md)
   参照）。

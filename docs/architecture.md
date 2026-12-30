@@ -18,7 +18,8 @@ arca-firewalld
     └── data plane
           ├── VPP arca_fw_plugin (VPP 26.10)
           │     ├── ip4-unicast prerouting: sessions + DNAT/static inbound
-          │     └── ip4-output postrouting: policy, sessions, SNAT/static outbound
+          │     ├── ip4-output postrouting: policy, sessions, SNAT/static outbound
+          │     └── l2-output-ip4/ip6: transparent bridge policy + sessions
           └── Linux management plane (nftables table inet arca_fw_local)
 ```
 
@@ -120,6 +121,24 @@ touching the data plane.
   policy lookup) and source translation in postrouting (after permit) using the
   same session entry, giving bidirectional translation. `TraceFlow` predicts
   pool/twice/hairpin translations.
+
+## Transparent bridge firewall (v0.33)
+
+- `config.BridgeDomain` stores named transparent L2 bridge domains with a unique
+  VPP domain ID (`1..16777215`) and zone-assigned member interfaces. The CLI,
+  schema, JSON/NETCONF XML and human/set rendering include `bridge-domain`.
+- `VPPDataPlane.reconcileInterfaces` attaches members with `set interface l2
+  bridge <iface> <domain-id>` and detaches removed members with `set interface
+  l3 <iface>` on apply; `RenderVPPConfig` emits `BRIDGE <name> <id> <members>`
+  directives. Bridge membership is restored with interfaces and plugin
+  configuration after a VPP restart.
+- The VPP plugin registers `arca-fw-l2-ip4` and `arca-fw-l2-ip6` nodes on the
+  `l2-output-ip4`/`l2-output-ip6` feature arcs and enables them on interfaces
+  during config load. The nodes parse Ethernet (including optional VLAN tags)
+  and IPv4/IPv6 headers, use the ingress/egress bridge member zones for
+  first-match policy, screens and shared stateful sessions, pass ARP/non-IP
+  frames and allow IPv6 ND (ICMPv6 types 133-136) plus ICMPv6 errors (types
+  1-4). Bridged traffic is not NATed.
 
 ## SNMPv3, packet capture and support bundles (v0.32)
 
