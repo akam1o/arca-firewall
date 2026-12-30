@@ -156,6 +156,12 @@ typedef struct {
 } arca_block_t;
 
 typedef struct {
+  u8 family;
+  u8 local[16];
+  u8 remote[16];
+} arca_ipsec_local_t;
+
+typedef struct {
   u64 seq;
   u8 kind; /* 1 start, 2 close */
   u8 family;
@@ -213,8 +219,7 @@ typedef struct {
 
   arca_block_t blocks[ARCA_MAX_BLOCKS];
 
-  u32 ipsec_local[ARCA_MAX_IPSEC_LOCAL];
-  u32 ipsec_remote[ARCA_MAX_IPSEC_LOCAL];
+  arca_ipsec_local_t ipsec_local[ARCA_MAX_IPSEC_LOCAL];
   int n_ipsec_local;
 
   clib_spinlock_t lock;
@@ -239,11 +244,15 @@ arca_now (void)
 }
 
 static int
-is_local_ipsec4 (u32 src, u32 dst)
+is_local_ipsec (u8 family, const u8 *src, const u8 *dst)
 {
+  int len = family == 6 ? 16 : 4;
   for (int i = 0; i < fw_main.n_ipsec_local; i++) {
-    if ((src == fw_main.ipsec_local[i] && dst == fw_main.ipsec_remote[i]) ||
-        (src == fw_main.ipsec_remote[i] && dst == fw_main.ipsec_local[i]))
+    arca_ipsec_local_t *p = &fw_main.ipsec_local[i];
+    if (p->family != family)
+      continue;
+    if ((memcmp (src, p->local, len) == 0 && memcmp (dst, p->remote, len) == 0) ||
+        (memcmp (src, p->remote, len) == 0 && memcmp (dst, p->local, len) == 0))
       return 1;
   }
   return 0;
@@ -965,15 +974,26 @@ load_config_file (const char *path, char *err, int err_len)
         rc = -1;
         break;
       }
-      struct in_addr a, b;
-      if (inet_pton (AF_INET, toks[1], &a) != 1 || inet_pton (AF_INET, toks[2], &b) != 1) {
-        snprintf (err, err_len, "line %d: invalid ipsec local pair", lineno);
-        rc = -1;
-        break;
+      arca_ipsec_local_t *pair = &next->ipsec_local[next->n_ipsec_local];
+      memset (pair, 0, sizeof (*pair));
+      if (strchr (toks[1], ':') || strchr (toks[2], ':')) {
+        if (inet_pton (AF_INET6, toks[1], pair->local) != 1 ||
+            inet_pton (AF_INET6, toks[2], pair->remote) != 1) {
+          snprintf (err, err_len, "line %d: invalid ipsec local pair", lineno);
+          rc = -1;
+          break;
+        }
+        pair->family = 6;
+      } else {
+        if (inet_pton (AF_INET, toks[1], pair->local) != 1 ||
+            inet_pton (AF_INET, toks[2], pair->remote) != 1) {
+          snprintf (err, err_len, "line %d: invalid ipsec local pair", lineno);
+          rc = -1;
+          break;
+        }
+        pair->family = 4;
       }
-      int idx = next->n_ipsec_local++;
-      next->ipsec_local[idx] = ntohl (a.s_addr);
-      next->ipsec_remote[idx] = ntohl (b.s_addr);
+      next->n_ipsec_local++;
     } else if (strcmp (toks[0], "ZONE_PROTECT") == 0 && nt == 9) {
       int z = zone_id (next, toks[1]);
       if (z <= 0 || z > ARCA_MAX_ZONES) {
@@ -1268,7 +1288,6 @@ load_config_file (const char *path, char *err, int err_len)
   fw_main.timeout_udp = next->timeout_udp;
   fw_main.timeout_icmp = next->timeout_icmp;
   memcpy (fw_main.ipsec_local, next->ipsec_local, sizeof (fw_main.ipsec_local));
-  memcpy (fw_main.ipsec_remote, next->ipsec_remote, sizeof (fw_main.ipsec_remote));
   fw_main.n_ipsec_local = next->n_ipsec_local;
   clib_mem_free (next);
 
@@ -1460,7 +1479,7 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
-    if (rx == ~0u || rx == 0 || rx >= ARCA_MAX_IFACES)
+    if ((b->flags & VNET_BUFFER_F_LOCALLY_ORIGINATED) || rx == ~0u || rx == 0 || rx >= ARCA_MAX_IFACES)
       continue;
     ip6_header_t *ip6;
     u8 proto, src[16], dst[16];
@@ -1474,6 +1493,12 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     }
     if (proto == 58 && icmp_type >= 1 && icmp_type <= 4)
       continue; /* allow ICMPv6 errors for PMTUD/ND control */
+    if (proto == 17 && rx == tx &&
+        (sport == 500 || dport == 500 || sport == 4500 || dport == 4500))
+      continue; /* same-interface IKEv2 response */
+    if ((proto == 50 || (proto == 17 && (sport == 4500 || dport == 4500))) &&
+        is_local_ipsec (6, src, dst))
+      continue; /* locally terminated/encapsulated IPv6 IPsec or ESP-in-UDP */
     u8 from_zone = rx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[rx] : 0;
     u8 to_zone = tx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[tx] : 0;
     u16 from_vrf = rx < ARCA_MAX_IFACES ? fw_main.vrf_by_iface[rx] : 0;
@@ -2051,7 +2076,11 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
     /* ESP packets generated/terminated by local IPsec tunnel protection are
        not transit flows; the inner packet was already evaluated by zone
        policy. Transit ESP is evaluated by the zone policy below. */
-    if (proto == 50 && is_local_ipsec4 (cur_src, cur_dst))
+    u8 ipsec_src_b[4], ipsec_dst_b[4];
+    u32_to_bytes (cur_src, ipsec_src_b);
+    u32_to_bytes (cur_dst, ipsec_dst_b);
+    if ((proto == 50 || (proto == 17 && (cur_sport == 4500 || cur_dport == 4500))) &&
+        is_local_ipsec (4, ipsec_src_b, ipsec_dst_b))
       continue;
     u8 from_zone = rx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[rx] : 0;
     u8 to_zone = tx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[tx] : 0;

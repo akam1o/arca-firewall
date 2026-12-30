@@ -613,3 +613,101 @@ func TestTraceFlowPoolTwiceHairpin(t *testing.T) {
 		t.Fatalf("unexpected pool trace: %+v", res)
 	}
 }
+
+func TestIPsecV021IPv6CertNATMultipleSelectorsReconcile(t *testing.T) {
+	c := sampleConfig(t)
+	if err := c.Set([]string{"ipsec", "local-key", "/etc/arca/local.key"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Set([]string{"ipsec", "profile", "site6", "zone", "untrust", "interface", "host-eth2",
+		"local-address", "2001:db8:1::1", "remote-address", "2001:db8:2::1",
+		"local-subnet", "2001:db8:10::/64", "remote-subnet", "2001:db8:20::/64",
+		"local-subnet", "2001:db8:11::/64", "remote-subnet", "2001:db8:21::/64",
+		"auth-method", "rsa-sig", "certificate", "/etc/arca/peer.pem",
+		"disable-natt", "udp-encap", "initiator"}); err != nil {
+		t.Fatal(err)
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	out := RenderVPPConfig(c)
+	if !strings.Contains(out, "IPSEC_LOCAL 2001:db8:1::1 2001:db8:2::1") {
+		t.Fatalf("missing IPv6 IPSEC_LOCAL:\n%s", out)
+	}
+	var calls []string
+	created := false
+	d := &VPPDataPlane{
+		VppctlPath: "vppctl",
+		Runner: func(name string, args ...string) ([]byte, error) {
+			call := name + " " + strings.Join(args, " ")
+			calls = append(calls, call)
+			switch {
+			case strings.HasPrefix(call, "vppctl show ikev2 profile"):
+				return []byte(""), nil
+			case strings.HasPrefix(call, "vppctl show interface"):
+				if created {
+					return []byte("host-eth1 1 up\nhost-eth2 2 up\nipip0 3 down\n"), nil
+				}
+				return []byte("host-eth1 1 up\nhost-eth2 2 up\n"), nil
+			case strings.HasPrefix(call, "vppctl show ipip tunnel"):
+				if created {
+					return []byte("[0] instance 0 src 2001:db8:1::1 dst 2001:db8:2::1 table-ID 0 sw-if-idx 3 flags [none] dscp CS0\n"), nil
+				}
+				return []byte(""), nil
+			case strings.HasPrefix(call, "vppctl create ipip tunnel"):
+				created = true
+				return []byte(""), nil
+			}
+			return []byte(""), nil
+		},
+	}
+	if err := d.reconcileIPsec(c, config.NewDefault()); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(calls, "\n")
+	for _, want := range []string{
+		"vppctl set ikev2 local key /etc/arca/local.key",
+		"vppctl create ipip tunnel src 2001:db8:1::1 dst 2001:db8:2::1",
+		"vppctl set interface name ipip0 ipsec-site6",
+		"vppctl set interface ip address ipsec-site6 fd00:",
+		"vppctl ikev2 profile add site6",
+		"vppctl ikev2 profile set site6 auth rsa-sig cert-file /etc/arca/peer.pem",
+		"vppctl ikev2 profile set site6 id local ip6-addr 2001:db8:1::1",
+		"vppctl ikev2 profile set site6 id remote ip6-addr 2001:db8:2::1",
+		"vppctl ikev2 profile set site6 traffic-selector local ip-range 2001:db8:",
+		"vppctl ikev2 profile set site6 traffic-selector remote ip-range 2001:db8:",
+		"vppctl ikev2 profile set site6 responder host-eth2 2001:db8:2::1",
+		"vppctl ikev2 profile set site6 tunnel ipsec-site6",
+		"vppctl ikev2 profile set site6 disable natt",
+		"vppctl ikev2 profile set site6 udp-encap",
+		"vppctl ikev2 initiate sa-init site6",
+		"vppctl ip route add 2001:db8:20::/64 via ipsec-site6",
+		"vppctl ip route add 2001:db8:21::/64 via ipsec-site6",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing call %q in:\n%s", want, joined)
+		}
+	}
+}
+
+func TestCoveringCIDR(t *testing.T) {
+	tests := []struct {
+		in   []string
+		want string
+	}{
+		{[]string{"10.1.0.0/24"}, "10.1.0.0/24"},
+		{[]string{"10.1.0.0/24", "10.1.1.0/24"}, "10.1.0.0/23"},
+		{[]string{"10.0.0.0/8", "10.1.0.0/24"}, "10.0.0.0/8"},
+		{[]string{"2001:db8:10::/64", "2001:db8:11::/64"}, "2001:db8:10::/47"},
+	}
+	for _, tt := range tests {
+		got, err := coveringCIDR(tt.in)
+		if err != nil {
+			t.Fatalf("%v: %v", tt.in, err)
+		}
+		if got != tt.want {
+			t.Fatalf("%v: got %s want %s", tt.in, got, tt.want)
+		}
+	}
+}

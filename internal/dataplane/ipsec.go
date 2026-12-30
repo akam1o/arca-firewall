@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"net"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -31,32 +32,119 @@ func ipsecProfilesEqual(a, b []config.IPsecProfile) bool {
 	}
 	for _, p := range b {
 		q, ok := am[p.Name]
-		if !ok || q != p {
+		if !ok || !reflect.DeepEqual(q, p) {
 			return false
 		}
 	}
 	return true
 }
 
-func cidrRangeIPv4(cidr string) (string, string, error) {
+func cidrRange(cidr string) (string, string, int, error) {
 	ip, network, err := net.ParseCIDR(cidr)
-	if err != nil || ip.To4() == nil {
-		return "", "", fmt.Errorf("invalid IPv4 CIDR %q", cidr)
+	if err != nil {
+		return "", "", 0, fmt.Errorf("invalid CIDR %q", cidr)
 	}
-	start := network.IP.To4()
-	if start == nil {
-		return "", "", fmt.Errorf("invalid IPv4 CIDR %q", cidr)
+	if ip.To4() != nil {
+		start := network.IP.To4()
+		if start == nil {
+			return "", "", 0, fmt.Errorf("invalid IPv4 CIDR %q", cidr)
+		}
+		last := make(net.IP, 4)
+		for i := 0; i < 4; i++ {
+			last[i] = start[i] | ^network.Mask[i]
+		}
+		return start.String(), last.String(), 4, nil
 	}
-	last := make(net.IP, 4)
-	for i := 0; i < 4; i++ {
+	start := network.IP.To16()
+	if start == nil || len(network.Mask) != 16 {
+		return "", "", 0, fmt.Errorf("invalid IPv6 CIDR %q", cidr)
+	}
+	last := make(net.IP, 16)
+	for i := 0; i < 16; i++ {
 		last[i] = start[i] | ^network.Mask[i]
 	}
-	return start.String(), last.String(), nil
+	return start.String(), last.String(), 6, nil
+}
+
+func cidrRangeIPv4(cidr string) (string, string, error) {
+	start, end, family, err := cidrRange(cidr)
+	if err != nil || family != 4 {
+		return "", "", fmt.Errorf("invalid IPv4 CIDR %q", cidr)
+	}
+	return start, end, nil
+}
+
+// coveringCIDR returns the smallest CIDR covering all entries. A single entry
+// is returned unchanged.
+func coveringCIDR(cidrs []string) (string, error) {
+	if len(cidrs) == 0 {
+		return "", fmt.Errorf("no traffic selectors")
+	}
+	if len(cidrs) == 1 {
+		return cidrs[0], nil
+	}
+	var nets []*net.IPNet
+	var ips []net.IP
+	family := 0
+	for _, c := range cidrs {
+		ip, network, err := net.ParseCIDR(c)
+		if err != nil {
+			return "", fmt.Errorf("invalid CIDR %q", c)
+		}
+		f := 4
+		if ip.To4() == nil {
+			f = 6
+		}
+		if family == 0 {
+			family = f
+		} else if family != f {
+			return "", fmt.Errorf("mixed address families in traffic selectors")
+		}
+		nets = append(nets, network)
+		if f == 4 {
+			ips = append(ips, network.IP.To4())
+		} else {
+			ips = append(ips, network.IP.To16())
+		}
+	}
+	bits := 32
+	if family == 6 {
+		bits = 128
+	}
+	prefix := bits
+	for b := 0; b < bits; b++ {
+		var bit byte
+		for i, ip := range ips {
+			v := (ip[b/8] >> uint(7-b%8)) & 1
+			if i == 0 {
+				bit = v
+			} else if v != bit {
+				prefix = b
+				goto done
+			}
+		}
+	}
+done:
+	// Preserve a wider configured prefix if it is already broader than the
+	// common-prefix computation (for example 10.0.0.0/8 and 10.1.0.0/24).
+	for _, n := range nets {
+		if ones, _ := n.Mask.Size(); ones < prefix {
+			prefix = ones
+		}
+	}
+	base := make(net.IP, len(ips[0]))
+	copy(base, ips[0])
+	mask := net.CIDRMask(prefix, bits)
+	network := &net.IPNet{IP: base.Mask(mask), Mask: mask}
+	return network.String(), nil
 }
 
 func ipsecIDType(data string) string {
-	if ip := net.ParseIP(data); ip != nil && ip.To4() != nil {
-		return "ip4-addr"
+	if ip := net.ParseIP(data); ip != nil {
+		if ip.To4() != nil {
+			return "ip4-addr"
+		}
+		return "ip6-addr"
 	}
 	return "fqdn"
 }
@@ -178,6 +266,11 @@ func ipsecTunnelAddress(p config.IPsecProfile) string {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(p.Name))
 	v := h.Sum32()
+	if p.LocalTrafficSelector != "" {
+		if ip, _, err := net.ParseCIDR(p.LocalTrafficSelector); err == nil && ip.To4() == nil {
+			return fmt.Sprintf("fd00:%x:%x::%x/128", (v>>16)&0xffff, v&0xffff, 1+((v>>8)%0xfffe))
+		}
+	}
 	third := 1 + (v % 254)
 	fourth := 1 + ((v >> 8) % 254)
 	return fmt.Sprintf("169.254.%d.%d/32", third, fourth)
@@ -255,7 +348,7 @@ func (d *VPPDataPlane) removeIPsecRoute(cidr, iface string) {
 }
 
 func (d *VPPDataPlane) addIPsecRoute(cidr, iface string) error {
-	if _, _, err := cidrRangeIPv4(cidr); err != nil {
+	if _, _, _, err := cidrRange(cidr); err != nil {
 		return err
 	}
 	_, _ = d.vppctl("ip", "route", "del", cidr, "via", iface)
@@ -270,8 +363,10 @@ func (d *VPPDataPlane) removeIPsecProfile(p config.IPsecProfile) {
 	if p.Name != "" {
 		_, _ = d.vppctl("ikev2", "profile", "del", p.Name)
 	}
-	if p.RemoteTrafficSelector != "" {
-		d.removeIPsecRoute(p.RemoteTrafficSelector, p.TunnelInterface())
+	for _, sel := range p.Selectors() {
+		if sel.Remote != "" {
+			d.removeIPsecRoute(sel.Remote, p.TunnelInterface())
+		}
 	}
 	if idx, ok := d.interfaceIndexByName(p.TunnelInterface()); ok {
 		_, _ = d.vppctl("delete", "ipip", "tunnel", "sw_if_index", strconv.Itoa(idx))
@@ -279,11 +374,28 @@ func (d *VPPDataPlane) removeIPsecProfile(p config.IPsecProfile) {
 }
 
 func (d *VPPDataPlane) configureIPsecProfile(p config.IPsecProfile) error {
-	localStart, localEnd, err := cidrRangeIPv4(p.LocalTrafficSelector)
+	selectors := p.Selectors()
+	if len(selectors) == 0 {
+		return fmt.Errorf("ipsec profile %s: no traffic selectors", p.Name)
+	}
+	var localCIDRs, remoteCIDRs []string
+	for _, sel := range selectors {
+		localCIDRs = append(localCIDRs, sel.Local)
+		remoteCIDRs = append(remoteCIDRs, sel.Remote)
+	}
+	localTS, err := coveringCIDR(localCIDRs)
+	if err != nil {
+		return fmt.Errorf("ipsec profile %s: local selector: %w", p.Name, err)
+	}
+	remoteTS, err := coveringCIDR(remoteCIDRs)
+	if err != nil {
+		return fmt.Errorf("ipsec profile %s: remote selector: %w", p.Name, err)
+	}
+	localStart, localEnd, _, err := cidrRange(localTS)
 	if err != nil {
 		return err
 	}
-	remoteStart, remoteEnd, err := cidrRangeIPv4(p.RemoteTrafficSelector)
+	remoteStart, remoteEnd, _, err := cidrRange(remoteTS)
 	if err != nil {
 		return err
 	}
@@ -300,9 +412,15 @@ func (d *VPPDataPlane) configureIPsecProfile(p config.IPsecProfile) error {
 	if remoteID == "" {
 		remoteID = p.RemoteAddress
 	}
+	var authStep []string
+	if p.EffectiveAuthMethod() == "rsa-sig" {
+		authStep = []string{"profile", "set", p.Name, "auth", "rsa-sig", "cert-file", p.CertificateFile}
+	} else {
+		authStep = []string{"profile", "set", p.Name, "auth", "shared-key-mic", "string", p.PreSharedKey}
+	}
 	steps := [][]string{
 		{"profile", "add", p.Name},
-		{"profile", "set", p.Name, "auth", "shared-key-mic", "string", p.PreSharedKey},
+		authStep,
 		{"profile", "set", p.Name, "id", "local", ipsecIDType(localID), localID},
 		{"profile", "set", p.Name, "id", "remote", ipsecIDType(remoteID), remoteID},
 		{"profile", "set", p.Name, "traffic-selector", "local", "ip-range", localStart, "-", localEnd,
@@ -315,6 +433,12 @@ func (d *VPPDataPlane) configureIPsecProfile(p config.IPsecProfile) error {
 			"ike-integ-alg", ipsecIKEIntegrity, "ike-dh", ipsecIKEDHGroup},
 		{"profile", "set", p.Name, "esp-crypto-alg", ipsecESPEncryption, ipsecESPKeySize,
 			"esp-integ-alg", ipsecESPIntegrity},
+	}
+	if p.DisableNATTraversal {
+		steps = append(steps, []string{"profile", "set", p.Name, "disable", "natt"})
+	}
+	if p.UDPEncapsulation {
+		steps = append(steps, []string{"profile", "set", p.Name, "udp-encap"})
 	}
 	for _, step := range steps {
 		if err := d.runIPsec(step...); err != nil {
@@ -348,6 +472,12 @@ func (d *VPPDataPlane) reconcileIPsec(cfg, previous config.Config) error {
 		cfgByName[p.Name] = p
 	}
 	forceAll := d.ipsecDirty || !ipsecProfilesEqual(cfg.IPsecProfiles, previous.IPsecProfiles)
+	if cfg.IPsecLocalKey != "" {
+		out, err := d.vppctl("set", "ikev2", "local", "key", cfg.IPsecLocalKey)
+		if err := commandError(out, err); err != nil {
+			return fmt.Errorf("set ipsec local key: %w", err)
+		}
+	}
 
 	// Remove profiles that are no longer configured.
 	for name := range existing {
@@ -363,7 +493,7 @@ func (d *VPPDataPlane) reconcileIPsec(cfg, previous config.Config) error {
 
 	for _, p := range cfg.IPsecProfiles {
 		old, hadOld := prevByName[p.Name]
-		changed := forceAll || !hadOld || old != p || !existing[p.Name]
+		changed := forceAll || !hadOld || !reflect.DeepEqual(old, p) || !existing[p.Name]
 		if !changed {
 			continue
 		}
@@ -373,7 +503,7 @@ func (d *VPPDataPlane) reconcileIPsec(cfg, previous config.Config) error {
 			} else {
 				_, _ = d.vppctl("ikev2", "profile", "del", p.Name)
 			}
-		} else if hadOld && old != p {
+		} else if hadOld && !reflect.DeepEqual(old, p) {
 			// Profile may be gone but an old tunnel/route can remain.
 			d.removeIPsecProfile(old)
 		}
@@ -383,8 +513,10 @@ func (d *VPPDataPlane) reconcileIPsec(cfg, previous config.Config) error {
 		if err := d.configureIPsecProfile(p); err != nil {
 			return err
 		}
-		if err := d.addIPsecRoute(p.RemoteTrafficSelector, p.TunnelInterface()); err != nil {
-			return err
+		for _, sel := range p.Selectors() {
+			if err := d.addIPsecRoute(sel.Remote, p.TunnelInterface()); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
