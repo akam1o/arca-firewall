@@ -441,3 +441,65 @@ func TestSharedRoutingCompletionAndContexts(t *testing.T) {
 		}
 	}
 }
+
+func TestIKEIPsecCompletionAndContexts(t *testing.T) {
+	dyn := ParseDynamic(strings.Join([]string{
+		"set security ike proposal ike_prop encryption-algorithm aes-256-cbc",
+		"set security ike policy ike_pol proposals ike_prop",
+		"set security ike gateway site_b_gw ike-policy ike_pol",
+		"set security ipsec proposal esp_prop protocol esp",
+		"set security ipsec policy ipsec_pol proposals esp_prop",
+		"set security ipsec vpn site_b bind-interface st0.0",
+		"set interfaces st0 tunnel source 192.0.2.1 destination 198.51.100.2",
+		"set interfaces st0 unit 0 zone untrust",
+	}, "\n"))
+	cases := []struct {
+		line string
+		ctx  []string
+		want []string
+	}{
+		{"set security ike ", nil, []string{"proposal", "policy", "gateway"}},
+		{"set security ike proposal ike_prop ", nil, []string{"encryption-algorithm", "hash-algorithm", "dh-group", "lifetime-seconds"}},
+		{"set security ike policy ike_pol ", nil, []string{"proposals", "pre-shared-key", "auth-method", "certificate"}},
+		{"set security ike policy ike_pol proposals ", nil, []string{"ike_prop"}},
+		{"set security ike gateway site_b_gw ", nil, []string{"ike-policy", "local-address", "remote-address", "local-interface", "initiator"}},
+		{"set security ike gateway site_b_gw ike-policy ", nil, []string{"ike_pol"}},
+		{"set security ipsec ", nil, []string{"local-key", "profile", "proposal", "policy", "vpn"}},
+		{"set security ipsec proposal esp_prop ", nil, []string{"protocol", "encryption-algorithm", "authentication-algorithm", "lifetime-seconds"}},
+		{"set security ipsec policy ipsec_pol ", nil, []string{"proposals", "perfect-forward-secrecy"}},
+		{"set security ipsec policy ipsec_pol proposals ", nil, []string{"esp_prop"}},
+		{"set security ipsec vpn site_b ", nil, []string{"bind-interface", "ike", "zone", "traffic-selector", "initiate"}},
+		{"set security ipsec vpn site_b bind-interface ", nil, []string{"st0"}},
+		{"set security ipsec vpn site_b ike ", nil, []string{"gateway", "ipsec-policy"}},
+		{"set security ipsec vpn site_b ike gateway ", nil, []string{"site_b_gw"}},
+		{"set security ipsec vpn site_b ike ipsec-policy ", nil, []string{"ipsec_pol"}},
+		{"show security ike ", nil, []string{"proposals", "policies", "gateways"}},
+		{"show security ", nil, []string{"ike", "ipsec"}},
+	}
+	for _, tc := range cases {
+		_, cands := Complete(tc.line, tc.ctx, "configure", dyn)
+		for _, want := range tc.want {
+			if !hasCandidate(cands, want) {
+				t.Errorf("Complete(%q) missing %q; got %v", tc.line, want, texts(cands))
+			}
+		}
+	}
+	for _, ctx := range [][]string{
+		{"security", "ike"},
+		{"security", "ike", "proposal", "ike_prop"},
+		{"security", "ike", "policy", "ike_pol"},
+		{"security", "ike", "gateway", "site_b_gw"},
+		{"security", "ipsec", "proposal", "esp_prop"},
+		{"security", "ipsec", "policy", "ipsec_pol"},
+		{"security", "ipsec", "vpn", "site_b"},
+		{"security", "ipsec", "vpn", "site_b", "ike", "gateway"},
+		{"security", "ipsec", "vpn", "site_b", "traffic-selector"},
+	} {
+		if !ValidContext(ctx) {
+			t.Errorf("ValidContext(%v) false", ctx)
+		}
+		if _, err := NormalizeContext(ctx); err != nil {
+			t.Errorf("NormalizeContext(%v): %v", ctx, err)
+		}
+	}
+}
