@@ -38,6 +38,16 @@ type Engine interface {
 	HandleSuricataAlert(Alert) error
 }
 
+type healthReporter interface {
+	SetSuricataInspectionHealth(ok bool, reason string)
+}
+
+func (w *Watcher) reportHealth(ok bool, reason string) {
+	if h, okReporter := w.engine.(healthReporter); okReporter {
+		h.SetSuricataInspectionHealth(ok, reason)
+	}
+}
+
 // Watcher tails the configured EVE JSON file.
 type Watcher struct {
 	engine   Engine
@@ -162,17 +172,21 @@ func (w *Watcher) PollOnce() {
 				w.initialized = true
 				w.offset = 0
 			}
+			w.reportHealth(false, "eve log not found")
 			return
 		}
 		w.logger.Printf("open %s: %v", w.path, err)
+		w.reportHealth(false, "open eve log: "+err.Error())
 		return
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
 		w.logger.Printf("stat %s: %v", w.path, err)
+		w.reportHealth(false, "stat eve log: "+err.Error())
 		return
 	}
+	w.reportHealth(true, "ok")
 	if !w.initialized {
 		// Existing log at startup/enable: tail from the end, do not replay old alerts.
 		w.initialized = true
@@ -189,11 +203,13 @@ func (w *Watcher) PollOnce() {
 	}
 	if _, err := f.Seek(w.offset, io.SeekStart); err != nil {
 		w.logger.Printf("seek %s: %v", w.path, err)
+		w.reportHealth(false, "seek eve log: "+err.Error())
 		return
 	}
 	data, err := io.ReadAll(io.LimitReader(f, 8<<20))
 	if err != nil {
 		w.logger.Printf("read %s: %v", w.path, err)
+		w.reportHealth(false, "read eve log: "+err.Error())
 		return
 	}
 	w.offset += int64(len(data))

@@ -62,6 +62,8 @@ func (f *fakeDP) SetBlockedSources(sources []string) error {
 	f.mu.Unlock()
 	return nil
 }
+func (f *fakeDP) SetFlowBlocks(blocks []dataplane.FlowBlock) error { return nil }
+func (f *fakeDP) SetInspectionPolicy(drop bool) error              { return nil }
 func (f *fakeDP) Lease() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

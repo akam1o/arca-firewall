@@ -128,6 +128,7 @@ func main() {
 				engine.CheckNATFailures()
 				engine.PollEvents()
 				engine.ExpireSuricataBlocks()
+				engine.PollThreatFeeds()
 				engine.ExportTelemetry()
 				if ticks%5 == 0 {
 					engine.RefreshDynamic()

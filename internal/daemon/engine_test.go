@@ -36,6 +36,8 @@ type fakeDP struct {
 	exported       string
 	imported       string
 	blocked        []string
+	flowBlocks     []dataplane.FlowBlock
+	inspectionDrop bool
 }
 
 func (f *fakeDP) Apply(cfg, prev config.Config) error {
@@ -72,6 +74,14 @@ func (f *fakeDP) SyncSessions(text string) error                 { f.imported = 
 func (f *fakeDP) IPsecStatus(details bool) (string, error)       { return "No active IPsec SAs.\n", nil }
 func (f *fakeDP) SetBlockedSources(sources []string) error {
 	f.blocked = append([]string(nil), sources...)
+	return nil
+}
+func (f *fakeDP) SetFlowBlocks(blocks []dataplane.FlowBlock) error {
+	f.flowBlocks = append([]dataplane.FlowBlock(nil), blocks...)
+	return nil
+}
+func (f *fakeDP) SetInspectionPolicy(drop bool) error {
+	f.inspectionDrop = drop
 	return nil
 }
 
@@ -1432,5 +1442,197 @@ func TestAuditLogRedactionAndRBAC(t *testing.T) {
 	}
 	if err := e.Authorize("alice", "commit"); err != nil {
 		t.Fatalf("Authorize alice commit: %v", err)
+	}
+}
+
+func TestSuricataIDSvsIPSAndInspectionFailurePolicy(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	e.Logger = log.New(io.Discard, "", 0)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	e.Now = func() time.Time { return now }
+	for _, cmd := range []string{
+		"set suricata enabled true",
+		"set suricata eve-log /var/log/suricata/eve.json",
+		"set suricata mode ids",
+		"set suricata failure-policy drop",
+		"set suricata block-timeout 60",
+	} {
+		if _, err := e.Execute(cmd, "configure"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	alert := suricata.Alert{
+		Timestamp: "2026-01-01T00:00:00Z", EventType: "alert",
+		SrcIP: "192.0.2.50", SrcPort: 12345, DstIP: "198.51.100.10", DstPort: 443, Proto: "TCP",
+		Signature: "ET TEST inline", SignatureID: 2000002, Category: "Test", Severity: 2, Action: "allowed",
+	}
+	if err := e.HandleSuricataAlert(alert); err != nil {
+		t.Fatal(err)
+	}
+	if len(dp.flowBlocks) != 0 || len(dp.blocked) != 0 {
+		t.Fatalf("IDS mode must only log: flows=%v blocked=%v", dp.flowBlocks, dp.blocked)
+	}
+	// In IDS mode an inspection failure does not drop transit traffic.
+	e.SetSuricataInspectionHealth(false, "eve log not found")
+	if dp.inspectionDrop {
+		t.Fatal("IDS mode must not apply failure drop")
+	}
+	e.SetSuricataInspectionHealth(true, "ok")
+
+	for _, cmd := range []string{"set suricata mode ips", "set suricata failure-policy drop"} {
+		if _, err := e.Execute(cmd, "configure"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.HandleSuricataAlert(alert); err != nil {
+		t.Fatal(err)
+	}
+	if len(dp.flowBlocks) != 1 {
+		t.Fatalf("IPS mode should block triggering flow: %+v", dp.flowBlocks)
+	}
+	fb := dp.flowBlocks[0]
+	if fb.Proto != "tcp" || fb.Src != "192.0.2.50" || fb.SrcPort != 12345 || fb.Dst != "198.51.100.10" || fb.DstPort != 443 {
+		t.Fatalf("unexpected flow block: %+v", fb)
+	}
+	if len(dp.blocked) != 0 {
+		t.Fatalf("block-alerts=false should not add source block: %v", dp.blocked)
+	}
+	out, err := e.Execute("show security suricata", "operational")
+	if err != nil || !strings.Contains(out, "Mode: ips") || !strings.Contains(out, "Blocked flows: 1") || !strings.Contains(out, "ET TEST inline") {
+		t.Fatalf("show suricata: %q %v", out, err)
+	}
+	metrics, err := e.Metrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`arca_firewall_suricata_mode{mode="ips"} 1`,
+		`arca_firewall_suricata_blocked_flows 1`,
+		`arca_firewall_suricata_flow_blocks_total 1`,
+		`arca_firewall_suricata_inspection_healthy 1`,
+	} {
+		if !strings.Contains(metrics, want) {
+			t.Errorf("metrics missing %q:\n%s", want, metrics)
+		}
+	}
+	// IPS inspection failure with failure-policy drop installs the drop gate.
+	e.SetSuricataInspectionHealth(false, "eve log not found")
+	if !dp.inspectionDrop {
+		t.Fatal("IPS failure-policy drop should enable inspection drop")
+	}
+	out, err = e.Execute("show security suricata", "operational")
+	if err != nil || !strings.Contains(out, "Inspection: unavailable (eve log not found)") {
+		t.Fatalf("show suricata unavailable: %q %v", out, err)
+	}
+	status, err := e.Execute("show system status", "operational")
+	if err != nil || !strings.Contains(status, "Suricata: enabled (mode=ips inspection=unavailable") {
+		t.Fatalf("status: %q %v", status, err)
+	}
+	e.SetSuricataInspectionHealth(true, "ok")
+	if dp.inspectionDrop {
+		t.Fatal("inspection recovery should clear drop gate")
+	}
+	now = now.Add(61 * time.Second)
+	e.ExpireSuricataBlocks()
+	if len(dp.flowBlocks) != 0 {
+		t.Fatalf("flow block did not expire: %+v", dp.flowBlocks)
+	}
+}
+
+func TestThreatFeedRetainsLastGoodAndPersists(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	e.Logger = log.New(io.Discard, "", 0)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	e.Now = func() time.Time { return now }
+	var fetchErr error
+	fetchData := []byte("# feed\n192.0.2.10\n198.51.100.0/24\n2001:db8::1\n")
+	e.FeedFetch = func(url string) ([]byte, error) {
+		if fetchErr != nil {
+			return nil, fetchErr
+		}
+		return fetchData, nil
+	}
+	for _, cmd := range []string{
+		"set security threat-feed badhosts url https://example.invalid/feed.txt interval 60",
+	} {
+		if _, err := e.Execute(cmd, "configure"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	e.PollThreatFeeds()
+	wantBlocked := []string{"192.0.2.10", "198.51.100.0/24", "2001:db8::1"}
+	if strings.Join(dp.blocked, ",") != strings.Join(wantBlocked, ",") {
+		t.Fatalf("blocked after first update: %v", dp.blocked)
+	}
+	out, err := e.Execute("show security threat-feed", "operational")
+	if err != nil || !strings.Contains(out, "badhosts") || !strings.Contains(out, "https://example.invalid/feed.txt") {
+		t.Fatalf("show threat-feed: %q %v", out, err)
+	}
+	metrics, _ := e.Metrics()
+	for _, want := range []string{
+		`arca_firewall_threat_feed_entries{feed="badhosts"} 3`,
+		`arca_firewall_threat_feed_updates_total{feed="badhosts",result="success"} 1`,
+	} {
+		if !strings.Contains(metrics, want) {
+			t.Errorf("metrics missing %q:\n%s", want, metrics)
+		}
+	}
+	// Failed update retains the last good entries and records an error.
+	now = now.Add(61 * time.Second)
+	fetchErr = errors.New("injected feed failure")
+	e.PollThreatFeeds()
+	if strings.Join(dp.blocked, ",") != strings.Join(wantBlocked, ",") {
+		t.Fatalf("failed update must retain entries: %v", dp.blocked)
+	}
+	out, err = e.Execute("show security threat-feed", "operational")
+	if err != nil || !strings.Contains(out, "injected feed failure") {
+		t.Fatalf("show threat-feed after failure: %q %v", out, err)
+	}
+	metrics, _ = e.Metrics()
+	for _, want := range []string{
+		`arca_firewall_threat_feed_entries{feed="badhosts"} 3`,
+		`arca_firewall_threat_feed_updates_total{feed="badhosts",result="error"} 1`,
+	} {
+		if !strings.Contains(metrics, want) {
+			t.Errorf("metrics missing %q after failure:\n%s", want, metrics)
+		}
+	}
+	// Invalid feed content is also rejected without replacing entries.
+	now = now.Add(61 * time.Second)
+	fetchErr = nil
+	fetchData = []byte("not-an-ip\n")
+	e.PollThreatFeeds()
+	if strings.Join(dp.blocked, ",") != strings.Join(wantBlocked, ",") {
+		t.Fatalf("invalid feed must retain entries: %v", dp.blocked)
+	}
+	// A later successful update replaces entries.
+	now = now.Add(61 * time.Second)
+	fetchData = []byte("203.0.113.7\n")
+	e.PollThreatFeeds()
+	if strings.Join(dp.blocked, ",") != "203.0.113.7" {
+		t.Fatalf("successful update did not replace entries: %v", dp.blocked)
+	}
+	// Persisted last-good feed entries are applied on restart.
+	now = now.Add(61 * time.Second)
+	fetchErr = errors.New("offline")
+	e.PollThreatFeeds()
+	dp2 := &fakeDP{}
+	e2, err := NewEngine(e.ConfigPath, e.StatePath, e.HookDir, dp2, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e2 == nil || strings.Join(dp2.blocked, ",") != "203.0.113.7" {
+		t.Fatalf("persisted feed not applied on restart: %v", dp2.blocked)
 	}
 }

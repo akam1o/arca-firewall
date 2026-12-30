@@ -34,12 +34,13 @@ type PendingCommit struct {
 }
 
 type persistentState struct {
-	Committed config.Config  `json:"committed"`
-	Candidate config.Config  `json:"candidate"`
-	Pending   *PendingCommit `json:"pending,omitempty"`
-	Revisions []Revision     `json:"revisions,omitempty"`
-	AuditLog  []AuditEntry   `json:"audit_log,omitempty"`
-	AuditSeq  uint64         `json:"audit_seq,omitempty"`
+	Committed   config.Config               `json:"committed"`
+	Candidate   config.Config               `json:"candidate"`
+	Pending     *PendingCommit              `json:"pending,omitempty"`
+	Revisions   []Revision                  `json:"revisions,omitempty"`
+	AuditLog    []AuditEntry                `json:"audit_log,omitempty"`
+	AuditSeq    uint64                      `json:"audit_seq,omitempty"`
+	ThreatFeeds map[string]*ThreatFeedState `json:"threat_feeds,omitempty"`
 }
 
 // Engine owns all configuration state.
@@ -74,10 +75,19 @@ type Engine struct {
 	AuditLog        []AuditEntry
 	auditSeq        uint64
 
-	SuricataAlerts      []suricata.Alert
-	SuricataAlertCounts map[string]uint64
-	SuricataBlocked     map[string]time.Time
-	SuricataBlocksTotal uint64
+	SuricataAlerts             []suricata.Alert
+	SuricataAlertCounts        map[string]uint64
+	SuricataBlocked            map[string]time.Time
+	SuricataBlocksTotal        uint64
+	SuricataFlowBlocks         map[string]SuricataFlowBlock
+	SuricataFlowBlocksTotal    uint64
+	SuricataInspectionOK       bool
+	SuricataInspectionReason   string
+	SuricataInspectionFailures uint64
+	suricataPolicyDrop         bool
+	suricataPolicySet          bool
+	ThreatFeeds                map[string]*ThreatFeedState
+	FeedFetch                  func(url string) ([]byte, error)
 
 	lockOwner string
 	lockSince time.Time
@@ -90,15 +100,18 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 		logger = log.New(os.Stderr, "arca-firewalld: ", log.LstdFlags)
 	}
 	e := &Engine{
-		ConfigPath:          configPath,
-		StatePath:           statePath,
-		HookDir:             hookDir,
-		DP:                  dp,
-		Logger:              logger,
-		Committed:           config.NewDefault(),
-		Candidate:           config.NewDefault(),
-		SuricataAlertCounts: map[string]uint64{},
-		SuricataBlocked:     map[string]time.Time{},
+		ConfigPath:           configPath,
+		StatePath:            statePath,
+		HookDir:              hookDir,
+		DP:                   dp,
+		Logger:               logger,
+		Committed:            config.NewDefault(),
+		Candidate:            config.NewDefault(),
+		SuricataAlertCounts:  map[string]uint64{},
+		SuricataBlocked:      map[string]time.Time{},
+		SuricataFlowBlocks:   map[string]SuricataFlowBlock{},
+		SuricataInspectionOK: true,
+		ThreatFeeds:          map[string]*ThreatFeedState{},
 	}
 	if e.DNSLookup == nil {
 		e.DNSLookup = func(host string) ([]string, error) {
@@ -170,6 +183,7 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 	if startupErr != nil {
 		return e, fmt.Errorf("startup data plane apply failed: %w", startupErr)
 	}
+	e.syncRuntimeLocked()
 	return e, nil
 }
 
@@ -350,6 +364,9 @@ func (e *Engine) load() error {
 		e.Revisions = st.Revisions
 		e.AuditLog = st.AuditLog
 		e.auditSeq = st.AuditSeq
+		if st.ThreatFeeds != nil {
+			e.ThreatFeeds = st.ThreatFeeds
+		}
 		return nil
 	}
 	if !os.IsNotExist(err) {
@@ -372,7 +389,16 @@ func (e *Engine) load() error {
 }
 
 func (e *Engine) persistLocked() error {
-	st := persistentState{Committed: e.Committed, Candidate: e.Candidate, Pending: e.Pending, Revisions: e.Revisions, AuditLog: e.AuditLog, AuditSeq: e.auditSeq}
+	feedCopy := make(map[string]*ThreatFeedState, len(e.ThreatFeeds))
+	for k, v := range e.ThreatFeeds {
+		if v == nil {
+			continue
+		}
+		cp := *v
+		cp.Entries = append([]string(nil), v.Entries...)
+		feedCopy[k] = &cp
+	}
+	st := persistentState{Committed: e.Committed, Candidate: e.Candidate, Pending: e.Pending, Revisions: e.Revisions, AuditLog: e.AuditLog, AuditSeq: e.auditSeq, ThreatFeeds: feedCopy}
 	if err := os.MkdirAll(filepath.Dir(e.StatePath), 0755); err != nil {
 		return err
 	}
@@ -528,6 +554,7 @@ func (e *Engine) rollbackActiveLocked() error {
 	e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
 	e.configureTelemetryLocked()
 	e.clearFailClosedLocked()
+	e.syncRuntimeLocked()
 	_ = e.persistLocked()
 	return nil
 }
@@ -839,7 +866,8 @@ func (e *Engine) SuricataSettings() config.SuricataConfig {
 
 const suricataAlertLimit = 200
 
-// HandleSuricataAlert records a Suricata alert and optionally blocks its source.
+// HandleSuricataAlert records a Suricata alert and applies IDS source blocks or
+// inline IPS flow blocks according to the configured mode.
 func (e *Engine) HandleSuricataAlert(alert suricata.Alert) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -859,6 +887,25 @@ func (e *Engine) HandleSuricataAlert(alert suricata.Alert) error {
 	e.SuricataAlertCounts[key]++
 	e.Logger.Printf("suricata alert signature=%q sid=%d severity=%d category=%q src=%s dst=%s action=%s",
 		alert.Signature, alert.SignatureID, alert.Severity, alert.Category, alert.SrcIP, alert.DstIP, alert.Action)
+	now := e.now()
+	expiry := now.Add(time.Duration(cfg.Suricata.BlockTimeout) * time.Second)
+	flowChanged := false
+	sourceChanged := false
+	if cfg.Suricata.Mode == config.SuricataModeIPS {
+		if block, ok := flowBlockFromAlert(alert); ok {
+			if e.SuricataFlowBlocks == nil {
+				e.SuricataFlowBlocks = map[string]SuricataFlowBlock{}
+			}
+			fk := flowBlockKey(block)
+			if _, exists := e.SuricataFlowBlocks[fk]; !exists {
+				e.SuricataFlowBlocksTotal++
+				e.Logger.Printf("suricata ips block flow %s %s:%d -> %s:%d for %ds",
+					block.Proto, block.Src, block.SrcPort, block.Dst, block.DstPort, cfg.Suricata.BlockTimeout)
+			}
+			e.SuricataFlowBlocks[fk] = SuricataFlowBlock{Block: block, Until: expiry}
+			flowChanged = true
+		}
+	}
 	if cfg.Suricata.BlockAlerts && net.ParseIP(alert.SrcIP) != nil {
 		if e.SuricataBlocked == nil {
 			e.SuricataBlocked = map[string]time.Time{}
@@ -867,40 +914,54 @@ func (e *Engine) HandleSuricataAlert(alert suricata.Alert) error {
 			e.SuricataBlocksTotal++
 			e.Logger.Printf("suricata block source %s for %ds", alert.SrcIP, cfg.Suricata.BlockTimeout)
 		}
-		e.SuricataBlocked[alert.SrcIP] = time.Now().Add(time.Duration(cfg.Suricata.BlockTimeout) * time.Second)
+		e.SuricataBlocked[alert.SrcIP] = expiry
+		sourceChanged = true
+	}
+	if sourceChanged {
 		if err := e.syncBlockedSourcesLocked(); err != nil {
 			e.Logger.Printf("suricata sync blocklist: %v", err)
+			return err
+		}
+	}
+	if flowChanged {
+		if err := e.syncFlowBlocksLocked(); err != nil {
+			e.Logger.Printf("suricata sync flow blocks: %v", err)
 			return err
 		}
 	}
 	return nil
 }
 
-func (e *Engine) syncBlockedSourcesLocked() error {
-	sources := make([]string, 0, len(e.SuricataBlocked))
-	for ip := range e.SuricataBlocked {
-		sources = append(sources, ip)
-	}
-	sort.Strings(sources)
-	return e.DP.SetBlockedSources(sources)
-}
-
-// ExpireSuricataBlocks removes expired automatic source blocks.
+// ExpireSuricataBlocks removes expired automatic source and flow blocks.
 func (e *Engine) ExpireSuricataBlocks() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	now := time.Now()
-	changed := false
+	now := e.now()
+	sourceChanged := false
 	for ip, until := range e.SuricataBlocked {
 		if !now.Before(until) {
 			delete(e.SuricataBlocked, ip)
-			changed = true
+			sourceChanged = true
 			e.Logger.Printf("suricata unblock source %s (timeout)", ip)
 		}
 	}
-	if changed {
+	flowChanged := false
+	for k, fb := range e.SuricataFlowBlocks {
+		if !now.Before(fb.Until) {
+			delete(e.SuricataFlowBlocks, k)
+			flowChanged = true
+			e.Logger.Printf("suricata ips unblock flow %s %s:%d -> %s:%d (timeout)",
+				fb.Block.Proto, fb.Block.Src, fb.Block.SrcPort, fb.Block.Dst, fb.Block.DstPort)
+		}
+	}
+	if sourceChanged {
 		if err := e.syncBlockedSourcesLocked(); err != nil {
 			e.Logger.Printf("suricata sync blocklist: %v", err)
+		}
+	}
+	if flowChanged {
+		if err := e.syncFlowBlocksLocked(); err != nil {
+			e.Logger.Printf("suricata sync flow blocks: %v", err)
 		}
 	}
 }
@@ -943,6 +1004,7 @@ func (e *Engine) SyncConfig(cfg config.Config) error {
 		e.timer = nil
 	}
 	e.Pending = nil
+	e.syncRuntimeLocked()
 	if err := e.persistLocked(); err != nil {
 		return err
 	}
@@ -1030,6 +1092,7 @@ func (e *Engine) RestoreForAuthor(owner, author, content string) (string, error)
 	}
 	e.Pending = nil
 	e.configureTelemetryLocked()
+	e.syncRuntimeLocked()
 	e.appendRevisionLocked(author, "restore backup")
 	if err := e.persistLocked(); err != nil {
 		return "", fmt.Errorf("persist state: %w", err)
@@ -1132,6 +1195,57 @@ func (e *Engine) Metrics() (string, error) {
 	fmt.Fprintf(&b, "arca_firewall_suricata_blocked_sources %d\n", len(e.SuricataBlocked))
 	b.WriteString("# TYPE arca_firewall_suricata_blocks_total counter\n")
 	fmt.Fprintf(&b, "arca_firewall_suricata_blocks_total %d\n", e.SuricataBlocksTotal)
+	b.WriteString("# TYPE arca_firewall_suricata_blocked_flows gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_blocked_flows %d\n", len(e.SuricataFlowBlocks))
+	b.WriteString("# TYPE arca_firewall_suricata_flow_blocks_total counter\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_flow_blocks_total %d\n", e.SuricataFlowBlocksTotal)
+	b.WriteString("# TYPE arca_firewall_suricata_inspection_healthy gauge\n")
+	inspectHealthy := 0
+	if e.SuricataInspectionOK {
+		inspectHealthy = 1
+	}
+	fmt.Fprintf(&b, "arca_firewall_suricata_inspection_healthy %d\n", inspectHealthy)
+	b.WriteString("# TYPE arca_firewall_suricata_inspection_failures_total counter\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_inspection_failures_total %d\n", e.SuricataInspectionFailures)
+	b.WriteString("# TYPE arca_firewall_suricata_mode gauge\n")
+	for _, mode := range []string{config.SuricataModeIDS, config.SuricataModeIPS} {
+		v := 0
+		if cfg.Suricata.Mode == mode {
+			v = 1
+		}
+		fmt.Fprintf(&b, "arca_firewall_suricata_mode{mode=\"%s\"} %d\n", mode, v)
+	}
+	b.WriteString("# TYPE arca_firewall_threat_feed_entries gauge\n")
+	feedNames := make([]string, 0, len(cfg.ThreatFeeds))
+	for name := range cfg.ThreatFeeds {
+		feedNames = append(feedNames, name)
+	}
+	sort.Strings(feedNames)
+	for _, name := range feedNames {
+		feed := cfg.ThreatFeeds[name]
+		entries := 0
+		if st := e.ThreatFeeds[name]; st != nil && st.URL == feed.URL {
+			entries = len(st.Entries)
+		}
+		fmt.Fprintf(&b, "arca_firewall_threat_feed_entries{feed=\"%s\"} %d\n", esc(name), entries)
+	}
+	b.WriteString("# TYPE arca_firewall_threat_feed_updates_total counter\n")
+	for _, name := range feedNames {
+		var updates, failures uint64
+		if st := e.ThreatFeeds[name]; st != nil {
+			updates, failures = st.Updates, st.Failures
+		}
+		fmt.Fprintf(&b, "arca_firewall_threat_feed_updates_total{feed=\"%s\",result=\"success\"} %d\n", esc(name), updates)
+		fmt.Fprintf(&b, "arca_firewall_threat_feed_updates_total{feed=\"%s\",result=\"error\"} %d\n", esc(name), failures)
+	}
+	b.WriteString("# TYPE arca_firewall_threat_feed_last_success_timestamp gauge\n")
+	for _, name := range feedNames {
+		var ts int64
+		if st := e.ThreatFeeds[name]; st != nil && !st.UpdatedAt.IsZero() {
+			ts = st.UpdatedAt.Unix()
+		}
+		fmt.Fprintf(&b, "arca_firewall_threat_feed_last_success_timestamp{feed=\"%s\"} %d\n", esc(name), ts)
+	}
 	if e.HAStatus != nil {
 		_, enabled, active := e.HAStatus()
 		if enabled {
@@ -1501,7 +1615,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		tokens[1] = kw
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
-		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ipsec", "suricata", "address-book", "applications", "zones", "packet-trace")
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ipsec", "suricata", "threat-feed", "threat-feeds", "address-book", "applications", "zones", "packet-trace")
 		if err != nil {
 			return "", fmt.Errorf("unknown show security command: %v", err)
 		}
@@ -1626,6 +1740,9 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "suricata" {
 		return e.showSuricataLocked()
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && (tokens[2] == "threat-feed" || tokens[2] == "threat-feeds") {
+		return e.showThreatFeedsLocked()
 	}
 	if len(tokens) >= 4 && tokens[1] == "security" && tokens[2] == "flow" && tokens[3] == "session" {
 		return e.showSessionsLocked(tokens[4:])
@@ -1783,9 +1900,20 @@ func (e *Engine) showSuricataLocked() (string, error) {
 		state = "enabled"
 	}
 	fmt.Fprintf(&b, "Suricata: %s\n", state)
+	fmt.Fprintf(&b, "Mode: %s\n", cfg.Suricata.Mode)
+	fmt.Fprintf(&b, "Failure policy: %s\n", cfg.Suricata.FailurePolicy)
+	inspection := "available"
+	if !e.SuricataInspectionOK {
+		inspection = "unavailable"
+		if e.SuricataInspectionReason != "" {
+			inspection += " (" + e.SuricataInspectionReason + ")"
+		}
+	}
+	fmt.Fprintf(&b, "Inspection: %s (failures=%d)\n", inspection, e.SuricataInspectionFailures)
 	fmt.Fprintf(&b, "EVE log: %s\n", cfg.Suricata.EveLog)
 	fmt.Fprintf(&b, "Block alerts: %v (timeout %ds)\n", cfg.Suricata.BlockAlerts, cfg.Suricata.BlockTimeout)
 	fmt.Fprintf(&b, "Blocked sources: %d\n", len(e.SuricataBlocked))
+	fmt.Fprintf(&b, "Blocked flows: %d\n", len(e.SuricataFlowBlocks))
 	if len(e.SuricataAlerts) > 0 {
 		w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(w, "TIME\tSIGNATURE\tSID\tSEVERITY\tCATEGORY\tSOURCE\tDESTINATION\tACTION")
@@ -1816,6 +1944,54 @@ func (e *Engine) showSuricataLocked() (string, error) {
 		}
 		w.Flush()
 	}
+	if len(e.SuricataFlowBlocks) > 0 {
+		keys := make([]string, 0, len(e.SuricataFlowBlocks))
+		for k := range e.SuricataFlowBlocks {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "BLOCKED FLOW\tEXPIRES")
+		for _, k := range keys {
+			fb := e.SuricataFlowBlocks[k]
+			flow := fmt.Sprintf("%s %s:%d -> %s:%d", fb.Block.Proto, fb.Block.Src, fb.Block.SrcPort, fb.Block.Dst, fb.Block.DstPort)
+			fmt.Fprintf(w, "%s\t%s\n", flow, fb.Until.Format(time.RFC3339))
+		}
+		w.Flush()
+	}
+	return b.String(), nil
+}
+
+func (e *Engine) showThreatFeedsLocked() (string, error) {
+	cfg := e.activeConfigLocked()
+	if len(cfg.ThreatFeeds) == 0 {
+		return "No threat feeds configured.\n", nil
+	}
+	names := make([]string, 0, len(cfg.ThreatFeeds))
+	for name := range cfg.ThreatFeeds {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "FEED\tURL\tINTERVAL\tENTRIES\tLAST SUCCESS\tLAST ATTEMPT\tUPDATES\tFAILURES\tERROR")
+	for _, name := range names {
+		feed := cfg.ThreatFeeds[name]
+		st := e.ThreatFeeds[name]
+		entries := 0
+		lastSuccess, lastAttempt, errText := "-", "-", ""
+		var updates, failures uint64
+		if st != nil && st.URL == feed.URL {
+			entries = len(st.Entries)
+			lastSuccess = formatFeedTime(st.UpdatedAt)
+			lastAttempt = formatFeedTime(st.LastAttempt)
+			errText = st.LastError
+			updates, failures = st.Updates, st.Failures
+		}
+		fmt.Fprintf(w, "%s\t%s\t%ds\t%d\t%s\t%s\t%d\t%d\t%s\n",
+			name, feed.URL, feed.Interval, entries, lastSuccess, lastAttempt, updates, failures, errText)
+	}
+	w.Flush()
 	return b.String(), nil
 }
 
@@ -2117,8 +2293,22 @@ func (e *Engine) showStatusLocked() (string, error) {
 		fmt.Fprintf(&b, "Conntrack sessions: %d/%d (insert_failed=%d drop=%d early_drop=%d)\n", st.Count, st.Max, st.InsertFailed, st.Drop, st.EarlyDrop)
 		fmt.Fprintf(&b, "NAT translation failures: %d\n", st.TranslationFailures())
 	}
-	if e.activeConfigLocked().Suricata.Enabled {
-		fmt.Fprintf(&b, "Suricata: enabled (alerts=%d blocked=%d)\n", len(e.SuricataAlerts), len(e.SuricataBlocked))
+	if cfg := e.activeConfigLocked(); cfg.Suricata.Enabled {
+		inspection := "available"
+		if !e.SuricataInspectionOK {
+			inspection = "unavailable"
+		}
+		fmt.Fprintf(&b, "Suricata: enabled (mode=%s inspection=%s alerts=%d blocked=%d flows=%d)\n",
+			cfg.Suricata.Mode, inspection, len(e.SuricataAlerts), len(e.SuricataBlocked), len(e.SuricataFlowBlocks))
+	}
+	if cfg := e.activeConfigLocked(); len(cfg.ThreatFeeds) > 0 {
+		entries := 0
+		for name, feed := range cfg.ThreatFeeds {
+			if st := e.ThreatFeeds[name]; st != nil && st.URL == feed.URL {
+				entries += len(st.Entries)
+			}
+		}
+		fmt.Fprintf(&b, "Threat feeds: %d feeds (%d entries)\n", len(cfg.ThreatFeeds), entries)
 	}
 	if e.HAStatus != nil {
 		if text, enabled, _ := e.HAStatus(); enabled {
@@ -2188,6 +2378,7 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		e.Candidate = next.Clone()
 		e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
 		e.configureTelemetryLocked()
+		e.syncRuntimeLocked()
 		e.schedulePendingLocked()
 		if err := e.persistLocked(); err != nil {
 			return "", fmt.Errorf("persist state: %w", err)
@@ -2211,6 +2402,7 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 	e.Candidate = e.Committed.Clone()
 	e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
 	e.configureTelemetryLocked()
+	e.syncRuntimeLocked()
 	if comment == "" {
 		comment = "commit"
 	}
@@ -2287,6 +2479,9 @@ const helpText = `Commands:
   delete applications application-set <name> [application <application-name>]
   set security nat <snat|dnat|static> <name> ...
   delete security nat <snat|dnat|static> <name>
+  set suricata enabled <true|false> | eve-log <path> | block-alerts <true|false>
+      | block-timeout <seconds> | mode <ids|ips> | failure-policy <pass|drop>
+  set security threat-feed <name> url <url> [interval <seconds>] / delete security threat-feed <name>
   set security ipsec profile <name> zone <zone> interface <vpp-if> local-address <ip> remote-address <ip>
       local-subnet <cidr> remote-subnet <cidr> [local-subnet <cidr> remote-subnet <cidr> ...]
       (pre-shared-key <key> | auth-method rsa-sig certificate <peer-cert>)
@@ -2330,13 +2525,14 @@ const helpText = `Commands:
   show security nat                 NAT rules, translation attempts and failures
   show security ipsec               IPsec profiles and IKEv2 SA status
   show security ipsec sa            detailed IKEv2 SA status
-  show security suricata            Suricata alerts and blocked sources
+  show security suricata            Suricata IDS/IPS status, alerts, blocked sources and flows
+  show security threat-feed         threat intelligence feed status and entries
   show security address-book        configured address books
   show security applications        configured applications and application sets
   show system events                recent session start/close events
   show system status                daemon, HA and conntrack status
   Legacy shorthand aliases (set policy, set zone, set interface, set address-book,
   set application, set application-set, set nat, set ipsec, set suricata,
-  set management, set flow) remain supported.
+  set threat-feed, set management, set flow) remain supported.
   exit / quit                       leave configuration mode or quit
 `
