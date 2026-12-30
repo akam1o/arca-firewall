@@ -11,10 +11,14 @@ Environment=ARCA_WEB_ADDR=
 Environment=ARCA_WEB_TLS_CERT=/etc/arca-firewall/web-tls.crt
 Environment=ARCA_WEB_TLS_KEY=/etc/arca-firewall/web-tls.key
 Environment=ARCA_WEB_USERS=/etc/arca-firewall/web_users
+Environment=ARCA_REST_ADDR=
+Environment=ARCA_REST_TLS_CERT=/etc/arca-firewall/web-tls.crt
+Environment=ARCA_REST_TLS_KEY=/etc/arca-firewall/web-tls.key
+Environment=ARCA_REST_USERS=/etc/arca-firewall/web_users
 EnvironmentFile=-/etc/arca-firewall/netconf.env
 EnvironmentFile=-/etc/arca-firewall/web.env
 EnvironmentFile=-/etc/arca-firewall/ha.env
-ExecStart=/usr/bin/arca-firewalld --socket /run/arca-firewall/arcafw.sock --config /etc/arca-firewall/config.json --state /var/lib/arca-firewall/state.json --hooks-dir /run/arca-firewall --metrics-addr 127.0.0.1:9101 --netconf-addr ${ARCA_NETCONF_ADDR} --web-addr ${ARCA_WEB_ADDR} --web-tls-cert ${ARCA_WEB_TLS_CERT} --web-tls-key ${ARCA_WEB_TLS_KEY} --web-users ${ARCA_WEB_USERS}
+ExecStart=/usr/bin/arca-firewalld --socket /run/arca-firewall/arcafw.sock --config /etc/arca-firewall/config.json --state /var/lib/arca-firewall/state.json --hooks-dir /run/arca-firewall --metrics-addr 127.0.0.1:9101 --netconf-addr ${ARCA_NETCONF_ADDR} --web-addr ${ARCA_WEB_ADDR} --web-tls-cert ${ARCA_WEB_TLS_CERT} --web-tls-key ${ARCA_WEB_TLS_KEY} --web-users ${ARCA_WEB_USERS} --rest-addr ${ARCA_REST_ADDR} --rest-tls-cert ${ARCA_REST_TLS_CERT} --rest-tls-key ${ARCA_REST_TLS_KEY} --rest-users ${ARCA_REST_USERS}
 RuntimeDirectory=arca-firewall
 RuntimeDirectoryMode=0750
 ConfigurationDirectory=arca-firewall

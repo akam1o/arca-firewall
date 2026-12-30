@@ -15,6 +15,7 @@ import (
 	"github.com/akam1o/arca-firewall/internal/grpcapi"
 	"github.com/akam1o/arca-firewall/internal/ha"
 	"github.com/akam1o/arca-firewall/internal/netconf"
+	"github.com/akam1o/arca-firewall/internal/restapi"
 	"github.com/akam1o/arca-firewall/internal/suricata"
 	"github.com/akam1o/arca-firewall/internal/webui"
 )
@@ -36,6 +37,10 @@ func main() {
 	webTLSCert := flag.String("web-tls-cert", "/etc/arca-firewall/web-tls.crt", "Web UI TLS certificate path")
 	webTLSKey := flag.String("web-tls-key", "/etc/arca-firewall/web-tls.key", "Web UI TLS private key path")
 	webUsers := flag.String("web-users", "/etc/arca-firewall/web_users", "Web UI users file (username:password or username:sha256:<hex>)")
+	restAddr := flag.String("rest-addr", "", "REST API HTTPS listen address (empty disables)")
+	restTLSCert := flag.String("rest-tls-cert", "/etc/arca-firewall/web-tls.crt", "REST API TLS certificate path")
+	restTLSKey := flag.String("rest-tls-key", "/etc/arca-firewall/web-tls.key", "REST API TLS private key path")
+	restUsers := flag.String("rest-users", "/etc/arca-firewall/web_users", "REST API users file (username:password or username:sha256:<hex>)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -106,6 +111,18 @@ func main() {
 		}
 	}
 
+	var restServer *restapi.Server
+	if *restAddr != "" {
+		users, err := webui.LoadUsers(*restUsers)
+		if err != nil {
+			logger.Fatalf("load REST API users: %v", err)
+		}
+		restServer = restapi.NewServer(*restAddr, *restTLSCert, *restTLSKey, users, engine, logger)
+		if err := restServer.Start(); err != nil {
+			logger.Fatalf("start REST API: %v", err)
+		}
+	}
+
 	var metricsServer *http.Server
 	if *metricsAddr != "" {
 		mux := http.NewServeMux()
@@ -173,6 +190,9 @@ func main() {
 	}
 	if webServer != nil {
 		_ = webServer.Close()
+	}
+	if restServer != nil {
+		_ = restServer.Close()
 	}
 	if metricsServer != nil {
 		_ = metricsServer.Close()

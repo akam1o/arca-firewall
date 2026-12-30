@@ -1,0 +1,426 @@
+// Package restapi implements the authenticated HTTPS REST API for arca-firewall.
+package restapi
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/akam1o/arca-firewall/internal/config"
+	"github.com/akam1o/arca-firewall/internal/webui"
+)
+
+// Engine is the daemon interface used by the REST API.
+type Engine interface {
+	RESTConfig(author string, includeSecrets bool) (ConfigResponse, error)
+	RESTValidate(author string, cfg config.Config) (ValidateResult, error)
+	RESTApply(author string, cfg config.Config, comment string) (ApplyResult, error)
+	WebSnapshot(author string) (webui.Snapshot, error)
+	RecordAudit(author, action, detail string, err error)
+}
+
+// Server serves the REST API over HTTPS.
+type Server struct {
+	addr     string
+	certFile string
+	keyFile  string
+	users    map[string]string
+	engine   Engine
+	logger   *log.Logger
+	mux      *http.ServeMux
+	httpSrv  *http.Server
+	listener net.Listener
+}
+
+func NewServer(addr, certFile, keyFile string, users map[string]string, engine Engine, logger *log.Logger) *Server {
+	if logger == nil {
+		logger = log.New(os.Stderr, "arca-restapi: ", log.LstdFlags)
+	}
+	s := &Server{addr: addr, certFile: certFile, keyFile: keyFile, users: users, engine: engine, logger: logger}
+	s.routes()
+	return s
+}
+
+func (s *Server) Handler() http.Handler { return s.mux }
+
+func (s *Server) Start() error {
+	if strings.TrimSpace(s.addr) == "" {
+		return fmt.Errorf("REST API address is empty")
+	}
+	if strings.TrimSpace(s.certFile) == "" || strings.TrimSpace(s.keyFile) == "" {
+		return fmt.Errorf("REST API TLS certificate and key are required")
+	}
+	if len(s.users) == 0 {
+		return fmt.Errorf("REST API authentication users are required")
+	}
+	cert, err := tls.LoadX509KeyPair(s.certFile, s.keyFile)
+	if err != nil {
+		return fmt.Errorf("load REST API TLS certificate: %w", err)
+	}
+	ln, err := net.Listen("tcp", s.addr)
+	if err != nil {
+		return err
+	}
+	tlsLn := tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+	s.listener = tlsLn
+	s.httpSrv = &http.Server{
+		Handler: s.mux, ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second,
+	}
+	go func() {
+		s.logger.Printf("REST API listening on https://%s", tlsLn.Addr().String())
+		if err := s.httpSrv.Serve(tlsLn); err != nil && err != http.ErrServerClosed {
+			s.logger.Printf("REST API server error: %v", err)
+		}
+	}()
+	return nil
+}
+
+func (s *Server) Addr() string {
+	if s.listener == nil {
+		return ""
+	}
+	return s.listener.Addr().String()
+}
+
+func (s *Server) Close() error {
+	if s.httpSrv != nil {
+		return s.httpSrv.Close()
+	}
+	if s.listener != nil {
+		return s.listener.Close()
+	}
+	return nil
+}
+
+func (s *Server) routes() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/health", s.auth(s.handleHealth))
+	mux.HandleFunc("GET /api/v1/status", s.auth(s.handleStatus))
+	mux.HandleFunc("GET /api/v1/config", s.auth(s.handleGetConfig))
+	mux.HandleFunc("PUT /api/v1/config", s.auth(s.handlePutConfig))
+	mux.HandleFunc("POST /api/v1/validate", s.auth(s.handleValidate))
+	mux.HandleFunc("GET /api/v1/sessions", s.auth(s.handleSessions))
+	mux.HandleFunc("GET /api/v1/policies", s.auth(s.handlePolicies))
+	mux.HandleFunc("GET /api/v1/nat", s.auth(s.handleNAT))
+	mux.HandleFunc("GET /api/v1/zones", s.auth(s.handleZones))
+	mux.HandleFunc("GET /api/v1/network", s.auth(s.handleNetwork))
+	mux.HandleFunc("GET /api/v1/system", s.auth(s.handleSystem))
+	mux.HandleFunc("GET /api/v1/audit", s.auth(s.handleAudit))
+	s.mux = mux
+}
+
+func (s *Server) checkPassword(user, pass string) bool {
+	stored, ok := s.users[user]
+	if !ok {
+		return false
+	}
+	if strings.HasPrefix(stored, "sha256:") {
+		want, err := hex.DecodeString(strings.TrimPrefix(stored, "sha256:"))
+		if err != nil {
+			return false
+		}
+		sum := sha256.Sum256([]byte(pass))
+		return subtle.ConstantTimeCompare(sum[:], want) == 1
+	}
+	return subtle.ConstantTimeCompare([]byte(stored), []byte(pass)) == 1
+}
+
+func (s *Server) auth(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		if !ok || user == "" || !s.checkPassword(user, pass) {
+			w.Header().Set("WWW-Authenticate", `Basic realm="arca-firewall-rest", charset="UTF-8"`)
+			s.writeError(w, http.StatusUnauthorized, fmt.Errorf("authentication required"))
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		next(w, r, user)
+	}
+}
+
+func (s *Server) writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) writeError(w http.ResponseWriter, code int, err error) {
+	s.writeJSON(w, code, map[string]any{"ok": false, "error": err.Error()})
+}
+
+func errorStatus(err error) int {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "permission denied"), strings.Contains(msg, "RBAC"):
+		return http.StatusForbidden
+	case strings.Contains(msg, "candidate changed"):
+		return http.StatusConflict
+	case strings.Contains(msg, "apply failed"):
+		return http.StatusInternalServerError
+	default:
+		return http.StatusBadRequest
+	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request, user string) {
+	s.writeJSON(w, 200, map[string]any{"status": "ok"})
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, user string) {
+	snap, err := s.engine.WebSnapshot(user)
+	if err != nil {
+		s.writeError(w, 500, err)
+		return
+	}
+	cfg, err := s.engine.RESTConfig(user, false)
+	if err != nil {
+		s.writeError(w, errorStatus(err), err)
+		return
+	}
+	s.writeJSON(w, 200, map[string]any{
+		"system": snap.System, "dashboard": snap.Dashboard,
+		"config_hash": cfg.Hash, "revision": cfg.Revision,
+	})
+}
+
+func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request, user string) {
+	include := strings.EqualFold(r.URL.Query().Get("include_secrets"), "true") || r.URL.Query().Get("include_secrets") == "1"
+	cfg, err := s.engine.RESTConfig(user, include)
+	if err != nil {
+		s.writeError(w, errorStatus(err), err)
+		return
+	}
+	s.writeJSON(w, 200, cfg)
+}
+
+type applyRequest struct {
+	Format  string          `json:"format"`
+	Config  json.RawMessage `json:"config"`
+	Content string          `json:"content"`
+	Comment string          `json:"comment"`
+	DryRun  bool            `json:"dry_run"`
+}
+
+func parseConfigRequest(body []byte) (config.Config, applyRequest, error) {
+	var req applyRequest
+	if len(strings.TrimSpace(string(body))) == 0 {
+		return config.Config{}, req, fmt.Errorf("request body is required")
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(body, &top); err != nil {
+		return config.Config{}, req, fmt.Errorf("invalid JSON request: %w", err)
+	}
+	wrapper := false
+	for _, k := range []string{"format", "config", "content", "comment", "dry_run"} {
+		if _, ok := top[k]; ok {
+			wrapper = true
+			break
+		}
+	}
+	if wrapper {
+		if err := json.Unmarshal(body, &req); err != nil {
+			return config.Config{}, req, fmt.Errorf("invalid request: %w", err)
+		}
+	} else {
+		req.Config = append(json.RawMessage(nil), body...)
+	}
+	format := strings.ToLower(strings.TrimSpace(req.Format))
+	if format == "" {
+		if len(req.Config) > 0 {
+			format = "json"
+		} else if req.Content != "" {
+			format = "set"
+		} else {
+			return config.Config{}, req, fmt.Errorf("either config (JSON) or content (set commands) is required")
+		}
+	}
+	var cfg config.Config
+	switch format {
+	case "json":
+		raw := []byte(req.Config)
+		if len(raw) == 0 {
+			return config.Config{}, req, fmt.Errorf("config is required for format json")
+		}
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return config.Config{}, req, fmt.Errorf("parse configuration: %w", err)
+		}
+		cfg.EnsureDefaults()
+		cfg.Normalize()
+	case "set", "cli":
+		if strings.TrimSpace(req.Content) == "" {
+			return config.Config{}, req, fmt.Errorf("content is required for format set")
+		}
+		cfg = config.NewDefault()
+		if err := cfg.ApplyConfigContent(req.Content); err != nil {
+			return config.Config{}, req, fmt.Errorf("parse configuration commands: %w", err)
+		}
+		cfg.EnsureDefaults()
+		cfg.Normalize()
+	default:
+		return config.Config{}, req, fmt.Errorf("unsupported format %q (want json or set)", req.Format)
+	}
+	return cfg, req, nil
+}
+
+func (s *Server) readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20+1))
+	if err != nil {
+		s.writeError(w, 400, fmt.Errorf("read request body: %w", err))
+		return nil, false
+	}
+	if len(body) > 8<<20 {
+		s.writeError(w, 413, fmt.Errorf("request body exceeds 8 MiB"))
+		return nil, false
+	}
+	return body, true
+}
+
+func (s *Server) handleValidate(w http.ResponseWriter, r *http.Request, user string) {
+	body, ok := s.readBody(w, r)
+	if !ok {
+		return
+	}
+	cfg, _, err := parseConfigRequest(body)
+	if err != nil {
+		s.writeError(w, 400, err)
+		return
+	}
+	res, err := s.engine.RESTValidate(user, cfg)
+	if err != nil {
+		s.writeError(w, errorStatus(err), err)
+		return
+	}
+	s.writeJSON(w, 200, res)
+}
+
+func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request, user string) {
+	body, ok := s.readBody(w, r)
+	if !ok {
+		return
+	}
+	cfg, req, err := parseConfigRequest(body)
+	if err != nil {
+		s.writeError(w, 400, err)
+		return
+	}
+	dryRun := req.DryRun || r.URL.Query().Get("dry_run") == "true" || r.URL.Query().Get("dry_run") == "1"
+	if dryRun {
+		res, err := s.engine.RESTValidate(user, cfg)
+		if err != nil {
+			s.writeError(w, errorStatus(err), err)
+			return
+		}
+		s.writeJSON(w, 200, res)
+		return
+	}
+	res, err := s.engine.RESTApply(user, cfg, req.Comment)
+	if err != nil {
+		s.writeError(w, errorStatus(err), err)
+		return
+	}
+	code := http.StatusOK
+	if res.Changed {
+		code = http.StatusOK
+	}
+	s.writeJSON(w, code, res)
+}
+
+func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request, user string) {
+	snap, err := s.engine.WebSnapshot(user)
+	if err != nil {
+		s.writeError(w, 500, err)
+		return
+	}
+	rows := snap.Sessions
+	if src := r.URL.Query().Get("source"); src != "" {
+		var out []webui.Session
+		for _, row := range rows {
+			if strings.Contains(row.Src, src) {
+				out = append(out, row)
+			}
+		}
+		rows = out
+	}
+	if proto := r.URL.Query().Get("protocol"); proto != "" {
+		var out []webui.Session
+		for _, row := range rows {
+			if strings.EqualFold(row.Protocol, proto) {
+				out = append(out, row)
+			}
+		}
+		rows = out
+	}
+	if lim := r.URL.Query().Get("limit"); lim != "" {
+		if n, err := strconv.Atoi(lim); err == nil && n >= 0 && n < len(rows) {
+			rows = rows[:n]
+		}
+	}
+	s.writeJSON(w, 200, map[string]any{"sessions": rows, "total": len(rows)})
+}
+
+func (s *Server) handlePolicies(w http.ResponseWriter, r *http.Request, user string) {
+	snap, err := s.engine.WebSnapshot(user)
+	if err != nil {
+		s.writeError(w, 500, err)
+		return
+	}
+	s.writeJSON(w, 200, map[string]any{"policies": snap.Policies})
+}
+
+func (s *Server) handleNAT(w http.ResponseWriter, r *http.Request, user string) {
+	snap, err := s.engine.WebSnapshot(user)
+	if err != nil {
+		s.writeError(w, 500, err)
+		return
+	}
+	s.writeJSON(w, 200, map[string]any{"nat_rules": snap.NATRules})
+}
+
+func (s *Server) handleZones(w http.ResponseWriter, r *http.Request, user string) {
+	snap, err := s.engine.WebSnapshot(user)
+	if err != nil {
+		s.writeError(w, 500, err)
+		return
+	}
+	s.writeJSON(w, 200, map[string]any{"zone_matrix": snap.ZoneMatrix})
+}
+
+func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request, user string) {
+	snap, err := s.engine.WebSnapshot(user)
+	if err != nil {
+		s.writeError(w, 500, err)
+		return
+	}
+	s.writeJSON(w, 200, map[string]any{"interfaces": snap.Interfaces})
+}
+
+func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request, user string) {
+	snap, err := s.engine.WebSnapshot(user)
+	if err != nil {
+		s.writeError(w, 500, err)
+		return
+	}
+	s.writeJSON(w, 200, snap.System)
+}
+
+func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request, user string) {
+	snap, err := s.engine.WebSnapshot(user)
+	if err != nil {
+		s.writeError(w, 500, err)
+		return
+	}
+	s.writeJSON(w, 200, map[string]any{"audit": snap.Audit})
+}
