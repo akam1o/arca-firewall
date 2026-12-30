@@ -225,6 +225,8 @@ func completeConfigTargets(verb string, args []string, dyn Dynamic) []Candidate 
 				c("interface", "legacy interface alias"),
 				c("interfaces", "VLAN, LACP, VRF interface settings"),
 				c("vrf", "VRF table"),
+				c("telemetry", "IPFIX/Syslog export settings"),
+				c("telemetry", "IPFIX/Syslog export settings"),
 				c("address-book", "legacy address-book alias"),
 				c("application", "legacy application alias"),
 				c("application-set", "legacy application-set alias"),
@@ -244,6 +246,7 @@ func completeConfigTargets(verb string, args []string, dyn Dynamic) []Candidate 
 			c("interface", "legacy interface alias"),
 			c("interfaces", "VLAN, LACP, VRF interface settings"),
 			c("vrf", "VRF table"),
+			c("telemetry", "IPFIX/Syslog export settings"),
 			c("address-book", "legacy address-book alias"),
 			c("application", "legacy application alias"),
 			c("application-set", "legacy application-set alias"),
@@ -287,6 +290,16 @@ func completeConfigTargets(verb string, args []string, dyn Dynamic) []Candidate 
 	case "vrf":
 		if len(args) == 2 {
 			return list(c("table", "VRF table ID"))
+		}
+	case "telemetry":
+		if len(args) == 1 {
+			return list(c("ipfix", "IPFIX collector"), c("syslog", "Syslog receiver"))
+		}
+		if len(args) == 2 {
+			if args[1] == "ipfix" {
+				return list(c("collector", "collector host"), c("port", "collector port"), c("protocol", "udp or tcp"), c("source-id", "IPFIX source ID"), c("interval", "export interval"))
+			}
+			return list(c("host", "syslog host"), c("port", "syslog port"), c("protocol", "udp or tcp"), c("facility", "syslog facility"))
 		}
 	case "policy":
 		return completeLegacyPolicy(verb, args[1:], dyn)
@@ -691,7 +704,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 			return list(c("compare", "candidate diff"), c("display", "display format"))
 		}
 		if len(args) == 2 && args[1] == "display" {
-			return list(c("set", "set commands"))
+			return list(c("set", "set commands"), c("json", "JSON output"), c("xml", "XML output"))
 		}
 	case "configuration":
 		if len(args) == 1 {
@@ -701,13 +714,14 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 			return list(c("display", "display format"))
 		}
 		if len(args) == 3 && args[1] == "|" && args[2] == "display" {
-			return list(c("set", "set commands"))
+			return list(c("set", "set commands"), c("json", "JSON output"), c("xml", "XML output"))
 		}
 	case "security":
 		if len(args) == 1 {
 			return list(
 				c("policies", "policy table"),
 				c("policy-match", "policy lookup"),
+				c("packet-trace", "predict policy/NAT and compare session"),
 				c("policy-diagnostics", "shadowed/unused policy diagnostics"),
 				c("flow", "flow sessions"),
 				c("nat", "NAT table"),
@@ -722,13 +736,16 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 			return list(c("match", "include matching lines"), c("except", "exclude matching lines"), c("count", "count lines"))
 		}
 		if args[1] == "policies" && len(args) == 2 {
-			return list(c("diagnostics", "shadowed/unused policy diagnostics"))
+			return list(c("diagnostics", "shadowed/unused policy diagnostics"), c("detail", "policy details"), c("from-zone", "filter from-zone"), c("to-zone", "filter to-zone"))
 		}
 		if args[1] == "zones" && len(args) == 2 {
 			return list(c("protection", "zone DoS protection and counters"))
 		}
 		if args[1] == "flow" && len(args) == 2 {
-			return list(c("session", "active sessions"))
+			return list(c("session", "active sessions"), c("trace", "trace a flow"))
+		}
+		if args[1] == "flow" && len(args) == 3 && args[2] == "session" {
+			return list(c("summary", "session summary"), c("top-talkers", "top talkers"), c("source-prefix", "source prefix filter"), c("destination-prefix", "destination prefix filter"), c("source-port", "source port filter"), c("destination-port", "destination port filter"), c("protocol", "protocol filter"))
 		}
 		if args[1] == "ipsec" && len(args) == 2 {
 			return list(c("sa", "IKEv2 SAs"))
@@ -738,7 +755,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		}
 	case "system":
 		if len(args) == 1 {
-			return list(c("status", "daemon status"), c("events", "recent events"))
+			return list(c("status", "daemon status"), c("events", "recent events"), c("telemetry", "IPFIX/Syslog configuration"))
 		}
 		if args[len(args)-1] == "|" {
 			return list(c("match", "include matching lines"), c("except", "exclude matching lines"), c("count", "count lines"))

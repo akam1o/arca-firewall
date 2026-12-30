@@ -22,6 +22,7 @@ import (
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
 	"github.com/akam1o/arca-firewall/internal/suricata"
+	"github.com/akam1o/arca-firewall/internal/telemetry"
 )
 
 // PendingCommit is a confirmed commit waiting for confirmation.
@@ -52,7 +53,10 @@ type Engine struct {
 	// Now returns the current time; nil uses time.Now.
 	Now func() time.Time
 	// HAStatus optionally reports HA state for status output and metrics.
-	HAStatus        func() (text string, enabled bool, active bool)
+	HAStatus func() (text string, enabled bool, active bool)
+	// Syslog and IPFIX are configured from the active telemetry settings.
+	Syslog          *telemetry.SyslogSender
+	IPFIX           *telemetry.IPFIXExporter
 	RecentEvents    []dataplane.SessionEvent
 	Committed       config.Config
 	Candidate       config.Config
@@ -155,6 +159,7 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 		e.lastNATFailures = st.TranslationFailures()
 	}
 	e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
+	e.configureTelemetryLocked()
 	if startupErr != nil {
 		return e, fmt.Errorf("startup data plane apply failed: %w", startupErr)
 	}
@@ -262,6 +267,57 @@ func (e *Engine) RefreshDynamic() {
 	}
 	e.lastDynamicSig = sig
 	e.LastError = ""
+}
+
+func (e *Engine) configureTelemetryLocked() {
+	cfg := e.activeConfigLocked()
+	e.Syslog = nil
+	e.IPFIX = nil
+	if cfg.Telemetry == nil {
+		return
+	}
+	if s := cfg.Telemetry.Syslog; s != nil {
+		proto := s.Protocol
+		if proto == "" {
+			proto = "udp"
+		}
+		e.Syslog = &telemetry.SyslogSender{
+			Network:      proto,
+			Address:      net.JoinHostPort(s.Host, strconv.Itoa(s.Port)),
+			FacilityCode: config.SyslogFacilityCode(s.Facility),
+			AppName:      "arca-firewall",
+		}
+	}
+	if p := cfg.Telemetry.IPFIX; p != nil {
+		proto := p.Protocol
+		if proto == "" {
+			proto = "udp"
+		}
+		e.IPFIX = &telemetry.IPFIXExporter{
+			Collector:      p.Collector,
+			Port:           p.Port,
+			Protocol:       proto,
+			SourceID:       uint32(p.SourceID),
+			ExportInterval: p.Interval,
+		}
+	}
+}
+
+// ExportTelemetry exports current sessions to the configured IPFIX collector.
+func (e *Engine) ExportTelemetry() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.IPFIX == nil {
+		return
+	}
+	sessions, err := e.DP.Sessions(e.activeConfigLocked())
+	if err != nil {
+		e.Logger.Printf("ipfix session query failed: %v", err)
+		return
+	}
+	if err := e.IPFIX.Export(sessions, e.now()); err != nil {
+		e.Logger.Printf("ipfix export failed: %v", err)
+	}
 }
 
 func (e *Engine) load() error {
@@ -460,6 +516,7 @@ func (e *Engine) rollbackActiveLocked() error {
 	}
 	e.Candidate = e.Committed.Clone()
 	e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
+	e.configureTelemetryLocked()
 	e.clearFailClosedLocked()
 	_ = e.persistLocked()
 	return nil
@@ -496,6 +553,18 @@ func (e *Engine) PollEvents() {
 			if ev.Kind != "START" && p.LogSessionClose {
 				e.Logger.Printf("session-close rule=%s proto=%s source=%s destination=%s reason=%s",
 					ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort), ev.Reason)
+			}
+		}
+		if e.Syslog != nil {
+			msg := fmt.Sprintf("session event=%s rule=%s proto=%s source=%s destination=%s translated-source=%s translated-destination=%s reason=%s",
+				ev.Kind, ev.Rule, ev.Protocol, ep(ev.Src, ev.SrcPort), ep(ev.Dst, ev.DstPort),
+				ep(ev.TransSrc, ev.TransSrcPort), ep(ev.TransDst, ev.TransDstPort), ev.Reason)
+			ts := e.now()
+			if ev.Timestamp > 0 {
+				ts = time.Unix(ev.Timestamp, 0)
+			}
+			if err := e.Syslog.Send(msg, ts); err != nil {
+				e.Logger.Printf("syslog send failed: %v", err)
 			}
 		}
 		e.RecentEvents = append(e.RecentEvents, ev)
@@ -1127,7 +1196,11 @@ func (e *Engine) ExecuteForContext(owner, line, mode string, ctx []string) (stri
 		}
 		return "", nil
 	case "show":
-		base, pipeline := splitPipeline(tokens)
+		clean, format := extractDisplayFormat(tokens)
+		if format != "" {
+			return e.showStructuredLocked(clean, mode, ctx, format)
+		}
+		base, pipeline := splitPipeline(clean)
 		out, err := e.showLocked(base, mode, ctx)
 		if err != nil {
 			return "", err
@@ -1137,7 +1210,11 @@ func (e *Engine) ExecuteForContext(owner, line, mode string, ctx []string) (stri
 		if len(tokens) < 2 {
 			return "", fmt.Errorf("usage: run show ...")
 		}
-		base, pipeline := splitPipeline(tokens[1:])
+		clean, format := extractDisplayFormat(tokens[1:])
+		if format != "" {
+			return e.showStructuredLocked(clean, "operational", nil, format)
+		}
+		base, pipeline := splitPipeline(clean)
 		out, err := e.showLocked(base, "operational", nil)
 		if err != nil {
 			return "", err
@@ -1323,13 +1400,13 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		tokens[1] = kw
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
-		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ipsec", "suricata", "address-book", "applications", "zones")
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ipsec", "suricata", "address-book", "applications", "zones", "packet-trace")
 		if err != nil {
 			return "", fmt.Errorf("unknown show security command: %v", err)
 		}
 		tokens[2] = kw
 		if kw == "flow" && len(tokens) >= 4 && tokens[3] != "|" {
-			sub, err := resolveToken(tokens[3], "session")
+			sub, err := resolveToken(tokens[3], "session", "trace")
 			if err != nil {
 				return "", fmt.Errorf("unknown show security flow command: %v", err)
 			}
@@ -1344,7 +1421,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		}
 	}
 	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] != "|" {
-		sub, err := resolveToken(tokens[2], "status", "events")
+		sub, err := resolveToken(tokens[2], "status", "events", "telemetry")
 		if err != nil {
 			return "", fmt.Errorf("unknown show system command: %v", err)
 		}
@@ -1401,7 +1478,10 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		return e.showPolicyDiagnosticsLocked(mode)
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "policies" {
-		return e.showPoliciesLocked(mode)
+		return e.showPoliciesLocked(mode, tokens[3:])
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "packet-trace" {
+		return e.showPacketTraceLocked(tokens[3:], mode)
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "policy-match" {
 		return e.showPolicyMatchLocked(tokens[3:], mode)
@@ -1417,13 +1497,19 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		return e.showSuricataLocked()
 	}
 	if len(tokens) >= 4 && tokens[1] == "security" && tokens[2] == "flow" && tokens[3] == "session" {
-		return e.showSessionsLocked()
+		return e.showSessionsLocked(tokens[4:])
+	}
+	if len(tokens) >= 4 && tokens[1] == "security" && tokens[2] == "flow" && tokens[3] == "trace" {
+		return e.showPacketTraceLocked(tokens[4:], mode)
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "address-book" {
 		return e.showAddressBooksLocked()
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && (tokens[2] == "applications" || tokens[2] == "application-sets") {
 		return e.showApplicationsLocked()
+	}
+	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] == "telemetry" {
+		return e.showTelemetryLocked(mode)
 	}
 	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] == "events" {
 		return e.showEventsLocked()
@@ -1432,41 +1518,6 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		return e.showStatusLocked()
 	}
 	return "", fmt.Errorf("unknown show command %q", strings.Join(tokens, " "))
-}
-
-func (e *Engine) showPoliciesLocked(mode string) (string, error) {
-	cfg := e.activeConfigLocked()
-	if mode == "configure" {
-		cfg = e.Candidate
-	}
-	counters, err := e.DP.Counters()
-	if err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "POLICY\tFROM\tTO\tMATCH\tACTION\tSTATUS\tHITS")
-	for _, p := range cfg.Policies {
-		match := cfg.PolicyMatchText(p)
-		prefix := dataplane.RuleCommentPrefix
-		if p.Action == "deny" {
-			prefix = dataplane.DenyCommentPrefix
-		}
-		hits := counters[prefix+p.CommentKey()]
-		status := "active"
-		if p.Inactive {
-			status = "inactive"
-		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%d\n", p.Key(), p.FromZone, p.ToZone, match, p.Action, status, hits)
-	}
-	w.Flush()
-	fmt.Fprintf(&b, "Default transit drops: %d\n", counters[dataplane.DefaultDropComment])
-	fmt.Fprintf(&b, "Management default drops: %d\n", counters[dataplane.InputDropComment])
-	if st, err := e.DP.ConntrackStats(); err == nil {
-		fmt.Fprintf(&b, "Session table: %d/%d\n", st.Count, st.Max)
-		fmt.Fprintf(&b, "Session table full drops: %d\n", st.TableFullDrops())
-	}
-	return b.String(), nil
 }
 
 func (e *Engine) showZoneProtectionLocked(mode string) (string, error) {
@@ -1546,30 +1597,6 @@ func (e *Engine) showPolicyDiagnosticsLocked(mode string) (string, error) {
 			h = strconv.FormatUint(d.Hits, 10)
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.Key, d.FromZone, d.ToZone, d.Status, shadowedBy, h, d.Reason)
-	}
-	w.Flush()
-	return b.String(), nil
-}
-
-func (e *Engine) showSessionsLocked() (string, error) {
-	cfg := e.activeConfigLocked()
-	sessions, err := e.DP.Sessions(cfg)
-	if err != nil {
-		return "", err
-	}
-	if len(sessions) == 0 {
-		return "No active sessions.", nil
-	}
-	var b strings.Builder
-	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "SOURCE\tDESTINATION\tTRANSLATED SOURCE\tTRANSLATED DESTINATION\tPROTOCOL\tRULE\tEXPIRES\tREASON")
-	for _, s := range sessions {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%ds\t%s\n",
-			formatEndpoint(s.Src, s.SrcPort),
-			formatEndpoint(s.Dst, s.DstPort),
-			formatEndpoint(s.TransSrc, s.TransSrcPort),
-			formatEndpoint(s.TransDst, s.TransDstPort),
-			s.Protocol, s.Rule, s.Expires, sessionReason(cfg, s))
 	}
 	w.Flush()
 	return b.String(), nil
@@ -2002,6 +2029,7 @@ func (e *Engine) commitLocked(tokens []string) (string, error) {
 		}
 		e.Candidate = next.Clone()
 		e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
+		e.configureTelemetryLocked()
 		e.schedulePendingLocked()
 		if err := e.persistLocked(); err != nil {
 			return "", fmt.Errorf("persist state: %w", err)
@@ -2024,6 +2052,7 @@ func (e *Engine) commitLocked(tokens []string) (string, error) {
 	e.Committed = next.Clone()
 	e.Candidate = e.Committed.Clone()
 	e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
+	e.configureTelemetryLocked()
 	if e.Pending != nil {
 		if e.timer != nil {
 			e.timer.Stop()
@@ -2103,7 +2132,12 @@ const helpText = `Commands:
   show security zones protection    per-zone DoS thresholds and drop counters
   show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp|icmpv6>
       source <ip> destination <ip> [destination-port <port>]
-  show security flow session        active sessions with original/translated endpoints, rule, expiry and reason
+  show security flow session [summary|top-talkers [N]] [source-prefix <cidr>] [destination-prefix <cidr>] [source-port <p>] [destination-port <p>] [protocol <proto>]
+  show security flow trace ...      predict policy/NAT and compare with observed session
+  show security packet-trace ...    alias for flow trace
+  show security policies [detail] [from-zone <zone>] [to-zone <zone>]
+  show security flow session ... | display json|xml / | no-more
+  show system telemetry             IPFIX/Syslog exporter configuration
   show security nat                 NAT rules, translation attempts and failures
   show security ipsec               IPsec profiles and IKEv2 SA status
   show security ipsec sa            detailed IKEv2 SA status

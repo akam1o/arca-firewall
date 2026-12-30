@@ -3,10 +3,12 @@ package daemon
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1080,5 +1082,213 @@ func TestShowZoneProtectionAndMetrics(t *testing.T) {
 		if !strings.Contains(metrics, want) {
 			t.Errorf("metrics missing %q:\n%s", want, metrics)
 		}
+	}
+}
+
+func TestShowPoliciesFiltersDetailAndStructured(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	base := strings.Join([]string{
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone mgmt",
+		"set security policies from-zone trust to-zone untrust policy allow-https match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-https description allow web",
+		"set security policies from-zone trust to-zone untrust policy allow-https then permit",
+		"set security policies from-zone mgmt to-zone local policy allow-ssh match protocol tcp destination-port 22",
+		"set security policies from-zone mgmt to-zone local policy allow-ssh then permit",
+	}, "\n")
+	if _, err := e.LoadFor("", "load set", base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	dp.counters = map[string]uint64{dataplane.RuleCommentPrefix + "trust|untrust|allow-https": 11}
+	out, err := e.Execute("show security policies from-zone trust to-zone untrust", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "allow-https") || strings.Contains(out, "allow-ssh") || !strings.Contains(out, "11") {
+		t.Fatalf("policy zone filter failed:\n%s", out)
+	}
+	out, err = e.Execute("show security policies detail from-zone trust to-zone untrust", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Policy: trust/untrust/allow-https", "Description: allow web", "Hits: 11", "Diagnostic:"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("policy detail missing %q:\n%s", want, out)
+		}
+	}
+	out, err = e.Execute("show security policies from-zone trust to-zone untrust | display json", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed []map[string]any
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("policy json invalid: %v\n%s", err, out)
+	}
+	if len(parsed) != 1 || parsed[0]["key"] != "trust/untrust/allow-https" || parsed[0]["hits"].(float64) != 11 {
+		t.Fatalf("unexpected policy json: %+v", parsed)
+	}
+	out, err = e.Execute("show security policies | display xml | no-more", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "<policies>") || !strings.Contains(out, "<key>trust/untrust/allow-https</key>") {
+		t.Fatalf("policy xml invalid:\n%s", out)
+	}
+}
+
+func TestShowSessionsFiltersSummaryTopTalkersAndStructured(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	dp.sessions = []dataplane.Session{
+		{Protocol: "tcp", Src: "192.0.2.10", SrcPort: "40000", Dst: "198.51.100.10", DstPort: "443", Rule: "trust/untrust/allow-https", Expires: 100, Packets: 10, Bytes: 1000},
+		{Protocol: "tcp", Src: "192.0.2.20", SrcPort: "40001", Dst: "198.51.100.20", DstPort: "443", Rule: "trust/untrust/allow-https", Expires: 200, Packets: 2, Bytes: 200},
+		{Protocol: "udp", Src: "192.0.2.10", SrcPort: "5000", Dst: "203.0.113.10", DstPort: "53", Rule: "trust/untrust/allow-dns", Expires: 30, Packets: 1, Bytes: 100},
+	}
+	out, err := e.Execute("show security flow session protocol tcp destination-port 443 source-prefix 192.0.2.0/24", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "192.0.2.10:40000") || !strings.Contains(out, "192.0.2.20:40001") || strings.Contains(out, "allow-dns") {
+		t.Fatalf("session filter failed:\n%s", out)
+	}
+	out, err = e.Execute("show security flow session summary", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var summaryLine string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "trust/untrust/allow-https ") {
+			summaryLine = line
+		}
+	}
+	if !strings.Contains(out, "trust/untrust/allow-https") || !strings.Contains(out, "tcp") || strings.Join(strings.Fields(summaryLine)[2:], ",") != "2,12,1200" {
+		t.Fatalf("session summary failed: %q\n%s", summaryLine, out)
+	}
+	out, err = e.Execute("show security flow session top-talkers 1", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[1], "192.0.2.10") || !strings.Contains(lines[1], "1100") {
+		t.Fatalf("top talkers failed:\n%s", out)
+	}
+	out, err = e.Execute("show security flow session protocol udp | display json", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed []map[string]any
+	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
+		t.Fatalf("session json invalid: %v\n%s", err, out)
+	}
+	if len(parsed) != 1 || parsed[0]["protocol"] != "udp" || parsed[0]["bytes"].(float64) != 100 {
+		t.Fatalf("unexpected session json: %+v", parsed)
+	}
+}
+
+func TestPacketTraceCommandWithObservedSession(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	base := strings.Join([]string{
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone trust interfaces eth1",
+		"set security zones security-zone untrust interfaces eth2",
+		"set security policies from-zone trust to-zone untrust policy allow-https match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-https then permit",
+		"set security nat snat snat1 from-zone trust to-zone untrust protocol tcp destination-port 443 translate source 198.51.100.1",
+	}, "\n")
+	if _, err := e.LoadFor("", "load set", base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	dp.sessions = []dataplane.Session{{
+		Protocol: "tcp", Src: "192.0.2.10", SrcPort: "40000", Dst: "203.0.113.10", DstPort: "443",
+		TransSrc: "198.51.100.1", TransSrcPort: "40001", TransDst: "203.0.113.10", TransDstPort: "443",
+		Rule: "trust/untrust/allow-https", Expires: 60, Packets: 3, Bytes: 300,
+	}}
+	out, err := e.Execute("show security packet-trace in-interface eth1 to-zone untrust protocol tcp source 192.0.2.10 source-port 40000 destination 203.0.113.10 destination-port 443", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Predicted action: permit",
+		"Applied rule: trust/untrust/allow-https",
+		"NAT prediction: rule=snat1 kind=snat",
+		"Observed session: rule=trust/untrust/allow-https",
+		"Observed match: yes",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("packet trace missing %q:\n%s", want, out)
+		}
+	}
+	out, err = e.Execute("show security flow trace from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 203.0.113.10 destination-port 80", "operational")
+	if err != nil || !strings.Contains(out, "Predicted action: deny") {
+		t.Fatalf("flow trace deny failed: %v\n%s", err, out)
+	}
+}
+
+func TestEngineTelemetrySyslogAndIPFIX(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	sysConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sysConn.Close()
+	ipfixConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ipfixConn.Close()
+	sysPort := sysConn.LocalAddr().(*net.UDPAddr).Port
+	ipfixPort := ipfixConn.LocalAddr().(*net.UDPAddr).Port
+	base := strings.Join([]string{
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security policies from-zone trust to-zone untrust policy allow-https match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-https then permit",
+		fmt.Sprintf("set telemetry syslog host 127.0.0.1 port %d protocol udp facility local0", sysPort),
+		fmt.Sprintf("set telemetry ipfix collector 127.0.0.1 port %d protocol udp source-id 3 interval 1", ipfixPort),
+	}, "\n")
+	if _, err := e.LoadFor("", "load set", base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if e.Syslog == nil || e.IPFIX == nil {
+		t.Fatalf("telemetry senders not configured: syslog=%v ipfix=%v", e.Syslog, e.IPFIX)
+	}
+	dp.events = []dataplane.SessionEvent{{Kind: "START", Protocol: "tcp", Src: "192.0.2.10", SrcPort: "40000", Dst: "198.51.100.10", DstPort: "443", Rule: "trust/untrust/allow-https", Timestamp: 1700000000}}
+	e.PollEvents()
+	_ = sysConn.SetReadDeadline(time.Now().Add(time.Second))
+	buf := make([]byte, 2048)
+	n, _, err := sysConn.ReadFrom(buf)
+	if err != nil {
+		t.Fatalf("syslog not received: %v", err)
+	}
+	if !strings.Contains(string(buf[:n]), "session event=START rule=trust/untrust/allow-https") {
+		t.Fatalf("unexpected syslog: %q", string(buf[:n]))
+	}
+	dp.sessions = []dataplane.Session{{Protocol: "tcp", Src: "192.0.2.10", SrcPort: "40000", Dst: "198.51.100.10", DstPort: "443", Rule: "trust/untrust/allow-https", Packets: 4, Bytes: 400}}
+	e.ExportTelemetry()
+	_ = ipfixConn.SetReadDeadline(time.Now().Add(time.Second))
+	n, _, err = ipfixConn.ReadFrom(buf)
+	if err != nil {
+		t.Fatalf("ipfix not received: %v", err)
+	}
+	if n < 16 || buf[0] != 0 || buf[1] != 10 {
+		t.Fatalf("unexpected ipfix packet: n=%d header=%x", n, buf[:4])
+	}
+	out, err := e.Execute("show system telemetry", "operational")
+	if err != nil || !strings.Contains(out, "IPFIX:") || !strings.Contains(out, "Syslog:") {
+		t.Fatalf("show telemetry failed: %v\n%s", err, out)
 	}
 }
