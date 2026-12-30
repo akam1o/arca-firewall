@@ -27,7 +27,7 @@ Versions indicate the proposed order of work. Release dates remain open. We aim 
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.23 | Web UI, dashboard, session viewer | Let read-only users trace sessions to rules and NAT mappings while denying configuration changes. |
+| v0.23.0 | [Web UI mockups and workflows](docs/web-ui.md): monitoring, session tracing, candidate editing and commits | Let read-only users trace sessions to policies and NAT mappings while denying changes. Verify Compare, Commit Check, Commit Confirmed and Commit as an admin, including automatic rollback on timeout. |
 | v0.24 | REST API, Terraform, Ansible | Reapplying identical configuration produces no changes. Invalid updates leave the running configuration intact. |
 | v0.25 | FRR integration, BGP, OSPF, BFD | Verify route learning, withdrawal and convergence after failure. Apply the correct zone policy after route changes. |
 | v0.26 | Production readiness tests | Publish conditions, results and known limitations for sustained load, recovery, upgrade and downgrade tests on each supported platform. |

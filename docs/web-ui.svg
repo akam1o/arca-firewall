@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 742" role="img" aria-labelledby="title">
+  <title id="title">arca-firewall: session investigation and candidate review</title>
+  <style>
+    text{font:15px Arial,sans-serif;fill:#20344d}
+    .nav{fill:#c4d3e8}.white{fill:white}.strong{font-weight:bold}
+    .label{font-size:13px;fill:#546982}.head{font-size:21px;font-weight:bold}
+    .value{font-size:26px;font-weight:bold}.mono{font:14px monospace}
+    .green{fill:#087459}.blue{fill:#1659bd}
+  </style>
+  <rect width="1080" height="742" fill="#edf2f8"/>
+  <rect width="184" height="742" fill="#14253e"/>
+  <text x="20" y="37" class="head white">arca-firewall</text>
+  <text x="22" y="95" class="nav">Dashboard</text>
+  <text x="22" y="149" class="nav strong">Monitor</text>
+  <rect x="12" y="164" width="160" height="36" rx="6" fill="#225eb9"/>
+  <text x="36" y="187" class="white">Sessions</text>
+  <text x="36" y="226" class="nav">Top Talkers</text>
+  <text x="22" y="281" class="nav strong">Security</text>
+  <text x="36" y="317" class="nav">Policies</text>
+  <text x="36" y="353" class="nav">Zone Matrix</text>
+  <text x="36" y="389" class="nav">NAT</text>
+  <text x="22" y="447" class="nav">Network</text>
+  <text x="22" y="485" class="nav">System</text>
+  <text x="22" y="553" class="nav strong">Configuration</text>
+  <rect x="184" width="896" height="56" fill="white"/>
+  <text x="208" y="35" class="strong">fw01.example.com</text>
+  <text x="372" y="35" class="green">●  HA Active</text>
+  <text x="1056" y="35" text-anchor="end">admin</text>
+  <g fill="white">
+    <rect x="208" y="76" width="272" height="94" rx="8"/>
+    <rect x="496" y="76" width="272" height="94" rx="8"/>
+    <rect x="784" y="76" width="272" height="94" rx="8"/>
+    <rect x="208" y="190" width="510" height="312" rx="8"/>
+    <rect x="734" y="190" width="322" height="312" rx="8"/>
+    <rect x="208" y="522" width="848" height="198" rx="8"/>
+  </g>
+  <text x="228" y="105" class="label">ACTIVE SESSIONS</text>
+  <text x="228" y="144" class="value">125,438</text>
+  <text x="345" y="143" class="label">/ 1,000,000</text>
+  <text x="516" y="105" class="label">THROUGHPUT</text>
+  <text x="516" y="144" class="value">4.2 Gbps</text>
+  <path d="M642 142l15 -10 12 5 15 -21 15 17 14 -9 13 4 23 -24" stroke="#098a78" stroke-width="3" fill="none"/>
+  <text x="804" y="105" class="label">THREAT ALERTS · 1 HOUR</text>
+  <text x="804" y="144" class="value">128</text>
+  <text x="228" y="225" class="head">Sessions</text>
+  <rect x="228" y="243" width="470" height="37" rx="5" fill="#f4f7fb" stroke="#d4dfec"/>
+  <text x="241" y="267" class="mono">source: 192.168.1.10</text>
+  <text x="228" y="312" class="label">DESTINATION</text>
+  <text x="425" y="312" class="label">POLICY</text>
+  <text x="611" y="312" class="label">TRAFFIC</text>
+  <rect x="216" y="326" width="494" height="44" rx="4" fill="#e4efff"/>
+  <text x="228" y="353" class="mono blue">203.0.113.10:443</text>
+  <text x="425" y="353" class="blue">allow-web</text>
+  <text x="611" y="353">1.2 GB</text>
+  <text x="228" y="398" class="mono">192.0.2.53:53</text>
+  <text x="425" y="398">allow-dns</text>
+  <text x="611" y="398">128 KB</text>
+  <text x="228" y="443" class="mono">203.0.113.20:443</text>
+  <text x="425" y="443">allow-web</text>
+  <text x="611" y="443">843 MB</text>
+  <text x="754" y="225" class="head">Session details</text>
+  <text x="754" y="257" class="green">TCP · trust → untrust</text>
+  <text x="754" y="292" class="label">ORIGINAL SOURCE</text>
+  <text x="754" y="315" class="mono">192.168.1.10:52341</text>
+  <text x="754" y="349" class="label">TRANSLATED SOURCE</text>
+  <text x="754" y="372" class="mono">198.51.100.10:40218</text>
+  <text x="754" y="413">Policy: allow-web</text>
+  <text x="754" y="438">NAT: internet-snat</text>
+  <text x="754" y="478" class="blue strong">View Policy →</text>
+  <text x="889" y="478" class="blue strong">View NAT Rule →</text>
+  <text x="228" y="557" class="head">Configuration</text>
+  <text x="1034" y="555" class="label" text-anchor="end">Committed → Candidate · 1 change</text>
+  <rect x="228" y="576" width="808" height="62" rx="5" fill="#f2f5fa"/>
+  <text x="242" y="599" class="mono">[edit security policies from-zone trust to-zone untrust]</text>
+  <text x="242" y="622" class="mono green">+ policy allow-api { match { application arca-https; } then { permit; } }</text>
+  <g stroke="#bfcede" fill="white">
+    <rect x="228" y="659" width="112" height="40" rx="6"/>
+    <rect x="579" y="659" width="145" height="40" rx="6"/>
+    <rect x="736" y="659" width="193" height="40" rx="6"/>
+  </g>
+  <rect x="941" y="659" width="95" height="40" rx="6" fill="#225eb9"/>
+  <g text-anchor="middle">
+    <text x="284" y="684">Compare</text>
+    <text x="651" y="684">Commit Check</text>
+    <text x="832" y="684">Commit Confirmed ▼</text>
+    <text x="988" y="684" class="white strong">Commit</text>
+  </g>
+</svg>
