@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/akam1o/arca-firewall/internal/config"
 )
@@ -185,8 +186,24 @@ func cidrCSV(addr, book string, books map[string][]string) string {
 	return "any"
 }
 
-// RenderVPPConfig renders the configuration consumed by the VPP arca-fw plugin.
+func constraintCSV(entries []string, constrained bool) string {
+	if !constrained {
+		return "any"
+	}
+	if len(entries) == 0 {
+		return "none"
+	}
+	return strings.Join(entries, ",")
+}
+
+// RenderVPPConfig renders the configuration consumed by the VPP arca-fw plugin
+// using the current time for schedules.
 func RenderVPPConfig(cfg config.Config) string {
+	return RenderVPPConfigAt(cfg, time.Now())
+}
+
+// RenderVPPConfigAt renders the VPP plugin configuration at a specific time.
+func RenderVPPConfigAt(cfg config.Config, now time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "FLOW %d %d %d %d %d\n",
 		cfg.Flow.SessionLimit, cfg.Flow.TCPEstablished, cfg.Flow.TCPUnreplied,
@@ -213,12 +230,14 @@ func RenderVPPConfig(cfg config.Config) string {
 	}
 
 	for _, p := range cfg.Policies {
-		if p.Inactive || p.ToZone == config.LocalZone {
+		if !cfg.PolicyActiveAt(p, now) || p.ToZone == config.LocalZone {
 			continue
 		}
 		apps := cfg.UniquePolicyAppMatches(p)
-		src := cidrCSV(p.SourceAddress, p.SourceAddressBook, cfg.AddressBooks)
-		dst := cidrCSV(p.DestinationAddress, p.DestinationAddressBook, cfg.AddressBooks)
+		srcEntries, srcConstrained := cfg.PolicySourceCIDRs(p)
+		dstEntries, dstConstrained := cfg.PolicyDestinationCIDRs(p)
+		src := constraintCSV(srcEntries, srcConstrained)
+		dst := constraintCSV(dstEntries, dstConstrained)
 		for _, app := range apps {
 			proto := app.Protocol
 			if proto == "" {

@@ -3,6 +3,7 @@ package dataplane
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/akam1o/arca-firewall/internal/config"
 )
@@ -377,5 +378,59 @@ func TestLocalRulesetManagementRestrictions(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("local ruleset missing %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestRenderDynamicAddressRefsAndSchedules(t *testing.T) {
+	c := sampleConfig(t)
+	for _, args := range [][]string{
+		{"security", "address-book", "global", "address", "office-a", "192.0.2.0/24"},
+		{"security", "address-book", "global", "address", "web", "dns-name", "app.example.com"},
+		{"security", "address-book", "global", "address-set", "office", "address", "office-a"},
+		{"security", "schedules", "work", "daily", "start-time", "09:00", "end-time", "17:00", "days", "mon", "tue", "wed", "thu", "fri"},
+		{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-office", "match", "protocol", "tcp", "destination-port", "443", "source-address", "[", "office", "]"},
+		{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-office", "scheduler-name", "work"},
+		{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-office", "then", "permit"},
+		{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-web", "match", "application", "arca-https", "source-address", "web"},
+		{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-web", "then", "permit"},
+		{"security", "policies", "from-zone", "mgmt", "to-zone", "local", "policy", "allow-admin", "match", "protocol", "tcp", "destination-port", "22", "source-address", "office-a"},
+		{"security", "policies", "from-zone", "mgmt", "to-zone", "local", "policy", "allow-admin", "scheduler-name", "work"},
+		{"security", "policies", "from-zone", "mgmt", "to-zone", "local", "policy", "allow-admin", "then", "permit"},
+	} {
+		if err := c.Set(args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	c.DNSResolved = map[string][]string{"app.example.com": {"203.0.113.10"}}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	loc := time.FixedZone("test", 9*3600)
+	monday10 := time.Date(2026, 12, 28, 10, 0, 0, 0, loc)
+	monday18 := time.Date(2026, 12, 28, 18, 0, 0, 0, loc)
+	active := RenderVPPConfigAt(c, monday10)
+	for _, want := range []string{
+		"RULE trust untrust trust|untrust|allow-office permit tcp 443 192.0.2.0/24 any",
+		"RULE trust untrust trust|untrust|allow-web permit tcp 443 203.0.113.10/32 any",
+	} {
+		if !strings.Contains(active, want) {
+			t.Errorf("active VPP config missing %q:\n%s", want, active)
+		}
+	}
+	inactive := RenderVPPConfigAt(c, monday18)
+	if strings.Contains(inactive, "allow-office") {
+		t.Errorf("scheduled-off policy should be omitted:\n%s", inactive)
+	}
+	if !strings.Contains(inactive, "allow-web") {
+		t.Errorf("unscheduled policy should remain:\n%s", inactive)
+	}
+	localActive := RenderLocalRulesetAt(c, monday10)
+	if !strings.Contains(localActive, "set addrref_") || !strings.Contains(localActive, "allow-admin") {
+		t.Errorf("local ruleset missing resolved address ref rule:\n%s", localActive)
+	}
+	localInactive := RenderLocalRulesetAt(c, monday18)
+	if strings.Contains(localInactive, "allow-admin") {
+		t.Errorf("local ruleset should omit scheduled-off policy:\n%s", localInactive)
 	}
 }

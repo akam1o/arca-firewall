@@ -12,14 +12,20 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/akam1o/arca-firewall/internal/config"
 )
 
 // RenderLocalRuleset renders the Linux nftables ruleset for management access
-// to the firewall itself (to-zone local policies). Transit forwarding and NAT
-// are handled by the VPP arca-fw plugin.
+// to the firewall itself (to-zone local policies) using the current time for
+// schedules. Transit forwarding and NAT are handled by the VPP arca-fw plugin.
 func RenderLocalRuleset(cfg config.Config) string {
+	return RenderLocalRulesetAt(cfg, time.Now())
+}
+
+// RenderLocalRulesetAt renders the local management ruleset at a specific time.
+func RenderLocalRulesetAt(cfg config.Config, now time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "table inet %s\n", LocalManagementTable)
 	fmt.Fprintf(&b, "delete table inet %s\n", LocalManagementTable)
@@ -60,6 +66,58 @@ func RenderLocalRuleset(cfg config.Config) string {
 			fmt.Fprintf(&b, "  set %s { type ipv6_addr; flags interval; elements = { %s } }\n",
 				addressBookSetName(name, 6), strings.Join(canonicalCIDRsV6(v6), ", "))
 		}
+	}
+
+	refSets := map[string][]string{}
+	ensureRefSet := func(entries []string, family int) string {
+		v4, v6 := splitCIDRFamilies(entries)
+		var list []string
+		if family == 4 {
+			list = canonicalCIDRsV4(v4)
+		} else {
+			list = canonicalCIDRsV6(v6)
+		}
+		if len(list) == 0 {
+			return ""
+		}
+		key := strings.Join(list, ",")
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(key))
+		name := fmt.Sprintf("addrref_%x_v%d", h.Sum32(), family)
+		refSets[name] = list
+		return name
+	}
+	for _, p := range cfg.Policies {
+		if !cfg.PolicyActiveAt(p, now) || p.ToZone != config.LocalZone {
+			continue
+		}
+		if len(p.SourceAddressRefs) > 0 {
+			entries, _ := cfg.PolicySourceCIDRs(p)
+			ensureRefSet(entries, 4)
+			ensureRefSet(entries, 6)
+		}
+		if len(p.DestinationAddressRefs) > 0 {
+			entries, _ := cfg.PolicyDestinationCIDRs(p)
+			ensureRefSet(entries, 4)
+			ensureRefSet(entries, 6)
+		}
+	}
+	refSetNames := make([]string, 0, len(refSets))
+	for name := range refSets {
+		refSetNames = append(refSetNames, name)
+	}
+	sort.Strings(refSetNames)
+	for _, name := range refSetNames {
+		family := 4
+		if strings.HasSuffix(name, "_v6") {
+			family = 6
+		}
+		typeName := "ipv4_addr"
+		if family == 6 {
+			typeName = "ipv6_addr"
+		}
+		fmt.Fprintf(&b, "  set %s { type %s; flags interval; elements = { %s } }\n",
+			name, typeName, strings.Join(refSets[name], ", "))
 	}
 
 	if cfg.Management != nil && len(cfg.Management.AllowedSources) > 0 {
@@ -119,13 +177,13 @@ func RenderLocalRuleset(cfg config.Config) string {
 		fmt.Fprintf(&b, "    meta nfproto ipv6 ct state new ip6 saddr != @mgmt_allowed_v6 counter drop comment %q\n", ManagementDropComment)
 	}
 	for _, p := range cfg.Policies {
-		if p.Inactive || p.ToZone != config.LocalZone {
+		if !cfg.PolicyActiveAt(p, now) || p.ToZone != config.LocalZone {
 			continue
 		}
 		for _, app := range cfg.UniquePolicyAppMatches(p) {
-			for _, family := range policyFamilies(cfg, p.SourceAddress, p.SourceAddressBook, p.DestinationAddress, p.DestinationAddressBook, app) {
+			for _, family := range policyFamilies(cfg, p, app) {
 				cond := fmt.Sprintf("meta nfproto ipv%d iifname @zone_%s", family, p.FromZone)
-				cond += matchConditionFamily(cfg, p.SourceAddress, p.SourceAddressBook, p.DestinationAddress, p.DestinationAddressBook, app, family)
+				cond += matchConditionFamily(cfg, p, app, family, ensureRefSet)
 				if p.Action == "permit" {
 					fmt.Fprintf(&b, "    %s ct state new counter ct mark set 0x%x accept comment %q\n", cond, p.Mark(), RuleCommentPrefix+p.CommentKey())
 				} else {
@@ -140,7 +198,7 @@ func RenderLocalRuleset(cfg config.Config) string {
 	return b.String()
 }
 
-func policyFamilies(cfg config.Config, srcAddr, srcBook, dstAddr, dstBook string, app config.AppMatch) []int {
+func policyFamilies(cfg config.Config, p config.Policy, app config.AppMatch) []int {
 	families := map[int]bool{4: true, 6: true}
 	restrict := func(allowed ...int) {
 		next := map[int]bool{}
@@ -157,15 +215,12 @@ func policyFamilies(cfg config.Config, srcAddr, srcBook, dstAddr, dstBook string
 	case "icmpv6":
 		restrict(6)
 	}
-	if srcAddr != "" {
-		if cidrFamily(srcAddr) == 6 {
-			restrict(6)
-		} else {
-			restrict(4)
+	restrictByEntries := func(entries []string, constrained bool) {
+		if !constrained {
+			return
 		}
-	} else if srcBook != "" {
-		v4, v6 := splitCIDRFamilies(cfg.AddressBooks[srcBook])
-		allowed := []int{}
+		v4, v6 := splitCIDRFamilies(entries)
+		var allowed []int
 		if len(v4) > 0 {
 			allowed = append(allowed, 4)
 		}
@@ -174,23 +229,10 @@ func policyFamilies(cfg config.Config, srcAddr, srcBook, dstAddr, dstBook string
 		}
 		restrict(allowed...)
 	}
-	if dstAddr != "" {
-		if cidrFamily(dstAddr) == 6 {
-			restrict(6)
-		} else {
-			restrict(4)
-		}
-	} else if dstBook != "" {
-		v4, v6 := splitCIDRFamilies(cfg.AddressBooks[dstBook])
-		allowed := []int{}
-		if len(v4) > 0 {
-			allowed = append(allowed, 4)
-		}
-		if len(v6) > 0 {
-			allowed = append(allowed, 6)
-		}
-		restrict(allowed...)
-	}
+	srcEntries, srcConstrained := cfg.PolicySourceCIDRs(p)
+	restrictByEntries(srcEntries, srcConstrained)
+	dstEntries, dstConstrained := cfg.PolicyDestinationCIDRs(p)
+	restrictByEntries(dstEntries, dstConstrained)
 	out := []int{}
 	if families[4] {
 		out = append(out, 4)
@@ -234,7 +276,7 @@ func matchConditionFields(sourceAddress, sourceBook, destinationAddress, destina
 	return b.String()
 }
 
-func matchConditionFamily(cfg config.Config, srcAddr, srcBook, dstAddr, dstBook string, app config.AppMatch, family int) string {
+func matchConditionFamily(cfg config.Config, p config.Policy, app config.AppMatch, family int, ensureRefSet func([]string, int) string) string {
 	var b strings.Builder
 	switch app.Protocol {
 	case "tcp", "udp":
@@ -254,15 +296,27 @@ func matchConditionFamily(cfg config.Config, srcAddr, srcBook, dstAddr, dstBook 
 	if family == 6 {
 		prefix = "ip6"
 	}
-	if srcAddr != "" {
-		fmt.Fprintf(&b, " %s saddr %s", prefix, srcAddr)
-	} else if srcBook != "" {
-		fmt.Fprintf(&b, " %s saddr @%s", prefix, addressBookSetName(srcBook, family))
+	switch {
+	case p.SourceAddress != "":
+		fmt.Fprintf(&b, " %s saddr %s", prefix, p.SourceAddress)
+	case p.SourceAddressBook != "":
+		fmt.Fprintf(&b, " %s saddr @%s", prefix, addressBookSetName(p.SourceAddressBook, family))
+	case len(p.SourceAddressRefs) > 0:
+		entries, _ := cfg.PolicySourceCIDRs(p)
+		if name := ensureRefSet(entries, family); name != "" {
+			fmt.Fprintf(&b, " %s saddr @%s", prefix, name)
+		}
 	}
-	if dstAddr != "" {
-		fmt.Fprintf(&b, " %s daddr %s", prefix, dstAddr)
-	} else if dstBook != "" {
-		fmt.Fprintf(&b, " %s daddr @%s", prefix, addressBookSetName(dstBook, family))
+	switch {
+	case p.DestinationAddress != "":
+		fmt.Fprintf(&b, " %s daddr %s", prefix, p.DestinationAddress)
+	case p.DestinationAddressBook != "":
+		fmt.Fprintf(&b, " %s daddr @%s", prefix, addressBookSetName(p.DestinationAddressBook, family))
+	case len(p.DestinationAddressRefs) > 0:
+		entries, _ := cfg.PolicyDestinationCIDRs(p)
+		if name := ensureRefSet(entries, family); name != "" {
+			fmt.Fprintf(&b, " %s daddr @%s", prefix, name)
+		}
 	}
 	return b.String()
 }
