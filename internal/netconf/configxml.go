@@ -74,6 +74,7 @@ type XMLFRR struct {
 }
 type XMLBGPNeighbor struct {
 	Address      string `xml:"address,attr"`
+	Group        string `xml:"group,attr,omitempty"`
 	RemoteAS     uint32 `xml:"remote-as,attr"`
 	Description  string `xml:"description,attr,omitempty"`
 	Password     string `xml:"password,attr,omitempty"`
@@ -86,18 +87,26 @@ type XMLBGPNetwork struct {
 	Prefix   string `xml:"prefix,attr"`
 	RouteMap string `xml:"route-map,attr,omitempty"`
 }
+type XMLBGPGroup struct {
+	Name   string `xml:"name,attr"`
+	Type   string `xml:"type,attr,omitempty"`
+	Import string `xml:"import,attr,omitempty"`
+	Export string `xml:"export,attr,omitempty"`
+}
 type XMLBGP struct {
 	LocalAS   uint32           `xml:"local-as,attr,omitempty"`
 	RouterID  string           `xml:"router-id,attr,omitempty"`
+	Groups    []XMLBGPGroup    `xml:"group,omitempty"`
 	Neighbors []XMLBGPNeighbor `xml:"neighbor,omitempty"`
 	Networks  []XMLBGPNetwork  `xml:"network,omitempty"`
 }
 type XMLOSPFInterface struct {
-	Name    string `xml:"name,attr"`
-	Area    string `xml:"area,attr"`
-	Passive bool   `xml:"passive,attr,omitempty"`
-	BFD     bool   `xml:"bfd,attr,omitempty"`
-	Cost    int    `xml:"cost,attr,omitempty"`
+	Name     string `xml:"name,attr"`
+	Area     string `xml:"area,attr"`
+	Passive  bool   `xml:"passive,attr,omitempty"`
+	BFD      bool   `xml:"bfd,attr,omitempty"`
+	Cost     int    `xml:"cost,attr,omitempty"`
+	Priority int    `xml:"priority,attr,omitempty"`
 }
 type XMLOSPF struct {
 	RouterID   string             `xml:"router-id,attr,omitempty"`
@@ -109,11 +118,60 @@ type XMLBFD struct {
 	MinTX      int  `xml:"min-tx,attr,omitempty"`
 	Multiplier int  `xml:"multiplier,attr,omitempty"`
 }
+type XMLStaticRoute struct {
+	Prefix   string   `xml:"prefix,attr"`
+	NextHop  string   `xml:"next-hop,attr,omitempty"`
+	NextHops []string `xml:"next-hop-entry,omitempty"`
+	Distance int      `xml:"distance,attr,omitempty"`
+	BFD      bool     `xml:"bfd,attr,omitempty"`
+}
+type XMLPrefixList struct {
+	Name     string   `xml:"name,attr"`
+	Prefixes []string `xml:"prefix,omitempty"`
+}
+type XMLPolicyMatch struct {
+	PrefixLists     []string `xml:"prefix-list,omitempty"`
+	Protocol        string   `xml:"protocol,attr,omitempty"`
+	Neighbor        string   `xml:"neighbor,attr,omitempty"`
+	ValidationState string   `xml:"validation-state,attr,omitempty"`
+	ASPath          string   `xml:"as-path,attr,omitempty"`
+}
+type XMLPolicyActions struct {
+	Action          string `xml:"action,attr,omitempty"`
+	LocalPreference uint32 `xml:"local-preference,attr,omitempty"`
+	Community       string `xml:"community,attr,omitempty"`
+}
+type XMLPolicyTerm struct {
+	Name string           `xml:"name,attr"`
+	From XMLPolicyMatch   `xml:"from,omitempty"`
+	Then XMLPolicyActions `xml:"then,omitempty"`
+}
+type XMLPolicyStatement struct {
+	Name  string          `xml:"name,attr"`
+	Terms []XMLPolicyTerm `xml:"term,omitempty"`
+}
+type XMLRoutingInstance struct {
+	Name               string   `xml:"name,attr"`
+	InstanceType       string   `xml:"instance-type,attr,omitempty"`
+	RouteDistinguisher string   `xml:"route-distinguisher,attr,omitempty"`
+	VRFTarget          string   `xml:"vrf-target,attr,omitempty"`
+	VRFTargetImport    []string `xml:"vrf-target-import,omitempty"`
+	VRFTargetExport    []string `xml:"vrf-target-export,omitempty"`
+	VRFImport          []string `xml:"vrf-import,omitempty"`
+	VRFExport          []string `xml:"vrf-export,omitempty"`
+	Interfaces         []string `xml:"interface,omitempty"`
+	Table              int      `xml:"table,attr,omitempty"`
+}
 type XMLRouting struct {
-	FRR  XMLFRR   `xml:"frr"`
-	BGP  *XMLBGP  `xml:"bgp,omitempty"`
-	OSPF *XMLOSPF `xml:"ospf,omitempty"`
-	BFD  *XMLBFD  `xml:"bfd,omitempty"`
+	FRR              XMLFRR               `xml:"frr"`
+	RouterID         string               `xml:"router-id,attr,omitempty"`
+	BGP              *XMLBGP              `xml:"bgp,omitempty"`
+	OSPF             *XMLOSPF             `xml:"ospf,omitempty"`
+	BFD              *XMLBFD              `xml:"bfd,omitempty"`
+	StaticRoutes     []XMLStaticRoute     `xml:"static-route,omitempty"`
+	PrefixLists      []XMLPrefixList      `xml:"prefix-list,omitempty"`
+	PolicyStatements []XMLPolicyStatement `xml:"policy-statement,omitempty"`
+	RoutingInstances []XMLRoutingInstance `xml:"routing-instance,omitempty"`
 }
 
 type XMLZones struct {
@@ -722,11 +780,17 @@ func ConfigToXML(c config.Config) XMLConfig {
 	}
 	if c.Routing != nil {
 		r := c.Routing
-		xr := &XMLRouting{FRR: XMLFRR{Enabled: r.FRR.Enabled, ConfigFile: r.FRR.ConfigFile, ReloadCommand: r.FRR.ReloadCommand, DisableRouteSync: r.FRR.DisableRouteSync}}
+		xr := &XMLRouting{FRR: XMLFRR{Enabled: r.FRR.Enabled, ConfigFile: r.FRR.ConfigFile, ReloadCommand: r.FRR.ReloadCommand, DisableRouteSync: r.FRR.DisableRouteSync}, RouterID: r.RouterID}
 		if r.BGP != nil {
 			xb := &XMLBGP{LocalAS: r.BGP.LocalAS, RouterID: r.BGP.RouterID}
+			for _, name := range sortedMapKeysGeneric(r.BGP.Groups) {
+				g := r.BGP.Groups[name]
+				if g != nil {
+					xb.Groups = append(xb.Groups, XMLBGPGroup{Name: name, Type: g.Type, Import: g.Import, Export: g.Export})
+				}
+			}
 			for _, n := range r.BGP.Neighbors {
-				xb.Neighbors = append(xb.Neighbors, XMLBGPNeighbor{Address: n.Address, RemoteAS: n.RemoteAS, Description: n.Description, Password: n.Password, UpdateSource: n.UpdateSource, BFD: n.BFD, RouteMapIn: n.RouteMapIn, RouteMapOut: n.RouteMapOut})
+				xb.Neighbors = append(xb.Neighbors, XMLBGPNeighbor{Address: n.Address, Group: n.Group, RemoteAS: n.RemoteAS, Description: n.Description, Password: n.Password, UpdateSource: n.UpdateSource, BFD: n.BFD, RouteMapIn: n.RouteMapIn, RouteMapOut: n.RouteMapOut})
 			}
 			for _, n := range r.BGP.Networks {
 				xb.Networks = append(xb.Networks, XMLBGPNetwork{Prefix: n.Prefix, RouteMap: n.RouteMap})
@@ -736,12 +800,46 @@ func ConfigToXML(c config.Config) XMLConfig {
 		if r.OSPF != nil {
 			xo := &XMLOSPF{RouterID: r.OSPF.RouterID}
 			for _, oi := range r.OSPF.Interfaces {
-				xo.Interfaces = append(xo.Interfaces, XMLOSPFInterface{Name: oi.Name, Area: oi.Area, Passive: oi.Passive, BFD: oi.BFD, Cost: oi.Cost})
+				xo.Interfaces = append(xo.Interfaces, XMLOSPFInterface{Name: oi.Name, Area: oi.Area, Passive: oi.Passive, BFD: oi.BFD, Cost: oi.Cost, Priority: oi.Priority})
 			}
 			xr.OSPF = xo
 		}
 		if r.BFD != nil {
 			xr.BFD = &XMLBFD{Enabled: r.BFD.Enabled, MinRX: r.BFD.MinRX, MinTX: r.BFD.MinTX, Multiplier: r.BFD.Multiplier}
+		}
+		for _, route := range r.StaticRoutes {
+			xr.StaticRoutes = append(xr.StaticRoutes, XMLStaticRoute{Prefix: route.Prefix, NextHop: route.NextHop, NextHops: append([]string(nil), route.NextHops...), Distance: route.Distance, BFD: route.BFD})
+		}
+		for _, name := range sortedMapKeysGeneric(r.PrefixLists) {
+			pl := r.PrefixLists[name]
+			if pl != nil {
+				xr.PrefixLists = append(xr.PrefixLists, XMLPrefixList{Name: name, Prefixes: append([]string(nil), pl.Prefixes...)})
+			}
+		}
+		for _, name := range sortedMapKeysGeneric(r.PolicyStatements) {
+			ps := r.PolicyStatements[name]
+			if ps == nil {
+				continue
+			}
+			xps := XMLPolicyStatement{Name: name}
+			for _, term := range ps.Terms {
+				xt := XMLPolicyTerm{Name: term.Name, From: XMLPolicyMatch{PrefixLists: append([]string(nil), term.From.PrefixLists...), Protocol: term.From.Protocol, Neighbor: term.From.Neighbor, ValidationState: term.From.ValidationState, ASPath: term.From.ASPath}, Then: XMLPolicyActions{LocalPreference: term.Then.LocalPreference, Community: term.Then.Community}}
+				if term.Then.Accept != nil {
+					if *term.Then.Accept {
+						xt.Then.Action = "accept"
+					} else {
+						xt.Then.Action = "reject"
+					}
+				}
+				xps.Terms = append(xps.Terms, xt)
+			}
+			xr.PolicyStatements = append(xr.PolicyStatements, xps)
+		}
+		for _, name := range sortedMapKeysGeneric(r.RoutingInstances) {
+			inst := r.RoutingInstances[name]
+			if inst != nil {
+				xr.RoutingInstances = append(xr.RoutingInstances, XMLRoutingInstance{Name: name, InstanceType: inst.InstanceType, RouteDistinguisher: inst.RouteDistinguisher, VRFTarget: inst.VRFTarget, VRFTargetImport: append([]string(nil), inst.VRFTargetImport...), VRFTargetExport: append([]string(nil), inst.VRFTargetExport...), VRFImport: append([]string(nil), inst.VRFImport...), VRFExport: append([]string(nil), inst.VRFExport...), Interfaces: append([]string(nil), inst.Interfaces...), Table: inst.Table})
+			}
 		}
 		x.Routing = xr
 	}
@@ -938,11 +1036,17 @@ func ConfigFromXML(x XMLConfig) config.Config {
 		}
 	}
 	if x.Routing != nil {
-		r := &config.RoutingConfig{FRR: config.FRRConfig{Enabled: x.Routing.FRR.Enabled, ConfigFile: x.Routing.FRR.ConfigFile, ReloadCommand: x.Routing.FRR.ReloadCommand, DisableRouteSync: x.Routing.FRR.DisableRouteSync}}
+		r := &config.RoutingConfig{FRR: config.FRRConfig{Enabled: x.Routing.FRR.Enabled, ConfigFile: x.Routing.FRR.ConfigFile, ReloadCommand: x.Routing.FRR.ReloadCommand, DisableRouteSync: x.Routing.FRR.DisableRouteSync}, RouterID: x.Routing.RouterID}
 		if x.Routing.BGP != nil {
 			b := &config.BGPConfig{LocalAS: x.Routing.BGP.LocalAS, RouterID: x.Routing.BGP.RouterID}
+			if len(x.Routing.BGP.Groups) > 0 {
+				b.Groups = map[string]*config.BGPGroup{}
+				for _, g := range x.Routing.BGP.Groups {
+					b.Groups[g.Name] = &config.BGPGroup{Name: g.Name, Type: g.Type, Import: g.Import, Export: g.Export}
+				}
+			}
 			for _, n := range x.Routing.BGP.Neighbors {
-				b.Neighbors = append(b.Neighbors, config.BGPNeighbor{Address: n.Address, RemoteAS: n.RemoteAS, Description: n.Description, Password: n.Password, UpdateSource: n.UpdateSource, BFD: n.BFD, RouteMapIn: n.RouteMapIn, RouteMapOut: n.RouteMapOut})
+				b.Neighbors = append(b.Neighbors, config.BGPNeighbor{Address: n.Address, Group: n.Group, RemoteAS: n.RemoteAS, Description: n.Description, Password: n.Password, UpdateSource: n.UpdateSource, BFD: n.BFD, RouteMapIn: n.RouteMapIn, RouteMapOut: n.RouteMapOut})
 			}
 			for _, n := range x.Routing.BGP.Networks {
 				b.Networks = append(b.Networks, config.BGPNetwork{Prefix: n.Prefix, RouteMap: n.RouteMap})
@@ -952,12 +1056,45 @@ func ConfigFromXML(x XMLConfig) config.Config {
 		if x.Routing.OSPF != nil {
 			o := &config.OSPFConfig{RouterID: x.Routing.OSPF.RouterID}
 			for _, oi := range x.Routing.OSPF.Interfaces {
-				o.Interfaces = append(o.Interfaces, config.OSPFInterface{Name: oi.Name, Area: oi.Area, Passive: oi.Passive, BFD: oi.BFD, Cost: oi.Cost})
+				o.Interfaces = append(o.Interfaces, config.OSPFInterface{Name: oi.Name, Area: oi.Area, Passive: oi.Passive, BFD: oi.BFD, Cost: oi.Cost, Priority: oi.Priority})
 			}
 			r.OSPF = o
 		}
 		if x.Routing.BFD != nil {
 			r.BFD = &config.BFDConfig{Enabled: x.Routing.BFD.Enabled, MinRX: x.Routing.BFD.MinRX, MinTX: x.Routing.BFD.MinTX, Multiplier: x.Routing.BFD.Multiplier}
+		}
+		for _, route := range x.Routing.StaticRoutes {
+			r.StaticRoutes = append(r.StaticRoutes, config.StaticRoute{Prefix: route.Prefix, NextHop: route.NextHop, NextHops: append([]string(nil), route.NextHops...), Distance: route.Distance, BFD: route.BFD})
+		}
+		if len(x.Routing.PrefixLists) > 0 {
+			r.PrefixLists = map[string]*config.PrefixList{}
+			for _, pl := range x.Routing.PrefixLists {
+				r.PrefixLists[pl.Name] = &config.PrefixList{Prefixes: append([]string(nil), pl.Prefixes...)}
+			}
+		}
+		if len(x.Routing.PolicyStatements) > 0 {
+			r.PolicyStatements = map[string]*config.PolicyStatement{}
+			for _, ps := range x.Routing.PolicyStatements {
+				out := &config.PolicyStatement{}
+				for _, term := range ps.Terms {
+					pt := config.PolicyTerm{Name: term.Name, From: config.PolicyMatch{PrefixLists: append([]string(nil), term.From.PrefixLists...), Protocol: term.From.Protocol, Neighbor: term.From.Neighbor, ValidationState: term.From.ValidationState, ASPath: term.From.ASPath}, Then: config.PolicyActions{LocalPreference: term.Then.LocalPreference, Community: term.Then.Community}}
+					if term.Then.Action == "accept" {
+						v := true
+						pt.Then.Accept = &v
+					} else if term.Then.Action == "reject" {
+						v := false
+						pt.Then.Accept = &v
+					}
+					out.Terms = append(out.Terms, pt)
+				}
+				r.PolicyStatements[ps.Name] = out
+			}
+		}
+		if len(x.Routing.RoutingInstances) > 0 {
+			r.RoutingInstances = map[string]*config.RoutingInstance{}
+			for _, inst := range x.Routing.RoutingInstances {
+				r.RoutingInstances[inst.Name] = &config.RoutingInstance{Name: inst.Name, InstanceType: inst.InstanceType, RouteDistinguisher: inst.RouteDistinguisher, VRFTarget: inst.VRFTarget, VRFTargetImport: append([]string(nil), inst.VRFTargetImport...), VRFTargetExport: append([]string(nil), inst.VRFTargetExport...), VRFImport: append([]string(nil), inst.VRFImport...), VRFExport: append([]string(nil), inst.VRFExport...), Interfaces: append([]string(nil), inst.Interfaces...), Table: inst.Table}
+			}
 		}
 		c.Routing = r
 	}

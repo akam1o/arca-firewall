@@ -28,7 +28,7 @@ type VPPDataPlane struct {
 	// Runner is replaceable in tests. If nil, commands are executed directly.
 	Runner         func(name string, args ...string) ([]byte, error)
 	ipsecDirty     bool
-	routedPrefixes map[string]string
+	routedPrefixes map[string]map[string]routePath
 }
 
 // NewVPPDataPlane returns the production VPP + Linux management data plane.

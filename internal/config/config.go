@@ -380,6 +380,15 @@ func (c Config) Clone() Config {
 			b := *c.Routing.BGP
 			b.Neighbors = append([]BGPNeighbor(nil), c.Routing.BGP.Neighbors...)
 			b.Networks = append([]BGPNetwork(nil), c.Routing.BGP.Networks...)
+			if c.Routing.BGP.Groups != nil {
+				b.Groups = make(map[string]*BGPGroup, len(c.Routing.BGP.Groups))
+				for name, g := range c.Routing.BGP.Groups {
+					if g != nil {
+						copyGroup := *g
+						b.Groups[name] = &copyGroup
+					}
+				}
+			}
 			r.BGP = &b
 		}
 		if c.Routing.OSPF != nil {
@@ -390,6 +399,53 @@ func (c Config) Clone() Config {
 		if c.Routing.BFD != nil {
 			b := *c.Routing.BFD
 			r.BFD = &b
+		}
+		r.StaticRoutes = make([]StaticRoute, len(c.Routing.StaticRoutes))
+		for i, route := range c.Routing.StaticRoutes {
+			route.NextHops = append([]string(nil), route.NextHops...)
+			r.StaticRoutes[i] = route
+		}
+		if c.Routing.PrefixLists != nil {
+			r.PrefixLists = make(map[string]*PrefixList, len(c.Routing.PrefixLists))
+			for name, pl := range c.Routing.PrefixLists {
+				if pl != nil {
+					copyPL := *pl
+					copyPL.Prefixes = append([]string(nil), pl.Prefixes...)
+					r.PrefixLists[name] = &copyPL
+				}
+			}
+		}
+		if c.Routing.PolicyStatements != nil {
+			r.PolicyStatements = make(map[string]*PolicyStatement, len(c.Routing.PolicyStatements))
+			for name, ps := range c.Routing.PolicyStatements {
+				if ps == nil {
+					continue
+				}
+				copyPS := &PolicyStatement{Terms: make([]PolicyTerm, len(ps.Terms))}
+				for i, term := range ps.Terms {
+					term.From.PrefixLists = append([]string(nil), term.From.PrefixLists...)
+					if term.Then.Accept != nil {
+						v := *term.Then.Accept
+						term.Then.Accept = &v
+					}
+					copyPS.Terms[i] = term
+				}
+				r.PolicyStatements[name] = copyPS
+			}
+		}
+		if c.Routing.RoutingInstances != nil {
+			r.RoutingInstances = make(map[string]*RoutingInstance, len(c.Routing.RoutingInstances))
+			for name, inst := range c.Routing.RoutingInstances {
+				if inst != nil {
+					copyInst := *inst
+					copyInst.VRFTargetImport = append([]string(nil), inst.VRFTargetImport...)
+					copyInst.VRFTargetExport = append([]string(nil), inst.VRFTargetExport...)
+					copyInst.VRFImport = append([]string(nil), inst.VRFImport...)
+					copyInst.VRFExport = append([]string(nil), inst.VRFExport...)
+					copyInst.Interfaces = append([]string(nil), inst.Interfaces...)
+					r.RoutingInstances[name] = &copyInst
+				}
+			}
 		}
 		out.Routing = &r
 	}
@@ -851,6 +907,9 @@ func (c Config) Validate() error {
 	if err := c.validateRouting(); err != nil {
 		return err
 	}
+	if err := c.validateRoutingSyntax(); err != nil {
+		return err
+	}
 	if c.Flow.SessionLimit <= 0 {
 		return fmt.Errorf("flow session-limit must be positive")
 	}
@@ -1099,6 +1158,7 @@ func (c *Config) Normalize() {
 	normalizeSuricataConfig(&c.Suricata)
 	c.normalizeThreatFeeds()
 	c.normalizeRouting()
+	c.normalizeRoutingSyntax()
 	for name, entries := range c.AddressBooks {
 		seen := map[string]bool{}
 		out := make([]string, 0, len(entries))
@@ -1249,7 +1309,8 @@ func (c *Config) Set(args []string) error {
 	target, err := resolveKeyword(args[0],
 		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
-		"threat-feed", "management", "policy", "nat", "vrf", "telemetry", "routing")
+		"threat-feed", "management", "policy", "nat", "vrf", "telemetry", "routing",
+		"routing-options", "protocols", "policy-options", "routing-instances")
 	if err != nil {
 		return fmt.Errorf("set: %v", err)
 	}
@@ -1266,6 +1327,14 @@ func (c *Config) Set(args []string) error {
 		return c.setTelemetry(args[1:])
 	case "routing":
 		return c.setRouting(args[1:])
+	case "routing-options":
+		return c.setRoutingOptions(args[1:])
+	case "protocols":
+		return c.setProtocols(args[1:])
+	case "policy-options":
+		return c.setPolicyOptions(args[1:])
+	case "routing-instances":
+		return c.setRoutingInstances(args[1:])
 	case "system":
 		if len(args) >= 2 {
 			kw, err := resolveKeyword(args[1], "hostname", "rbac")
@@ -1866,7 +1935,8 @@ func (c *Config) Delete(args []string) error {
 	target, err := resolveKeyword(args[0],
 		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
-		"threat-feed", "management", "policy", "nat", "vrf", "telemetry", "routing")
+		"threat-feed", "management", "policy", "nat", "vrf", "telemetry", "routing",
+		"routing-options", "protocols", "policy-options", "routing-instances")
 	if err != nil {
 		return fmt.Errorf("delete: %v", err)
 	}
@@ -1883,6 +1953,14 @@ func (c *Config) Delete(args []string) error {
 		return c.deleteTelemetry(args[1:])
 	case "routing":
 		return c.deleteRouting(args[1:])
+	case "routing-options":
+		return c.deleteRoutingOptions(args[1:])
+	case "protocols":
+		return c.deleteProtocols(args[1:])
+	case "policy-options":
+		return c.deletePolicyOptions(args[1:])
+	case "routing-instances":
+		return c.deleteRoutingInstances(args[1:])
 	case "system":
 		if len(args) >= 2 {
 			kw, err := resolveKeyword(args[1], "hostname", "rbac")
@@ -2303,6 +2381,7 @@ func (c Config) Render() string {
 		}
 		b.WriteString("}\n")
 	}
+	c.renderRoutingSyntaxHuman(&b)
 	b.WriteString("security {\n    address-book {\n")
 	if len(c.NamedAddresses) > 0 || len(c.AddressSets) > 0 {
 		b.WriteString("        global {\n")

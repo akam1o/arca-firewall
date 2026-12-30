@@ -242,6 +242,107 @@ func (c Config) RenderSubtree(ctx []string) string {
 			return filterBlockLine(sub, ctx[2]+" ")
 		}
 		return sub
+	case "routing-options":
+		block := extractBlock(full, "routing-options")
+		if len(ctx) == 1 {
+			return block
+		}
+		if ctx[1] == "static" && len(ctx) >= 3 && ctx[2] == "route" {
+			if len(ctx) == 3 {
+				return block
+			}
+			route := extractBlock(block, "route "+ctx[3])
+			if len(ctx) == 4 {
+				return route
+			}
+			return filterBlockLine(route, ctx[4]+" ")
+		}
+		return filterBlockLine(block, ctx[1]+" ")
+	case "protocols":
+		block := extractBlock(full, "protocols")
+		if len(ctx) == 1 {
+			return block
+		}
+		sub := extractBlock(block, ctx[1])
+		if len(ctx) == 2 {
+			return sub
+		}
+		if ctx[1] == "bgp" && ctx[2] == "group" && len(ctx) >= 4 {
+			group := extractBlock(sub, "group "+ctx[3])
+			if len(ctx) == 4 {
+				return group
+			}
+			if ctx[4] == "neighbor" && len(ctx) >= 6 {
+				nb := extractBlock(group, "neighbor "+ctx[5])
+				if len(ctx) == 6 {
+					return nb
+				}
+				return filterBlockLine(nb, ctx[6]+" ")
+			}
+			return filterBlockLine(group, ctx[4]+" ")
+		}
+		if ctx[1] == "ospf" && ctx[2] == "area" && len(ctx) >= 4 {
+			area := extractBlock(sub, "area "+ctx[3])
+			if len(ctx) == 4 {
+				return area
+			}
+			if ctx[4] == "interface" && len(ctx) >= 6 {
+				iface := extractBlock(area, "interface "+ctx[5])
+				if len(ctx) == 6 {
+					return iface
+				}
+				return filterBlockLine(iface, ctx[6]+" ")
+			}
+			return filterBlockLine(area, ctx[4]+" ")
+		}
+		if ctx[1] == "bfd" && ctx[2] == "profile" && len(ctx) >= 4 {
+			return extractBlock(sub, "profile "+ctx[3])
+		}
+		return filterBlockLine(sub, ctx[2]+" ")
+	case "policy-options":
+		block := extractBlock(full, "policy-options")
+		if len(ctx) == 1 {
+			return block
+		}
+		if ctx[1] == "prefix-list" && len(ctx) >= 3 {
+			pl := extractBlock(block, "prefix-list "+ctx[2])
+			if len(ctx) == 3 {
+				return pl
+			}
+			return filterBlockLine(pl, ctx[3]+" ")
+		}
+		if ctx[1] == "policy-statement" && len(ctx) >= 3 {
+			ps := extractBlock(block, "policy-statement "+ctx[2])
+			if len(ctx) == 3 {
+				return ps
+			}
+			if ctx[3] == "term" && len(ctx) >= 5 {
+				term := extractBlock(ps, "term "+ctx[4])
+				if len(ctx) == 5 {
+					return term
+				}
+				if ctx[5] == "from" || ctx[5] == "then" {
+					sub := extractBlock(term, ctx[5])
+					if len(ctx) == 6 {
+						return sub
+					}
+					return filterBlockLine(sub, ctx[6]+" ")
+				}
+				return term
+			}
+			return ps
+		}
+		return block
+	case "routing-instances":
+		block := extractBlock(full, "routing-instances")
+		if len(ctx) == 1 {
+			return block
+		}
+		inst := extractBlock(block, ctx[1])
+		if len(ctx) == 2 {
+			return inst
+		}
+		return filterBlockLine(inst, ctx[2]+" ")
 	case "applications":
 		apps := extractBlock(full, "applications")
 		sets := extractBlock(full, "application-sets")

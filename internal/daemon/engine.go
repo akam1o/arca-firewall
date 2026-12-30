@@ -1650,7 +1650,7 @@ func applyPipeline(out string, pipeline []string) (string, error) {
 func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string, error) {
 	tokens = append([]string(nil), tokens...)
 	if len(tokens) >= 2 && tokens[1] != "|" {
-		kw, err := resolveToken(tokens[1], "configuration", "security", "system", "interfaces", "compare")
+		kw, err := resolveToken(tokens[1], "configuration", "security", "system", "interfaces", "route", "bgp", "compare")
 		if err != nil {
 			return "", fmt.Errorf("unknown show command %q: %v", strings.Join(tokens, " "), err)
 		}
@@ -1757,6 +1757,12 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	}
 	if len(tokens) >= 2 && tokens[1] == "interfaces" {
 		return e.showInterfacesLocked(mode, tokens[2:])
+	}
+	if len(tokens) >= 2 && tokens[1] == "route" {
+		return e.showRouteLocked(mode, tokens[2:])
+	}
+	if len(tokens) >= 2 && tokens[1] == "bgp" {
+		return e.showBGPLocked(mode, tokens[2:])
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "screen" {
 		return e.showScreensLocked(mode)
@@ -1971,6 +1977,101 @@ func interfaceUnitAddresses(u *config.InterfaceUnit) []string {
 		out = append(out, addrs...)
 	}
 	return out
+}
+
+func (e *Engine) showRouteLocked(mode string, args []string) (string, error) {
+	if len(args) > 1 {
+		return "", fmt.Errorf("usage: show route [terse|<prefix>]")
+	}
+	filter := ""
+	if len(args) == 1 && args[0] != "terse" {
+		filter = args[0]
+	}
+	cfg := e.activeConfigLocked()
+	if mode == "configure" {
+		cfg = e.Candidate
+	}
+	rows := append([]routing.RouteEntry(nil), e.RouteTable.Entries()...)
+	seen := map[string]bool{}
+	for _, r := range rows {
+		seen[r.Prefix] = true
+	}
+	staticEntries := staticRouteEntries(cfg)
+	applyRouteContext(cfg, staticEntries)
+	for _, r := range staticEntries {
+		if !seen[r.Prefix] {
+			rows = append(rows, r)
+			seen[r.Prefix] = true
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Prefix < rows[j].Prefix })
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "PREFIX\tPROTOCOL\tNEXT-HOP\tINTERFACE\tZONE\tTABLE\tMETRIC")
+	for _, r := range rows {
+		if filter != "" && r.Prefix != filter {
+			continue
+		}
+		paths := r.Paths
+		if len(paths) == 0 {
+			paths = []routing.RoutePath{{NextHop: r.NextHop, Interface: r.Interface, Zone: r.Zone, Table: r.Table}}
+		}
+		for _, p := range paths {
+			zone := p.Zone
+			if zone == "" {
+				zone = cfg.Interfaces[p.Interface]
+			}
+			if zone == "" {
+				zone = "-"
+			}
+			nh := p.NextHop
+			if nh == "" {
+				nh = "-"
+			}
+			iface := p.Interface
+			if iface == "" {
+				iface = "-"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\n", r.Prefix, r.Protocol, nh, iface, zone, p.Table, r.Metric)
+		}
+	}
+	w.Flush()
+	return b.String(), nil
+}
+
+func (e *Engine) showBGPLocked(mode string, args []string) (string, error) {
+	if len(args) == 1 && args[0] != "summary" {
+		return "", fmt.Errorf("usage: show bgp summary")
+	}
+	if len(args) > 1 {
+		return "", fmt.Errorf("usage: show bgp summary")
+	}
+	cfg := e.activeConfigLocked()
+	if mode == "configure" {
+		cfg = e.Candidate
+	}
+	var b strings.Builder
+	if cfg.Routing == nil || cfg.Routing.BGP == nil {
+		return "BGP: disabled\n", nil
+	}
+	bgp := cfg.Routing.BGP
+	fmt.Fprintf(&b, "BGP local AS: %d\n", bgp.LocalAS)
+	if bgp.RouterID != "" {
+		fmt.Fprintf(&b, "BGP router ID: %s\n", bgp.RouterID)
+	}
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "NEIGHBOR\tREMOTE-AS\tGROUP\tSTATE")
+	neighbors := append([]config.BGPNeighbor(nil), bgp.Neighbors...)
+	sort.Slice(neighbors, func(i, j int) bool { return neighbors[i].Address < neighbors[j].Address })
+	for _, n := range neighbors {
+		group := n.Group
+		if group == "" {
+			group = "-"
+		}
+		fmt.Fprintf(w, "%s\t%d\t%s\tconfigured\n", n.Address, n.RemoteAS, group)
+	}
+	w.Flush()
+	return b.String(), nil
 }
 
 func (e *Engine) showScreensLocked(mode string) (string, error) {
@@ -2824,6 +2925,8 @@ const helpText = `Commands:
   show security policies [detail] [from-zone <zone>] [to-zone <zone>]
   show security flow session ... | display json|xml / | no-more
   show interfaces [terse|<name>]    configured interfaces, MTU, addresses and zones
+  show route [terse|<prefix>]       configured/learned routes with next-hop, interface and zone
+  show bgp summary                  configured BGP neighbors
   show system telemetry             IPFIX/Syslog exporter configuration
   show security nat                 NAT rules, translation attempts and failures
   show security ipsec               IPsec profiles and IKEv2 SA status

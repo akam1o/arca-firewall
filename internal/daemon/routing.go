@@ -7,6 +7,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/akam1o/arca-firewall/internal/config"
+	"github.com/akam1o/arca-firewall/internal/routing"
 )
 
 func routingEnabled(cfg config.Config) bool {
@@ -21,9 +22,88 @@ func (e *Engine) PollRouting() {
 	e.pollRoutingLocked()
 }
 
+func staticRouteEntries(cfg config.Config) []routing.RouteEntry {
+	if cfg.Routing == nil || len(cfg.Routing.StaticRoutes) == 0 {
+		return nil
+	}
+	var out []routing.RouteEntry
+	for _, sr := range cfg.Routing.StaticRoutes {
+		hops := sr.EffectiveNextHops()
+		if len(hops) == 0 {
+			continue
+		}
+		entry := routing.RouteEntry{Prefix: sr.Prefix, Protocol: "static", Metric: sr.Distance}
+		for _, nh := range hops {
+			iface := cfg.ResolveNextHopInterface(nh)
+			entry.Paths = append(entry.Paths, routing.RoutePath{NextHop: nh, Interface: iface})
+		}
+		entry.NextHop = entry.Paths[0].NextHop
+		entry.Interface = entry.Paths[0].Interface
+		out = append(out, entry)
+	}
+	return out
+}
+
+func applyRouteContext(cfg config.Config, routes []routing.RouteEntry) {
+	for i := range routes {
+		r := &routes[i]
+		if len(r.Paths) == 0 && (r.Interface != "" || r.NextHop != "") {
+			r.Paths = []routing.RoutePath{{NextHop: r.NextHop, Interface: r.Interface}}
+		}
+		for j := range r.Paths {
+			p := &r.Paths[j]
+			p.Zone = cfg.Interfaces[p.Interface]
+			p.Table = cfg.InterfaceVRFTable(p.Interface)
+		}
+		if len(r.Paths) > 0 {
+			r.NextHop = r.Paths[0].NextHop
+			r.Interface = r.Paths[0].Interface
+			r.Zone = r.Paths[0].Zone
+			r.Table = r.Paths[0].Table
+		} else {
+			r.Zone = cfg.Interfaces[r.Interface]
+			r.Table = cfg.InterfaceVRFTable(r.Interface)
+		}
+	}
+}
+
+func mergeRoutes(dynamic, static []routing.RouteEntry) []routing.RouteEntry {
+	seen := map[string]bool{}
+	out := make([]routing.RouteEntry, 0, len(dynamic)+len(static))
+	for _, r := range dynamic {
+		if r.Prefix == "" {
+			continue
+		}
+		seen[r.Prefix] = true
+		out = append(out, r)
+	}
+	for _, r := range static {
+		if r.Prefix == "" || seen[r.Prefix] {
+			continue
+		}
+		seen[r.Prefix] = true
+		out = append(out, r)
+	}
+	return out
+}
+
 func (e *Engine) pollRoutingLocked() {
 	cfg := e.activeConfigLocked()
-	if !routingEnabled(cfg) {
+	staticRoutes := staticRouteEntries(cfg)
+	var routes []routing.RouteEntry
+	if routingEnabled(cfg) {
+		dynamic, err := e.DP.ReadRoutes()
+		if err != nil {
+			if e.RoutingError != err.Error() {
+				e.Logger.Printf("routing read routes: %v", err)
+			}
+			e.RoutingError = err.Error()
+			return
+		}
+		routes = mergeRoutes(dynamic, staticRoutes)
+	} else if len(staticRoutes) > 0 {
+		routes = staticRoutes
+	} else {
 		if len(e.RouteTable.Entries()) > 0 {
 			_, withdrawn, _ := e.RouteTable.Update(nil)
 			for _, r := range withdrawn {
@@ -42,17 +122,7 @@ func (e *Engine) pollRoutingLocked() {
 		}
 		return
 	}
-	routes, err := e.DP.ReadRoutes()
-	if err != nil {
-		if e.RoutingError != err.Error() {
-			e.Logger.Printf("routing read routes: %v", err)
-		}
-		e.RoutingError = err.Error()
-		return
-	}
-	for i := range routes {
-		routes[i].Zone = cfg.Interfaces[routes[i].Interface]
-	}
+	applyRouteContext(cfg, routes)
 	learned, withdrawn, changed := e.RouteTable.Update(routes)
 	e.RoutingError = ""
 	for _, r := range learned {
@@ -73,7 +143,7 @@ func (e *Engine) pollRoutingLocked() {
 	if len(learned)+len(withdrawn)+len(changed) == 0 {
 		return
 	}
-	if cfg.Routing.FRR.DisableRouteSync {
+	if cfg.Routing != nil && cfg.Routing.FRR.DisableRouteSync {
 		return
 	}
 	if err := e.DP.SyncRoutes(e.RouteTable.Entries()); err != nil {
@@ -112,7 +182,20 @@ func (e *Engine) showRoutingLocked() (string, error) {
 	} else {
 		b.WriteString("BFD: disabled\n")
 	}
-	entries := e.RouteTable.Entries()
+	entries := append([]routing.RouteEntry(nil), e.RouteTable.Entries()...)
+	seen := map[string]bool{}
+	for _, r := range entries {
+		seen[r.Prefix] = true
+	}
+	staticEntries := staticRouteEntries(cfg)
+	applyRouteContext(cfg, staticEntries)
+	for _, r := range staticEntries {
+		if !seen[r.Prefix] {
+			entries = append(entries, r)
+			seen[r.Prefix] = true
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Prefix < entries[j].Prefix })
 	fmt.Fprintf(&b, "Routes: %d (changes=%d)\n", len(entries), e.RouteChangesTotal)
 	if e.RoutingError != "" {
 		fmt.Fprintf(&b, "Routing error: %s\n", e.RoutingError)

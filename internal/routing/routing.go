@@ -6,20 +6,33 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"reflect"
 	"sort"
 	"strings"
 
 	"github.com/akam1o/arca-firewall/internal/config"
 )
 
-// RouteEntry is one selected dynamic route learned from FRR.
+// RoutePath is one forwarding path of a route (one or more paths for ECMP).
+type RoutePath struct {
+	NextHop    string `json:"next_hop,omitempty"`
+	Interface  string `json:"interface,omitempty"`
+	Zone       string `json:"zone,omitempty"`
+	Table      int    `json:"table,omitempty"`
+	Weight     int    `json:"weight,omitempty"`
+	Preference int    `json:"preference,omitempty"`
+}
+
+// RouteEntry is one selected dynamic or static route.
 type RouteEntry struct {
-	Prefix    string `json:"prefix"`
-	Protocol  string `json:"protocol"`
-	NextHop   string `json:"next_hop,omitempty"`
-	Interface string `json:"interface,omitempty"`
-	Zone      string `json:"zone,omitempty"`
-	Metric    int    `json:"metric,omitempty"`
+	Prefix    string      `json:"prefix"`
+	Protocol  string      `json:"protocol"`
+	NextHop   string      `json:"next_hop,omitempty"`
+	Interface string      `json:"interface,omitempty"`
+	Zone      string      `json:"zone,omitempty"`
+	Metric    int         `json:"metric,omitempty"`
+	Table     int         `json:"table,omitempty"`
+	Paths     []RoutePath `json:"paths,omitempty"`
 }
 
 // RenderFRRConfig renders the FRR configuration managed by arca-firewall.
@@ -36,6 +49,45 @@ func RenderFRRConfig(cfg config.Config) string {
 	r := cfg.Routing
 	if r == nil {
 		return b.String()
+	}
+	if len(r.RoutingInstances) > 0 {
+		names := make([]string, 0, len(r.RoutingInstances))
+		for name := range r.RoutingInstances {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if r.RoutingInstances[name] == nil {
+				continue
+			}
+			fmt.Fprintf(&b, "vrf %s\n exit-vrf\n!\n", name)
+		}
+	}
+	if len(r.StaticRoutes) > 0 {
+		routes := append([]config.StaticRoute(nil), r.StaticRoutes...)
+		sort.Slice(routes, func(i, j int) bool {
+			if routes[i].Prefix != routes[j].Prefix {
+				return routes[i].Prefix < routes[j].Prefix
+			}
+			return routes[i].NextHop < routes[j].NextHop
+		})
+		for _, route := range routes {
+			cmd := "ip route"
+			if strings.Contains(route.Prefix, ":") {
+				cmd = "ipv6 route"
+			}
+			for _, nh := range route.EffectiveNextHops() {
+				fmt.Fprintf(&b, "%s %s %s", cmd, route.Prefix, nh)
+				if route.Distance > 0 {
+					fmt.Fprintf(&b, " %d", route.Distance)
+				}
+				if route.BFD {
+					b.WriteString(" bfd")
+				}
+				b.WriteString("\n")
+			}
+		}
+		b.WriteString("!\n")
 	}
 	if r.BFD != nil && r.BFD.Enabled {
 		b.WriteString("bfd\n profile arca\n")
@@ -97,11 +149,114 @@ func RenderFRRConfig(cfg config.Config) string {
 			if oi.Cost != 0 {
 				fmt.Fprintf(&b, " ip ospf cost %d\n", oi.Cost)
 			}
+			if oi.Priority != 0 {
+				fmt.Fprintf(&b, " ip ospf priority %d\n", oi.Priority)
+			}
 			if oi.BFD {
 				fmt.Fprintf(&b, " ip ospf bfd\n")
 			}
 			b.WriteString("!\n")
 		}
+	}
+	if len(r.PrefixLists) > 0 {
+		names := make([]string, 0, len(r.PrefixLists))
+		for name := range r.PrefixLists {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			pl := r.PrefixLists[name]
+			if pl == nil {
+				continue
+			}
+			var v4, v6 []string
+			for _, prefix := range pl.Prefixes {
+				if strings.Contains(prefix, ":") {
+					v6 = append(v6, prefix)
+				} else {
+					v4 = append(v4, prefix)
+				}
+			}
+			sort.Strings(v4)
+			sort.Strings(v6)
+			v6Name := name
+			if len(v4) > 0 && len(v6) > 0 {
+				v6Name = name + "-v6"
+			}
+			for i, prefix := range v4 {
+				fmt.Fprintf(&b, "ip prefix-list %s seq %d permit %s\n", name, (i+1)*10, prefix)
+			}
+			for i, prefix := range v6 {
+				fmt.Fprintf(&b, "ipv6 prefix-list %s seq %d permit %s\n", v6Name, (i+1)*10, prefix)
+			}
+		}
+		b.WriteString("!\n")
+	}
+	if len(r.PolicyStatements) > 0 {
+		names := make([]string, 0, len(r.PolicyStatements))
+		for name := range r.PolicyStatements {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			ps := r.PolicyStatements[name]
+			if ps == nil {
+				continue
+			}
+			for i, term := range ps.Terms {
+				action := "permit"
+				if term.Then.Accept != nil && !*term.Then.Accept {
+					action = "deny"
+				}
+				fmt.Fprintf(&b, "route-map %s %s %d\n", name, action, (i+1)*10)
+				for _, plName := range term.From.PrefixLists {
+					pl := r.PrefixLists[plName]
+					hasV4, hasV6 := false, false
+					if pl != nil {
+						for _, prefix := range pl.Prefixes {
+							if strings.Contains(prefix, ":") {
+								hasV6 = true
+							} else {
+								hasV4 = true
+							}
+						}
+					}
+					if hasV4 || !hasV6 {
+						fmt.Fprintf(&b, " match ip address prefix-list %s\n", plName)
+					}
+					if hasV6 {
+						v6Name := plName
+						if hasV4 {
+							v6Name = plName + "-v6"
+						}
+						fmt.Fprintf(&b, " match ipv6 address prefix-list %s\n", v6Name)
+					}
+				}
+				if term.From.Protocol != "" {
+					fmt.Fprintf(&b, " match source-protocol %s\n", term.From.Protocol)
+				}
+				if term.From.Neighbor != "" {
+					fmt.Fprintf(&b, " match peer %s\n", term.From.Neighbor)
+				}
+				if term.From.ValidationState != "" {
+					state := term.From.ValidationState
+					if state == "unknown" {
+						state = "notfound"
+					}
+					fmt.Fprintf(&b, " match rpki %s\n", state)
+				}
+				if term.From.ASPath != "" {
+					fmt.Fprintf(&b, " match as-path %s\n", term.From.ASPath)
+				}
+				if term.Then.LocalPreference != 0 {
+					fmt.Fprintf(&b, " set local-preference %d\n", term.Then.LocalPreference)
+				}
+				if term.Then.Community != "" {
+					fmt.Fprintf(&b, " set community %s\n", term.Then.Community)
+				}
+			}
+		}
+		b.WriteString("!\n")
 	}
 	return b.String()
 }
@@ -109,8 +264,11 @@ func RenderFRRConfig(cfg config.Config) string {
 type frrNexthop struct {
 	IP                string `json:"ip"`
 	Interface         string `json:"interface"`
+	InterfaceName     string `json:"interfaceName"`
 	Active            bool   `json:"active"`
 	DirectlyConnected bool   `json:"directlyConnected"`
+	Weight            int    `json:"weight"`
+	Preference        int    `json:"preference"`
 }
 
 type frrRoute struct {
@@ -164,28 +322,36 @@ func parseRouteMap(data []byte, family int) ([]RouteEntry, error) {
 		default:
 			continue
 		}
-		var nh *frrNexthop
+		var selected []frrNexthop
 		for i := range r.Nexthops {
 			if r.Nexthops[i].Active {
-				nh = &r.Nexthops[i]
-				break
+				selected = append(selected, r.Nexthops[i])
 			}
 		}
-		if nh == nil && len(r.Nexthops) > 0 {
-			nh = &r.Nexthops[0]
+		if len(selected) == 0 && len(r.Nexthops) > 0 {
+			selected = append(selected, r.Nexthops[0])
 		}
 		norm := prefix
 		if _, network, err := net.ParseCIDR(prefix); err == nil {
 			norm = network.String()
 		}
 		entry := RouteEntry{Prefix: norm, Protocol: proto, Metric: r.Metric}
-		if nh != nil {
-			entry.NextHop = nh.IP
-			entry.Interface = nh.Interface
+		for _, nh := range selected {
+			iface := nh.Interface
+			if iface == "" {
+				iface = nh.InterfaceName
+			}
+			if iface == "" {
+				continue
+			}
+			path := RoutePath{NextHop: nh.IP, Interface: iface, Weight: nh.Weight, Preference: nh.Preference}
+			entry.Paths = append(entry.Paths, path)
 		}
-		if entry.Interface == "" {
+		if len(entry.Paths) == 0 {
 			continue
 		}
+		entry.NextHop = entry.Paths[0].NextHop
+		entry.Interface = entry.Paths[0].Interface
 		out = append(out, entry)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Prefix < out[j].Prefix })
@@ -231,7 +397,7 @@ func (t *RouteTable) Update(routes []RouteEntry) (learned, withdrawn, changed []
 		next[r.Prefix] = r
 		if old, ok := t.entries[r.Prefix]; !ok {
 			learned = append(learned, r)
-		} else if old != r {
+		} else if !reflect.DeepEqual(old, r) {
 			changed = append(changed, r)
 		}
 	}

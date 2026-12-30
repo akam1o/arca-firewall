@@ -893,6 +893,8 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		return list(
 			c("configuration", "show configuration"),
 			c("interfaces", "configured interfaces"),
+			c("route", "routes"),
+			c("bgp", "BGP status"),
 			c("|", "pipe output"),
 			c("security", "security status"),
 			c("system", "system status"),
@@ -920,6 +922,14 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 	case "interfaces":
 		if len(args) == 1 {
 			return list(c("terse", "brief interface summary"))
+		}
+	case "route":
+		if len(args) == 1 {
+			return list(c("terse", "brief route summary"))
+		}
+	case "bgp":
+		if len(args) == 1 {
+			return list(c("summary", "BGP neighbor summary"))
 		}
 	case "security":
 		if len(args) == 1 {

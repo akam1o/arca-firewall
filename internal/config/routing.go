@@ -19,10 +19,15 @@ const (
 
 // RoutingConfig configures FRR-based dynamic routing (BGP, OSPF, BFD).
 type RoutingConfig struct {
-	FRR  FRRConfig   `json:"frr,omitempty"`
-	BGP  *BGPConfig  `json:"bgp,omitempty"`
-	OSPF *OSPFConfig `json:"ospf,omitempty"`
-	BFD  *BFDConfig  `json:"bfd,omitempty"`
+	FRR              FRRConfig                   `json:"frr,omitempty"`
+	RouterID         string                      `json:"router_id,omitempty"`
+	BGP              *BGPConfig                  `json:"bgp,omitempty"`
+	OSPF             *OSPFConfig                 `json:"ospf,omitempty"`
+	BFD              *BFDConfig                  `json:"bfd,omitempty"`
+	StaticRoutes     []StaticRoute               `json:"static_routes,omitempty"`
+	PrefixLists      map[string]*PrefixList      `json:"prefix_lists,omitempty"`
+	PolicyStatements map[string]*PolicyStatement `json:"policy_statements,omitempty"`
+	RoutingInstances map[string]*RoutingInstance `json:"routing_instances,omitempty"`
 }
 
 type FRRConfig struct {
@@ -33,14 +38,16 @@ type FRRConfig struct {
 }
 
 type BGPConfig struct {
-	LocalAS   uint32        `json:"local_as,omitempty"`
-	RouterID  string        `json:"router_id,omitempty"`
-	Neighbors []BGPNeighbor `json:"neighbors,omitempty"`
-	Networks  []BGPNetwork  `json:"networks,omitempty"`
+	LocalAS   uint32               `json:"local_as,omitempty"`
+	RouterID  string               `json:"router_id,omitempty"`
+	Neighbors []BGPNeighbor        `json:"neighbors,omitempty"`
+	Networks  []BGPNetwork         `json:"networks,omitempty"`
+	Groups    map[string]*BGPGroup `json:"groups,omitempty"`
 }
 
 type BGPNeighbor struct {
 	Address      string `json:"address"`
+	Group        string `json:"group,omitempty"`
 	RemoteAS     uint32 `json:"remote_as"`
 	Description  string `json:"description,omitempty"`
 	Password     string `json:"password,omitempty"`
@@ -61,11 +68,12 @@ type OSPFConfig struct {
 }
 
 type OSPFInterface struct {
-	Name    string `json:"name"`
-	Area    string `json:"area"`
-	Passive bool   `json:"passive,omitempty"`
-	BFD     bool   `json:"bfd,omitempty"`
-	Cost    int    `json:"cost,omitempty"`
+	Name     string `json:"name"`
+	Area     string `json:"area"`
+	Passive  bool   `json:"passive,omitempty"`
+	BFD      bool   `json:"bfd,omitempty"`
+	Cost     int    `json:"cost,omitempty"`
+	Priority int    `json:"priority,omitempty"`
 }
 
 type BFDConfig struct {
@@ -90,7 +98,8 @@ func (c *Config) ensureRouting() *RoutingConfig {
 
 func (r *RoutingConfig) empty() bool {
 	return !r.FRR.Enabled && r.FRR.ConfigFile == "" && r.FRR.ReloadCommand == "" &&
-		r.BGP == nil && r.OSPF == nil && r.BFD == nil
+		r.RouterID == "" && r.BGP == nil && r.OSPF == nil && r.BFD == nil &&
+		len(r.StaticRoutes) == 0 && len(r.PrefixLists) == 0 && len(r.PolicyStatements) == 0 && len(r.RoutingInstances) == 0
 }
 
 func validOSPFArea(s string) bool {
@@ -632,6 +641,9 @@ func (c Config) RenderRoutingSet() string {
 			fmt.Fprintf(&b, "set routing bgp router-id %s\n", r.BGP.RouterID)
 		}
 		for _, n := range r.BGP.Neighbors {
+			if n.Group != "" {
+				continue
+			}
 			fmt.Fprintf(&b, "set routing bgp neighbor %s remote-as %d", n.Address, n.RemoteAS)
 			if n.Description != "" {
 				fmt.Fprintf(&b, " description %s", n.Description)
@@ -685,5 +697,6 @@ func (c Config) RenderRoutingSet() string {
 		fmt.Fprintf(&b, "set routing bfd min-tx %d\n", r.BFD.MinTX)
 		fmt.Fprintf(&b, "set routing bfd multiplier %d\n", r.BFD.Multiplier)
 	}
+	b.WriteString(c.RenderRoutingSharedSet())
 	return b.String()
 }
