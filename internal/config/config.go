@@ -142,6 +142,7 @@ type Policy struct {
 	DestinationAddress     string `json:"destination_address,omitempty"`
 	DestinationAddressBook string `json:"destination_address_book,omitempty"`
 	Action                 string `json:"action"` // permit, deny
+	Inactive               bool   `json:"inactive,omitempty"`
 }
 
 // NewDefault returns an empty configuration with default flow settings.
@@ -819,7 +820,7 @@ func (c *Config) Normalize() {
 func (c Config) PermitMarks() map[uint32]Policy {
 	out := map[uint32]Policy{}
 	for _, p := range c.Policies {
-		if p.Action == "permit" {
+		if !p.Inactive && p.Action == "permit" {
 			out[p.Mark()] = p
 		}
 	}
@@ -897,6 +898,10 @@ func (c *Config) Set(args []string) error {
 		return fmt.Errorf("incomplete set command")
 	}
 	switch args[0] {
+	case "security":
+		return c.setSecurity(args[1:])
+	case "applications":
+		return c.setApplications(args[1:])
 	case "system":
 		if len(args) == 3 && args[1] == "hostname" {
 			c.Hostname = args[2]
@@ -1348,6 +1353,10 @@ func (c *Config) Delete(args []string) error {
 		return fmt.Errorf("incomplete delete command")
 	}
 	switch args[0] {
+	case "security":
+		return c.deleteSecurity(args[1:])
+	case "applications":
+		return c.deleteApplications(args[1:])
 	case "system":
 		if len(args) == 2 && args[1] == "hostname" {
 			c.Hostname = ""
@@ -1734,7 +1743,11 @@ func (c Config) Render() string {
 			if p.DestinationAddressBook != "" {
 				fmt.Fprintf(&b, "                    destination-address-book %s;\n", p.DestinationAddressBook)
 			}
-			fmt.Fprintf(&b, "                }\n                then %s;\n            }\n", p.Action)
+			b.WriteString("                }\n")
+			if p.Inactive {
+				b.WriteString("                inactive;\n")
+			}
+			fmt.Fprintf(&b, "                then %s;\n            }\n", p.Action)
 		}
 		b.WriteString("        }\n")
 	}

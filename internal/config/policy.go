@@ -213,7 +213,7 @@ func (c Config) MatchFlow(q FlowQuery) MatchResult {
 	res := MatchResult{Action: "deny"}
 	position := 0
 	for _, p := range c.Policies {
-		if p.FromZone != q.FromZone || p.ToZone != q.ToZone {
+		if p.Inactive || p.FromZone != q.FromZone || p.ToZone != q.ToZone {
 			continue
 		}
 		position++

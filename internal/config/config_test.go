@@ -422,3 +422,182 @@ func TestManagementAndESPConfig(t *testing.T) {
 		t.Fatalf("delete management failed: %+v %v", c.Management, err)
 	}
 }
+
+func applyLines(t *testing.T, c *Config, lines ...string) {
+	t.Helper()
+	for _, line := range lines {
+		if err := c.ApplyConfigLine(line); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+	}
+}
+
+func TestSRXAndLegacySyntaxEquivalent(t *testing.T) {
+	legacy := NewDefault()
+	for _, args := range [][]string{
+		{"zone", "trust"}, {"zone", "untrust"},
+		{"interface", "eth1", "zone", "trust"}, {"interface", "eth2", "zone", "untrust"},
+		{"address-book", "corp", "address", "192.0.2.0/24"},
+		{"application", "https", "protocol", "tcp", "destination-port", "443"},
+		{"application-set", "web", "application", "https"},
+		{"policy", "trust", "untrust", "allow-web", "match", "application-set", "web", "source-address-book", "corp", "then", "permit"},
+	} {
+		if err := legacy.Set(args); err != nil {
+			t.Fatalf("legacy set %v: %v", args, err)
+		}
+	}
+	legacy.Normalize()
+	if err := legacy.Validate(); err != nil {
+		t.Fatal(err)
+	}
+
+	srx := NewDefault()
+	applyLines(t, &srx,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone trust interface eth1",
+		"set security zones security-zone untrust interface eth2",
+		"set security address-book corp address 192.0.2.0/24",
+		"set applications application https protocol tcp destination-port 443",
+		"set applications application-set web application https",
+		"set security policies from-zone trust to-zone untrust policy allow-web match application-set web source-address-book corp",
+		"set security policies from-zone trust to-zone untrust policy allow-web then permit",
+	)
+	srx.Normalize()
+	if err := srx.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := legacy.Marshal()
+	b, _ := srx.Marshal()
+	if string(a) != string(b) {
+		t.Fatalf("legacy and SRX configurations differ:\nlegacy:\n%s\nsrx:\n%s", a, b)
+	}
+	if legacy.RenderSet() != srx.RenderSet() {
+		t.Fatalf("RenderSet differs:\nlegacy:\n%s\nsrx:\n%s", legacy.RenderSet(), srx.RenderSet())
+	}
+	q := FlowQuery{FromZone: "trust", ToZone: "untrust", Protocol: "tcp", Source: "192.0.2.10", Destination: "198.51.100.10", DestinationPort: 443}
+	if legacy.MatchFlow(q).Action != srx.MatchFlow(q).Action {
+		t.Fatal("decisions differ")
+	}
+}
+
+func TestSRXPolicyEditOrderActivationAndRoundTrip(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security policies from-zone trust to-zone untrust policy p1 match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy p1 then permit",
+		"set security policies from-zone trust to-zone untrust policy p2 match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy p2 then deny",
+	)
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	q := FlowQuery{FromZone: "trust", ToZone: "untrust", Protocol: "tcp", Source: "192.0.2.1", Destination: "198.51.100.1", DestinationPort: 443}
+	if res := c.MatchFlow(q); res.Action != "permit" || res.Winner.Name != "p1" {
+		t.Fatalf("initial decision: %+v", res)
+	}
+	// Change match and then independently.
+	applyLines(t, &c,
+		"set security policies from-zone trust to-zone untrust policy p2 match protocol udp",
+		"set security policies from-zone trust to-zone untrust policy p2 then permit",
+	)
+	if c.Policies[1].DestinationPort != 443 || c.Policies[1].Protocol != "udp" || c.Policies[1].Action != "permit" {
+		t.Fatalf("independent edit failed: %+v", c.Policies[1])
+	}
+	applyLines(t, &c,
+		"delete security policies from-zone trust to-zone untrust policy p2 match destination-port",
+		"delete security policies from-zone trust to-zone untrust policy p2 match protocol",
+	)
+	if c.Policies[1].DestinationPort != 0 || c.Policies[1].Protocol != "any" {
+		t.Fatalf("delete match fields failed: %+v", c.Policies[1])
+	}
+	// Insert p2 before p1; both deny/permit on tcp/443 after restoring match.
+	applyLines(t, &c,
+		"set security policies from-zone trust to-zone untrust policy p2 match protocol tcp destination-port 443",
+		"insert security policies from-zone trust to-zone untrust policy p2 before policy p1",
+	)
+	if res := c.MatchFlow(q); res.Winner.Name != "p2" || res.Action != "permit" {
+		t.Fatalf("insert did not reorder: %+v", res)
+	}
+	// Deactivate p2, so p1 permits.
+	applyLines(t, &c, "deactivate security policies from-zone trust to-zone untrust policy p2")
+	if res := c.MatchFlow(q); res.Winner.Name != "p1" || res.Action != "permit" {
+		t.Fatalf("deactivate not reflected: %+v", res)
+	}
+	if !strings.Contains(c.RenderSet(), "deactivate security policies from-zone trust to-zone untrust policy p2") {
+		t.Fatalf("RenderSet missing deactivate:\n%s", c.RenderSet())
+	}
+	// Rename p1 and reactivate p2.
+	applyLines(t, &c,
+		"rename security policies from-zone trust to-zone untrust policy p1 to policy allow-https",
+		"activate security policies from-zone trust to-zone untrust policy p2",
+	)
+	if _, ok := c.FindPolicy("trust/untrust/allow-https"); !ok {
+		t.Fatal("rename failed")
+	}
+	// Set p2 action to deny so order/action is distinguishable.
+	applyLines(t, &c, "set security policies from-zone trust to-zone untrust policy p2 then deny")
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if res := c.MatchFlow(q); res.Winner.Name != "p2" || res.Action != "deny" {
+		t.Fatalf("activate/reorder/action not reflected: %+v", res)
+	}
+	// RenderSet round-trip preserves order, activation and decisions.
+	text := c.RenderSet()
+	loaded := NewDefault()
+	applyLines(t, &loaded, strings.Split(strings.TrimSpace(text), "\n")...)
+	loaded.Normalize()
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("round-trip validate: %v\n%s", err, text)
+	}
+	if loaded.RenderSet() != text {
+		t.Fatalf("round-trip changed RenderSet:\noriginal:\n%s\nloaded:\n%s", text, loaded.RenderSet())
+	}
+	if res := loaded.MatchFlow(q); res.Winner.Name != "p2" || res.Action != "deny" {
+		t.Fatalf("round-trip decision changed: %+v", res)
+	}
+}
+
+func TestSRXDeleteThenAndFullRenderSetRoundTrip(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c,
+		"set system hostname fw",
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone trust interface eth1",
+		"set security zones security-zone untrust interface eth2",
+		"set security address-book corp address 192.0.2.0/24",
+		"set applications application https protocol tcp destination-port 443",
+		"set applications application-set web application https",
+		"set security policies from-zone trust to-zone untrust policy allow-web match application-set web source-address-book corp",
+		"set security policies from-zone trust to-zone untrust policy allow-web then permit",
+		"set security nat snat snat1 from-zone trust to-zone untrust protocol tcp destination-port 443 translate source 198.51.100.1 port-range 40000-40100",
+		"set security ipsec profile site_b zone untrust interface eth2 local-address 198.51.100.1 remote-address 203.0.113.2 local-subnet 10.1.0.0/24 remote-subnet 10.2.0.0/24 pre-shared-key test-psk-12345 initiator",
+		"set suricata enabled true",
+		"set management allowed-source 192.0.2.10",
+		"set security flow session-limit 1234",
+		"set security flow timeout udp 42",
+	)
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	applyLines(t, &c, "delete security policies from-zone trust to-zone untrust policy allow-web then")
+	if c.Policies[0].Action != "" {
+		t.Fatalf("delete then failed: %+v", c.Policies[0])
+	}
+	applyLines(t, &c, "set security policies from-zone trust to-zone untrust policy allow-web then deny")
+	text := c.RenderSet()
+	loaded := NewDefault()
+	applyLines(t, &loaded, strings.Split(strings.TrimSpace(text), "\n")...)
+	loaded.Normalize()
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("full round-trip validate: %v\n%s", err, text)
+	}
+	if loaded.RenderSet() != text {
+		t.Fatalf("full round-trip changed RenderSet:\noriginal:\n%s\nloaded:\n%s", text, loaded.RenderSet())
+	}
+}

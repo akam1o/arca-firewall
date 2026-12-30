@@ -135,6 +135,9 @@ func (d *VPPDataPlane) ClearFailClosed() error {
 func localPermitMarks(cfg config.Config) map[uint32]config.Policy {
 	out := map[uint32]config.Policy{}
 	for _, p := range cfg.Policies {
+		if p.Inactive {
+			continue
+		}
 		if p.ToZone == config.LocalZone && p.Action == "permit" {
 			out[p.Mark()] = p
 		}
@@ -145,6 +148,9 @@ func localPermitMarks(cfg config.Config) map[uint32]config.Policy {
 func vppZones(cfg config.Config) map[string]bool {
 	zones := map[string]bool{}
 	for _, p := range cfg.Policies {
+		if p.Inactive {
+			continue
+		}
 		if p.ToZone != config.LocalZone {
 			zones[p.FromZone] = true
 			zones[p.ToZone] = true
@@ -207,7 +213,7 @@ func RenderVPPConfig(cfg config.Config) string {
 	}
 
 	for _, p := range cfg.Policies {
-		if p.ToZone == config.LocalZone {
+		if p.Inactive || p.ToZone == config.LocalZone {
 			continue
 		}
 		apps := cfg.UniquePolicyAppMatches(p)

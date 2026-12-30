@@ -27,6 +27,9 @@ func RenderLocalRuleset(cfg config.Config) string {
 
 	marks := []uint32{}
 	for _, p := range cfg.Policies {
+		if p.Inactive {
+			continue
+		}
 		if p.ToZone == config.LocalZone && p.Action == "permit" {
 			marks = append(marks, p.Mark())
 		}
@@ -76,7 +79,7 @@ func RenderLocalRuleset(cfg config.Config) string {
 	zoneIfaces := cfg.ZoneInterfaces()
 	localZones := map[string]bool{}
 	for _, p := range cfg.Policies {
-		if p.ToZone == config.LocalZone {
+		if !p.Inactive && p.ToZone == config.LocalZone {
 			localZones[p.FromZone] = true
 		}
 	}
@@ -116,7 +119,7 @@ func RenderLocalRuleset(cfg config.Config) string {
 		fmt.Fprintf(&b, "    meta nfproto ipv6 ct state new ip6 saddr != @mgmt_allowed_v6 counter drop comment %q\n", ManagementDropComment)
 	}
 	for _, p := range cfg.Policies {
-		if p.ToZone != config.LocalZone {
+		if p.Inactive || p.ToZone != config.LocalZone {
 			continue
 		}
 		for _, app := range cfg.UniquePolicyAppMatches(p) {

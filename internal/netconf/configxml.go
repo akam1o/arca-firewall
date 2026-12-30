@@ -131,6 +131,7 @@ type XMLPolicy struct {
 	DestinationAddress     string `xml:"destination-address,attr,omitempty"`
 	DestinationAddressBook string `xml:"destination-address-book,attr,omitempty"`
 	Action                 string `xml:"action,attr"`
+	Inactive               bool   `xml:"inactive,attr,omitempty"`
 }
 type XMLPolicies struct {
 	Policy []XMLPolicy `xml:"policy"`
@@ -237,7 +238,7 @@ func ConfigToXML(c config.Config) XMLConfig {
 			Protocol: p.Protocol, DestinationPort: p.DestinationPort, Application: p.Application,
 			SourceAddress: p.SourceAddress, SourceAddressBook: p.SourceAddressBook,
 			DestinationAddress: p.DestinationAddress, DestinationAddressBook: p.DestinationAddressBook,
-			Action: p.Action,
+			Action: p.Action, Inactive: p.Inactive,
 		})
 	}
 	return x
@@ -288,7 +289,7 @@ func ConfigFromXML(x XMLConfig) config.Config {
 			Protocol: p.Protocol, DestinationPort: p.DestinationPort, Application: p.Application,
 			SourceAddress: p.SourceAddress, SourceAddressBook: p.SourceAddressBook,
 			DestinationAddress: p.DestinationAddress, DestinationAddressBook: p.DestinationAddressBook,
-			Action: p.Action,
+			Action: p.Action, Inactive: p.Inactive,
 		})
 	}
 	c.Suricata = config.SuricataConfig{
