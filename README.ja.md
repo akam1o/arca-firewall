@@ -124,6 +124,19 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   詐称・NAT・ポリシー判定を予測し、観測セッションと比較。
 - 構文と制約は [docs/telemetry.ja.md](docs/telemetry.ja.md) を参照。
 
+### HA 差分同期・仮想 MAC・経路監視（v0.18）
+
+- HA 同期は設定を変更時のみ送信し、セッションを差分同期（`vppctl arca-fw sync
+  sessions` による `SYNC`/`DEL`）します。初回、定期（`ARCA_HA_FULL_SYNC_SECONDS`）、
+  同期失敗後の復旧時は全体スナップショットを再送します。
+- `vpp-ifaces.conf` の `virtual-mac <mac>`（またはフォールバックの
+  `ARCA_HA_VIRTUAL_MAC`）でアクティブ／スタンバイのデータインターフェースに仮想 MAC を
+  設定可能。
+- 経路監視（`ARCA_HA_PATH_TARGETS`、間隔、失敗回数）でアクティブの経路障害時に Witness
+  リースを解放して降格し、スタンバイ側の経路が異常な間は取得を抑制。
+- `show system status` に経路監視状態と直近の中断時間を表示。
+- 設定と制約は [docs/ha.ja.md](docs/ha.ja.md) を参照。
+
 ### VPP マルチワーカー対応（v0.12）
 
 - VPP ワーカースレッド下で `arca_fw` プラグイン状態を保護。セッション、NAT ポート
@@ -209,7 +222,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.17.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.18.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -318,6 +331,21 @@ arca-fw# show security flow session top-talkers 10
 arca-fw# show security policies detail from-zone trust to-zone untrust
 arca-fw# show security packet-trace in-interface host-eth1 to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
 arca-fw# show security policies | display json
+```
+
+### HA 差分同期・仮想 MAC・経路監視（v0.18）
+
+```
+# /etc/arca-firewall/vpp-ifaces.conf
+ens19 host-ens19 mac 02:00:00:00:00:19 virtual-mac 02:00:00:00:aa:19 10.10.1.1/24
+
+# /etc/arca-firewall/ha.env
+ARCA_HA_FULL_SYNC_SECONDS=30
+ARCA_HA_PATH_TARGETS=192.0.2.1,198.51.100.1
+ARCA_HA_PATH_INTERVAL_MS=1000
+ARCA_HA_PATH_FAILURES=3
+
+arca-fw> show system status
 ```
 
 Tab はコマンド・キーワード・設定済みの値を補完し、`?` は候補を一覧表示します。

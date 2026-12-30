@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.17)
+## Supported platforms (v0.18)
 
 | Component | Supported |
 | --- | --- |
@@ -122,6 +122,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   (`show system telemetry`, `show security packet-trace`, `show security flow
   trace`, session filters/summary/top-talkers, policy detail/filters,
   `display json`/`display xml`/`no-more`). See [telemetry.md](telemetry.md).
+- v0.18 adds backward-compatible HA sync fields (`config` optional, `full`,
+  `sessions_delta`), VPP plugin command `arca-fw sync sessions <file>`, optional
+  `virtual-mac <mac>` in `vpp-ifaces.conf` (or `ARCA_HA_VIRTUAL_MAC`), and
+  optional path monitoring env vars. Older active nodes that send full
+  snapshots remain accepted by the standby. See [ha.md](ha.md).
 
 ## Known limitations
 

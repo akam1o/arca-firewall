@@ -4,7 +4,8 @@ English | [日本語](ha.ja.md)
 
 v0.7 adds active/standby high availability with witness-based leader leasing,
 configuration synchronization and session synchronization between two
-arca-firewall nodes.
+arca-firewall nodes. v0.18 adds incremental session/configuration sync,
+virtual MAC support and path monitoring.
 
 ## Components
 
@@ -43,16 +44,63 @@ arca-firewall nodes.
 ## Configuration and session synchronization
 
 - The active node sends a JSON payload (`/ha/sync`, bearer token) to the peer
-  on each heartbeat (default 1s) containing the committed configuration and the
-  active session snapshot from the VPP plugin.
-- The standby applies the synchronized configuration through the same
-  validation/apply/persist path as commit, and replaces its session table with
-  the active snapshot (`vppctl arca-fw import sessions <file>`).
-- The VPP plugin exports/imports IPv4 and IPv6 sessions including NAT
-  translation endpoints, remaining timeout and reply state
-  (`vppctl arca-fw export sessions` / `import sessions <file>`).
+  on each heartbeat (default 1s). Configuration is sent only when it changes
+  (or on a full sync). Sessions are synchronized incrementally:
+  - Initial sync, periodic full sync (`ARCA_HA_FULL_SYNC_SECONDS`, default 30s)
+    and recovery after a peer sync failure send a full session snapshot
+    (`full: true`, `vppctl arca-fw import sessions`).
+  - Subsequent heartbeats send only a delta (`sessions_delta`): `SYNC` lines
+    for new or structurally changed sessions and `DEL` lines for removed
+    sessions (`vppctl arca-fw sync sessions`). Changes limited to the
+    remaining timeout are not treated as deltas because the standby decrements
+    timeout locally.
+  - Empty heartbeats are still sent to keep the standby aware that the active
+    node is alive.
+- The standby applies synchronized configuration through the same
+  validation/apply/persist path as commit, and applies session snapshots or
+  deltas to its VPP plugin.
+- The VPP plugin exports/imports/syncs IPv4 and IPv6 sessions including NAT
+  translation endpoints, remaining timeout, reply state and VRF IDs
+  (`vppctl arca-fw export sessions`, `import sessions <file>`,
+  `sync sessions <file>`). Old snapshots without VRF IDs remain accepted.
 - A session that was established through the active node remains usable after
   failover to the standby node.
+
+## Virtual MAC
+
+Configure the same virtual MAC per data interface on both nodes in
+`vpp-ifaces.conf` (or set `ARCA_HA_VIRTUAL_MAC` as a fallback for all managed
+interfaces):
+
+```
+ens19 host-ens19 mac 02:00:00:00:00:19 virtual-mac 02:00:00:00:aa:19 10.10.1.1/24
+ens20 host-ens20 mac 02:00:00:00:00:20 virtual-mac 02:00:00:00:aa:20 10.10.2.1/24
+```
+
+Promotion sets the virtual MAC on the VPP interface and brings it up; the
+standby keeps its interfaces down. Upstream switches learn the shared MAC from
+the active node's frames; gratuitous ARP/neighbor refresh may still be useful
+for faster convergence. VRRP is not implemented.
+
+## Path monitoring
+
+Set upstream probe targets to monitor path health on the active node:
+
+```
+ARCA_HA_PATH_TARGETS=192.0.2.1,198.51.100.1
+ARCA_HA_PATH_INTERVAL_MS=1000
+ARCA_HA_PATH_FAILURES=3
+```
+
+- Each interval the active node probes targets with ICMP `ping`; at least one
+  reachable target is considered healthy.
+- After `ARCA_HA_PATH_FAILURES` consecutive failures the active node releases
+  its witness lease and demotes (interfaces down, plugin lease expired), so the
+  standby can take over.
+- A standby node does not acquire the lease while its own path monitor is
+  unhealthy.
+- `show system status` reports path monitor state and the measured duration of
+  the last leadership interruption (`HA last interruption`).
 
 ## Configuration
 
@@ -74,6 +122,11 @@ HA settings are node-local and read from environment variables, normally from
 | `ARCA_HA_STANDBY_TIMEOUT_MS` | `3000` | Time without peer sync before trying to acquire |
 | `ARCA_HA_LEASE_TTL_SECONDS` | `5` | Witness lease TTL |
 | `ARCA_HA_PLUGIN_LEASE_SECONDS` | `3` | VPP plugin forwarding lease |
+| `ARCA_HA_FULL_SYNC_SECONDS` | `30` | Interval for full session snapshot resync |
+| `ARCA_HA_PATH_TARGETS` | empty | Comma-separated ping targets for path monitoring |
+| `ARCA_HA_PATH_INTERVAL_MS` | `1000` | Path probe interval |
+| `ARCA_HA_PATH_FAILURES` | `3` | Consecutive path failures before demotion |
+| `ARCA_HA_VIRTUAL_MAC` | empty | Fallback virtual MAC when not set per interface |
 
 In HA mode `arca-firewall-vpp-ifaces.service` creates the configured VPP host
 interfaces in the down state without addresses; promotion/demotion is owned by
@@ -149,10 +202,14 @@ an untrust host, and a separate witness VM:
   both nodes by design.
 - Management-plane filtering is node-local: both nodes need the management
   permit rule for TCP/9443 (and the same management configuration).
-- HA promotion brings VPP interfaces up with the node's own interface MAC.
-  Upstream hosts/switches may need gratuitous ARP/ARP refresh (or a shared MAC
-  configuration) before traffic switches over; VRRP is not implemented.
-- Session synchronization runs on the heartbeat interval and transfers the
-  current session table; very large session tables increase sync overhead.
+- Virtual MAC is configured per interface in `vpp-ifaces.conf` (or via the
+  fallback environment variable); upstream hosts/switches may still need
+  gratuitous ARP/neighbor refresh for immediate convergence. VRRP is not
+  implemented.
+- Incremental sync sends new/removed/structurally changed sessions; remaining
+  timeouts and packet/byte counters are not updated on every heartbeat and are
+  refreshed by the periodic full sync (`ARCA_HA_FULL_SYNC_SECONDS`).
+- Path monitoring uses the host `ping` command and requires the daemon user to
+  be able to execute it; probe failures demote the active node by design.
 - During a pending `commit confirmed`, only the committed configuration is
   synchronized.

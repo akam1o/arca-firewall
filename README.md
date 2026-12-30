@@ -142,6 +142,19 @@ implementation structure.
   observed session table.
 - See [docs/telemetry.md](docs/telemetry.md) for syntax and limitations.
 
+### Incremental HA sync, virtual MAC and path monitoring (v0.18)
+
+- HA sync sends configuration only when changed and sessions incrementally
+  (`SYNC`/`DEL` delta via `vppctl arca-fw sync sessions`), with initial,
+  periodic (`ARCA_HA_FULL_SYNC_SECONDS`) and post-failure full resync.
+- Virtual MAC support via `virtual-mac <mac>` in `vpp-ifaces.conf` (or
+  `ARCA_HA_VIRTUAL_MAC` fallback) for active/standby data interfaces.
+- Path monitoring (`ARCA_HA_PATH_TARGETS`, interval, failure threshold) demotes
+  the active node and releases the witness lease on path failure; standby does
+  not acquire while its path is unhealthy.
+- `show system status` reports path monitor state and last interruption time.
+- See [docs/ha.md](docs/ha.md) for configuration and limitations.
+
 ### VPP multi-worker support (v0.12)
 
 - Thread-safe `arca_fw` plugin state under VPP worker threads, with a shared
@@ -237,7 +250,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.17.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.18.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -349,6 +362,21 @@ arca-fw# show security flow session top-talkers 10
 arca-fw# show security policies detail from-zone trust to-zone untrust
 arca-fw# show security packet-trace in-interface host-eth1 to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443
 arca-fw# show security policies | display json
+```
+
+### HA incremental sync, virtual MAC and path monitoring (v0.18)
+
+```
+# /etc/arca-firewall/vpp-ifaces.conf
+ens19 host-ens19 mac 02:00:00:00:00:19 virtual-mac 02:00:00:00:aa:19 10.10.1.1/24
+
+# /etc/arca-firewall/ha.env
+ARCA_HA_FULL_SYNC_SECONDS=30
+ARCA_HA_PATH_TARGETS=192.0.2.1,198.51.100.1
+ARCA_HA_PATH_INTERVAL_MS=1000
+ARCA_HA_PATH_FAILURES=3
+
+arca-fw> show system status
 ```
 
 Tab completes commands, keywords and configured values; `?` lists candidates.

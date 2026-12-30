@@ -93,6 +93,23 @@ arca-firewalld
   設定検証を行い、コミットと同じ失敗時復元動作で原子的に適用し、永続化して
   確定待ちコミットを解除します。
 
+## HA 差分同期・仮想 MAC・経路監視（v0.18）
+
+- HA 同期ペイロードは任意の設定（ハッシュ変化時のみ送信）、全体セッションフラグ、
+  `SYNC` 更新と `DEL` 削除からなる差分 `sessions_delta` を運びます。初回同期、定期
+  全体同期（`ARCA_HA_FULL_SYNC_SECONDS`）、失敗後復旧では全体スナップショットを送信し、
+  ピア同期失敗時は全体再同期フラグを立てます。
+- VPP プラグインは無関係なセッションを維持したまま更新・削除を適用する
+  `arca-fw sync sessions <file>` を追加しました。Go データプレーンの `SyncSessions`
+  とエンジンが HA 差分を転送します。
+- `vpp-ifaces.conf`／セットアップスクリプト／HA インターフェース制御が
+  `virtual-mac <mac>`（または `ARCA_HA_VIRTUAL_MAC` フォールバック）に対応し、昇格時に
+  適用します。
+- HA マネージャは `ARCA_HA_PATH_INTERVAL_MS` 間隔で `ARCA_HA_PATH_TARGETS` を ICMP
+  ping で監視し、`ARCA_HA_PATH_FAILURES` 回連続失敗で Witness リースを解放して降格
+  します。スタンバイは自身の経路が異常な間は取得を抑制します。ステータスに経路状態と
+  直近のリーダー中断時間を表示します。
+
 ## IPFIX・Syslog・通信量上位・パケット診断（v0.17）
 
 - `internal/config` に IPFIX コレクタ／Syslog レシーバの `telemetry` 設定と、

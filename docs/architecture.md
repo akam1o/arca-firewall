@@ -105,6 +105,24 @@ touching the data plane.
   atomically with the same restore-on-failure behavior as commit, persists it,
   and clears any pending confirmed commit.
 
+## Incremental HA sync, virtual MAC and path monitoring (v0.18)
+
+- HA sync payloads carry optional configuration (sent only when its hash
+  changes), a full-session flag and an incremental `sessions_delta` of `SYNC`
+  upserts and `DEL` removals. Initial sync, periodic full sync
+  (`ARCA_HA_FULL_SYNC_SECONDS`) and post-failure recovery send full snapshots;
+  failed peer syncs set a full-resync flag.
+- The VPP plugin adds `arca-fw sync sessions <file>` to apply session upserts
+  and deletions without replacing unrelated sessions. The Go dataplane exposes
+  `SyncSessions` and the engine forwards HA deltas.
+- `vpp-ifaces.conf`/setup script/HA interface controller support
+  `virtual-mac <mac>` (or `ARCA_HA_VIRTUAL_MAC` fallback) applied on promotion.
+- The HA manager probes `ARCA_HA_PATH_TARGETS` with ICMP ping on
+  `ARCA_HA_PATH_INTERVAL_MS`; after `ARCA_HA_PATH_FAILURES` consecutive failures
+  it releases the witness lease and demotes. Standby nodes skip acquisition
+  while their path is unhealthy. Status reports path state and the last
+  leadership interruption duration.
+
 ## IPFIX, Syslog, top talkers and packet tracing (v0.17)
 
 - `internal/config` adds `telemetry` configuration for IPFIX collectors and
