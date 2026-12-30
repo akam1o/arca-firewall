@@ -55,6 +55,12 @@ type Config struct {
 	ZoneHostInbound  map[string]HostInboundTraffic `json:"zone_host_inbound,omitempty"`
 	IPsecProfiles    []IPsecProfile                `json:"ipsec_profiles,omitempty"`
 	IPsecLocalKey    string                        `json:"ipsec_local_key,omitempty"`
+	IKEProposals     map[string]*IKEProposal       `json:"ike_proposals,omitempty"`
+	IKEPolicies      map[string]*IKEPolicy         `json:"ike_policies,omitempty"`
+	IKEGateways      map[string]*IKEGateway        `json:"ike_gateways,omitempty"`
+	IPsecProposals   map[string]*IPsecProposal     `json:"ipsec_proposals,omitempty"`
+	IPsecPolicies    map[string]*IPsecPolicy       `json:"ipsec_policies,omitempty"`
+	IPsecVPNs        map[string]*IPsecVPN          `json:"ipsec_vpns,omitempty"`
 	Suricata         SuricataConfig                `json:"suricata"`
 	ThreatFeeds      map[string]ThreatFeed         `json:"threat_feeds,omitempty"`
 	Routing          *RoutingConfig                `json:"routing,omitempty"`
@@ -113,10 +119,19 @@ type IPsecProfile struct {
 	PortRangeStart        int                    `json:"port_range_start,omitempty"`
 	PortRangeEnd          int                    `json:"port_range_end,omitempty"`
 	Initiator             bool                   `json:"initiator,omitempty"`
+	TunnelInterfaceName   string                 `json:"tunnel_interface,omitempty"`
+	IKEEncryption         string                 `json:"ike_encryption,omitempty"`
+	IKEIntegrity          string                 `json:"ike_integrity,omitempty"`
+	IKEDHGroup            string                 `json:"ike_dh_group,omitempty"`
+	ESPEncryption         string                 `json:"esp_encryption,omitempty"`
+	ESPIntegrity          string                 `json:"esp_integrity,omitempty"`
 }
 
 // TunnelInterface returns the deterministic VPP interface name for this profile.
 func (p IPsecProfile) TunnelInterface() string {
+	if p.TunnelInterfaceName != "" {
+		return p.TunnelInterfaceName
+	}
 	return "ipsec-" + p.Name
 }
 
@@ -196,6 +211,12 @@ func NewDefault() Config {
 		ScreenProfiles:   map[string]*ScreenProfile{},
 		ZoneScreens:      map[string]string{},
 		ZoneHostInbound:  map[string]HostInboundTraffic{},
+		IKEProposals:     map[string]*IKEProposal{},
+		IKEPolicies:      map[string]*IKEPolicy{},
+		IKEGateways:      map[string]*IKEGateway{},
+		IPsecProposals:   map[string]*IPsecProposal{},
+		IPsecPolicies:    map[string]*IPsecPolicy{},
+		IPsecVPNs:        map[string]*IPsecVPN{},
 		NamedAddresses:   map[string]NamedAddress{},
 		AddressSets:      map[string]AddressSet{},
 		Schedules:        map[string]Schedule{},
@@ -262,6 +283,24 @@ func (c *Config) EnsureDefaults() {
 	}
 	if c.ZoneHostInbound == nil {
 		c.ZoneHostInbound = map[string]HostInboundTraffic{}
+	}
+	if c.IKEProposals == nil {
+		c.IKEProposals = map[string]*IKEProposal{}
+	}
+	if c.IKEPolicies == nil {
+		c.IKEPolicies = map[string]*IKEPolicy{}
+	}
+	if c.IKEGateways == nil {
+		c.IKEGateways = map[string]*IKEGateway{}
+	}
+	if c.IPsecProposals == nil {
+		c.IPsecProposals = map[string]*IPsecProposal{}
+	}
+	if c.IPsecPolicies == nil {
+		c.IPsecPolicies = map[string]*IPsecPolicy{}
+	}
+	if c.IPsecVPNs == nil {
+		c.IPsecVPNs = map[string]*IPsecVPN{}
 	}
 	if c.NamedAddresses == nil {
 		c.NamedAddresses = map[string]NamedAddress{}
@@ -369,6 +408,51 @@ func (c Config) Clone() Config {
 	for i, p := range c.IPsecProfiles {
 		p.TrafficSelectors = append([]IPsecTrafficSelector(nil), p.TrafficSelectors...)
 		out.IPsecProfiles[i] = p
+	}
+	out.IKEProposals = make(map[string]*IKEProposal, len(c.IKEProposals))
+	for k, v := range c.IKEProposals {
+		if v != nil {
+			copy := *v
+			out.IKEProposals[k] = &copy
+		}
+	}
+	out.IKEPolicies = make(map[string]*IKEPolicy, len(c.IKEPolicies))
+	for k, v := range c.IKEPolicies {
+		if v != nil {
+			copy := *v
+			copy.Proposals = append([]string(nil), v.Proposals...)
+			out.IKEPolicies[k] = &copy
+		}
+	}
+	out.IKEGateways = make(map[string]*IKEGateway, len(c.IKEGateways))
+	for k, v := range c.IKEGateways {
+		if v != nil {
+			copy := *v
+			out.IKEGateways[k] = &copy
+		}
+	}
+	out.IPsecProposals = make(map[string]*IPsecProposal, len(c.IPsecProposals))
+	for k, v := range c.IPsecProposals {
+		if v != nil {
+			copy := *v
+			out.IPsecProposals[k] = &copy
+		}
+	}
+	out.IPsecPolicies = make(map[string]*IPsecPolicy, len(c.IPsecPolicies))
+	for k, v := range c.IPsecPolicies {
+		if v != nil {
+			copy := *v
+			copy.Proposals = append([]string(nil), v.Proposals...)
+			out.IPsecPolicies[k] = &copy
+		}
+	}
+	out.IPsecVPNs = make(map[string]*IPsecVPN, len(c.IPsecVPNs))
+	for k, v := range c.IPsecVPNs {
+		if v != nil {
+			copy := *v
+			copy.TrafficSelectors = append([]IPsecTrafficSelector(nil), v.TrafficSelectors...)
+			out.IPsecVPNs[k] = &copy
+		}
 	}
 	out.ThreatFeeds = make(map[string]ThreatFeed, len(c.ThreatFeeds))
 	for k, v := range c.ThreatFeeds {
@@ -814,6 +898,9 @@ func (c Config) Validate() error {
 	if err := c.validateIPsecProfiles(); err != nil {
 		return err
 	}
+	if err := c.validateIKEIPsecHierarchy(); err != nil {
+		return err
+	}
 	seenKeys := map[string]bool{}
 	seenMarks := map[uint32]string{}
 	for i, p := range c.Policies {
@@ -1155,6 +1242,7 @@ func (c *Config) Normalize() {
 	c.normalizeNATRuleSets()
 	c.normalizeScreens()
 	c.normalizeIPsecProfiles()
+	c.normalizeIKEIPsecHierarchy()
 	normalizeSuricataConfig(&c.Suricata)
 	c.normalizeThreatFeeds()
 	c.normalizeRouting()
@@ -2633,7 +2721,9 @@ func (c Config) Render() string {
 		}
 		b.WriteString("        }\n")
 	}
-	b.WriteString("    }\n    ipsec {\n")
+	b.WriteString("    }\n")
+	c.renderIKEHuman(&b)
+	b.WriteString("    ipsec {\n")
 	if c.IPsecLocalKey != "" {
 		fmt.Fprintf(&b, "        local-key %s;\n", c.IPsecLocalKey)
 	}
@@ -2671,6 +2761,7 @@ func (c Config) Render() string {
 		}
 		b.WriteString("        }\n")
 	}
+	c.renderIPsecHierarchyHuman(&b)
 	b.WriteString("    }\n    suricata {\n")
 	fmt.Fprintf(&b, "        enabled %v;\n        eve-log %s;\n        block-alerts %v;\n        block-timeout %d;\n        mode %s;\n        failure-policy %s;\n", c.Suricata.Enabled, c.Suricata.EveLog, c.Suricata.BlockAlerts, c.Suricata.BlockTimeout, c.Suricata.Mode, c.Suricata.FailurePolicy)
 	b.WriteString("    }\n")

@@ -36,6 +36,12 @@ type XMLConfig struct {
 	ZoneHostInbound  XMLZoneHostInbounds `xml:"zone-host-inbound"`
 	IPsecProfiles    XMLIPsecProfiles    `xml:"ipsec-profiles"`
 	IPsecLocalKey    string              `xml:"ipsec-local-key,attr,omitempty"`
+	IKEProposals     XMLIKEProposals     `xml:"ike-proposals"`
+	IKEPolicies      XMLIKEPolicies      `xml:"ike-policies"`
+	IKEGateways      XMLIKEGateways      `xml:"ike-gateways"`
+	IPsecProposals   XMLIPsecProposals   `xml:"ipsec-proposals"`
+	IPsecPolicies    XMLIPsecPolicies    `xml:"ipsec-policies"`
+	IPsecVPNs        XMLIPsecVPNs        `xml:"ipsec-vpns"`
 	Policies         XMLPolicies         `xml:"policies"`
 	Suricata         XMLSuricata         `xml:"suricata"`
 	ThreatFeeds      XMLThreatFeeds      `xml:"threat-feeds"`
@@ -459,6 +465,74 @@ type XMLIPsecProfiles struct {
 	LocalKey string            `xml:"local-key,attr,omitempty"`
 	Profile  []XMLIPsecProfile `xml:"ipsec-profile"`
 }
+type XMLIKEProposal struct {
+	Name                string `xml:"name,attr"`
+	EncryptionAlgorithm string `xml:"encryption-algorithm,attr,omitempty"`
+	HashAlgorithm       string `xml:"hash-algorithm,attr,omitempty"`
+	DHGroup             string `xml:"dh-group,attr,omitempty"`
+	LifetimeSeconds     int    `xml:"lifetime-seconds,attr,omitempty"`
+}
+type XMLIKEProposals struct {
+	Proposal []XMLIKEProposal `xml:"ike-proposal"`
+}
+type XMLIKEPolicy struct {
+	Name            string   `xml:"name,attr"`
+	Proposals       []string `xml:"proposal,omitempty"`
+	PreSharedKey    string   `xml:"pre-shared-key,attr,omitempty"`
+	AuthMethod      string   `xml:"auth-method,attr,omitempty"`
+	CertificateFile string   `xml:"certificate,attr,omitempty"`
+}
+type XMLIKEPolicies struct {
+	Policy []XMLIKEPolicy `xml:"ike-policy"`
+}
+type XMLIKEGateway struct {
+	Name                string `xml:"name,attr"`
+	Policy              string `xml:"policy,attr,omitempty"`
+	LocalAddress        string `xml:"local-address,attr,omitempty"`
+	RemoteAddress       string `xml:"remote-address,attr,omitempty"`
+	LocalInterface      string `xml:"local-interface,attr,omitempty"`
+	LocalID             string `xml:"local-id,attr,omitempty"`
+	RemoteID            string `xml:"remote-id,attr,omitempty"`
+	DisableNATTraversal bool   `xml:"disable-nat-traversal,attr,omitempty"`
+	UDPEncapsulation    bool   `xml:"udp-encapsulation,attr,omitempty"`
+	Initiator           bool   `xml:"initiator,attr,omitempty"`
+}
+type XMLIKEGateways struct {
+	Gateway []XMLIKEGateway `xml:"ike-gateway"`
+}
+type XMLIPsecProposal struct {
+	Name                    string `xml:"name,attr"`
+	Protocol                string `xml:"protocol,attr,omitempty"`
+	EncryptionAlgorithm     string `xml:"encryption-algorithm,attr,omitempty"`
+	AuthenticationAlgorithm string `xml:"authentication-algorithm,attr,omitempty"`
+	LifetimeSeconds         int    `xml:"lifetime-seconds,attr,omitempty"`
+}
+type XMLIPsecProposals struct {
+	Proposal []XMLIPsecProposal `xml:"ipsec-proposal"`
+}
+type XMLIPsecPolicy struct {
+	Name                  string   `xml:"name,attr"`
+	Proposals             []string `xml:"proposal,omitempty"`
+	PerfectForwardSecrecy string   `xml:"perfect-forward-secrecy,attr,omitempty"`
+}
+type XMLIPsecPolicies struct {
+	Policy []XMLIPsecPolicy `xml:"ipsec-policy"`
+}
+type XMLIPsecVPN struct {
+	Name             string             `xml:"name,attr"`
+	BindInterface    string             `xml:"bind-interface,attr,omitempty"`
+	Gateway          string             `xml:"gateway,attr,omitempty"`
+	IPsecPolicy      string             `xml:"ipsec-policy,attr,omitempty"`
+	Zone             string             `xml:"zone,attr,omitempty"`
+	TrafficSelectors []XMLIPsecSelector `xml:"traffic-selector,omitempty"`
+	Protocol         string             `xml:"protocol,attr,omitempty"`
+	PortRangeStart   int                `xml:"port-range-start,attr,omitempty"`
+	PortRangeEnd     int                `xml:"port-range-end,attr,omitempty"`
+	Initiator        bool               `xml:"initiator,attr,omitempty"`
+}
+type XMLIPsecVPNs struct {
+	VPN []XMLIPsecVPN `xml:"ipsec-vpn"`
+}
 
 type XMLPolicy struct {
 	Name                   string   `xml:"name,attr"`
@@ -769,6 +843,47 @@ func ConfigToXML(c config.Config) XMLConfig {
 		}
 		x.IPsecProfiles.Profile = append(x.IPsecProfiles.Profile, xp)
 	}
+	for _, name := range sortedMapKeysGeneric(c.IKEProposals) {
+		p := c.IKEProposals[name]
+		if p != nil {
+			x.IKEProposals.Proposal = append(x.IKEProposals.Proposal, XMLIKEProposal{Name: name, EncryptionAlgorithm: p.EncryptionAlgorithm, HashAlgorithm: p.HashAlgorithm, DHGroup: p.DHGroup, LifetimeSeconds: p.LifetimeSeconds})
+		}
+	}
+	for _, name := range sortedMapKeysGeneric(c.IKEPolicies) {
+		p := c.IKEPolicies[name]
+		if p != nil {
+			x.IKEPolicies.Policy = append(x.IKEPolicies.Policy, XMLIKEPolicy{Name: name, Proposals: append([]string(nil), p.Proposals...), PreSharedKey: p.PreSharedKey, AuthMethod: p.AuthMethod, CertificateFile: p.CertificateFile})
+		}
+	}
+	for _, name := range sortedMapKeysGeneric(c.IKEGateways) {
+		g := c.IKEGateways[name]
+		if g != nil {
+			x.IKEGateways.Gateway = append(x.IKEGateways.Gateway, XMLIKEGateway{Name: name, Policy: g.Policy, LocalAddress: g.LocalAddress, RemoteAddress: g.RemoteAddress, LocalInterface: g.LocalInterface, LocalID: g.LocalID, RemoteID: g.RemoteID, DisableNATTraversal: g.DisableNATTraversal, UDPEncapsulation: g.UDPEncapsulation, Initiator: g.Initiator})
+		}
+	}
+	for _, name := range sortedMapKeysGeneric(c.IPsecProposals) {
+		p := c.IPsecProposals[name]
+		if p != nil {
+			x.IPsecProposals.Proposal = append(x.IPsecProposals.Proposal, XMLIPsecProposal{Name: name, Protocol: p.Protocol, EncryptionAlgorithm: p.EncryptionAlgorithm, AuthenticationAlgorithm: p.AuthenticationAlgorithm, LifetimeSeconds: p.LifetimeSeconds})
+		}
+	}
+	for _, name := range sortedMapKeysGeneric(c.IPsecPolicies) {
+		p := c.IPsecPolicies[name]
+		if p != nil {
+			x.IPsecPolicies.Policy = append(x.IPsecPolicies.Policy, XMLIPsecPolicy{Name: name, Proposals: append([]string(nil), p.Proposals...), PerfectForwardSecrecy: p.PerfectForwardSecrecy})
+		}
+	}
+	for _, name := range sortedMapKeysGeneric(c.IPsecVPNs) {
+		v := c.IPsecVPNs[name]
+		if v == nil {
+			continue
+		}
+		xv := XMLIPsecVPN{Name: name, BindInterface: v.BindInterface, Gateway: v.Gateway, IPsecPolicy: v.IPsecPolicy, Zone: v.Zone, Protocol: v.Protocol, PortRangeStart: v.PortRangeStart, PortRangeEnd: v.PortRangeEnd, Initiator: v.Initiator}
+		for _, sel := range v.TrafficSelectors {
+			xv.TrafficSelectors = append(xv.TrafficSelectors, XMLIPsecSelector{Local: sel.Local, Remote: sel.Remote})
+		}
+		x.IPsecVPNs.VPN = append(x.IPsecVPNs.VPN, xv)
+	}
 	feedNames := make([]string, 0, len(c.ThreatFeeds))
 	for name := range c.ThreatFeeds {
 		feedNames = append(feedNames, name)
@@ -1010,6 +1125,28 @@ func ConfigFromXML(x XMLConfig) config.Config {
 			prof.TrafficSelectors = append(prof.TrafficSelectors, config.IPsecTrafficSelector{Local: sel.Local, Remote: sel.Remote})
 		}
 		c.IPsecProfiles = append(c.IPsecProfiles, prof)
+	}
+	for _, p := range x.IKEProposals.Proposal {
+		c.IKEProposals[p.Name] = &config.IKEProposal{EncryptionAlgorithm: p.EncryptionAlgorithm, HashAlgorithm: p.HashAlgorithm, DHGroup: p.DHGroup, LifetimeSeconds: p.LifetimeSeconds}
+	}
+	for _, p := range x.IKEPolicies.Policy {
+		c.IKEPolicies[p.Name] = &config.IKEPolicy{Proposals: append([]string(nil), p.Proposals...), PreSharedKey: p.PreSharedKey, AuthMethod: p.AuthMethod, CertificateFile: p.CertificateFile}
+	}
+	for _, g := range x.IKEGateways.Gateway {
+		c.IKEGateways[g.Name] = &config.IKEGateway{Policy: g.Policy, LocalAddress: g.LocalAddress, RemoteAddress: g.RemoteAddress, LocalInterface: g.LocalInterface, LocalID: g.LocalID, RemoteID: g.RemoteID, DisableNATTraversal: g.DisableNATTraversal, UDPEncapsulation: g.UDPEncapsulation, Initiator: g.Initiator}
+	}
+	for _, p := range x.IPsecProposals.Proposal {
+		c.IPsecProposals[p.Name] = &config.IPsecProposal{Protocol: p.Protocol, EncryptionAlgorithm: p.EncryptionAlgorithm, AuthenticationAlgorithm: p.AuthenticationAlgorithm, LifetimeSeconds: p.LifetimeSeconds}
+	}
+	for _, p := range x.IPsecPolicies.Policy {
+		c.IPsecPolicies[p.Name] = &config.IPsecPolicy{Proposals: append([]string(nil), p.Proposals...), PerfectForwardSecrecy: p.PerfectForwardSecrecy}
+	}
+	for _, v := range x.IPsecVPNs.VPN {
+		vpn := &config.IPsecVPN{Name: v.Name, BindInterface: v.BindInterface, Gateway: v.Gateway, IPsecPolicy: v.IPsecPolicy, Zone: v.Zone, Protocol: v.Protocol, PortRangeStart: v.PortRangeStart, PortRangeEnd: v.PortRangeEnd, Initiator: v.Initiator}
+		for _, sel := range v.TrafficSelectors {
+			vpn.TrafficSelectors = append(vpn.TrafficSelectors, config.IPsecTrafficSelector{Local: sel.Local, Remote: sel.Remote})
+		}
+		c.IPsecVPNs[v.Name] = vpn
 	}
 	for _, p := range x.Policies.Policy {
 		c.Policies = append(c.Policies, config.Policy{

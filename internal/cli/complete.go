@@ -30,6 +30,12 @@ type Dynamic struct {
 	NATPools        []string
 	ThreatFeeds     []string
 	IPsecProfiles   []string
+	IKEProposals    []string
+	IKEPolicies     []string
+	IKEGateways     []string
+	IPsecProposals  []string
+	IPsecPolicies   []string
+	IPsecVPNs       []string
 	BGPNeighbors    []string
 	OSPFInterfaces  []string
 	Users           []string
@@ -84,6 +90,18 @@ func ParseDynamic(text string) Dynamic {
 			add(&d.Screens, f[4])
 		case f[1] == "security" && f[2] == "ipsec" && f[3] == "profile":
 			add(&d.IPsecProfiles, f[4])
+		case f[1] == "security" && f[2] == "ike" && len(f) >= 5 && f[3] == "proposal":
+			add(&d.IKEProposals, f[4])
+		case f[1] == "security" && f[2] == "ike" && len(f) >= 5 && f[3] == "policy":
+			add(&d.IKEPolicies, f[4])
+		case f[1] == "security" && f[2] == "ike" && len(f) >= 5 && f[3] == "gateway":
+			add(&d.IKEGateways, f[4])
+		case f[1] == "security" && f[2] == "ipsec" && len(f) >= 5 && f[3] == "proposal":
+			add(&d.IPsecProposals, f[4])
+		case f[1] == "security" && f[2] == "ipsec" && len(f) >= 5 && f[3] == "policy":
+			add(&d.IPsecPolicies, f[4])
+		case f[1] == "security" && f[2] == "ipsec" && len(f) >= 5 && f[3] == "vpn":
+			add(&d.IPsecVPNs, f[4])
 		case f[1] == "security" && f[2] == "threat-feed":
 			add(&d.ThreatFeeds, f[3])
 		case f[1] == "applications" && f[2] == "application":
@@ -127,6 +145,12 @@ func ParseDynamic(text string) Dynamic {
 	sort.Strings(d.NATPools)
 	sort.Strings(d.ThreatFeeds)
 	sort.Strings(d.IPsecProfiles)
+	sort.Strings(d.IKEProposals)
+	sort.Strings(d.IKEPolicies)
+	sort.Strings(d.IKEGateways)
+	sort.Strings(d.IPsecProposals)
+	sort.Strings(d.IPsecPolicies)
+	sort.Strings(d.IPsecVPNs)
 	sort.Strings(d.BGPNeighbors)
 	sort.Strings(d.OSPFInterfaces)
 	sort.Strings(d.Users)
@@ -309,6 +333,18 @@ func completeSchema(args []string, verb string, dyn Dynamic) []Candidate {
 			return dyn.ThreatFeeds
 		case "ipsec-profiles":
 			return dyn.IPsecProfiles
+		case "ike-proposals":
+			return dyn.IKEProposals
+		case "ike-policies":
+			return dyn.IKEPolicies
+		case "ike-gateways":
+			return dyn.IKEGateways
+		case "ipsec-proposals":
+			return dyn.IPsecProposals
+		case "ipsec-policies":
+			return dyn.IPsecPolicies
+		case "ipsec-vpns":
+			return dyn.IPsecVPNs
 		case "bgp-neighbors":
 			return dyn.BGPNeighbors
 		case "users":
@@ -940,6 +976,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 				c("policy-diagnostics", "shadowed/unused policy diagnostics"),
 				c("flow", "flow sessions"),
 				c("nat", "NAT table"),
+				c("ike", "IKE proposals, policies and gateways"),
 				c("ipsec", "IPsec status"),
 				c("suricata", "Suricata status"),
 				c("threat-feed", "threat feed status"),
@@ -955,6 +992,9 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		}
 		if args[1] == "policies" && len(args) == 2 {
 			return list(c("diagnostics", "shadowed/unused policy diagnostics"), c("detail", "policy details"), c("from-zone", "filter from-zone"), c("to-zone", "filter to-zone"))
+		}
+		if args[1] == "ike" && len(args) == 2 {
+			return list(c("proposals", "IKE proposals"), c("policies", "IKE policies"), c("gateways", "IKE gateways"))
 		}
 		if args[1] == "zones" && len(args) == 2 {
 			return list(c("protection", "zone DoS protection and counters"))

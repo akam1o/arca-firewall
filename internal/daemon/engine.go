@@ -1197,7 +1197,7 @@ func (e *Engine) Metrics() (string, error) {
 	b.WriteString("# TYPE arca_firewall_sessions_limit gauge\n")
 	fmt.Fprintf(&b, "arca_firewall_sessions_limit %d\n", stats.Max)
 	b.WriteString("# TYPE arca_firewall_ipsec_profiles gauge\n")
-	fmt.Fprintf(&b, "arca_firewall_ipsec_profiles %d\n", len(cfg.IPsecProfiles))
+	fmt.Fprintf(&b, "arca_firewall_ipsec_profiles %d\n", len(cfg.EffectiveIPsecProfiles()))
 	b.WriteString("# TYPE arca_firewall_suricata_alerts_total counter\n")
 	keys := make([]string, 0, len(e.SuricataAlertCounts))
 	for k := range e.SuricataAlertCounts {
@@ -1657,7 +1657,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		tokens[1] = kw
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
-		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ipsec", "suricata", "threat-feed", "threat-feeds", "routing", "address-book", "applications", "zones", "screen", "packet-trace")
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ike", "ipsec", "suricata", "threat-feed", "threat-feeds", "routing", "address-book", "applications", "zones", "screen", "packet-trace")
 		if err != nil {
 			return "", fmt.Errorf("unknown show security command: %v", err)
 		}
@@ -1673,6 +1673,13 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 			sub, err := resolveToken(tokens[3], "sa")
 			if err != nil {
 				return "", fmt.Errorf("unknown show security ipsec command: %v", err)
+			}
+			tokens[3] = sub
+		}
+		if kw == "ike" && len(tokens) >= 4 && tokens[3] != "|" {
+			sub, err := resolveToken(tokens[3], "proposals", "policies", "gateways")
+			if err != nil {
+				return "", fmt.Errorf("unknown show security ike command: %v", err)
 			}
 			tokens[3] = sub
 		}
@@ -1787,6 +1794,13 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "nat" {
 		return e.showNATLocked()
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "ike" {
+		filter := ""
+		if len(tokens) >= 4 {
+			filter = tokens[3]
+		}
+		return e.showIKELocked(filter)
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "ipsec" {
 		details := len(tokens) >= 4 && tokens[3] == "sa"
@@ -2382,12 +2396,99 @@ func (e *Engine) showThreatFeedsLocked() (string, error) {
 	return b.String(), nil
 }
 
+func (e *Engine) showIKELocked(filter string) (string, error) {
+	cfg := e.activeConfigLocked()
+	var b strings.Builder
+	if filter == "" || filter == "proposals" {
+		w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "IKE-PROPOSAL\tENCRYPTION\tHASH\tDH-GROUP\tLIFETIME")
+		names := make([]string, 0, len(cfg.IKEProposals))
+		for name := range cfg.IKEProposals {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			p := cfg.IKEProposals[name]
+			if p == nil {
+				continue
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\n", name, p.EncryptionAlgorithm, p.HashAlgorithm, p.DHGroup, p.LifetimeSeconds)
+		}
+		w.Flush()
+		if len(names) == 0 {
+			b.WriteString("No IKE proposals.\n")
+		}
+	}
+	if filter == "" || filter == "policies" {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "IKE-POLICY\tPROPOSALS\tAUTH\tCERTIFICATE")
+		names := make([]string, 0, len(cfg.IKEPolicies))
+		for name := range cfg.IKEPolicies {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			p := cfg.IKEPolicies[name]
+			if p == nil {
+				continue
+			}
+			auth := p.EffectiveAuthMethod()
+			cert := "-"
+			if auth == "rsa-sig" {
+				cert = p.CertificateFile
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", name, strings.Join(p.Proposals, ","), auth, cert)
+		}
+		w.Flush()
+		if len(names) == 0 {
+			b.WriteString("No IKE policies.\n")
+		}
+	}
+	if filter == "" || filter == "gateways" {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "IKE-GATEWAY\tPOLICY\tINTERFACE\tLOCAL\tREMOTE\tNAT-T\tROLE")
+		names := make([]string, 0, len(cfg.IKEGateways))
+		for name := range cfg.IKEGateways {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			g := cfg.IKEGateways[name]
+			if g == nil {
+				continue
+			}
+			natt := "enabled"
+			if g.DisableNATTraversal {
+				natt = "disabled"
+			} else if g.UDPEncapsulation {
+				natt = "enabled+udp-encap"
+			}
+			role := "responder"
+			if g.Initiator {
+				role = "initiator"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, g.Policy, g.LocalInterface, g.LocalAddress, g.RemoteAddress, natt, role)
+		}
+		w.Flush()
+		if len(names) == 0 {
+			b.WriteString("No IKE gateways.\n")
+		}
+	}
+	return b.String(), nil
+}
+
 func (e *Engine) showIPsecLocked(details bool) (string, error) {
 	cfg := e.activeConfigLocked()
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "PROFILE\tZONE\tINTERFACE\tLOCAL\tREMOTE\tLOCAL-SUBNET\tREMOTE-SUBNET\tAUTH\tNAT-T\tROLE")
-	for _, p := range cfg.IPsecProfiles {
+	fmt.Fprintln(w, "PROFILE\tZONE\tINTERFACE\tLOCAL\tREMOTE\tLOCAL-SUBNET\tREMOTE-SUBNET\tAUTH\tNAT-T\tROLE\tTUNNEL")
+	for _, p := range cfg.EffectiveIPsecProfiles() {
 		role := "responder"
 		if p.Initiator {
 			role = "initiator"
@@ -2405,7 +2506,7 @@ func (e *Engine) showIPsecLocked(details bool) (string, error) {
 			locals = append(locals, sel.Local)
 			remotes = append(remotes, sel.Remote)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Zone, p.Interface, p.LocalAddress, p.RemoteAddress, strings.Join(locals, ","), strings.Join(remotes, ","), auth, natt, role)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.Name, p.Zone, p.Interface, p.LocalAddress, p.RemoteAddress, strings.Join(locals, ","), strings.Join(remotes, ","), auth, natt, role, p.TunnelInterface())
 	}
 	w.Flush()
 	status, err := e.DP.IPsecStatus(details)
@@ -2889,7 +2990,15 @@ const helpText = `Commands:
       (pre-shared-key <key> | auth-method rsa-sig certificate <peer-cert>)
       [initiator] [local-id <id>] [remote-id <id>] [protocol <any|tcp|udp|icmp>]
       [port-range <a-b>] [udp-encap] [nat-traversal true|false]
+  set security ike proposal <name> encryption-algorithm <alg> hash-algorithm <alg> dh-group <group> [lifetime-seconds <n>]
+  set security ike policy <name> proposals <proposal>... pre-shared-key <key> | auth-method rsa-sig certificate <file>
+  set security ike gateway <name> ike-policy <policy> local-interface <iface> remote-address <ip> [local-address <ip>] [local-id <id>] [remote-id <id>] [nat-traversal false] [udp-encapsulation] [initiator]
+  set security ipsec proposal <name> protocol esp encryption-algorithm <alg> authentication-algorithm <alg> [lifetime-seconds <n>]
+  set security ipsec policy <name> proposals <proposal>... [perfect-forward-secrecy keys <group>]
+  set security ipsec vpn <name> bind-interface st0.0 ike gateway <gateway> ike ipsec-policy <policy> traffic-selector local <cidr> remote <cidr> [initiate]
   set security ipsec local-key <private-key-file> / delete security ipsec local-key
+  delete security ike proposal|policy|gateway <name> [field]
+  delete security ipsec proposal|policy|vpn <name> [field]
   delete security ipsec profile <name>
   set security flow session-limit <n>
   set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
@@ -2929,6 +3038,7 @@ const helpText = `Commands:
   show bgp summary                  configured BGP neighbors
   show system telemetry             IPFIX/Syslog exporter configuration
   show security nat                 NAT rules, translation attempts and failures
+  show security ike                 IKE proposals, policies and gateways
   show security ipsec               IPsec profiles and IKEv2 SA status
   show security ipsec sa            detailed IKEv2 SA status
   show security suricata            Suricata IDS/IPS status, alerts, blocked sources and flows

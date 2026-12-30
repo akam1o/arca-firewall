@@ -30,10 +30,10 @@ type AuditEntry struct {
 	Detail    string    `json:"detail,omitempty"`
 }
 
-var secretRedactRe = regexp.MustCompile(`(?i)(pre-shared-key|psk|password|passwd|token|secret|community)(\s*[=:]?\s*|\s+)([^\s]+)`)
+var secretRedactRe = regexp.MustCompile(`(?i)(pre-shared-key|psk|password|passwd|token|secret|community)(\s*[=:]?\s*|\s+)((?:ascii-text\s+|text\s+)?)([^\s]+)`)
 
 func redactSecrets(s string) string {
-	return secretRedactRe.ReplaceAllString(s, "$1$2********")
+	return secretRedactRe.ReplaceAllString(s, "$1$2$3********")
 }
 
 func (e *Engine) normalizeAuthor(author, owner string) string {

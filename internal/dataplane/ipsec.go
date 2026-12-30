@@ -22,6 +22,63 @@ const (
 	ipsecESPIntegrity  = "hmac-sha2-256-128"
 )
 
+func ipsecVPPEncryption(canonical, defAlg, defKey string) (string, string) {
+	switch canonical {
+	case "aes-256-cbc":
+		return "aes-cbc", "256"
+	case "aes-192-cbc":
+		return "aes-cbc", "192"
+	case "aes-128-cbc":
+		return "aes-cbc", "128"
+	case "aes-256-gcm":
+		return "aes-gcm", "256"
+	case "aes-128-gcm":
+		return "aes-gcm", "128"
+	default:
+		return defAlg, defKey
+	}
+}
+
+func ipsecVPPIntegrity(canonical, def string) string {
+	switch canonical {
+	case "hmac-sha2-256-128":
+		return "hmac-sha2-256-128"
+	case "hmac-sha2-384-192":
+		return "hmac-sha2-384-192"
+	case "hmac-sha2-512-256":
+		return "hmac-sha2-512-256"
+	case "hmac-sha1-96":
+		return "hmac-sha1-96"
+	case "none":
+		return "none"
+	default:
+		return def
+	}
+}
+
+func ipsecVPPDHGroup(canonical, def string) string {
+	switch canonical {
+	case "group14":
+		return "modp-2048"
+	case "group15":
+		return "modp-3072"
+	case "group16":
+		return "modp-4096"
+	case "group19":
+		return "ecp-256"
+	case "group20":
+		return "ecp-384"
+	case "group21":
+		return "ecp-521"
+	case "group2":
+		return "modp-1024"
+	case "group5":
+		return "modp-1536"
+	default:
+		return def
+	}
+}
+
 func ipsecProfilesEqual(a, b []config.IPsecProfile) bool {
 	if len(a) != len(b) {
 		return false
@@ -368,8 +425,13 @@ func (d *VPPDataPlane) removeIPsecProfile(p config.IPsecProfile) {
 			d.removeIPsecRoute(sel.Remote, p.TunnelInterface())
 		}
 	}
-	if idx, ok := d.interfaceIndexByName(p.TunnelInterface()); ok {
-		_, _ = d.vppctl("delete", "ipip", "tunnel", "sw_if_index", strconv.Itoa(idx))
+	// Legacy profiles own their deterministic ipsec-<name> tunnel. Profiles
+	// bound to an interfaces-managed tunnel (for example st0) leave that
+	// interface in place so removing a VPN does not delete a configured st0.
+	if p.TunnelInterfaceName == "" {
+		if idx, ok := d.interfaceIndexByName(p.TunnelInterface()); ok {
+			_, _ = d.vppctl("delete", "ipip", "tunnel", "sw_if_index", strconv.Itoa(idx))
+		}
 	}
 }
 
@@ -418,6 +480,11 @@ func (d *VPPDataPlane) configureIPsecProfile(p config.IPsecProfile) error {
 	} else {
 		authStep = []string{"profile", "set", p.Name, "auth", "shared-key-mic", "string", p.PreSharedKey}
 	}
+	ikeEnc, ikeKey := ipsecVPPEncryption(p.IKEEncryption, ipsecIKEEncryption, ipsecIKEKeySize)
+	ikeInteg := ipsecVPPIntegrity(p.IKEIntegrity, ipsecIKEIntegrity)
+	ikeDH := ipsecVPPDHGroup(p.IKEDHGroup, ipsecIKEDHGroup)
+	espEnc, espKey := ipsecVPPEncryption(p.ESPEncryption, ipsecESPEncryption, ipsecESPKeySize)
+	espInteg := ipsecVPPIntegrity(p.ESPIntegrity, ipsecESPIntegrity)
 	steps := [][]string{
 		{"profile", "add", p.Name},
 		authStep,
@@ -429,10 +496,10 @@ func (d *VPPDataPlane) configureIPsecProfile(p config.IPsecProfile) error {
 			"port-range", strconv.Itoa(portStart), "-", strconv.Itoa(portEnd), "protocol", strconv.Itoa(int(proto))},
 		{"profile", "set", p.Name, "responder", p.Interface, p.RemoteAddress},
 		{"profile", "set", p.Name, "tunnel", p.TunnelInterface()},
-		{"profile", "set", p.Name, "ike-crypto-alg", ipsecIKEEncryption, ipsecIKEKeySize,
-			"ike-integ-alg", ipsecIKEIntegrity, "ike-dh", ipsecIKEDHGroup},
-		{"profile", "set", p.Name, "esp-crypto-alg", ipsecESPEncryption, ipsecESPKeySize,
-			"esp-integ-alg", ipsecESPIntegrity},
+		{"profile", "set", p.Name, "ike-crypto-alg", ikeEnc, ikeKey,
+			"ike-integ-alg", ikeInteg, "ike-dh", ikeDH},
+		{"profile", "set", p.Name, "esp-crypto-alg", espEnc, espKey,
+			"esp-integ-alg", espInteg},
 	}
 	if p.DisableNATTraversal {
 		steps = append(steps, []string{"profile", "set", p.Name, "disable", "natt"})
@@ -463,15 +530,17 @@ func (d *VPPDataPlane) reconcileIPsec(cfg, previous config.Config) error {
 	if err != nil {
 		return fmt.Errorf("list ipsec profiles: %w", err)
 	}
+	cfgProfiles := cfg.EffectiveIPsecProfiles()
+	prevProfiles := previous.EffectiveIPsecProfiles()
 	prevByName := map[string]config.IPsecProfile{}
-	for _, p := range previous.IPsecProfiles {
+	for _, p := range prevProfiles {
 		prevByName[p.Name] = p
 	}
 	cfgByName := map[string]config.IPsecProfile{}
-	for _, p := range cfg.IPsecProfiles {
+	for _, p := range cfgProfiles {
 		cfgByName[p.Name] = p
 	}
-	forceAll := d.ipsecDirty || !ipsecProfilesEqual(cfg.IPsecProfiles, previous.IPsecProfiles)
+	forceAll := d.ipsecDirty || !ipsecProfilesEqual(cfgProfiles, prevProfiles)
 	if cfg.IPsecLocalKey != "" {
 		out, err := d.vppctl("set", "ikev2", "local", "key", cfg.IPsecLocalKey)
 		if err := commandError(out, err); err != nil {
@@ -491,7 +560,7 @@ func (d *VPPDataPlane) reconcileIPsec(cfg, previous config.Config) error {
 		d.removeIPsecProfile(old)
 	}
 
-	for _, p := range cfg.IPsecProfiles {
+	for _, p := range cfgProfiles {
 		old, hadOld := prevByName[p.Name]
 		changed := forceAll || !hadOld || !reflect.DeepEqual(old, p) || !existing[p.Name]
 		if !changed {

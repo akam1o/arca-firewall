@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	securityTargets     = []string{"zones", "policies", "address-book", "nat", "ipsec", "flow", "schedules", "threat-feed", "screen"}
+	securityTargets     = []string{"zones", "policies", "address-book", "nat", "ike", "ipsec", "flow", "schedules", "threat-feed", "screen"}
 	securityZoneTargets = []string{"security-zone"}
 	interfaceKeywords   = []string{"interfaces", "interface"}
 	matchKeywords       = []string{
@@ -84,8 +84,10 @@ func (c *Config) setSecurity(args []string) error {
 		return fmt.Errorf("usage: set security address-book <name> address <ip-or-cidr> | set security address-book global address <name> <ip-or-cidr|dns-name <fqdn>> | set security address-book global address-set <name> address <member>")
 	case "nat":
 		return c.setNAT(args[1:])
+	case "ike":
+		return c.setSecurityIKE(args[1:])
 	case "ipsec":
-		return c.setIPsec(args[1:])
+		return c.setSecurityIPsec(args[1:])
 	case "threat-feed":
 		return c.setThreatFeed(args[1:])
 	case "flow":
@@ -243,8 +245,10 @@ func (c *Config) deleteSecurity(args []string) error {
 		return fmt.Errorf("usage: delete security address-book <name> [address <ip-or-cidr>]")
 	case "nat":
 		return c.Delete(append([]string{"nat"}, args[1:]...))
+	case "ike":
+		return c.deleteSecurityIKE(args[1:])
 	case "ipsec":
-		return c.Delete(append([]string{"ipsec"}, args[1:]...))
+		return c.deleteSecurityIPsec(args[1:])
 	case "threat-feed":
 		return c.deleteThreatFeed(args[1:])
 	case "flow":
@@ -1184,6 +1188,7 @@ func (c Config) RenderSet() string {
 		}
 		b.WriteString("\n")
 	}
+	b.WriteString(c.RenderIKEIPsecSet())
 	scheduleNames := make([]string, 0, len(c.Schedules))
 	for name := range c.Schedules {
 		scheduleNames = append(scheduleNames, name)

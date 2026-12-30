@@ -623,6 +623,26 @@ func (c Config) renderSecuritySubtree(full string, ctx []string) string {
 			}
 		}
 		return block
+	case "ike":
+		block := extractBlock(security, "ike")
+		if len(ctx) == 2 {
+			return block
+		}
+		wrapper := map[string]string{"proposal": "proposals", "policy": "policies", "gateway": "gateways"}[ctx[2]]
+		if wrapper != "" {
+			group := extractBlock(block, wrapper)
+			if len(ctx) == 3 {
+				return group
+			}
+			if len(ctx) >= 4 {
+				item := extractBlock(group, ctx[3])
+				if len(ctx) == 4 {
+					return item
+				}
+				return filterBlockLine(item, ctx[4]+" ")
+			}
+		}
+		return block
 	case "ipsec":
 		block := extractBlock(security, "ipsec")
 		if len(ctx) == 2 {
@@ -637,6 +657,20 @@ func (c Config) renderSecuritySubtree(full string, ctx []string) string {
 				return profile
 			}
 			return filterBlockLine(profile, ctx[4]+" ")
+		}
+		wrapper := map[string]string{"proposal": "proposals", "policy": "policies", "vpn": "vpns"}[ctx[2]]
+		if wrapper != "" {
+			group := extractBlock(block, wrapper)
+			if len(ctx) == 3 {
+				return group
+			}
+			if len(ctx) >= 4 {
+				item := extractBlock(group, ctx[3])
+				if len(ctx) == 4 {
+					return item
+				}
+				return filterBlockLine(item, ctx[4]+" ")
+			}
 		}
 		return block
 	case "suricata":

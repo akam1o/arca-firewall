@@ -177,7 +177,7 @@ func vppZones(cfg config.Config) map[string]bool {
 			zones[n.ToZone] = true
 		}
 	}
-	for _, p := range cfg.IPsecProfiles {
+	for _, p := range cfg.EffectiveIPsecProfiles() {
 		zones[p.Zone] = true
 	}
 	return zones
@@ -298,26 +298,33 @@ func RenderVPPConfigAt(cfg config.Config, now time.Time) string {
 	}
 
 	zones := vppZones(cfg)
+	profiles := cfg.EffectiveIPsecProfiles()
 	ifaces := make([]string, 0, len(cfg.Interfaces))
 	for name := range cfg.Interfaces {
 		ifaces = append(ifaces, name)
 	}
 	sort.Strings(ifaces)
+	emitted := map[string]bool{}
 	for _, iface := range ifaces {
 		zone := cfg.Interfaces[iface]
 		if !zones[zone] {
 			continue
 		}
+		emitted[iface] = true
 		if table := cfg.InterfaceVRFTable(iface); table > 0 {
 			fmt.Fprintf(&b, "IFACE %s %s %d\n", iface, zone, table)
 		} else {
 			fmt.Fprintf(&b, "IFACE %s %s\n", iface, zone)
 		}
 	}
-	for _, p := range cfg.IPsecProfiles {
+	for _, p := range profiles {
+		if emitted[p.TunnelInterface()] {
+			continue
+		}
+		emitted[p.TunnelInterface()] = true
 		fmt.Fprintf(&b, "IFACE %s %s\n", p.TunnelInterface(), p.Zone)
 	}
-	for _, p := range cfg.IPsecProfiles {
+	for _, p := range profiles {
 		fmt.Fprintf(&b, "IPSEC_LOCAL %s %s\n", p.LocalAddress, p.RemoteAddress)
 	}
 
