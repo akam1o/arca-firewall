@@ -60,6 +60,40 @@ arca_firewall_zone_drops_total{zone="trust",reason="packet_rate"}
 arca_firewall_zone_drops_total{zone="trust",reason="spoof"}
 ```
 
+## Security Screen（v0.27.1）
+
+再利用可能な Screen プロファイルを `security screen ids-option` で定義し、
+複数のゾーンへ割り当てます:
+
+```
+set security screen ids-option edge-screen tcp syn-flood attack-threshold 100 timeout 60
+set security screen ids-option edge-screen tcp land
+set security screen ids-option edge-screen icmp ping-of-death
+set security screen ids-option edge-screen icmp ip-sweep threshold 50
+set security screen ids-option edge-screen udp flood threshold 200
+set security screen ids-option edge-screen ip source-route-option
+set security zones security-zone trust screen edge-screen
+set security zones security-zone untrust screen edge-screen
+```
+
+- 対応オプションは `tcp syn-flood`（任意の `attack-threshold`、
+  `source-threshold`、`destination-threshold`、`timeout`）、`tcp land`、
+  `tcp winnuke`、`tcp tcp-sync`、`icmp ping-of-death`、`icmp ip-sweep
+  [threshold <n>]`、`icmp fragment`、`icmp large`、`udp flood [threshold <n>]`、
+  `ip source-route-option`、`ip tear-drop`、`ip unknown-protocol`、
+  `ip spoofing` です。
+- 同じプロファイルを複数ゾーンへ割り当てられ、各ゾーンにプロファイル設定が
+  VPP プラグイン設定（`SCREEN <zone> <profile> <syn-flood> <ip-sweep>
+  <udp-flood> <flags> <active>`）として渡されます。ゾーンから参照中のプロファイル
+  削除は拒否されます。
+- VPP プラグインは TCP land、SYN flood、UDP flood、IP sweep の閾値をゾーン別
+  カウンタで適用します。`show security screen` はプロファイル、割り当てゾーン、
+  オプションを表示し、Prometheus は
+  `arca_firewall_zone_drops_total{zone="<zone>",reason="screen"}` を公開します。
+- `delete security screen ids-option <name> [option]` でプロファイルまたは
+  オプションを削除し、`delete security zones security-zone <zone> screen` で
+  割り当てを解除します。
+
 ## 動作と制約
 
 - すべてのチェックは VPP 転送データプレーンで送信元ゾーンごとに適用されます。
@@ -70,3 +104,7 @@ arca_firewall_zone_drops_total{zone="trust",reason="spoof"}
 - ゾーン閾値は IPv4/IPv6 で同じゾーンカウンタを独立に適用します。
 - 送信元詐称対策は `allowed-source` に設定した送信元プレフィックスを検査するもので、
   接続サブネットを自動学習しません。
+- Screen プロファイルは上記オプションを保持・表示しますが、v0.27.1 の VPP プラグインで
+  適用するのは TCP land、SYN flood、UDP flood、IP sweep の閾値です。ping-of-death、
+  WinNuke、TCP sync、ICMP fragment／large、IP source-route、tear-drop、
+  unknown-protocol、spoofing は設定互換のため受け付け、今後のパケット単位適用に備えます。

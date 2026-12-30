@@ -67,9 +67,54 @@ set security policies from-zone trust to-zone trust policy allow-hairpin then pe
   `snat-pool`, `twice` and `hairpin` translations alongside policy decisions.
 - `show configuration | display set` round-trips pools and all NAT rule kinds.
 
+## NAT rule sets (v0.27.1)
+
+NAT rules can also be grouped into ordered rule-sets under
+`security nat source`, `destination` and `static`:
+
+```
+set security nat source pool web-pool address 198.51.100.1
+set security nat source rule-set rs1 from zone trust
+set security nat source rule-set rs1 to zone untrust
+set security nat source rule-set rs1 rule broad match source-address 192.0.2.0/24 protocol tcp destination-port 443
+set security nat source rule-set rs1 rule broad then source-nat pool web-pool
+set security nat source rule-set rs1 rule narrow match source-address 192.0.2.10/32 protocol tcp destination-port 443
+set security nat source rule-set rs1 rule narrow then source-nat address 198.51.100.9
+
+set security nat destination pool in-pool address 192.0.2.20
+set security nat destination rule-set ds1 from zone untrust
+set security nat destination rule-set ds1 to zone trust
+set security nat destination rule-set ds1 rule first match destination-address 198.51.100.10 destination-port 443
+set security nat destination rule-set ds1 rule first then destination-nat pool in-pool
+
+set security nat static rule-set ss1 from zone untrust
+set security nat static rule-set ss1 to zone trust
+set security nat static rule-set ss1 rule first match destination-address 203.0.113.10
+set security nat static rule-set ss1 rule first then static-nat prefix 192.0.2.40
+```
+
+- `source` rule-set rules use `then source-nat pool <pool>` or
+  `then source-nat address <ip>` (optional `port-range <start>-<end>`).
+- `destination` rule-set rules use `then destination-nat pool <pool>` or
+  `then destination-nat address <ip>` (optional `port <port>`). Destination
+  pools reuse the existing `security nat pool` model; the first pool address
+  is used for single-address VPP DNAT translation.
+- `static` rule-set rules match `destination-address <external-ip>` and use
+  `then static-nat prefix <internal-ip>`. The rule-set `from zone` is the
+  external zone and `to zone` is the internal zone; if `to zone` is omitted
+  and only one other zone exists, it is inferred.
+- Rules are evaluated in rule-set order and in rule order within each
+  rule-set. The order is preserved by `show configuration | display set`,
+  `show security packet-trace`, `show security nat` and the VPP plugin
+  configuration. The first matching rule in a rule-set wins.
+- `set security nat source pool ...` and `set security nat destination pool ...`
+  are accepted as aliases for `set security nat pool ...`.
+- `delete security nat <source|destination|static> rule-set <rs> [rule <name> [match ...|then] | from|to zone <zone>]`
+  removes a rule-set, a rule or selected fields.
+
 ## Limitations
 
-- NAT pools are IPv4-only; DNAT destination pools are not implemented.
+- NAT pools are IPv4-only. Destination NAT pools use the first pool address for DNAT translation.
 - Twice/hairpin rules use a single source translation address (not a pool).
 - Hairpin routing and ARP/neighbor setup for the translated internal address are
   environment responsibilities; the plugin performs translation, not routing.

@@ -4,7 +4,7 @@
 
 arca-firewall は、ゾーン間の通信をセッション単位で制御する Linux 向けファイアウォールを目指す。最初の利用例は、社内ネットワークから外部への HTTPS 接続とその応答を許可し、外部からの新規接続を拒否する構成とする。
 
-## v0.27.0 時点の実装状況
+## v0.27.1 時点の実装状況
 
 単体構成に加え、[HA](docs/ha.ja.md)、[拠点間 IPsec](docs/ipsec.ja.md)、[NETCONF](docs/netconf.ja.md)、[Suricata 連携](docs/suricata.ja.md) を実装した。現状の主な制約と対応予定は以下のとおり。
 
@@ -23,17 +23,17 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 - 認証付き HTTPS REST API が冪等な完全設定適用と検証（無効更新時の安全性を含む）を提供し、Terraform プロバイダーと Ansible モジュールを追加した。詳細は [docs/rest-api.ja.md](docs/rest-api.ja.md) を参照（v0.24）。
 - FRR 連携が BGP／OSPF／BFD 設定を生成し変更時に FRR をリロード、vtysh から学習ルートを読み取ってゾーン対応付きで VPP FIB へ同期し、ルート変更・収束後に正しいゾーンポリシーを適用する。詳細は [docs/routing.ja.md](docs/routing.ja.md) を参照（v0.25）。
 - Debian 12／13 amd64 向けの短時間負荷・障害復旧・更新・切り戻しの運用ベースライン手順と結果を再現スクリプト付きで公開し、README と機能別ガイドの制約を整理した。詳細は [docs/operations.ja.md](docs/operations.ja.md) を参照（v0.26）。
+- NAT ルールセット（`security nat source|destination|static rule-set`）が変換順序を保持し、再利用可能な `security screen ids-option` プロファイルを複数ゾーンで共有でき、ゾーンの `host-inbound-traffic` 許可と `to-zone local` ポリシーを組み合わせて装置宛て通信を制御できる。詳細は [docs/nat.ja.md](docs/nat.ja.md)、[docs/dos.ja.md](docs/dos.ja.md)、[docs/management.ja.md](docs/management.ja.md) を参照（v0.27.1）。
 - インターフェース管理の統合により `interfaces … unit … family …` を arca-router と揃え、IPv4/IPv6 アドレス、MTU、VLAN ID、リンク集約（`ae`）、IPIP トンネル（`st`）を設定できる。VPP インターフェースを作成し、VPP 再起動後もインターフェースとゾーン／VRF 割り当てを自動復旧する。詳細は [docs/network.ja.md](docs/network.ja.md) を参照（v0.27）。
 - 共通の設定階層スキーマが全設定階層の `edit`/`up`/`top`、相対 `set`/`delete`、階層別 `show`、補完、`?`、一意な省略入力、設定表示を統一し、従来の短縮構文も互換エイリアスとして維持する。詳細は [docs/cli.ja.md](docs/cli.ja.md) を参照（v0.26.1）。
 - VPP プラグインは複数 VPP ワーカーに対応し、共有状態をスレッドセーフに保護する。ワーカー数別のスループット、接続/秒、セッション数、p99 遅延のラボ測定結果は [docs/performance.ja.md](docs/performance.ja.md) に公開（v0.12）。HA はセッションを差分同期し、定期および失敗時に全体再同期する（v0.18）。
 
-## v0.27.1 以降の開発計画案
+## v0.28 以降の開発計画案
 
 バージョンは開発順序の目安で、リリース日は未定。設定履歴、監視、API は arca-router と操作方法を揃える方針とする。
 
 | 段階 | 開発範囲 | 完了条件 |
 | --- | --- | --- |
-| v0.27.1 | NAT ルールセット、Security Screen、装置宛て通信 | `security nat` の `source` / `destination` / `static` で `rule-set` ごとの変換順序を検証する。`security screen ids-option` を複数ゾーンで再利用し、`host-inbound-traffic` と `to-zone local` を併用した場合のサービス・プロトコル別の許可と拒否を確認する |
 | v0.28 | arca-router と共通の経路設定、FRR 同期、ECMP | `routing-options`、`protocols`、`policy-options`、`routing-instances` で静的経路、BGP、OSPF、経路ポリシー、VRF を設定する。次ホップ IP と出力インターフェースを VPP FIB に反映し、複数の隣接ルーターで経路選択・撤回・切り替え後のゾーン判定を検証する |
 | v0.28.1 | IKE と IPsec の設定階層分離 | `security ike` の `proposal` / `policy` / `gateway` と `security ipsec` の `proposal` / `policy` / `vpn` を個別に編集する。複数拠点での設定再利用、`st0.0` へのバインド、トンネル断時の平文流出防止を検証する |
 | v0.29 | VPP ワーカー別のセッション・NAT・カウンタ管理 | 共有ロックの競合を減らし、往復のセッション対応と NAT ポートの一意性を維持する。変更前後の性能をワーカー数別に比較する |

@@ -61,9 +61,54 @@ set security policies from-zone trust to-zone trust policy allow-hairpin then pe
   `snat-pool`、`twice`、`hairpin` の変換を予測します。
 - `show configuration | display set` でプールと全 NAT 種別を往復できます。
 
+## NAT ルールセット（v0.27.1）
+
+NAT ルールは `security nat source`、`destination`、`static` 配下の順序付き
+ルールセットとしても設定できます:
+
+```
+set security nat source pool web-pool address 198.51.100.1
+set security nat source rule-set rs1 from zone trust
+set security nat source rule-set rs1 to zone untrust
+set security nat source rule-set rs1 rule broad match source-address 192.0.2.0/24 protocol tcp destination-port 443
+set security nat source rule-set rs1 rule broad then source-nat pool web-pool
+set security nat source rule-set rs1 rule narrow match source-address 192.0.2.10/32 protocol tcp destination-port 443
+set security nat source rule-set rs1 rule narrow then source-nat address 198.51.100.9
+
+set security nat destination pool in-pool address 192.0.2.20
+set security nat destination rule-set ds1 from zone untrust
+set security nat destination rule-set ds1 to zone trust
+set security nat destination rule-set ds1 rule first match destination-address 198.51.100.10 destination-port 443
+set security nat destination rule-set ds1 rule first then destination-nat pool in-pool
+
+set security nat static rule-set ss1 from zone untrust
+set security nat static rule-set ss1 to zone trust
+set security nat static rule-set ss1 rule first match destination-address 203.0.113.10
+set security nat static rule-set ss1 rule first then static-nat prefix 192.0.2.40
+```
+
+- `source` ルールセットのルールは `then source-nat pool <pool>` または
+  `then source-nat address <ip>`（任意で `port-range <start>-<end>`）を使います。
+- `destination` ルールセットのルールは `then destination-nat pool <pool>` または
+  `then destination-nat address <ip>`（任意で `port <port>`）を使います。宛先プールは
+  既存の `security nat pool` モデルを再利用し、単一アドレスの VPP DNAT 変換には
+  プールの先頭アドレスを使用します。
+- `static` ルールセットのルールは `destination-address <external-ip>` に一致し、
+  `then static-nat prefix <internal-ip>` を使います。ルールセットの `from zone` が
+  外部ゾーン、`to zone` が内部ゾーンです。`to zone` を省略し、他のゾーンが 1 つだけの
+  場合は自動的に補完されます。
+- ルールはルールセットの順序、ルールセット内のルール順で評価されます。順序は
+  `show configuration | display set`、`show security packet-trace`、
+  `show security nat`、VPP プラグイン設定で保持され、最初に一致したルールが適用
+  されます。
+- `set security nat source pool ...` と `set security nat destination pool ...` は
+  `set security nat pool ...` のエイリアスとして受け付けます。
+- `delete security nat <source|destination|static> rule-set <rs> [rule <name> [match ...|then] | from|to zone <zone>]`
+  でルールセット、ルール、指定フィールドを削除できます。
+
 ## 制約
 
-- NAT プールは IPv4 のみで、DNAT 宛先プールは未実装です。
+- NAT プールは IPv4 専用です。宛先 NAT プールの DNAT 変換にはプールの先頭アドレスを使用します。
 - Twice／hairpin ルールの送信元変換は単一アドレスのみ（プール不可）です。
 - ヘアピン NAT の変換後内部アドレスへのルーティングと ARP／近隣設定は環境側の責務で、
   プラグインは変換のみを行いルーティングは行いません。

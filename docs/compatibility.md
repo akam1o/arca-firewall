@@ -108,6 +108,13 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   `tunnel source|destination`, plus `show interfaces [terse|<name>]`. These
   are additive configuration fields (`interface_configs` in JSON/XML and
   backup bundles); legacy `vlan`/`lacp` interface syntax remains accepted.
+- v0.27.1 adds `security nat source|destination|static rule-set` hierarchies,
+  `security screen ids-option` profiles with zone `screen` bindings, zone
+  `host-inbound-traffic`, `show security screen`, and screen drop metrics.
+  Configuration additions (`nat_rule_sets`, `screen_profiles`, `zone_screens`,
+  `zone_host_inbound` and NAT rule `rule_set`/`translate_destination_pool`) are
+  additive in JSON/XML/backups; existing flat NAT and zone syntax remain
+  accepted, and zones without host-inbound-traffic keep prior behavior.
 - Inactive policies are stored with the additive optional `inactive` field in
   JSON and XML and are skipped by policy matching and data-plane rendering.
 - v0.14 adds additive configuration fields for global named addresses, address

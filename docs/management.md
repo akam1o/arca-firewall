@@ -38,6 +38,35 @@ disallowed.
 The setting is available in JSON (`management.allowed_sources`), NETCONF XML
 (`<management><allowed-source>...</allowed-source></management>`) and CLI.
 
+## Host inbound traffic permissions (v0.27.1)
+
+Zone `host-inbound-traffic` permissions restrict traffic from a zone to the
+firewall itself and are combined with `to-zone local` policies:
+
+```
+set security zones security-zone mgmt host-inbound-traffic system-services ssh
+set security zones security-zone mgmt host-inbound-traffic system-services ping
+set security zones security-zone mgmt host-inbound-traffic protocols tcp
+set security policies from-zone mgmt to-zone local policy allow-ssh match protocol tcp destination-port 22
+set security policies from-zone mgmt to-zone local policy allow-ssh then permit
+```
+
+- `system-services` supports `all`, `ssh`, `telnet`, `ping`, `snmp`, `netconf`,
+  `https`, `http`, `dns`, `ntp`, `dhcp` and `traceroute`.
+- `protocols` supports `all`, `tcp`, `udp`, `icmp`, `icmpv6`, `esp`, `gre`,
+  `ospf` and `bgp`.
+- For a new connection to the firewall to be permitted, the source zone's
+  host-inbound-traffic configuration must allow the matching service or
+  protocol **and** an active `to-zone local` permit policy must match. The
+  Linux nftables management ruleset applies this intersection; disallowed
+  services/protocols are omitted from the permit rules and fall through to the
+  default drop.
+- Zones with no `host-inbound-traffic` configuration keep the previous
+  behavior (normal `to-zone local` policy evaluation). The global
+  `management allowed-source` allowlist continues to apply independently.
+- `delete security zones security-zone <zone> host-inbound-traffic [system-services <service>... | protocols <protocol>...]`
+  removes selected entries or the whole configuration.
+
 ## Transit ESP filtering and local IPsec
 
 Zone policies can now match `protocol esp` (IP protocol 50):

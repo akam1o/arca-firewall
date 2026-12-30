@@ -161,6 +161,26 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### NAT ルールセット、Security Screen、装置宛て通信（v0.27.1）
+
+- `security nat source|destination|static rule-set <name>` と
+  `from zone`／`to zone`、順序付きの `rule <name> match ... then ...`
+  （`source-nat pool|address`、`destination-nat pool|address`、
+  `static-nat prefix`）を追加しました。各ルールセット内の順序はポリシー
+  診断、設定表示、VPP プラグイン評価で保持され、宛先 NAT プールにも対応します。
+- 再利用可能な `security screen ids-option <name>` プロファイル（TCP SYN
+  flood、land、WinNuke、TCP sync、ICMP ping-of-death／IP sweep／fragment／
+  large、UDP flood、IP source-route／tear-drop／unknown-protocol／spoofing）と、
+  `security zones security-zone <zone> screen <profile>` によるゾーン割り当てを
+  追加し、1 つのプロファイルを複数ゾーンで共有できます。Screen 破棄は
+  `show security screen` と Prometheus メトリクスで確認できます。
+- ゾーンの `host-inbound-traffic system-services ...` と `protocols ...` 許可を
+  追加しました。ローカル nftables ルールは `to-zone local` の許可ポリシーと
+  送信元ゾーンの host-inbound 許可の両方を満たす場合だけ許可し、host-inbound を
+  設定していないゾーンは従来の動作を維持します。
+- 英語・日本語の NAT、DoS／Screen、管理、CLI、互換性、README、ロードマップを
+  更新し、バージョン情報を 0.27.1 に更新しました。
+
 ### インターフェース管理の統合（v0.27）
 
 - 標準の `interfaces` 階層が arca-router の `interfaces … unit … family …`
@@ -370,7 +390,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.27.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.27.1_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

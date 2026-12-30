@@ -9,8 +9,10 @@ v0.13 では Junos SRX を参考にした階層型の設定操作を追加しま
 診断を追加しました（[policies.ja.md](policies.ja.md) 参照）。v0.26.1 では共通の
 階層スキーマが全設定階層の階層移動、補完、`?`、省略入力、階層別表示を統一します。
 v0.27 では arca-router の `interfaces … unit … family …` 構文を使った統合インター
-フェース管理を追加しました（[network.ja.md](network.ja.md) 参照）。従来の短縮構文も
-互換エイリアスとして利用できます。
+フェース管理を追加しました（[network.ja.md](network.ja.md) 参照）。v0.27.1 では
+NAT ルールセット、Security Screen、host-inbound-traffic の階層を追加しました
+（[nat.ja.md](nat.ja.md)、[dos.ja.md](dos.ja.md)、[management.ja.md](management.ja.md)
+参照）。従来の短縮構文も互換エイリアスとして利用できます。
 
 ## 対話モード
 
@@ -90,6 +92,10 @@ insert security policies from-zone <src> to-zone <dst> policy <name> before|afte
 rename security policies from-zone <src> to-zone <dst> policy <old> to [policy] <new>
 
 set security nat <snat|dnat|static> <name> ...
+set security nat source|destination|static rule-set <name> [from zone <zone>] [to zone <zone>] rule <rule> match ... then ...
+set security screen ids-option <name> <tcp|icmp|udp|ip> <option> ...
+set security zones security-zone <zone> screen <profile>
+set security zones security-zone <zone> host-inbound-traffic system-services <service>... | protocols <protocol>...
 set security ipsec profile <name> ...
 set security flow session-limit <n>
 set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>

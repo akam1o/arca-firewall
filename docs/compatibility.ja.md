@@ -100,6 +100,13 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   と `show interfaces [terse|<name>]` を追加します。設定フィールド（JSON/XML および
   バックアップの `interface_configs`）は追加のみで、従来の `vlan`／`lacp` 構文も
   引き続き受け付けます。
+- v0.27.1 では `security nat source|destination|static rule-set` 階層、
+  `security screen ids-option` プロファイルとゾーンの `screen` 割り当て、
+  ゾーンの `host-inbound-traffic`、`show security screen`、Screen 破棄メトリクスを
+  追加します。設定フィールド（`nat_rule_sets`、`screen_profiles`、`zone_screens`、
+  `zone_host_inbound`、NAT ルールの `rule_set`／`translate_destination_pool`）は
+  JSON/XML／バックアップで追加のみで、従来のフラット NAT とゾーン構文も受け付け、
+  host-inbound-traffic 未設定ゾーンは従来の動作を維持します。
 - 無効化したポリシーは JSON/XML の追加任意フィールド `inactive` に保存され、
   ポリシー判定とデータプレーン描画では除外されます。
 - v0.14 ではグローバル名前付きアドレス、アドレスセット、スケジュール、ポリシーの

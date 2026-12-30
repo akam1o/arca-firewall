@@ -182,6 +182,26 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### NAT rule sets, security screens and traffic to the device (v0.27.1)
+
+- Added `security nat source|destination|static rule-set <name>` with
+  `from zone` / `to zone` and ordered `rule <name> match ... then ...` entries
+  (`source-nat pool|address`, `destination-nat pool|address`, `static-nat
+  prefix`). Rule order within each rule-set is preserved for policy trace,
+  rendering and VPP plugin evaluation; destination NAT pools are supported.
+- Added reusable `security screen ids-option <name>` profiles (TCP SYN flood,
+  land, WinNuke, TCP sync, ICMP ping-of-death/IP sweep/fragment/large, UDP
+  flood, IP source-route/tear-drop/unknown-protocol/spoofing) and zone binding
+  via `security zones security-zone <zone> screen <profile>`, allowing one
+  profile to be shared by multiple zones. Screen drops are counted and exposed
+  through `show security screen` and Prometheus metrics.
+- Added zone `host-inbound-traffic system-services ...` and `protocols ...`
+  permissions. Local nftables rules now require both a matching `to-zone local`
+  permit policy and the source zone's host-inbound permission (intersection),
+  while zones without host-inbound configuration preserve previous behavior.
+- Updated English/Japanese NAT, DoS/screen, management, CLI, compatibility,
+  README and roadmap documentation, and bumped version metadata to 0.27.1.
+
 ### Integrated interface management (v0.27)
 
 - The canonical `interfaces` hierarchy now aligns with arca-router's
@@ -411,7 +431,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.27.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.27.1_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

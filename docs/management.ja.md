@@ -36,6 +36,33 @@ arca-fw# commit
 （`<management><allowed-source>...</allowed-source></management>`）、CLI で利用
 できます。
 
+## 装置宛て通信の host-inbound-traffic 許可（v0.27.1）
+
+ゾーンの `host-inbound-traffic` 許可は、ゾーンから装置自身への通信を制限し、
+`to-zone local` ポリシーと組み合わせて評価されます:
+
+```
+set security zones security-zone mgmt host-inbound-traffic system-services ssh
+set security zones security-zone mgmt host-inbound-traffic system-services ping
+set security zones security-zone mgmt host-inbound-traffic protocols tcp
+set security policies from-zone mgmt to-zone local policy allow-ssh match protocol tcp destination-port 22
+set security policies from-zone mgmt to-zone local policy allow-ssh then permit
+```
+
+- `system-services` は `all`、`ssh`、`telnet`、`ping`、`snmp`、`netconf`、
+  `https`、`http`、`dns`、`ntp`、`dhcp`、`traceroute` に対応します。
+- `protocols` は `all`、`tcp`、`udp`、`icmp`、`icmpv6`、`esp`、`gre`、`ospf`、
+  `bgp` に対応します。
+- 装置への新規接続は、送信元ゾーンの host-inbound-traffic が該当サービスまたは
+  プロトコルを許可し、かつ有効な `to-zone local` の許可ポリシーに一致する場合だけ
+  許可されます。Linux nftables の管理ルールセットがこの積集合を適用し、許可されない
+  サービス／プロトコルは許可ルールから除外されて既定の破棄に至ります。
+- `host-inbound-traffic` を設定していないゾーンは従来どおり `to-zone local`
+  ポリシーのみで評価されます。グローバルの `management allowed-source` 許可リストは
+  引き続き独立して適用されます。
+- `delete security zones security-zone <zone> host-inbound-traffic [system-services <service>... | protocols <protocol>...]`
+  で指定項目または設定全体を削除できます。
+
 ## 通過 ESP フィルタとローカル IPsec
 
 ゾーンポリシーで `protocol esp`（IP プロトコル 50）を指定できるようになりました:

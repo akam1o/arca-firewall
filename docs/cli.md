@@ -10,7 +10,9 @@ metadata/log flags and policy diagnostics; see [policies.md](policies.md).
 v0.26.1 introduces a shared hierarchy schema that drives navigation,
 completion, `?`, abbreviations and scoped rendering for every configuration
 hierarchy. v0.27 adds integrated interface management using arca-router's
-`interfaces … unit … family …` syntax (see [network.md](network.md)). The
+`interfaces … unit … family …` syntax (see [network.md](network.md)).
+v0.27.1 adds NAT rule-set, security screen and host-inbound-traffic hierarchies
+(see [nat.md](nat.md), [dos.md](dos.md), [management.md](management.md)). The
 existing short-form commands remain available as compatibility aliases.
 
 ## Interactive mode
@@ -93,6 +95,10 @@ insert security policies from-zone <src> to-zone <dst> policy <name> before|afte
 rename security policies from-zone <src> to-zone <dst> policy <old> to [policy] <new>
 
 set security nat <snat|dnat|static> <name> ...
+set security nat source|destination|static rule-set <name> [from zone <zone>] [to zone <zone>] rule <rule> match ... then ...
+set security screen ids-option <name> <tcp|icmp|udp|ip> <option> ...
+set security zones security-zone <zone> screen <profile>
+set security zones security-zone <zone> host-inbound-traffic system-services <service>... | protocols <protocol>...
 set security ipsec profile <name> ...
 set security flow session-limit <n>
 set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>

@@ -63,6 +63,39 @@ arca_firewall_zone_drops_total{zone="trust",reason="packet_rate"}
 arca_firewall_zone_drops_total{zone="trust",reason="spoof"}
 ```
 
+## Security screens (v0.27.1)
+
+Reusable screen profiles are configured under `security screen ids-option` and
+bound to one or more zones:
+
+```
+set security screen ids-option edge-screen tcp syn-flood attack-threshold 100 timeout 60
+set security screen ids-option edge-screen tcp land
+set security screen ids-option edge-screen icmp ping-of-death
+set security screen ids-option edge-screen icmp ip-sweep threshold 50
+set security screen ids-option edge-screen udp flood threshold 200
+set security screen ids-option edge-screen ip source-route-option
+set security zones security-zone trust screen edge-screen
+set security zones security-zone untrust screen edge-screen
+```
+
+- Supported options include `tcp syn-flood` (optional `attack-threshold`,
+  `source-threshold`, `destination-threshold`, `timeout`), `tcp land`,
+  `tcp winnuke`, `tcp tcp-sync`, `icmp ping-of-death`, `icmp ip-sweep
+  [threshold <n>]`, `icmp fragment`, `icmp large`, `udp flood [threshold <n>]`,
+  `ip source-route-option`, `ip tear-drop`, `ip unknown-protocol` and
+  `ip spoofing`.
+- The same profile can be bound to multiple zones; each zone receives the
+  profile's settings in the VPP plugin configuration (`SCREEN <zone>
+  <profile> <syn-flood> <ip-sweep> <udp-flood> <flags> <active>`). Deleting a
+  profile that is still bound to a zone is rejected.
+- The VPP plugin enforces TCP land, SYN-flood, UDP-flood and IP-sweep
+  thresholds with per-zone counters; `show security screen` lists profiles,
+  bound zones and options, and Prometheus exposes
+  `arca_firewall_zone_drops_total{zone="<zone>",reason="screen"}`.
+- `delete security screen ids-option <name> [option]` removes a profile or an
+  option; `delete security zones security-zone <zone> screen` unbinds it.
+
 ## Behavior and limitations
 
 - All checks are applied in the VPP transit data plane per source zone; the
@@ -75,3 +108,8 @@ arca_firewall_zone_drops_total{zone="trust",reason="spoof"}
   zone counters.
 - Source spoofing protection validates source prefixes configured in
   `allowed-source`; it does not learn connected subnets automatically.
+- Screen profiles store and render all listed options; v0.27.1 VPP plugin
+  enforcement covers TCP land, SYN-flood, UDP-flood and IP-sweep thresholds.
+  Ping-of-death, WinNuke, TCP sync, ICMP fragment/large, IP source-route,
+  tear-drop, unknown-protocol and spoofing flags are accepted for configuration
+  compatibility and reserved for future packet-level enforcement.
