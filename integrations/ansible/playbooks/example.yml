@@ -1,0 +1,35 @@
+---
+- name: Apply arca-firewall configuration
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    arca_endpoint: https://127.0.0.1:9445
+    arca_username: ansible
+    arca_password: "{{ lookup('env', 'ARCA_REST_PASSWORD') }}"
+  tasks:
+    - name: Apply complete firewall configuration
+      akam1o.arca_firewall.arca_firewall_config:
+        endpoint: "{{ arca_endpoint }}"
+        username: "{{ arca_username }}"
+        password: "{{ arca_password }}"
+        format: json
+        configuration: "{{ lookup('file', 'firewall-config.json') | from_json }}"
+        comment: ansible apply
+      register: applied
+
+    - name: Show apply result
+      ansible.builtin.debug:
+        var: applied
+
+    - name: Read firewall status
+      akam1o.arca_firewall.arca_firewall_info:
+        endpoint: "{{ arca_endpoint }}"
+        username: "{{ arca_username }}"
+        password: "{{ arca_password }}"
+        section: status
+      register: status
+
+    - name: Show status
+      ansible.builtin.debug:
+        var: status.data

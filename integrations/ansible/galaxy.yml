@@ -1,0 +1,13 @@
+namespace: akam1o
+name: arca_firewall
+version: 0.24.0
+readme: README.md
+authors:
+  - arca-firewall maintainers
+description: Ansible modules for managing arca-firewall through its REST API.
+license:
+  - MIT
+tags:
+  - firewall
+  - networking
+repository: https://github.com/akam1o/arca-firewall

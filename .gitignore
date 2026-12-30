@@ -3,3 +3,5 @@ bin/
 *.out
 build/
 dist/
+__pycache__/
+*.pyc
