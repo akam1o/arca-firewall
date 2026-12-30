@@ -393,3 +393,51 @@ func TestNATRuleSetAndScreenCompletion(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedRoutingCompletionAndContexts(t *testing.T) {
+	dyn := testDynamic()
+	cases := []struct {
+		line string
+		ctx  []string
+		want []string
+	}{
+		{"set routing-options ", nil, []string{"autonomous-system", "router-id", "static"}},
+		{"set routing-options static route 203.0.113.0/24 ", nil, []string{"next-hop", "distance", "bfd"}},
+		{"set protocols ", nil, []string{"bgp", "ospf", "bfd"}},
+		{"set protocols bgp ", nil, []string{"group", "router-id", "network"}},
+		{"set protocols bgp group EBGP ", nil, []string{"type", "import", "export", "neighbor", "network"}},
+		{"set protocols bgp group EBGP neighbor 192.0.2.2 ", nil, []string{"peer-as", "description", "local-address", "bfd"}},
+		{"set protocols ospf ", nil, []string{"router-id", "area"}},
+		{"set protocols ospf area 0.0.0.0 interface eth1 ", nil, []string{"passive", "metric", "priority", "bfd"}},
+		{"set protocols bfd profile arca ", nil, []string{"receive-interval", "transmit-interval", "detect-multiplier"}},
+		{"set policy-options ", nil, []string{"prefix-list", "policy-statement"}},
+		{"set policy-options policy-statement IMPORT term 10 ", nil, []string{"from", "then"}},
+		{"set policy-options policy-statement IMPORT term 10 from ", nil, []string{"prefix-list", "protocol", "neighbor", "validation-state", "as-path"}},
+		{"set policy-options policy-statement IMPORT term 10 then ", nil, []string{"accept", "reject", "local-preference", "community"}},
+		{"set routing-instances BLUE ", nil, []string{"instance-type", "route-distinguisher", "vrf-target", "vrf-import", "vrf-export", "interface", "table"}},
+		{"show route ", nil, []string{"terse"}},
+		{"show bgp ", nil, []string{"summary"}},
+	}
+	for _, tc := range cases {
+		_, cands := Complete(tc.line, tc.ctx, "configure", dyn)
+		for _, want := range tc.want {
+			if !hasCandidate(cands, want) {
+				t.Errorf("Complete(%q) missing %q; got %v", tc.line, want, texts(cands))
+			}
+		}
+	}
+	for _, ctx := range [][]string{
+		{"routing-options", "static", "route", "203.0.113.0/24"},
+		{"protocols", "bgp", "group", "EBGP", "neighbor", "192.0.2.2"},
+		{"protocols", "ospf", "area", "0.0.0.0", "interface", "eth1"},
+		{"policy-options", "policy-statement", "IMPORT", "term", "10", "then"},
+		{"routing-instances", "BLUE", "interface", "eth1"},
+	} {
+		if !ValidContext(ctx) {
+			t.Errorf("ValidContext(%v) false", ctx)
+		}
+		if _, err := NormalizeContext(ctx); err != nil {
+			t.Errorf("NormalizeContext(%v): %v", ctx, err)
+		}
+	}
+}
