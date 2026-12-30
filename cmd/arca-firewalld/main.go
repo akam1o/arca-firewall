@@ -16,6 +16,7 @@ import (
 	"github.com/akam1o/arca-firewall/internal/ha"
 	"github.com/akam1o/arca-firewall/internal/netconf"
 	"github.com/akam1o/arca-firewall/internal/suricata"
+	"github.com/akam1o/arca-firewall/internal/webui"
 )
 
 var version = "dev"
@@ -31,6 +32,10 @@ func main() {
 	netconfAuthorizedKeys := flag.String("netconf-authorized-keys", "/etc/arca-firewall/netconf_authorized_keys", "NETCONF SSH authorized keys file")
 	netconfPassword := flag.String("netconf-password", os.Getenv("ARCA_NETCONF_PASSWORD"), "NETCONF SSH password (prefer authorized keys)")
 	grpcAddr := flag.String("grpc-addr", "127.0.0.1:9444", "gRPC API listen address (empty disables)")
+	webAddr := flag.String("web-addr", "", "Web UI HTTPS listen address (empty disables)")
+	webTLSCert := flag.String("web-tls-cert", "/etc/arca-firewall/web-tls.crt", "Web UI TLS certificate path")
+	webTLSKey := flag.String("web-tls-key", "/etc/arca-firewall/web-tls.key", "Web UI TLS private key path")
+	webUsers := flag.String("web-users", "/etc/arca-firewall/web_users", "Web UI users file (username:password or username:sha256:<hex>)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -86,6 +91,18 @@ func main() {
 		grpcServer = grpcapi.NewServer(*grpcAddr, engine, logger)
 		if err := grpcServer.Start(); err != nil {
 			logger.Fatalf("start gRPC API: %v", err)
+		}
+	}
+
+	var webServer *webui.Server
+	if *webAddr != "" {
+		users, err := webui.LoadUsers(*webUsers)
+		if err != nil {
+			logger.Fatalf("load web users: %v", err)
+		}
+		webServer = webui.NewServer(*webAddr, *webTLSCert, *webTLSKey, users, engine, logger)
+		if err := webServer.Start(); err != nil {
+			logger.Fatalf("start Web UI: %v", err)
 		}
 	}
 
@@ -153,6 +170,9 @@ func main() {
 	}
 	if grpcServer != nil {
 		_ = grpcServer.Close()
+	}
+	if webServer != nil {
+		_ = webServer.Close()
 	}
 	if metricsServer != nil {
 		_ = metricsServer.Close()

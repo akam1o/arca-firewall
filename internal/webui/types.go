@@ -1,0 +1,157 @@
+package webui
+
+import "time"
+
+// Session is one active or recently ended session shown in the Web UI.
+type Session struct {
+	ID             string `json:"id"`
+	Protocol       string `json:"protocol"`
+	Src            string `json:"src"`
+	SrcPort        string `json:"src_port,omitempty"`
+	Dst            string `json:"dst"`
+	DstPort        string `json:"dst_port,omitempty"`
+	TransSrc       string `json:"trans_src,omitempty"`
+	TransSrcPort   string `json:"trans_src_port,omitempty"`
+	TransDst       string `json:"trans_dst,omitempty"`
+	TransDstPort   string `json:"trans_dst_port,omitempty"`
+	FromZone       string `json:"from_zone,omitempty"`
+	ToZone         string `json:"to_zone,omitempty"`
+	Rule           string `json:"rule,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+	PolicyAction   string `json:"policy_action,omitempty"`
+	PolicyMatch    string `json:"policy_match,omitempty"`
+	NATRule        string `json:"nat_rule,omitempty"`
+	NATKind        string `json:"nat_kind,omitempty"`
+	NATMatch       string `json:"nat_match,omitempty"`
+	NATTranslation string `json:"nat_translation,omitempty"`
+	Expires        int    `json:"expires"`
+	Packets        uint64 `json:"packets"`
+	Bytes          uint64 `json:"bytes"`
+	Ended          bool   `json:"ended,omitempty"`
+	EndedReason    string `json:"ended_reason,omitempty"`
+}
+
+// Policy is one running policy rule.
+type Policy struct {
+	Key         string `json:"key"`
+	FromZone    string `json:"from_zone"`
+	ToZone      string `json:"to_zone"`
+	Match       string `json:"match"`
+	Action      string `json:"action"`
+	Status      string `json:"status"`
+	Hits        uint64 `json:"hits"`
+	Description string `json:"description,omitempty"`
+	Scheduler   string `json:"scheduler,omitempty"`
+	Diagnostic  string `json:"diagnostic,omitempty"`
+	ShadowedBy  string `json:"shadowed_by,omitempty"`
+}
+
+// NATRule is one running NAT rule.
+type NATRule struct {
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	Zones       string `json:"zones"`
+	Match       string `json:"match"`
+	Translation string `json:"translation"`
+	Attempts    uint64 `json:"attempts"`
+}
+
+// ZonePair is one cell of the zone matrix. PermitRules counts enabled permit
+// rules; TotalRules counts all enabled rules in the pair.
+type ZonePair struct {
+	From        string `json:"from"`
+	To          string `json:"to"`
+	PermitRules int    `json:"permit_rules"`
+	TotalRules  int    `json:"total_rules"`
+}
+
+// Interface is one configured interface and its zone.
+type Interface struct {
+	Name string `json:"name"`
+	Zone string `json:"zone"`
+}
+
+// Pending describes a confirmed commit waiting for confirmation.
+type Pending struct {
+	Minutes          int       `json:"minutes"`
+	Deadline         time.Time `json:"deadline"`
+	RemainingSeconds int       `json:"remaining_seconds"`
+}
+
+// AuditEntry is a recent audit log entry.
+type AuditEntry struct {
+	Seq       uint64    `json:"seq"`
+	Timestamp time.Time `json:"timestamp"`
+	Author    string    `json:"author,omitempty"`
+	Action    string    `json:"action"`
+	Outcome   string    `json:"outcome"`
+	Detail    string    `json:"detail,omitempty"`
+}
+
+// TopSource is one dashboard top-talker entry.
+type TopSource struct {
+	Source   string `json:"source"`
+	Sessions int    `json:"sessions"`
+	Packets  uint64 `json:"packets"`
+	Bytes    uint64 `json:"bytes"`
+}
+
+// Dashboard holds the monitoring summary.
+type Dashboard struct {
+	Hostname           string      `json:"hostname"`
+	Version            string      `json:"version,omitempty"`
+	HAEnabled          bool        `json:"ha_enabled"`
+	HARole             string      `json:"ha_role,omitempty"`
+	HAStatus           string      `json:"ha_status,omitempty"`
+	SessionsActive     int         `json:"sessions_active"`
+	SessionLimit       int         `json:"session_limit"`
+	SessionUtilization float64     `json:"session_utilization"`
+	PermitHits         uint64      `json:"permit_hits"`
+	DenyHits           uint64      `json:"deny_hits"`
+	DefaultDrops       uint64      `json:"default_drops"`
+	TrafficPackets     uint64      `json:"traffic_packets"`
+	TrafficBytes       uint64      `json:"traffic_bytes"`
+	SuricataAlerts     int         `json:"suricata_alerts"`
+	SuricataBlocks     int         `json:"suricata_blocks"`
+	SuricataFlowBlocks int         `json:"suricata_flow_blocks"`
+	ThreatFeeds        int         `json:"threat_feeds"`
+	ThreatEntries      int         `json:"threat_entries"`
+	TopSources         []TopSource `json:"top_sources,omitempty"`
+}
+
+// System holds device and configuration status.
+type System struct {
+	Hostname     string   `json:"hostname"`
+	Version      string   `json:"version,omitempty"`
+	HAEnabled    bool     `json:"ha_enabled"`
+	HARole       string   `json:"ha_role,omitempty"`
+	HAStatus     string   `json:"ha_status,omitempty"`
+	ConfigStatus string   `json:"config_status"`
+	Pending      *Pending `json:"pending,omitempty"`
+	LockOwner    string   `json:"lock_owner,omitempty"`
+	RBACEnabled  bool     `json:"rbac_enabled"`
+	Role         string   `json:"role"`
+	FailClosed   bool     `json:"fail_closed"`
+	LastError    string   `json:"last_error,omitempty"`
+}
+
+// Snapshot is the server-side view used by the Web UI and JSON API.
+type Snapshot struct {
+	System        System       `json:"system"`
+	Dashboard     Dashboard    `json:"dashboard"`
+	Sessions      []Session    `json:"sessions"`
+	Policies      []Policy     `json:"policies"`
+	NATRules      []NATRule    `json:"nat_rules"`
+	ZoneMatrix    []ZonePair   `json:"zone_matrix"`
+	Interfaces    []Interface  `json:"interfaces"`
+	Candidate     string       `json:"candidate"`
+	Committed     string       `json:"committed"`
+	Diff          string       `json:"diff"`
+	CandidateHash string       `json:"candidate_hash"`
+	CommittedHash string       `json:"committed_hash"`
+	Pending       *Pending     `json:"pending,omitempty"`
+	RBACEnabled   bool         `json:"rbac_enabled"`
+	Role          string       `json:"role"`
+	LockOwner     string       `json:"lock_owner,omitempty"`
+	Audit         []AuditEntry `json:"audit,omitempty"`
+}
