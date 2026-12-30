@@ -72,11 +72,20 @@ v0.11 では nftables と NETCONF サーバで適用する管理送信元許可�
 IPsec 端点バイパス付きの通過 ESP ゾーンポリシー、CLI／NETCONF 共有候補ロックを
 追加しました。詳細は `docs/management.ja.md` を参照してください。
 
-## Suricata
+## Suricata と脅威情報フィード
 
 v0.10 ではデーモンが Suricata EVE JSON アラートを追尾し、アラート送信元アドレスを
-VPP プラグインのブロックリストへ反映して一時的な自動ブロックを行えます。インライン
-IPS ではなくログ駆動の連携です。詳細は `docs/suricata.ja.md` を参照してください。
+VPP プラグインのブロックリストへ反映して一時的な自動ブロックを行えます。v0.22 では
+アラート観測後に検知 5-tuple を遮断するインライン IPS モード（検査障害時の
+フェイルオープン／フェイルクローズ付き）と IP／CIDR 脅威情報フィードを追加しました。
+引き続き EVE ログ駆動で、同期パケット判定のインライン IPS ではありません。詳細は
+`docs/suricata.ja.md` と `docs/threat-feeds.ja.md` を参照してください。
+
+## 動的ルーティング
+
+v0.25 では FRR を連携し、BGP／OSPF／BFD 設定の生成とリロード、`vtysh` による学習
+ルートの読み取り、ゾーン対応付け付きの VPP FIB 同期を行います。詳細は
+`docs/routing.ja.md` を参照してください。
 
 ## 制約
 
@@ -90,6 +99,7 @@ IPS ではなくログ駆動の連携です。詳細は `docs/suricata.ja.md` �
 - ポリシー変更はプラグイン設定全体を再読み込みします。変更のない許可ルールの
   セッションは維持し、削除ルールのセッションは削除します。
 - 管理プレーンのフィルタリングは Linux の nftables と conntrack を使用します。
-- IPv6 NAT/NAPT、NAT64、IPv6 IPsec は未対応です。Witness リースとセッション同期を備えた
-  アクティブ／スタンバイ HA は v0.7、IPv4 サイト間 IKEv2 IPsec は v0.8 で実装しました
-  （`docs/ha.ja.md`、`docs/ipsec.ja.md` 参照）。
+- IPv6 NAT/NAPT、NAT64／NPTv6／CGNAT は未対応です。IPv6 サイト間 IKEv2 IPsec は
+  v0.21 で対応し、Witness リースとセッション同期を備えたアクティブ／スタンバイ HA は
+  v0.7、動的ルーティング連携は v0.25 で実装しました（`docs/ha.ja.md`、
+  `docs/ipsec.ja.md`、`docs/routing.ja.md` 参照）。

@@ -2,7 +2,9 @@
 
 [English](stability.md) | 日本語
 
-v0.6 の単体構成の安定性検証結果と既知の制約を記録します。v0.8 の IPsec VPN 検証は
+v0.6 の単体構成の安定性検証結果と既知の制約を記録します（履歴）。最新の v0.26
+運用ベースライン（短時間負荷・障害復旧・更新／切り戻し）は
+[operations.ja.md](operations.ja.md) を参照してください。v0.8 の IPsec VPN 検証は
 [ipsec.ja.md](ipsec.ja.md) を参照してください。対応環境と CLI・設定の
 互換性方針は [compatibility.ja.md](compatibility.ja.md) を参照してください。
 

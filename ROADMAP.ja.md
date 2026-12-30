@@ -4,7 +4,7 @@
 
 arca-firewall は、ゾーン間の通信をセッション単位で制御する Linux 向けファイアウォールを目指す。最初の利用例は、社内ネットワークから外部への HTTPS 接続とその応答を許可し、外部からの新規接続を拒否する構成とする。
 
-## v0.25.0 時点の実装状況
+## v0.26.0 時点の実装状況
 
 単体構成に加え、[HA](docs/ha.ja.md)、[拠点間 IPsec](docs/ipsec.ja.md)、[NETCONF](docs/netconf.ja.md)、[Suricata 連携](docs/suricata.ja.md) を実装した。現状の主な制約と対応予定は以下のとおり。
 
@@ -22,17 +22,20 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 - 認証付き HTTPS Web UI がダッシュボード、ポリシー／NAT へのセッション追跡、ゾーンマトリクス、ネットワーク／システム／監査表示、共有ロックと RBAC／CSRF 検証付きの候補編集（Compare、Commit Check、Commit Confirmed、Commit）を提供する。詳細は [docs/web-ui.ja.md](docs/web-ui.ja.md) を参照（v0.23）。
 - 認証付き HTTPS REST API が冪等な完全設定適用と検証（無効更新時の安全性を含む）を提供し、Terraform プロバイダーと Ansible モジュールを追加した。詳細は [docs/rest-api.ja.md](docs/rest-api.ja.md) を参照（v0.24）。
 - FRR 連携が BGP／OSPF／BFD 設定を生成し変更時に FRR をリロード、vtysh から学習ルートを読み取ってゾーン対応付きで VPP FIB へ同期し、ルート変更・収束後に正しいゾーンポリシーを適用する。詳細は [docs/routing.ja.md](docs/routing.ja.md) を参照（v0.25）。
+- Debian 12／13 amd64 向けの短時間負荷・障害復旧・更新・切り戻しの運用ベースライン手順と結果を再現スクリプト付きで公開し、README と機能別ガイドの制約を整理した。詳細は [docs/operations.ja.md](docs/operations.ja.md) を参照（v0.26）。
 - VPP プラグインは複数 VPP ワーカーに対応し、共有状態をスレッドセーフに保護する。ワーカー数別のスループット、接続/秒、セッション数、p99 遅延のラボ測定結果は [docs/performance.ja.md](docs/performance.ja.md) に公開（v0.12）。HA はセッションを差分同期し、定期および失敗時に全体再同期する（v0.18）。
 
-## v0.26 以降の開発計画案
+## v0.27 以降の開発計画案
 
 バージョンは開発順序の目安で、リリース日は未定。設定履歴、監視、API は arca-router と操作方法を揃える方針とする。
 
 | 段階 | 開発範囲 | 完了条件 |
 | --- | --- | --- |
-| v0.26 | v0.25 系の運用試験と文書整理 | 対応環境別に短時間の負荷試験、障害復旧、更新、切り戻しの手順と結果を公開する。README と機能別ガイドの対応状況・制約を統一する |
-| v0.27 | インターフェース管理の統合 | SRX 風 CLI で VPP インターフェース、IPv4/IPv6 アドレス、MTU、VLAN を設定し、VPP 再起動後にゾーン割り当てを含めて自動復旧できる |
-| v0.28 | FRR 経路同期、ECMP、経路ポリシー | 次ホップ IP と出力インターフェースを VPP FIB に反映する。複数の隣接ルーターで経路選択・撤回・切り替え後のゾーン判定を検証する |
+| v0.26.1 | SRX 風 CLI の共通設定スキーマ | 全設定階層で `edit`、`up`、`top`、相対 `set` / `delete`、階層別 `show` を使える。補完、`?`、省略入力、設定表示が同じ階層定義に従う |
+| v0.27 | インターフェース管理の統合 | arca-router と `interfaces … unit … family …` の構文を揃え、IPv4/IPv6、MTU、VLAN、リンク集約（`ae`）、トンネル（`st`）を設定する。VPP 再起動後にゾーン割り当てを含めて自動復旧できる |
+| v0.27.1 | NAT ルールセット、Security Screen、装置宛て通信 | `security nat` の `source` / `destination` / `static` で `rule-set` ごとの変換順序を検証する。`security screen ids-option` を複数ゾーンで再利用し、`host-inbound-traffic` と `to-zone local` を併用した場合のサービス・プロトコル別の許可と拒否を確認する |
+| v0.28 | arca-router と共通の経路設定、FRR 同期、ECMP | `routing-options`、`protocols`、`policy-options`、`routing-instances` で静的経路、BGP、OSPF、経路ポリシー、VRF を設定する。次ホップ IP と出力インターフェースを VPP FIB に反映し、複数の隣接ルーターで経路選択・撤回・切り替え後のゾーン判定を検証する |
+| v0.28.1 | IKE と IPsec の設定階層分離 | `security ike` の `proposal` / `policy` / `gateway` と `security ipsec` の `proposal` / `policy` / `vpn` を個別に編集する。複数拠点での設定再利用、`st0.0` へのバインド、トンネル断時の平文流出防止を検証する |
 | v0.29 | VPP ワーカー別のセッション・NAT・カウンタ管理 | 共有ロックの競合を減らし、往復のセッション対応と NAT ポートの一意性を維持する。変更前後の性能をワーカー数別に比較する |
 | v0.30 | Witness 冗長化、保守モード、ローリング更新 | Witness 1 台の停止時も定足数があれば転送を継続する。分断時の二重転送を防ぎ、片系ずつ更新して通信中断時間を測定する |
 | v0.31 | 外部認証と API 認証 | RADIUS、TACACS+、OIDC の利用者を RBAC に対応付ける。権限を限定した API トークンと mTLS を検証し、失効後のアクセスを拒否する |
@@ -46,6 +49,12 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 | v0.39 | YANG、NETCONF 部分更新、gNMI、Terraform 個別リソース | ゾーンやポリシーを個別に更新し、対象外の設定を保持する。CLI との表示の一致、競合時の拒否、再適用時の冪等性を確認する |
 | v0.40 | Web UI 設定エディターと通信分析 | ポリシーの順序、アドレス、NAT を GUI で編集し、差分と影響を確認して確定できる。通信一覧から適用ルールと関連イベントを追跡できる |
 | v0.41 | 安定版候補の総合検証 | v0.26 の試験を安定版候補で再実施し、性能、HA、セキュリティ、互換性の結果と運用・更新・復旧ガイドを公開する |
+
+### v0.29 以降の新機能に共通する CLI 受け入れ条件
+
+- SRX 風の設定階層を共通スキーマに定義する。arca-router と共通の機能は語順と階層を揃え、動作が異なる場合は日英の使用例に明記する。
+- 最上位からの入力と `edit` 後の相対入力で同じ候補設定が得られることを確認する。従来の短縮構文は互換エイリアスとして維持する。
+- `show configuration | display set` の出力を空の候補設定に読み戻し、設定値・ルール順序・有効状態が一致することを確認する。共有ロック、`commit check`、`commit confirmed`、`rollback` も回帰試験に含める。
 
 ### 性能測定の目標案
 

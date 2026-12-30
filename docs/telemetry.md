@@ -89,8 +89,9 @@ paginate output.
   biflow/template lifecycle negotiation or sampling.
 - IPFIX template/data sets are sent every export; no template refresh timer or
   option templates are implemented.
-- Syslog exports session events and logs; configuration audit/commit logging
-  is planned with audit logs in v0.19.
+- Syslog exports session events and logs; configuration audit/commit logging is
+  provided by the v0.19 audit log (`show system audit`, see
+  [history-rbac.md](history-rbac.md)).
 - Packet tracing uses configured policy/NAT data and the observed session
   table; it does not query the VPP FIB/adjacency to display the resolved
   outgoing route.

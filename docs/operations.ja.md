@@ -1,0 +1,189 @@
+# 運用ベースライン：短時間負荷・障害復旧・更新・切り戻し（v0.26）
+
+[English](operations.md) | 日本語
+
+v0.26 では v0.25 系の短時間運用ベースラインを公開し、README と各機能ガイドの
+対応状況・制約を整理します。これは短時間の運用確認であり、長時間のソーク試験や
+スループット測定ではありません。168 時間（7 日間）の連続負荷試験は v1.0 公開後の
+計画です。
+
+## 対応環境と試験条件
+
+| 環境 | VPP | 試験ホスト |
+| --- | --- | --- |
+| Debian 13 (trixie)、amd64 | FD.io VPP 26.10.0-58 | 4 vCPU / 4 GB VM、systemd サービス、VPP ホストインターフェース |
+| Debian 12 (bookworm)、amd64 | FD.io VPP 26.10.0-58 | 4 vCPU / 4 GB VM、systemd サービス、VPP ホストインターフェース |
+
+パッケージはリポジトリの `scripts/build-deb.sh` で VPP 26.10 開発ヘッダを使って
+ビルドしました。以下の結果は代表的なサイト設定を持つ隔離ラボ VM での観測値であり、
+性能保証ではありません。実環境では CPU、NIC、ワーカー数、有効機能の影響を受けます。
+
+ベースライン確認は `scripts/operational-baseline.sh` で再現できます（ファイアウォール
+ホスト上で `sudo` 付きで実行）:
+
+```
+sudo scripts/operational-baseline.sh check
+sudo scripts/operational-baseline.sh load
+sudo scripts/operational-baseline.sh recovery
+sudo scripts/operational-baseline.sh upgrade /path/to/arca-firewall_0.26.0_amd64.deb
+sudo scripts/operational-baseline.sh downgrade /path/to/arca-firewall_0.25.0_amd64.deb
+```
+
+`check` はパッケージ／CLI バージョン、`vpp`／`arca-firewall-vpp-ifaces`／
+`arca-firewalld` のサービス状態、`arcafwctl show system status`、Prometheus
+メトリクス、バックアップ／復元の往復、設定描画を確認します。`load` は指定時間
+（既定 10 秒、4 ワーカー）だけ `arcafwctl show system status` と
+`show security flow session` を並列実行し、デーモンと VPP の RSS、サービス状態を
+確認し、必要なら `ARCA_BASELINE_TRAFFIC_CMD` で同じ時間帯に通信を生成します。
+`recovery` は `arca-firewalld` と `vpp` を再起動し、サービス、デーモンソケット／
+status、`vppctl arca-fw show rules` を確認します。`upgrade`／`downgrade` は
+`.deb` を非対話（既存 conffile を保持）で導入し、対応するプラグインを読み込むため
+VPP を再起動し、サービス／status を待って `/etc/arca-firewall/config.json` が
+保持されたことを確認します。
+
+## 短時間負荷の手順と結果
+
+手順:
+
+1. サービスが稼働し `arcafwctl show system status` が成功することを確認する。
+2. 短時間の管理／制御プレーン負荷（`operational-baseline.sh load`）を 15 秒、
+   4 CLI ワーカーで実行する。
+3. 転送通信は、該当するゾーン許可ルール（必要に応じ ICMP/TCP）を設定し、クライアント
+   側から短時間の通信を流す（例: `ping -i 0.05 -c 300 -W 1 <peer-ip>`、約 20 pps で
+   15 秒）。パケット損失と RTT を記録する。
+4. サービスが稼働継続し、CLI 失敗がなく、VPP RSS が安定し、メトリクス／セッション
+   表示が読めることを確認する。
+
+記録結果（15 秒の短時間負荷）:
+
+| 環境 | バージョン | 制御プレーン CLI ペア（status+session） | 失敗 | デーモン RSS | VPP RSS | 通信確認 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Debian 13 | 0.25.0 | 3004 成功 | 0 | 19944 → 22612 KB | 524036 KB（安定） | - |
+| Debian 13 | 0.26.0 | 2855 成功 | 0 | 20476 → 22164 KB | 528296 KB（安定） | ICMP Echo 300/300、損失 0%、RTT min/avg/max/mdev 4.485/8.406/12.741/2.288 ms（15.186 秒） |
+| Debian 12 | 0.25.0 | 2877 成功 | 0 | 17160 → 21572 KB | 364420 KB（安定） | - |
+| Debian 12 | 0.26.0 | 3039 成功 | 0 | 19340 → 22856 KB | 371416 KB（安定） | - |
+
+すべてのサービス（`vpp`、`arca-firewall-vpp-ifaces`、`arca-firewalld`）は試験中
+稼働を維持しました。CLI 照会負荷中にデーモン RSS が増加しました（プロセス内の
+セッション／イベント／監査／状態バッファ）。VPP RSS は変化しませんでした。通信確認は
+許可ポリシー経由の単純な ICMP ストリームで、VPP を通る短時間負荷のスモーク確認であり
+スループット測定ではありません（ワーカー数別の観測は
+[performance.ja.md](performance.ja.md) を参照）。
+
+## 障害復旧の手順と結果
+
+手順:
+
+1. ベースライン健全性（`check`）を確認する。
+2. デーモンを再起動する: `systemctl restart arca-firewalld`。ソケットと
+   `arcafwctl show system status` を待ち、経過時間を記録する。
+3. VPP を再起動する: `systemctl restart vpp`（systemd の順序でインターフェース設定
+   ユニットとデーモンが追従）。サービス、status、`vppctl arca-fw show rules` を待ち、
+   経過時間を記録する。
+4. ホスト再起動は再起動後に `vpp`、インターフェース設定、デーモンが順に起動し、
+   `show system status` と通信が動作することを確認する。
+
+記録結果（`operational-baseline.sh recovery`、時刻分解能 1 秒）:
+
+| 環境 | バージョン | デーモン再起動 | VPP 再起動 | 復旧後確認 |
+| --- | --- | --- | --- | --- |
+| Debian 13 | 0.25.0 | 1000 ms | 1000 ms | サービス稼働、status ok |
+| Debian 12 | 0.25.0 | 1000 ms | 1000 ms | サービス稼働、status ok |
+| Debian 12 | 0.26.0 | 1000 ms | 1000 ms | サービス稼働、status ok |
+
+デーモン起動時はフェイルクローズの VPP 設定を先に導入し、その後、永続化された確定設定を
+再適用します。VPP 再起動時はインターフェース設定ユニットがホストインターフェース／
+アドレスを再作成し、プラグイン設定を再読み込みします。HA フェイルオーバー復旧は
+[ha.ja.md](ha.ja.md) を参照してください。
+
+## 更新・切り戻しの手順と結果
+
+手順:
+
+1. `check` を実行し、パッケージ／CLI バージョン、設定チェックサム、サービス状態を
+   記録する。`arcafwctl backup <file>` で設定をバックアップする。
+2. 対象パッケージを conffile 保持の非対話オプションで導入する
+   （`dpkg --force-confdef --force-confold -i <deb>`）。既存の
+   `/etc/arca-firewall/vpp-ifaces.conf` と `config.json` を保持する。
+3. パッケージ版に一致する VPP プラグインを読み込むため VPP を再起動し
+   （`systemctl restart vpp`）、`vpp`、`arca-firewall-vpp-ifaces`、
+   `arca-firewalld` の稼働を待つ。
+4. `arcafwctl --version`、`show system status`、設定チェックサム保持、バックアップ／
+   復元、通信を確認する。切り戻しも前パッケージで同様に実施する。
+5. 再更新し、最終バージョンを確認する。
+
+記録結果:
+
+| 環境 | 経路 | 設定保持 | 再起動後サービス | 事後確認 |
+| --- | --- | --- | --- | --- |
+| Debian 13 | 0.25.0 → 0.26.0 → 0.25.0 → 0.26.0 | 保持 | 稼働 | バージョン／status／バックアップ復元／描画 PASS |
+| Debian 12 | 0.25.0 → 0.26.0 → 0.25.0 → 0.26.0 | 保持 | 稼働 | バージョン／status／バックアップ復元／描画 PASS |
+
+ベースライン中に確認した旧パッケージからの更新メモ:
+
+- Debian 13 の v0.11.0、Debian 12 の v0.6.0 からの更新では設定／状態は保持されます。
+  conffile プロンプトでは既存 `vpp-ifaces.conf` を保持するか
+  `--force-confdef --force-confold` を使用してください。
+- v0.6 は `vpp-crypto-engines` に依存していなかったため、そのようなホストでは
+  v0.25/v0.26 へ更新する前に `apt-get install -y vpp-crypto-engines` で依存関係を
+  導入してください。
+- パッケージ更新／切り戻し後はプラグイン ABI を実行中 VPP に合わせるため必ず VPP を
+  再起動してください。再起動しない場合、デーモンは未対応プラグインコマンドのエラーを
+  ログに記録します。
+
+## 既知の制約（v0.26 文書整理）
+
+各機能ガイドの制約を統合します:
+
+- IPv6 NAT/NAPT、NAT64/NPTv6、CGNAT は未対応です（NAT ルールは IPv4 のみ。
+  [nat.ja.md](nat.ja.md) 参照）。
+- IPsec はサイト間 IKEv2 の固定変換方式のみです。IKEv2 クライアント、プロファイル別
+  変換方式、CA チェーン／CRL 検証、複数ローカル鍵、カスタム `ipsec-over-udp` ポートは
+  未対応です。VPP 26.10 は各側 1 範囲のトラフィックセレクタのみ交渉するため、複数
+  セレクタペアでは包含 CIDR を使い、設定されたリモートセレクタだけをルーティング
+  します（[ipsec.ja.md](ipsec.ja.md) 参照）。
+- HA は Witness 必須の 2 ノードアクティブ／スタンバイ構成で、プリエンプションや
+  VRRP はありません。Witness 障害時は設計上両ノードとも転送を停止します
+  （[ha.ja.md](ha.ja.md) 参照）。
+- VPP データインターフェース、アドレス、MTU、VLAN／ボンド作成は
+  `vpp-ifaces.conf` ／外部 VPP 設定で行います（SRX 風 CLI への統合インターフェース
+  管理は v0.27 予定）。VPP 再起動後はセットアップユニットが再作成し、デーモンが
+  ポリシーを再適用します。
+- VPP プラグインはワーカースレッドに対応しますが単一の共有スピンロックを使用します。
+  ワーカー別セッション／NAT／カウンタ分割とロックレススケーリングは今後の課題です
+  （[performance.ja.md](performance.ja.md) 参照）。
+- FRR 連携は外部プロセスです。arca-firewall は FRR 設定を生成し設定済みの
+  `frr-reload.py` 互換コマンドでリロードします。ルート同期は出力インターフェース
+  （`ip route ... via <interface>`）を設定しますが next-hop IP は VPP FIB に反映せず
+  （v0.28 予定）、同期対象は BGP／OSPF／ISIS の動的ルートのみ、route-map／prefix-list は
+  名前参照のみで定義せず、ルートテーブル／カウンタはメモリ上のみで HA 同期されません
+  （[routing.ja.md](routing.ja.md) 参照）。
+- Suricata 連携は EVE ログ駆動です。IPS モードはアラート観測後に検知 5-tuple を遮断
+  する方式で同期パケット判定ではなく、検査状態は EVE ログの利用可否・読み取り可否に
+  基づきます。Suricata 本体の同梱や通信ミラーはなく、ブロックはメモリ上のみで HA
+  同期されません。脅威情報フィードはプレーンテキストの IP／CIDR ブロックリストで
+  ローカル状態キャッシュを持ち HA 同期はありません（[suricata.ja.md](suricata.ja.md)、
+  [threat-feeds.ja.md](threat-feeds.ja.md) 参照）。
+- Web UI／REST API は既定で無効で、HTTPS と HTTP Basic 認証が必要、変更には RBAC
+  有効が必要です（Web UI は CSRF トークンと共有設定ロックも使用）。Bearer トークン／
+  OAuth／mTLS はなく、Web UI にはポリシー順序などのインライン編集機能はまだありません
+  （v0.40 予定）。REST は完全設定の宣言的 API です（[web-ui.ja.md](web-ui.ja.md)、
+  [rest-api.ja.md](rest-api.ja.md) 参照）。
+- NETCONF は独自 XML スキーマ（`urn:arca-firewall:config:1.0`）、`edit-config` は
+  候補全体の置換で、startup データストア、`<copy-config>`、kill-session、サブツリー
+  フィルタは未対応です。候補の `<lock>`／`<unlock>` は CLI と共有され切断時に解放
+  されます（[netconf.ja.md](netconf.ja.md) 参照）。
+- 管理プレーン（`to-zone local`）は Linux の nftables／conntrack で適用し、転送・NAT
+  通信は Linux を経由しません。管理送信元許可リストは新規接続に適用され、設定ロックは
+  デーモンごとのメモリ上で HA 同期されません（[management.ja.md](management.ja.md)
+  参照）。
+- Prometheus メトリクスは既定でループバック待ち受けで認証はありません。保護された
+  Prometheus ネットワークへ公開する場合は `--metrics-addr` を指定してください。
+- ポリシー／設定変更は VPP プラグイン設定全体を原子的に再読み込みし、差分適用では
+  ありません。
+- Terraform プロバイダーと Ansible モジュールは REST API と RBAC admin 認証情報が
+  必要です。Terraform の `destroy` は state のみ削除しファイアウォール設定を保持し、
+  ライブ `ansible-playbook` によるコレクションテストは同梱していません
+  （[rest-api.ja.md](rest-api.ja.md) 参照）。
+- 本ドキュメントのベースライン値は短時間の VM 観測値であり性能保証ではありません。
+  168 時間連続負荷試験は v1.0 公開後の計画です。

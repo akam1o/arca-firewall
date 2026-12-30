@@ -161,6 +161,19 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### 運用ベースラインと文書整理（v0.26）
+
+- Debian 12／13 amd64（VPP 26.10）向けに、短時間の管理／制御プレーンおよび ICMP
+  通信負荷、デーモン／VPP 再起動復旧、v0.25↔v0.26 の更新・切り戻し（設定保持）の
+  手順と結果を公開。
+- 再現用 `scripts/operational-baseline.sh`（`check`、`load`、`recovery`、`upgrade`、
+  `downgrade`）を追加し、運用ガイド・結果・制約を
+  [docs/operations.ja.md](docs/operations.ja.md) に整理。
+- README と各機能ガイドの制約（FRR ルーティング、Suricata IPS、脅威情報フィード、
+  Web UI、REST API、NETCONF ロック、Terraform／Ansible）を整合し、対応環境・互換性
+  文書を更新。
+- v0.26 に設定スキーマ／管理 API の破壊的変更はありません。
+
 ### FRR 連携・BGP・OSPF・BFD（v0.25）
 
 - 任意の FRR 連携（`set routing frr ...`）で BGP ネイバー／ネットワーク、OSPF
@@ -325,7 +338,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.25.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.26.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -333,8 +346,9 @@ sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
 
 `arca-firewall-vpp-ifaces.service` は VPP の起動・再起動後に設定済みの VPP ホスト
 インターフェースとアドレスを再作成します。対応環境・更新／切り戻し・互換性方針は
-[docs/compatibility.ja.md](docs/compatibility.ja.md)、単体構成の安定性検証結果は
-[docs/stability.ja.md](docs/stability.ja.md)、アクティブ／スタンバイ HA の導入と検証は
+[docs/compatibility.ja.md](docs/compatibility.ja.md)、最新の運用ベースライン手順・結果は
+[docs/operations.ja.md](docs/operations.ja.md)（過去の v0.6 安定性検証結果は
+[docs/stability.ja.md](docs/stability.ja.md)）、アクティブ／スタンバイ HA の導入と検証は
 [docs/ha.ja.md](docs/ha.ja.md)、IPsec VPN の設定は [docs/ipsec.ja.md](docs/ipsec.ja.md)、
 NETCONF over SSH は [docs/netconf.ja.md](docs/netconf.ja.md)、Suricata 連携は
 [docs/suricata.ja.md](docs/suricata.ja.md)、v0.11 の管理・ESP・ロック制御は
@@ -573,30 +587,60 @@ arca-fw# show security nat
 
 ## 制約
 
-- IPv6 の NAT/NAPT は未対応です（NAT ルールは IPv4 のみ）。
+- IPv6 の NAT/NAPT、NAT64/NPTv6、CGNAT は未対応です（NAT ルールは IPv4 のみ。
+  [docs/nat.ja.md](docs/nat.ja.md) 参照）。
 - IPsec はサイト間 IKEv2 の固定変換方式のみです。IKEv2 クライアント、プロファイル別
-  変換方式、CA チェーン／CRL 検証、複数ローカル鍵は未対応です。VPP 26.10 は各側 1
-  範囲のトラフィックセレクタのみ交渉するため、複数セレクタペアではプロファイルに包含
-  CIDR を使い、設定されたリモートセレクタだけをルーティングします
-  （[docs/ipsec.ja.md](docs/ipsec.ja.md) 参照）。
-- HA は Witness 必須の 2 ノードアクティブ／スタンバイ構成です。プリエンプションは
-  なく、Witness 障害時は設計上両ノードとも転送を停止します
+  変換方式、CA チェーン／CRL 検証、複数ローカル鍵、カスタム `ipsec-over-udp` ポートは
+  未対応です。VPP 26.10 は各側 1 範囲のトラフィックセレクタのみ交渉するため、複数
+  セレクタペアでは包含 CIDR を使い、設定されたリモートセレクタだけをルーティング
+  します（[docs/ipsec.ja.md](docs/ipsec.ja.md) 参照）。
+- HA は Witness 必須の 2 ノードアクティブ／スタンバイ構成で、プリエンプションや
+  VRRP はありません。Witness 障害時は設計上両ノードとも転送を停止します
   （[docs/ha.ja.md](docs/ha.ja.md) 参照）。
-- VPP のデータインターフェース作成と IP アドレス設定は VPP 側で行います。
-  デーモンはゾーン割り当て、ポリシー、NAT、セッションを管理します。VPP を再起動した
-  場合はインターフェースの再作成とデーモンの再適用が必要です。
-- `arca_fw_plugin` は VPP ワーカースレッドに対応していますが、現在はセッション／NAT／
-  状態更新に単一の共有スピンロックを使用します。測定結果と制約は
-  [docs/performance.ja.md](docs/performance.ja.md) を参照してください。
-- メトリクスエンドポイントは既定でループバックに待ち受けます。Prometheus から参照する
-  場合は `--metrics-addr 0.0.0.0:9101` などを指定してください。認証はありません。
-- 管理プレーン（`to-zone local`）は Linux の nftables と conntrack で適用します。
-  転送・NAT 通信は Linux を経由しません。
-- ポリシー変更は VPP プラグイン設定全体を原子的に再読み込みします（差分適用では
-  ありません）。
+- VPP のデータインターフェース、アドレス、MTU、VLAN／ボンド作成は
+  `vpp-ifaces.conf`／外部 VPP 設定で行います（SRX 風 CLI への統合インターフェース管理は
+  v0.27 予定）。VPP 再起動時はセットアップユニットが再作成し、デーモンがポリシーを
+  再適用します。
+- `arca_fw_plugin` は VPP ワーカースレッドに対応しますが、セッション／NAT／状態更新に
+  単一の共有スピンロックを使用します。ワーカー別テーブル分割とロックレススケーリングは
+  今後の課題です（[docs/performance.ja.md](docs/performance.ja.md) 参照）。
+- FRR 連携は外部プロセスです。デーモンは FRR 設定を生成し設定済みの
+  `frr-reload.py` 互換コマンドでリロードします。ルート同期は出力インターフェース
+  （`ip route ... via <interface>`）を設定しますが next-hop IP は VPP FIB に反映せず
+  （v0.28 予定）、同期対象は BGP／OSPF／ISIS の動的ルートのみ、route-map／prefix-list は
+  名前参照のみで定義せず、ルート状態／カウンタはメモリ上のみで HA 同期されません
+  （[docs/routing.ja.md](docs/routing.ja.md) 参照）。
+- Suricata 連携は EVE ログ駆動です。IPS モードはアラート観測後に検知 5-tuple を遮断
+  する方式で、パケットを保持して同期判定する方式ではありません。検査状態は EVE ログの
+  利用可否・読み取り可否に基づき、Suricata 本体の同梱や通信ミラーはなく、ブロックは
+  メモリ上のみで HA 同期されません。脅威情報フィードはプレーンテキストの IP／CIDR
+  ブロックリストでローカル状態キャッシュを持ち HA 同期はありません
+  （[docs/suricata.ja.md](docs/suricata.ja.md)、
+  [docs/threat-feeds.ja.md](docs/threat-feeds.ja.md) 参照）。
+- Web UI／REST API は既定で無効で、HTTPS と HTTP Basic 認証が必要、変更には RBAC
+  有効が必要です（Web UI は CSRF トークンと共有設定ロックも使用）。Bearer トークン／
+  OAuth／mTLS は未実装で、Web UI にはポリシー順序などのインライン編集機能はまだ
+  ありません（v0.40 予定）。REST は完全設定の宣言的 API です
+  （[docs/web-ui.ja.md](docs/web-ui.ja.md)、
+  [docs/rest-api.ja.md](docs/rest-api.ja.md) 参照）。
 - NETCONF は独自 XML スキーマ（`urn:arca-firewall:config:1.0`）を使用し、
-  `edit-config` は候補設定全体の置換のみです。lock/unlock、startup データストア、
-  サブツリーフィルタは未対応です（[docs/netconf.ja.md](docs/netconf.ja.md) 参照）。
-- Suricata 連携は EVE JSON 追尾（IDS／ログ駆動）で、送信元 IP をメモリ上でブロック
-  します。Suricata 本体の同梱、ブロックの永続化・HA 同期、イベントの重要度別フィルタは
-  ありません（[docs/suricata.ja.md](docs/suricata.ja.md) 参照）。
+  `edit-config` は候補設定全体の置換のみです。startup データストア、
+  `<copy-config>`、kill-session、サブツリーフィルタは未対応です。候補の
+  `<lock>`／`<unlock>` は CLI と共有され切断時に解放されます
+  （[docs/netconf.ja.md](docs/netconf.ja.md) 参照）。
+- 管理プレーン（`to-zone local`）は Linux の nftables と conntrack で適用し、転送・
+  NAT 通信は Linux を経由しません。管理送信元許可リストは新規接続に適用され、設定
+  ロックはデーモンごとのメモリ上で HA 同期されません
+  （[docs/management.ja.md](docs/management.ja.md) 参照）。
+- メトリクスエンドポイントは既定でループバックに待ち受け、認証はありません。
+  保護された Prometheus ネットワークへ公開する場合は `--metrics-addr 0.0.0.0:9101`
+  などを指定してください。
+- ポリシー／設定変更は VPP プラグイン設定全体を原子的に再読み込みします（差分適用では
+  ありません）。
+- Terraform プロバイダーと Ansible モジュールは REST API と RBAC admin 認証情報が
+  必要です。Terraform の `destroy` は state のみ削除しファイアウォール設定を保持し、
+  ライブ `ansible-playbook` によるコレクションテストは同梱していません
+  （[docs/rest-api.ja.md](docs/rest-api.ja.md) 参照）。
+- 運用ベースラインの値は短時間の VM 観測値であり性能保証ではありません。168 時間連続
+  負荷試験は v1.0 公開後の計画です（[docs/operations.ja.md](docs/operations.ja.md)
+  参照）。

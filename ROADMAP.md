@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.25.0
+## Status at v0.26.0
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -22,17 +22,20 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - The authenticated HTTPS Web UI provides dashboard, session tracing to policy/NAT, zone matrix, network/system/audit views and candidate editing with Compare, Commit Check, Commit Confirmed and Commit under RBAC/CSRF enforcement and shared locking; see [docs/web-ui.md](docs/web-ui.md) (v0.23).
 - The authenticated HTTPS REST API provides idempotent full-configuration apply and validation with invalid-update safety, plus Terraform provider and Ansible modules; see [docs/rest-api.md](docs/rest-api.md) (v0.24).
 - FRR integration generates BGP/OSPF/BFD configuration, reloads FRR on change, reads learned routes via vtysh, synchronizes them into the VPP FIB with zone mapping so route changes/convergence apply the correct zone policy; see [docs/routing.md](docs/routing.md) (v0.25).
+- Operational baseline procedures/results for short load, recovery, upgrade and downgrade on Debian 12/13 amd64 are published with a reproducible baseline script, and README/feature-guide limitations are reconciled; see [docs/operations.md](docs/operations.md) (v0.26).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.26
+## Proposed milestones from v0.27
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.26 | Operational baseline for v0.25 and documentation review | Publish short load, recovery, upgrade and downgrade procedures and results per supported platform. Reconcile feature support and limitations in the README and feature guides. |
-| v0.27 | Integrated interface management | Configure VPP interfaces, IPv4/IPv6 addresses, MTU and VLANs from the SRX-style CLI. Automatically restore them and their zone assignments after a VPP restart. |
-| v0.28 | FRR route synchronization, ECMP and routing policy | Install next-hop IPs and output interfaces in the VPP FIB. Verify route selection, withdrawal and zone decisions after failover with multiple adjacent routers. |
+| v0.26.1 | Shared configuration schema for the SRX-style CLI | Support `edit`, `up`, `top`, relative `set` / `delete` and scoped `show` across all configuration hierarchies. Use the same hierarchy definitions for completion, `?`, abbreviations and configuration rendering. |
+| v0.27 | Integrated interface management | Align `interfaces … unit … family …` syntax with arca-router. Configure IPv4/IPv6, MTU, VLANs, aggregated links (`ae`) and tunnels (`st`). Automatically restore interfaces and zone assignments after a VPP restart. |
+| v0.27.1 | NAT rule sets, security screens and traffic to the device | Verify translation order per `rule-set` under `security nat source`, `destination` and `static`. Reuse `security screen ids-option` profiles across zones and test service and protocol permissions when `host-inbound-traffic` and `to-zone local` both apply. |
+| v0.28 | Routing syntax shared with arca-router, FRR synchronization and ECMP | Configure static routes, BGP, OSPF, routing policies and VRFs under `routing-options`, `protocols`, `policy-options` and `routing-instances`. Install next-hop IPs and output interfaces in the VPP FIB. Verify route selection, withdrawal and zone decisions after failover with multiple adjacent routers. |
+| v0.28.1 | Separate IKE and IPsec hierarchies | Edit `proposal`, `policy` and `gateway` under `security ike` and `proposal`, `policy` and `vpn` under `security ipsec` independently. Verify reuse across sites, binding to `st0.0` and prevention of cleartext leaks on tunnel failure. |
 | v0.29 | Per-worker VPP sessions, NAT and counters | Reduce shared lock contention while preserving bidirectional session ownership and unique NAT port allocations. Compare performance before and after by worker count. |
 | v0.30 | Redundant witnesses, maintenance mode and rolling upgrades | Continue forwarding after losing one witness when quorum remains. Prevent dual forwarding during partitions and measure interruption while upgrading one node at a time. |
 | v0.31 | External and API authentication | Map RADIUS, TACACS+ and OIDC users to RBAC roles. Verify scoped API tokens and mTLS and reject access after revocation. |
@@ -46,6 +49,12 @@ Versions indicate the proposed order of work. Release dates remain open. We aim 
 | v0.39 | YANG, partial NETCONF updates, gNMI and individual Terraform resources | Update zones and policies independently while preserving unrelated configuration. Verify CLI consistency, conflict rejection and idempotent reapplication. |
 | v0.40 | Web UI configuration editors and traffic analysis | Edit policy order, addresses and NAT, review the diff and impact, then commit. Trace traffic to matching policies and related events. |
 | v0.41 | Stable release candidate validation | Repeat the v0.26 tests on the release candidate. Publish performance, HA, security and compatibility results along with operations, upgrade and recovery guides. |
+
+### CLI acceptance criteria for new features from v0.29
+
+- Define SRX-style hierarchies in the shared schema. Align keyword order and hierarchy with arca-router for shared features and document behavioral differences in English and Japanese examples.
+- Verify that full commands at the root and relative commands after `edit` produce the same candidate. Retain legacy shorthand as compatibility aliases.
+- Reload `show configuration | display set` output into an empty candidate and verify configuration values, rule order and activation state. Include shared locks, `commit check`, `commit confirmed` and `rollback` in regression tests.
 
 ### Proposed benchmark targets
 

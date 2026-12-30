@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.25)
+## Supported platforms (v0.26)
 
 | Component | Supported |
 | --- | --- |
@@ -19,8 +19,8 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 
 - `scripts/build-deb.sh` / `make deb` builds `arca-firewall_<version>_amd64.deb`.
 - The package depends on `vpp-crypto-engines` for IPsec crypto handlers and
-  suggests `suricata` for EVE JSON alert generation (not required for basic
-  operation).
+  suggests `suricata` for EVE JSON alert generation and `frr` for dynamic
+  routing (neither is required for basic operation).
 - The package installs `/usr/bin/arca-firewalld`, `/usr/bin/arcafwctl`,
   `/usr/bin/arcafw-witness`, the VPP plugin, the systemd units
   (`arca-firewalld.service`, `arca-firewall-vpp-ifaces.service`,
@@ -78,9 +78,13 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   `show security policies`,
   `show security policy-match`, `show security flow session`, `show security nat`,
   `show security ipsec`, `show security ipsec sa`, `show security suricata`,
+  `show security threat-feed`, `show security routing`,
   `show security address-book`, `show security applications`,
-  `show system status`, `show system events`. `show system status` includes HA role/lease information
-  when HA is enabled.
+  `set routing frr|bgp|ospf|bfd`, `set security threat-feed`,
+  `set system rbac`, `commit comment`, `rollback [N]`, `show system commit`,
+  `show system audit`, `save`, `show system status`, `show system events`.
+  `show system status` includes HA role/lease and routing information when
+  enabled.
 - New commands and optional output columns may be added in minor releases.
   Human-readable table formatting is not intended as a machine-readable API;
   use single-command queries and parse stable fields, or use the Prometheus
@@ -165,6 +169,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   Existing configuration schema and management interfaces remain compatible.
   FRR is an optional runtime dependency (`Suggests: frr`). See
   [routing.md](routing.md).
+- v0.26 has no configuration schema or management API breaking changes. It adds
+  the operational baseline script/procedures/results in
+  [operations.md](operations.md) and reconciles feature support/limitations
+  across the README and guides. Platform matrix and upgrade/downgrade results
+  are recorded there for Debian 12/13 amd64 with VPP 26.10.
 
 ## Known limitations
 
@@ -210,3 +219,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 - Management plane (`to-zone local`) filtering uses Linux nftables/conntrack;
   transit/NAT traffic bypasses Linux.
 - Prometheus metrics listen on loopback by default and have no authentication.
+- FRR integration is external and currently installs output interfaces (not
+  next-hop IPs) in the VPP FIB; only BGP/OSPF/ISIS dynamic routes are synced,
+  and route-maps/prefix-lists are not defined by arca-firewall. See
+  [routing.md](routing.md).
+- Web UI/REST API require HTTPS/Basic auth and RBAC enabled for changes; bearer
+  tokens/OAuth/mTLS are not implemented, and REST is a full-configuration
+  declarative API. See [web-ui.md](web-ui.md) and [rest-api.md](rest-api.md).
+- Operational baseline results in [operations.md](operations.md) are short VM
+  observations, not performance guarantees.

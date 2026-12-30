@@ -1,0 +1,196 @@
+# Operational baseline: short load, recovery, upgrade and downgrade (v0.26)
+
+English | [日本語](operations.ja.md)
+
+v0.26 publishes the short operational baseline for the v0.25 feature set and
+reconciles feature support and limitations across the README and guides. This
+is a short operational check, not a sustained soak or throughput benchmark;
+the 168-hour (seven-day) sustained load test is planned after v1.0.
+
+## Supported platforms and test conditions
+
+| Platform | VPP | Test host |
+| --- | --- | --- |
+| Debian 13 (trixie), amd64 | FD.io VPP 26.10.0-58 | 4 vCPU / 4 GB VM, systemd services, VPP host interfaces |
+| Debian 12 (bookworm), amd64 | FD.io VPP 26.10.0-58 | 4 vCPU / 4 GB VM, systemd services, VPP host interfaces |
+
+Packages were built from the repository with `scripts/build-deb.sh` against
+VPP 26.10 headers. Results below are from isolated lab VMs with representative
+site configurations; they are not performance guarantees. CPU, NIC, worker
+count and feature mix matter for real deployments.
+
+Baseline checks are reproducible with `scripts/operational-baseline.sh`
+(run with `sudo` on the firewall host):
+
+```
+sudo scripts/operational-baseline.sh check
+sudo scripts/operational-baseline.sh load
+sudo scripts/operational-baseline.sh recovery
+sudo scripts/operational-baseline.sh upgrade /path/to/arca-firewall_0.26.0_amd64.deb
+sudo scripts/operational-baseline.sh downgrade /path/to/arca-firewall_0.25.0_amd64.deb
+```
+
+`check` verifies package/CLI version, `vpp`/`arca-firewall-vpp-ifaces`/
+`arca-firewalld` service state, `arcafwctl show system status`, Prometheus
+metrics, backup/restore round-trip and configuration rendering. `load` runs
+concurrent `arcafwctl show system status` + `show security flow session`
+queries for a configured duration (default 10s, 4 workers), samples daemon and
+VPP RSS, verifies services and optionally runs `ARCA_BASELINE_TRAFFIC_CMD` to
+generate traffic during the same window. `recovery` restarts `arca-firewalld`
+and `vpp` and verifies services, daemon socket/status and `vppctl arca-fw show
+rules`. `upgrade`/`downgrade` install a `.deb` non-interactively (keeping
+existing conffiles), restart VPP to load the matching plugin, wait for services
+and status, and verify `/etc/arca-firewall/config.json` is preserved.
+
+## Short load procedure and results
+
+Procedure:
+
+1. Confirm services are active and `arcafwctl show system status` succeeds.
+2. Run the short management/control-plane load (`operational-baseline.sh load`)
+   for 15 seconds with 4 CLI workers.
+3. For forwarding traffic, add a matching zone permit rule (ICMP/TCP as needed)
+   and generate a short stream from the client side, for example
+   `ping -i 0.05 -c 300 -W 1 <peer-ip>` (about 20 pps for 15 seconds), then
+   record packet loss and RTT.
+4. Confirm services remain active, no CLI failures occur, VPP RSS is stable,
+   and metrics/session output remains readable.
+
+Recorded results (15-second short load):
+
+| Platform | Version | Control-plane CLI pairs (status+session) | Failed | Daemon RSS | VPP RSS | Traffic check |
+| --- | --- | --- | --- | --- | --- | --- |
+| Debian 13 | 0.25.0 | 3004 ok | 0 | 19944 → 22612 KB | 524036 KB (stable) | - |
+| Debian 13 | 0.26.0 | 2855 ok | 0 | 20476 → 22164 KB | 528296 KB (stable) | 300/300 ICMP echo, 0% loss; RTT min/avg/max/mdev 4.485/8.406/12.741/2.288 ms (15.186s) |
+| Debian 12 | 0.25.0 | 2877 ok | 0 | 17160 → 21572 KB | 364420 KB (stable) | - |
+| Debian 12 | 0.26.0 | 3039 ok | 0 | 19340 → 22856 KB | 371416 KB (stable) | - |
+
+All services (`vpp`, `arca-firewall-vpp-ifaces`, `arca-firewalld`) stayed
+active throughout. Daemon RSS increased during the CLI query load (in-process
+session/event/audit/status buffers); VPP RSS stayed flat. The traffic check
+used a simple permit-policy ICMP stream through VPP; it is a smoke/short-load
+check, not a throughput measurement (see [performance.md](performance.md) for
+worker-count throughput observations).
+
+## Recovery procedure and results
+
+Procedure:
+
+1. Verify baseline health (`check`).
+2. Restart the daemon: `systemctl restart arca-firewalld`; wait for the socket
+   and `arcafwctl show system status`; record elapsed time.
+3. Restart VPP: `systemctl restart vpp` (the interface setup unit and daemon
+   follow via systemd ordering); wait for services, status and
+   `vppctl arca-fw show rules`; record elapsed time.
+4. For host reboot: reboot and verify `vpp`, interface setup and daemon become
+   active and `show system status` / traffic works after boot.
+
+Recorded results (`operational-baseline.sh recovery`; timing resolution 1s):
+
+| Platform | Version | Daemon restart | VPP restart | Post-recovery checks |
+| --- | --- | --- | --- | --- |
+| Debian 13 | 0.25.0 | 1000 ms | 1000 ms | services active, status ok |
+| Debian 12 | 0.25.0 | 1000 ms | 1000 ms | services active, status ok |
+| Debian 12 | 0.26.0 | 1000 ms | 1000 ms | services active, status ok |
+
+Daemon startup installs the fail-closed VPP configuration first and then
+reapplies the persisted committed configuration; VPP restart recreates host
+interfaces/addresses via the interface setup unit and reloads the plugin
+configuration. HA failover recovery is covered in [ha.md](ha.md).
+
+## Upgrade and downgrade procedure and results
+
+Procedure:
+
+1. Run `check` and record package/CLI version, configuration checksum and
+   service state. Back up configuration with `arcafwctl backup <file>`.
+2. Install the target package with non-interactive conffile preservation
+   (`dpkg --force-confdef --force-confold -i <deb>`). Keep existing
+   `/etc/arca-firewall/vpp-ifaces.conf` and `config.json`.
+3. Restart VPP (`systemctl restart vpp`) so the VPP plugin matching the
+   package version is loaded; wait for `vpp`, `arca-firewall-vpp-ifaces` and
+   `arca-firewalld` to become active.
+4. Verify `arcafwctl --version`, `show system status`, configuration checksum
+   preservation, backup/restore and traffic. For downgrade, repeat with the
+   previous package and verify the same.
+5. Re-upgrade and confirm the final version.
+
+Recorded results:
+
+| Platform | Path | Config preserved | Services after restart | Post-checks |
+| --- | --- | --- | --- | --- |
+| Debian 13 | 0.25.0 → 0.26.0 → 0.25.0 → 0.26.0 | yes | active | version/status/backup-restore/render pass |
+| Debian 12 | 0.25.0 → 0.26.0 → 0.25.0 → 0.26.0 | yes | active | version/status/backup-restore/render pass |
+
+Older-package notes observed during the baseline:
+
+- Upgrading Debian 13 from v0.11.0 and Debian 12 from v0.6.0 preserves
+  configuration/state; keep the existing `vpp-ifaces.conf` at the conffile
+  prompt (or use `--force-confdef --force-confold`).
+- Older packages (v0.6) did not depend on `vpp-crypto-engines`; install that
+  dependency (`apt-get install -y vpp-crypto-engines`) before upgrading to
+  v0.25/v0.26 on such hosts.
+- Always restart VPP after package upgrade/downgrade because the plugin ABI
+  must match the running VPP; the daemon otherwise logs unsupported plugin
+  command errors until VPP is restarted.
+
+## Known limitations (v0.26 documentation review)
+
+This list consolidates limitations from the feature guides:
+
+- IPv6 NAT/NAPT, NAT64/NPTv6 and CGNAT are not implemented (NAT rules are IPv4
+  only; see [nat.md](nat.md)).
+- IPsec is site-to-site IKEv2 with fixed transforms; no IKEv2 client profiles,
+  per-profile transforms, CA-chain/CRL validation, multiple local keys or custom
+  `ipsec-over-udp` ports. VPP 26.10 profiles negotiate one traffic-selector
+  range per side, so multiple selector pairs use a covering CIDR while only
+  configured remote selectors are routed (see [ipsec.md](ipsec.md)).
+- HA is two-node active/standby with a required witness service; no preemption
+  or VRRP; witness outage stops forwarding on both nodes by design (see
+  [ha.md](ha.md)).
+- VPP data interfaces, addresses, MTU and VLAN/bond creation are configured
+  through `vpp-ifaces.conf` / external VPP setup (integrated CLI interface
+  management is planned for v0.27); after VPP restart the setup unit recreates
+  them and the daemon reapplies policy.
+- The VPP plugin supports worker threads with a single shared spinlock;
+  per-worker session/NAT/counter sharding and lock-free scaling are future work
+  (see [performance.md](performance.md)).
+- FRR integration is external: arca-firewall renders FRR config and reloads it
+  via a configured `frr-reload.py`-compatible command; route sync installs the
+  output interface (`ip route ... via <interface>`) but not the next-hop IP in
+  the VPP FIB (planned for v0.28), only BGP/OSPF/ISIS dynamic routes are
+  synced, route-maps/prefix-lists are referenced but not defined by
+  arca-firewall, and the route table/counters are in-memory and not
+  HA-synchronized (see [routing.md](routing.md)).
+- Suricata integration is EVE-log-driven; IPS mode blocks the triggering
+  5-tuple after the alert is observed (not synchronous packet verdicts),
+  inspection health is based on EVE log availability/readability, Suricata is
+  not embedded and traffic is not mirrored, and blocks are in-memory and not
+  HA-synchronized. Threat feeds are plain-text IP/CIDR blocklists with local
+  state caching and no HA sync (see [suricata.md](suricata.md),
+  [threat-feeds.md](threat-feeds.md)).
+- Web UI and REST API are disabled by default, require HTTPS and HTTP Basic
+  auth, and require RBAC enabled for changes (Web UI also uses CSRF tokens and
+  shared configuration locks). There are no bearer tokens/OAuth/mTLS; the Web
+  UI has no inline policy/order editor yet (planned for v0.40); REST is a
+  full-configuration declarative API (see [web-ui.md](web-ui.md),
+  [rest-api.md](rest-api.md)).
+- NETCONF uses a custom XML schema (`urn:arca-firewall:config:1.0`), replaces
+  the whole candidate in `edit-config`, and does not implement startup
+  datastore, `<copy-config>`, kill-session or subtree filtering; candidate
+  `<lock>`/`<unlock>` is shared with the CLI and released on disconnect (see
+  [netconf.md](netconf.md)).
+- Management plane (`to-zone local`) filtering uses Linux nftables/conntrack;
+  transit/NAT traffic bypasses Linux. Management source allowlists apply to new
+  connections; configuration locks are per-daemon and not HA-synchronized (see
+  [management.md](management.md)).
+- Prometheus metrics listen on loopback by default and have no authentication;
+  pass `--metrics-addr` to expose them to a protected Prometheus network.
+- Policy/configuration changes reload the complete VPP plugin configuration
+  atomically rather than incrementally updating rules.
+- Terraform provider and Ansible modules require the REST API and an RBAC
+  admin credential; Terraform `destroy` only removes state (retains firewall
+  configuration); live `ansible-playbook` collection tests are not bundled
+  (see [rest-api.md](rest-api.md)).
+- Baseline numbers in this document are short VM observations, not performance
+  guarantees; the 168-hour sustained load test is planned after v1.0.

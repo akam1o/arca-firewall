@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.25）
+## 対応環境（v0.26）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -19,7 +19,8 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 
 - `scripts/build-deb.sh` / `make deb` で `arca-firewall_<version>_amd64.deb` を生成します。
 - パッケージは IPsec 暗号ハンドラ用に `vpp-crypto-engines` へ依存し、
-  EVE JSON アラート生成用に `suricata` を推奨します（基本動作には必須ではありません）。
+  EVE JSON アラート生成用に `suricata`、動的ルーティング用に `frr` を推奨します
+  （いずれも基本動作には必須ではありません）。
 - パッケージは `/usr/bin/arca-firewalld`、`/usr/bin/arcafwctl`、
   `/usr/bin/arcafw-witness`、VPP プラグイン、systemd ユニット
   （`arca-firewalld.service`、`arca-firewall-vpp-ifaces.service`、
@@ -71,9 +72,13 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `show security policies`、
   `show security policy-match`、`show security flow session`、`show security nat`、
   `show security ipsec`、`show security ipsec sa`、`show security suricata`、
-  `show security address-book`、`show security applications`、`show system status`、
-  `show system events`。HA 有効時の `show system status` は HA ロールとリース情報を
-  含みます。
+  `show security threat-feed`、`show security routing`、
+  `show security address-book`、`show security applications`、
+  `set routing frr|bgp|ospf|bfd`、`set security threat-feed`、
+  `set system rbac`、`commit comment`、`rollback [N]`、`show system commit`、
+  `show system audit`、`save`、`show system status`、`show system events`。
+  HA／ルーティング有効時の `show system status` は HA ロール・リース情報と
+  ルーティング情報を含みます。
 - マイナーリリースではコマンドや出力列の追加があります。人間向けの表形式は機械可読
   API ではないため、単発コマンドの安定したフィールドを使うか、メトリクスには
   Prometheus エンドポイントを使用してください。
@@ -155,6 +160,10 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   とルーティングメトリクスを追加しました。既存の設定スキーマと管理インターフェースは
   互換です。FRR は任意の実行時依存です（`Suggests: frr`、
   [routing.ja.md](routing.ja.md) 参照）。
+- v0.26 に設定スキーマ／管理 API の破壊的変更はありません。運用ベースラインの手順・
+  結果を [operations.ja.md](operations.ja.md) に公開し、README と各ガイドの対応状況・
+  制約を整理しました。Debian 12／13 amd64、VPP 26.10 の対応環境別の更新・切り戻し結果も
+  同文書に記録しています。
 
 ## 既知の制約
 
@@ -196,3 +205,12 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 - 管理プレーン（`to-zone local`）は Linux の nftables と conntrack で適用します。
   転送・NAT 通信は Linux を経由しません。
 - Prometheus メトリクスは既定でループバック待ち受けで、認証はありません。
+- FRR 連携は外部プロセスで、現在は出力インターフェースのみを VPP FIB に反映し
+  next-hop IP は反映しません。同期対象は BGP／OSPF／ISIS の動的ルートのみで、
+  route-map／prefix-list は arca-firewall 設定では定義しません
+  （[routing.ja.md](routing.ja.md) 参照）。
+- Web UI／REST API は HTTPS／Basic 認証と変更時の RBAC 有効化が必要で、Bearer
+  トークン／OAuth／mTLS は未実装です。REST は完全設定の宣言的 API です
+  （[web-ui.ja.md](web-ui.ja.md)、[rest-api.ja.md](rest-api.ja.md) 参照）。
+- [operations.ja.md](operations.ja.md) の運用ベースライン値は短時間の VM 観測値で
+  あり性能保証ではありません。

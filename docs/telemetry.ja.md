@@ -85,7 +85,8 @@ show configuration | display xml
 - IPFIX のテンプレート／データセットは毎回のエクスポートで送信し、テンプレート更新
   タイマーやオプションテンプレートは未対応です。
 - Syslog はセッションイベントとログを送信します。設定監査／コミットログは v0.19 の
-  監査ログで扱います。
+  監査ログ（`show system audit`、[history-rbac.ja.md](history-rbac.ja.md) 参照）で
+  提供します。
 - パケット診断は設定ポリシー／NAT と観測セッションテーブルを使用し、VPP の FIB／隣接
   情報から実際の出力経路までは表示しません。
 - 構造化出力は上記コマンドに対応し、未対応の show コマンドに `display json`／`display xml`

@@ -59,11 +59,13 @@ does not pass through Linux.
 
 ## IPsec
 
-v0.8 uses the VPP IKEv2 and IPsec plugins for IPv4 site-to-site VPN profiles.
-The daemon creates an IPIP tunnel per profile, maps it to a zone in the
-`arca_fw` plugin, configures IKEv2 with PSK and fixed AES-CBC-256 /
-HMAC-SHA2-256-128 transforms, and routes the remote traffic selector through
-the tunnel. `vpp-crypto-engines` is required for VPP crypto handlers. See
+v0.8 introduced IPv4 site-to-site IKEv2 VPN profiles using the VPP IKEv2 and
+IPsec plugins; v0.21 added IPv6 endpoints/selectors, certificate (RSA
+signature) authentication, NAT-T/ESP over UDP and multiple traffic-selector
+pairs. The daemon creates an IPIP tunnel per profile, maps it to a zone in the
+`arca_fw` plugin, configures IKEv2 (PSK or certificate, fixed AES-CBC-256 /
+HMAC-SHA2-256-128 transforms), and routes remote selectors through the tunnel.
+`vpp-crypto-engines` is required for VPP crypto handlers. See
 `docs/ipsec.md` for configuration and limitations.
 
 ## NETCONF
@@ -78,11 +80,20 @@ v0.11 adds management source allowlists enforced by nftables and the NETCONF
 server, zone-policy filtering for transit ESP with local IPsec endpoint bypass,
 and a shared CLI/NETCONF candidate lock. See `docs/management.md`.
 
-## Suricata
+## Suricata and threat feeds
 
 v0.10 tails Suricata EVE JSON alerts in the daemon and can push alert source
-addresses into a VPP plugin blocklist for automatic temporary blocking. The
-integration is log-driven rather than inline IPS; see `docs/suricata.md`.
+addresses into a VPP plugin blocklist; v0.22 adds inline IPS mode (blocking the
+triggering 5-tuple after an alert is observed, with fail-open/fail-closed
+inspection failure handling) and IP/CIDR threat feeds. The integration remains
+EVE-log-driven rather than synchronous packet-verdict inline IPS; see
+`docs/suricata.md` and `docs/threat-feeds.md`.
+
+## Dynamic routing
+
+v0.25 integrates FRR for BGP/OSPF/BFD configuration generation and reload, reads
+learned dynamic routes via `vtysh` and synchronizes them into the VPP FIB with
+zone mapping. See `docs/routing.md`.
 
 ## Limitations
 
@@ -97,6 +108,6 @@ integration is log-driven rather than inline IPS; see `docs/suricata.md`.
 - Policy changes reload the complete plugin configuration; existing sessions
   are preserved for unchanged permit rules and removed for deleted rules.
 - Management plane filtering uses Linux nftables/conntrack.
-- No NAT64, IPv6 NAT/NAPT, or IPv6 IPsec yet. Active/standby HA is implemented
-  in v0.7 (`docs/ha.md`) and IPv4 site-to-site IKEv2 IPsec in v0.8
-  (`docs/ipsec.md`).
+- No NAT64/NPTv6/CGNAT or IPv6 NAT/NAPT yet. IPv6 site-to-site IKEv2 IPsec is
+  supported (v0.21), active/standby HA in v0.7 (`docs/ha.md`), and dynamic
+  routing integration in v0.25 (`docs/routing.md`).

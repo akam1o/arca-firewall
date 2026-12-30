@@ -2,8 +2,9 @@
 
 English | [日本語](stability.ja.md)
 
-This document records the v0.6 standalone stability verification and known
-limits. v0.8 IPsec VPN verification is in [ipsec.md](ipsec.md). See [compatibility.md](compatibility.md) for supported platforms and
+This document records the historical v0.6 standalone stability verification and
+known limits. The current v0.26 operational baseline (short load, recovery,
+upgrade/downgrade) is in [operations.md](operations.md). v0.8 IPsec VPN verification is in [ipsec.md](ipsec.md). See [compatibility.md](compatibility.md) for supported platforms and
 the CLI/configuration compatibility policy.
 
 ## Tested platforms

@@ -182,6 +182,20 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### Operational baseline and documentation review (v0.26)
+
+- Published short operational baseline procedures and results for Debian 12 and
+  Debian 13 amd64 (VPP 26.10): short management/control-plane and ICMP traffic
+  load, daemon/VPP recovery restarts, and v0.25↔v0.26 upgrade/downgrade with
+  configuration preservation.
+- Added reproducible `scripts/operational-baseline.sh` (`check`, `load`,
+  `recovery`, `upgrade`, `downgrade`) and consolidated operational guidance,
+  results and limitations in [docs/operations.md](docs/operations.md).
+- Reconciled README and feature-guide limitations (routing/FRR, Suricata IPS,
+  threat feeds, Web UI, REST API, NETCONF locks, Terraform/Ansible) and updated
+  compatibility/platform notes.
+- No configuration schema or management API breaking changes in v0.26.
+
 ### FRR integration, BGP, OSPF and BFD (v0.25)
 
 - Optional FRR integration (`set routing frr ...`) generates FRR configuration
@@ -362,7 +376,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.25.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.26.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -371,7 +385,9 @@ sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
 `arca-firewall-vpp-ifaces.service` recreates the configured VPP host interfaces and
 addresses after VPP starts or restarts. Supported platforms, upgrade/downgrade
 and compatibility policies are in [docs/compatibility.md](docs/compatibility.md);
-standalone stability results are in [docs/stability.md](docs/stability.md),
+current operational baseline procedures/results are in
+[docs/operations.md](docs/operations.md) (historical v0.6 stability results are
+in [docs/stability.md](docs/stability.md)),
 active/standby HA deployment and verification are in [docs/ha.md](docs/ha.md),
 IPsec VPN configuration is in [docs/ipsec.md](docs/ipsec.md), NETCONF over SSH
 is in [docs/netconf.md](docs/netconf.md), Suricata integration is in
@@ -614,33 +630,63 @@ arca-fw# show security nat
 
 ## Limitations
 
-- IPv6 NAT/NAPT is not implemented (NAT rules are IPv4 only).
+- IPv6 NAT/NAPT, NAT64/NPTv6 and CGNAT are not implemented (NAT rules are IPv4
+  only; see [docs/nat.md](docs/nat.md)).
 - IPsec is site-to-site IKEv2 with fixed transforms; IKEv2 client profiles,
-  per-profile transforms, CA-chain/CRL validation and multiple local keys are
-  not implemented. VPP 26.10 negotiates one traffic-selector range per side, so
-  multiple selector pairs use a covering CIDR in the profile while routing only
-  the configured remote selectors. See [docs/ipsec.md](docs/ipsec.md).
+  per-profile transforms, CA-chain/CRL validation, multiple local keys and
+  custom `ipsec-over-udp` ports are not implemented. VPP 26.10 negotiates one
+  traffic-selector range per side, so multiple selector pairs use a covering
+  CIDR in the profile while routing only the configured remote selectors. See
+  [docs/ipsec.md](docs/ipsec.md).
 - HA is active/standby for two nodes with a required witness service; there is
-  no preemption, and a witness outage stops forwarding on both nodes by design
-  (see [docs/ha.md](docs/ha.md)).
-- VPP data interfaces and addresses are configured by
+  no preemption or VRRP, and a witness outage stops forwarding on both nodes by
+  design (see [docs/ha.md](docs/ha.md)).
+- VPP data interfaces, addresses, MTU and VLAN/bond creation are configured by
   `arca-firewall-vpp-ifaces.service` from `/etc/arca-firewall/vpp-ifaces.conf`
-  (or externally); if VPP restarts, the setup unit recreates them and the
-  daemon reapplies the configuration via systemd ordering.
-- The `arca_fw_plugin` supports VPP worker threads, but currently uses a single
-  shared spinlock for session/NAT/state updates; see
-  [docs/performance.md](docs/performance.md) for measurements and limits.
-- The metrics endpoint listens on loopback by default; pass
-  `--metrics-addr 0.0.0.0:9101` (or the desired address) to expose it to a
-  Prometheus server. There is no authentication on the metrics endpoint.
-- Management plane policies (`to-zone local`) are enforced on Linux with
-  nftables and conntrack; transit/NAT traffic bypasses Linux.
-- Policy changes reload the complete VPP plugin configuration atomically rather
-  than incrementally updating rules.
+  (or externally; integrated CLI interface management is planned for v0.27); if
+  VPP restarts, the setup unit recreates them and the daemon reapplies policy
+  via systemd ordering.
+- The `arca_fw_plugin` supports VPP worker threads with a single shared spinlock
+  for session/NAT/state updates; per-worker sharded tables and lock-free scaling
+  are future work. See [docs/performance.md](docs/performance.md).
+- FRR integration is external: the daemon renders FRR configuration and reloads
+  it via a configured `frr-reload.py`-compatible command. Route sync installs
+  the output interface (`ip route ... via <interface>`) but not the next-hop IP
+  in the VPP FIB (planned for v0.28); only BGP/OSPF/ISIS dynamic routes are
+  synced, route-maps/prefix-lists are referenced but not defined by
+  arca-firewall, and route state/counters are in-memory and not HA-synchronized.
+  See [docs/routing.md](docs/routing.md).
+- Suricata integration is EVE-log-driven; IPS mode blocks the triggering
+  5-tuple after the alert is observed rather than holding packets for synchronous
+  verdicts, inspection health is based on EVE log availability/readability,
+  Suricata is not embedded and traffic is not mirrored, and blocks are in-memory
+  and not HA-synced. Threat feeds are plain-text IP/CIDR blocklists with local
+  state caching and no HA synchronization. See [docs/suricata.md](docs/suricata.md)
+  and [docs/threat-feeds.md](docs/threat-feeds.md).
+- Web UI and REST API are disabled by default, require HTTPS and HTTP Basic auth,
+  and require RBAC enabled for changes (Web UI also uses CSRF tokens and shared
+  configuration locks). Bearer tokens/OAuth/mTLS are not implemented, the Web UI
+  has no inline policy/order editor yet (planned for v0.40), and REST is a
+  full-configuration declarative API. See [docs/web-ui.md](docs/web-ui.md) and
+  [docs/rest-api.md](docs/rest-api.md).
 - NETCONF uses a custom XML schema (`urn:arca-firewall:config:1.0`), full
-  candidate replacement for `edit-config`, and does not implement lock/unlock,
-  startup datastore or subtree filtering. See [docs/netconf.md](docs/netconf.md).
-- Suricata integration tails EVE JSON (IDS/log-driven) and optionally blocks
-  alert source IPs in memory; Suricata is not embedded, automatic blocks are not
-  persisted/HA-synced, and all alert/drop events are treated equally. See
-  [docs/suricata.md](docs/suricata.md).
+  candidate replacement for `edit-config`, and does not implement startup
+  datastore, `<copy-config>`, kill-session or subtree filtering; candidate
+  `<lock>`/`<unlock>` is shared with the CLI and released on disconnect. See
+  [docs/netconf.md](docs/netconf.md).
+- Management plane policies (`to-zone local`) are enforced on Linux with
+  nftables and conntrack; transit/NAT traffic bypasses Linux. Management source
+  allowlists apply to new connections; configuration locks are per-daemon and
+  not HA-synchronized. See [docs/management.md](docs/management.md).
+- The metrics endpoint listens on loopback by default and has no authentication;
+  pass `--metrics-addr 0.0.0.0:9101` (or the desired address) to expose it to a
+  protected Prometheus network.
+- Policy/configuration changes reload the complete VPP plugin configuration
+  atomically rather than incrementally updating rules.
+- Terraform provider and Ansible modules require the REST API and an RBAC admin
+  credential; Terraform `destroy` only removes state (retains firewall
+  configuration), and live `ansible-playbook` collection tests are not bundled.
+  See [docs/rest-api.md](docs/rest-api.md).
+- Operational baseline numbers are short VM observations, not performance
+  guarantees; the 168-hour sustained load test is planned after v1.0. See
+  [docs/operations.md](docs/operations.md).
