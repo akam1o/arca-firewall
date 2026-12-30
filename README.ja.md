@@ -25,8 +25,9 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   適用ルール・有効期限・判定理由を含むセッション表示（`show security flow session`）。
 - 許可ルール削除のコミットで既存セッションを失効。
 - セッションテーブル上限の設定。追跡できない新規通信を拒否し、拒否件数を記録。
-- `configure` での候補編集、`show | compare`、`commit check`、`commit`、
-  `commit confirmed <分>`、`rollback`。
+- `configure` での候補編集（Junos SRX 風の階層、`edit`・`up`・`top`、Tab 補完、`?`、
+  相対 `set`/`delete`）、`show | compare`、`show configuration | display set`、
+  `load set|merge|override`、`commit check`、`commit`、`commit confirmed <分>`、`rollback`。
 - 確定待ちの自動ロールバックは CLI 切断、デーモン再起動、停止中の期限超過に対応。
 - 適用失敗時は直前の設定を復元し、復元にも失敗した場合は転送を停止して障害を記録。
 
@@ -53,6 +54,19 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   JSON バンドルとして出力します。
 - `arcafwctl restore <file>` はバックアップを検証して原子的に適用し、再起動後も
   維持します（別ホストへの復元にも利用可能）。
+
+### Junos SRX 風 CLI（v0.13）
+
+- `edit`・`up`・`top` による階層コンテキストと、相対 `set`/`delete`/`activate`/
+  `deactivate`/`insert`/`rename` 操作。
+- `security zones`、`security policies`、`security address-book`、`applications` での
+  文脈依存 Tab 補完と `?`、履歴呼び出しと行編集。
+- `match` と `then` を個別に編集する `set`/`delete`、ポリシー順序と有効状態を管理する
+  `insert`・`activate`・`deactivate`・`rename`。
+- `show configuration | display set`、`run show ...`、`load set|merge|override` で
+  設定の書き出し・読み込みを行い、ポリシー順序と有効状態を保持。
+- 既存の短縮構文は互換エイリアスとして維持。構文と SRX との差異は
+  [docs/cli.ja.md](docs/cli.ja.md) を参照。
 
 ### VPP マルチワーカー対応（v0.12）
 
@@ -139,7 +153,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.12.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.13.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -175,15 +189,35 @@ sudo arcafwctl configure
 
 ```
 arca-fw> configure
-arca-fw# set policy trust untrust allow-https match protocol tcp destination-port 443 then permit
-arca-fw# set policy trust untrust allow-udp match protocol udp destination-port 5000 then permit
-arca-fw# set policy trust untrust allow-icmp match protocol icmp then permit
-arca-fw# set policy mgmt local allow-ssh match protocol tcp destination-port 22 then permit
+arca-fw# set security zones security-zone trust
+arca-fw# set security zones security-zone untrust
+arca-fw# set security zones security-zone trust interface host-eth1
+arca-fw# set security zones security-zone untrust interface host-eth2
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-https match protocol tcp destination-port 443
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-https then permit
+arca-fw# edit security policies from-zone trust to-zone untrust policy allow-https
+arca-fw# [edit security policies from-zone trust to-zone untrust policy allow-https] set match source-address 192.0.2.0/24
+arca-fw# [edit security policies from-zone trust to-zone untrust policy allow-https] top
 arca-fw# show | compare
+arca-fw# show configuration | display set
 arca-fw# commit check
 arca-fw# commit
-arca-fw# show security policies
-arca-fw# show security flow session
+arca-fw# run show security policies
+arca-fw# run show security flow session
+```
+
+Tab はコマンド・キーワード・設定済みの値を補完し、`?` は候補を一覧表示します。
+`set policy trust untrust allow-https match protocol tcp destination-port 443 then permit`
+のような従来の短縮構文も互換エイリアスとして利用できます。
+
+設定は set 形式で書き出して読み込めます:
+
+```
+arca-fw# show configuration | display set > /tmp/fw.set
+arca-fw# load merge /tmp/extra.set
+arca-fw# load override /tmp/fw.set
+arca-fw# load set /tmp/fw.set
+arca-fw# commit check
 ```
 
 単発コマンド:
@@ -211,13 +245,14 @@ sudo arcafwctl commit
 ### アドレス帳とアプリケーションセット
 
 ```
-arca-fw# set address-book corp-nets address 192.0.2.0/24
-arca-fw# set address-book server-net address 198.51.100.10
-arca-fw# set application https protocol tcp destination-port 443
-arca-fw# set application http protocol tcp destination-port 80
-arca-fw# set application-set web application https
-arca-fw# set application-set web application http
-arca-fw# set policy trust untrust allow-web match application-set web source-address-book corp-nets destination-address-book server-net then permit
+arca-fw# set security address-book corp-nets address 192.0.2.0/24
+arca-fw# set security address-book server-net address 198.51.100.10
+arca-fw# set applications application https protocol tcp destination-port 443
+arca-fw# set applications application http protocol tcp destination-port 80
+arca-fw# set applications application-set web application https
+arca-fw# set applications application-set web application http
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-web match application-set web source-address-book corp-nets destination-address-book server-net
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-web then permit
 ```
 
 ### IPv6 とデュアルスタック

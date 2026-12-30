@@ -93,6 +93,25 @@ arca-firewalld
   設定検証を行い、コミットと同じ失敗時復元動作で原子的に適用し、永続化して
   確定待ちコミットを解除します。
 
+## Junos SRX 風 CLI（v0.13）
+
+- `internal/config` に SRX 階層（`security zones security-zone`、
+  `security policies from-zone ... to-zone ... policy`、`security address-book`、
+  `applications`）を実装し、従来の短縮構文を互換エイリアスとして維持します。
+  ポリシーは追加任意フィールド `inactive` を持ち、無効ポリシーはポリシー判定、
+  VPP／nftables 描画、メトリクス、セッション理由表示から除外されます。
+- `SetPolicyActiveCommand`、`InsertPolicyCommand`、`RenamePolicyCommand` は順序付き
+  ポリシーリストを操作し、`match` と `then` は個別に編集・削除できます。
+  `RenderSet` は `set`/`deactivate` 行を出力し、`ApplyConfigContent` が
+  `load set|merge|override` 用に読み込みます。
+- `internal/cli` が文脈依存補完（`Tab`、`?`）、`edit` コンテキストでの相対コマンド
+  連結、`up`/`top` 移動、履歴編集付き raw ターミナル行エディタを提供します。
+  `arcafwctl` が対話コンテキストを管理し、完全なコマンドをデーモンへ送ります。
+- エンジンは設定モードからの運用表示 `run show ...`、`show configuration | display set`、
+  activate/deactivate/insert/rename、set 形式読み込みの `LoadFor` を追加し、
+  `show security policies` で候補と稼働の状態を表示します。共有 CLI／NETCONF ロックと
+  commit／rollback の挙動は従来どおりです。
+
 ## VPP マルチワーカー対応（v0.12）
 
 - `arca_fw` プラグインは可変状態（セッション、bihash、NAT ポート割り当て、カウンタ、

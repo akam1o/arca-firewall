@@ -105,6 +105,28 @@ touching the data plane.
   atomically with the same restore-on-failure behavior as commit, persists it,
   and clears any pending confirmed commit.
 
+## Junos SRX-style CLI (v0.13)
+
+- `internal/config` implements the SRX hierarchy (`security zones
+  security-zone`, `security policies from-zone ... to-zone ... policy`,
+  `security address-book`, `applications`) alongside the legacy shorthand
+  aliases. Policies keep an additive `inactive` flag; inactive rules are
+  skipped by policy matching, VPP/nftables rendering, metrics and session
+  reason lookup.
+- `SetPolicyActiveCommand`, `InsertPolicyCommand` and `RenamePolicyCommand`
+  operate on the ordered policy list; `match` and `then` fields are edited and
+  cleared independently. `RenderSet` emits `set`/`deactivate` lines and
+  `ApplyConfigContent` parses them for `load set|merge|override`.
+- `internal/cli` provides context-aware completion (`Tab`, `?`), relative
+  command prefixing for `edit` contexts, `up`/`top` navigation and a
+  raw-terminal line editor with history editing. `arcafwctl` owns the
+  interactive context and sends complete commands to the daemon.
+- The engine adds `run show ...` (operational view from configuration mode),
+  `show configuration | display set`, activate/deactivate/insert/rename,
+  `LoadFor` for set-format loads, and displays candidate vs active policy
+  status in `show security policies`. The shared CLI/NETCONF lock and
+  commit/rollback behavior are unchanged.
+
 ## Multi-worker VPP support (v0.12)
 
 - The `arca_fw` plugin protects all mutable state (sessions, bihash, NAT port

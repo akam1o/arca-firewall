@@ -30,8 +30,10 @@ implementation structure.
 - Removing a permit rule expires its existing sessions on commit.
 - Configurable session table limit; untrackable new flows are rejected and the
   drop count is recorded.
-- Candidate editing in `configure`, `show | compare`, `commit check`, `commit`,
-  `commit confirmed <minutes>`, `rollback`.
+- Candidate editing in `configure` with a Junos SRX-style hierarchy (`edit`,
+  `up`, `top`, Tab completion, `?`, relative `set`/`delete`), `show | compare`,
+  `show configuration | display set`, `load set|merge|override`, `commit check`,
+  `commit`, `commit confirmed <minutes>`, `rollback`.
 - Confirmed-commit rollback survives CLI disconnect, daemon restart and expiry
   while the daemon is stopped.
 - Failed apply restores the previous configuration; if restore fails, forwarding
@@ -64,6 +66,20 @@ implementation structure.
 - `arcafwctl restore <file>` validates and atomically applies a backup on the
   firewall host (for example a replacement/second host), persisting it across
   restarts.
+
+### Junos SRX-style CLI (v0.13)
+
+- Hierarchical configuration contexts with `edit`, `up`, `top` and relative
+  `set`/`delete`/`activate`/`deactivate`/`insert`/`rename` commands.
+- Context-aware Tab completion and `?` under `security zones`,
+  `security policies`, `security address-book` and `applications`; history
+  recall and line editing.
+- `set`/`delete` edit `match` and `then` independently; `insert`, `activate`,
+  `deactivate` and `rename` manage policy order and state.
+- `show configuration | display set`, `run show ...`, and `load set|merge|override`
+  with policy order and activation preserved on reload.
+- Existing shorthand commands remain supported as compatibility aliases. See
+  [docs/cli.md](docs/cli.md) for the full syntax and SRX differences.
 
 ### VPP multi-worker support (v0.12)
 
@@ -160,7 +176,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.12.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.13.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -199,15 +215,37 @@ sudo arcafwctl configure
 
 ```
 arca-fw> configure
-arca-fw# set policy trust untrust allow-https match protocol tcp destination-port 443 then permit
-arca-fw# set policy trust untrust allow-udp match protocol udp destination-port 5000 then permit
-arca-fw# set policy trust untrust allow-icmp match protocol icmp then permit
-arca-fw# set policy mgmt local allow-ssh match protocol tcp destination-port 22 then permit
+arca-fw# set security zones security-zone trust
+arca-fw# set security zones security-zone untrust
+arca-fw# set security zones security-zone trust interface host-eth1
+arca-fw# set security zones security-zone untrust interface host-eth2
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-https match protocol tcp destination-port 443
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-https then permit
+arca-fw# edit security policies from-zone trust to-zone untrust policy allow-https
+arca-fw# [edit security policies from-zone trust to-zone untrust policy allow-https] set match source-address 192.0.2.0/24
+arca-fw# [edit security policies from-zone trust to-zone untrust policy allow-https] top
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-https then permit
 arca-fw# show | compare
+arca-fw# show configuration | display set
 arca-fw# commit check
 arca-fw# commit
-arca-fw# show security policies
-arca-fw# show security flow session
+arca-fw# run show security policies
+arca-fw# run show security flow session
+```
+
+Tab completes commands, keywords and configured values; `?` lists candidates.
+Legacy shorthand commands such as
+`set policy trust untrust allow-https match protocol tcp destination-port 443 then permit`
+continue to work as aliases.
+
+Configuration can be exported and reloaded in set format:
+
+```
+arca-fw# show configuration | display set > /tmp/fw.set
+arca-fw# load merge /tmp/extra.set
+arca-fw# load override /tmp/fw.set
+arca-fw# load set /tmp/fw.set
+arca-fw# commit check
 ```
 
 Single-command use:
@@ -235,13 +273,14 @@ sudo arcafwctl commit
 ### Address books and application sets
 
 ```
-arca-fw# set address-book corp-nets address 192.0.2.0/24
-arca-fw# set address-book server-net address 198.51.100.10
-arca-fw# set application https protocol tcp destination-port 443
-arca-fw# set application http protocol tcp destination-port 80
-arca-fw# set application-set web application https
-arca-fw# set application-set web application http
-arca-fw# set policy trust untrust allow-web match application-set web source-address-book corp-nets destination-address-book server-net then permit
+arca-fw# set security address-book corp-nets address 192.0.2.0/24
+arca-fw# set security address-book server-net address 198.51.100.10
+arca-fw# set applications application https protocol tcp destination-port 443
+arca-fw# set applications application http protocol tcp destination-port 80
+arca-fw# set applications application-set web application https
+arca-fw# set applications application-set web application http
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-web match application-set web source-address-book corp-nets destination-address-book server-net
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-web then permit
 ```
 
 ### IPv6 and dual-stack

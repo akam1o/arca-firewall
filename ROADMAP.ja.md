@@ -4,21 +4,21 @@
 
 arca-firewall は、ゾーン間の通信をセッション単位で制御する Linux 向けファイアウォールを目指す。最初の利用例は、社内ネットワークから外部への HTTPS 接続とその応答を許可し、外部からの新規接続を拒否する構成とする。
 
-## v0.12.0 時点の実装状況
+## v0.13.0 時点の実装状況
 
 単体構成に加え、[HA](docs/ha.ja.md)、[拠点間 IPsec](docs/ipsec.ja.md)、[NETCONF](docs/netconf.ja.md)、[Suricata 連携](docs/suricata.ja.md) を実装した。現状の主な制約と対応予定は以下のとおり。
 
 - 通過 ESP はゾーンポリシー（`protocol esp`）で評価され、ローカル IPsec の ESP は維持される。管理送信元許可リストを適用し、CLI と NETCONF は切断時に解放される共有設定ロックを使用する（v0.11）。
+- CLI は文脈依存補完と `?`、`edit`/`up`/`top`、`match`/`then` の個別編集、`insert`/`activate`/`deactivate`/`rename`、`show configuration | display set`、`load set|merge|override`、従来の短縮構文エイリアスを備えた Junos SRX 風階層を提供する。詳細は [docs/cli.ja.md](docs/cli.ja.md) を参照（v0.13）。
 - VPP プラグインは複数 VPP ワーカーに対応し、共有状態をスレッドセーフに保護する。ワーカー数別のスループット、接続/秒、セッション数、p99 遅延のラボ測定結果は [docs/performance.ja.md](docs/performance.ja.md) に公開（v0.12）。HA はハートビートごとにセッションテーブル全体を同期する（v0.18）。
 - Suricata の EVE JSON を読み、検知後に送信元 IP を一時遮断できる。検知したパケット自体を止めるインライン IPS は v0.22 で扱う。
 
-## v0.13 以降の開発計画案
+## v0.14 以降の開発計画案
 
 バージョンは開発順序の目安で、リリース日は未定。設定履歴、監視、API は arca-router と操作方法を揃える方針とする。
 
 | 段階 | 開発範囲 | 完了条件 |
 | --- | --- | --- |
-| v0.13 | Junos SRX ライクな CLI 基盤 | 階層編集と既存の短縮構文で同じ設定を生成し、設定の書き出しと再読み込みでルール順序と判定が変わらないことを確認する |
 | v0.14 | アドレスセット、FQDN、時間帯指定、ルール診断 | 名前解決結果と時間帯の変化を判定に反映し、先行ルールに隠れたルールと未使用ルールを区別して表示する |
 | v0.15 | VLAN、LACP、VRF | VLAN ごとにゾーンを適用し、アドレスが重複する VRF 間でセッションを分離する。リンクの一部が切れても通信を維持する |
 | v0.16 | DoS 対策、レート制限、送信元詐称対策 | ゾーンごとに閾値を設定し、超過分と詐称パケットの拒否件数を確認する。制限対象外の既存通信を維持する |
@@ -33,7 +33,7 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 | v0.25 | FRR 連携、BGP、OSPF、BFD | 経路の学習・撤回と障害時の収束を確認し、経路変更後も正しいゾーンポリシーを適用する |
 | v0.26 | 本番運用試験 | 対応環境別に長時間負荷、障害復旧、更新、切り戻しの試験条件と結果、既知の制約を公開する |
 
-### v0.13 の CLI 受け入れ試験
+### v0.13 の CLI 受け入れ試験（v0.13.0 で確認済み）
 
 1. `security zones`、`security policies`、`security address-book`、`applications` で Tab 補完と `?` が現在の階層に合った候補を示す。履歴からコマンドを再編集できる。
 2. `edit`、`up`、`top` で移動し、`set` / `delete` で `match` と `then` を個別に編集する。`run show security policies` で稼働状態を確認し、`show | compare` で未適用の差分を確認する。

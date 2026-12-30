@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.12)
+## Supported platforms (v0.13)
 
 | Component | Supported |
 | --- | --- |
@@ -63,12 +63,18 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 
 ## CLI compatibility
 
-- Commands documented in `README.md` and `arcafwctl help` are the stable CLI
-  surface for v0.x: `configure`, `show`, `show | compare`, `set`/`delete`,
-  `commit check`, `commit`, `commit confirmed <minutes>`, `rollback`, `backup`,
-  `restore`, `set ipsec profile`, `delete ipsec profile`,
-  `set suricata`, `delete suricata`, `set management allowed-source`,
-  `delete management`, `show security policies`,
+- Commands documented in `README.md`, `docs/cli.md` and `arcafwctl help` are
+  the stable CLI surface for v0.x: `configure`, `show`, `show | compare`,
+  `show configuration | display set`, `run show ...`, `edit`/`up`/`top`,
+  `set`/`delete`, `activate`/`deactivate`, `insert`, `rename`,
+  `load set|merge|override`, `commit check`, `commit`,
+  `commit confirmed <minutes>`, `rollback`, `backup`, `restore`, the Junos
+  SRX-style hierarchy (`security zones security-zone`,
+  `security policies from-zone ... to-zone ... policy ...`,
+  `security address-book`, `applications`), legacy shorthand aliases,
+  `set ipsec profile`, `delete ipsec profile`, `set suricata`,
+  `delete suricata`, `set management allowed-source`, `delete management`,
+  `show security policies`,
   `show security policy-match`, `show security flow session`, `show security nat`,
   `show security ipsec`, `show security ipsec sa`, `show security suricata`,
   `show security address-book`, `show security applications`,
@@ -80,6 +86,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   endpoint for metrics.
 - Exit status is non-zero on command errors.
 - Interactive prompts and `help` text are informational and may change.
+- `load set`/`load override` replace the candidate configuration and
+  `load merge` applies set lines on top of it; policy order and inactive state
+  are preserved when `show configuration | display set` output is reloaded.
+- Inactive policies are stored with the additive optional `inactive` field in
+  JSON and XML and are skipped by policy matching and data-plane rendering.
 
 ## Known limitations
 

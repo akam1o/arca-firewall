@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.12）
+## 対応環境（v0.13）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -57,11 +57,18 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 
 ## CLI の互換性
 
-- `README.md` と `arcafwctl help` に記載したコマンドを v0.x の安定 CLI とします:
-  `configure`、`show`、`show | compare`、`set`/`delete`、`commit check`、`commit`、
-  `commit confirmed <分>`、`rollback`、`backup`、`restore`、`set ipsec profile`、
-  `delete ipsec profile`、`set suricata`、`delete suricata`、
-  `set management allowed-source`、`delete management`、`show security policies`、
+- `README.md`、`docs/cli.ja.md`、`arcafwctl help` に記載したコマンドを v0.x の
+  安定 CLI とします: `configure`、`show`、`show | compare`、
+  `show configuration | display set`、`run show ...`、`edit`/`up`/`top`、
+  `set`/`delete`、`activate`/`deactivate`、`insert`、`rename`、
+  `load set|merge|override`、`commit check`、`commit`、
+  `commit confirmed <分>`、`rollback`、`backup`、`restore`、Junos SRX 風階層
+  （`security zones security-zone`、
+  `security policies from-zone ... to-zone ... policy ...`、
+  `security address-book`、`applications`）、従来の短縮構文エイリアス、
+  `set ipsec profile`、`delete ipsec profile`、`set suricata`、
+  `delete suricata`、`set management allowed-source`、`delete management`、
+  `show security policies`、
   `show security policy-match`、`show security flow session`、`show security nat`、
   `show security ipsec`、`show security ipsec sa`、`show security suricata`、
   `show security address-book`、`show security applications`、`show system status`、
@@ -72,6 +79,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   Prometheus エンドポイントを使用してください。
 - コマンドエラー時は非ゼロで終了します。
 - 対話プロンプトと `help` の文言は変更される場合があります。
+- `load set`/`load override` は候補設定を置換し、`load merge` は set 行を現在の候補へ
+  マージします。`show configuration | display set` の出力を読み戻すとポリシー順序と
+  無効状態が保持されます。
+- 無効化したポリシーは JSON/XML の追加任意フィールド `inactive` に保存され、
+  ポリシー判定とデータプレーン描画では除外されます。
 
 ## 既知の制約
 
