@@ -89,6 +89,18 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   区別して表示。
 - 構文・動作・制約は [docs/policies.ja.md](docs/policies.ja.md) を参照。
 
+### VLAN・LACP ボンド・VRF（v0.15）
+
+- `set interfaces <parent> vlan <id> [unit <name>] [zone <zone>]` による
+  VLAN サブインターフェースのゾーン割り当て。
+- `set interfaces <bond> lacp mode <active|passive|on> members <iface>...` による
+  LACP／集約ボンドとゾーン・VRF 割り当て。VPP インターフェースセットアップスクリプトと
+  HA 制御が VLAN サブインターフェースとボンドを作成。
+- `set vrf <name> table <id>` と `set interfaces <iface> vrf <name>` による VRF。
+  VPP プラグインはセッションキーに VRF テーブルを含め、アドレスが重複する空間を分離し、
+  応答を正しい VRF へ対応付け。
+- 設定と制約は [docs/network.ja.md](docs/network.ja.md) を参照。
+
 ### VPP マルチワーカー対応（v0.12）
 
 - VPP ワーカースレッド下で `arca_fw` プラグイン状態を保護。セッション、NAT ポート
@@ -174,7 +186,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.14.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.15.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -245,6 +257,19 @@ arca-fw# set security policies from-zone trust to-zone untrust policy allow-offi
 arca-fw# set security policies from-zone trust to-zone untrust policy allow-office then permit
 arca-fw# set security policies from-zone trust to-zone untrust policy allow-office then log session-init
 arca-fw# show security policies diagnostics
+```
+
+### VLAN・LACP・VRF（v0.15）
+
+```
+arca-fw# set vrf blue table 10
+arca-fw# set vrf red table 20
+arca-fw# set interfaces host-eth1 vlan 100 unit host-eth1.100 zone trust
+arca-fw# set interfaces host-eth2 vlan 100 unit host-eth2.100 zone untrust
+arca-fw# set interfaces host-eth1.100 vrf blue
+arca-fw# set interfaces host-eth2.100 vrf red
+arca-fw# set interfaces bond0 lacp mode active members ens19 ens20 zone trust
+arca-fw# set interfaces bond0 vrf blue
 ```
 
 Tab はコマンド・キーワード・設定済みの値を補完し、`?` は候補を一覧表示します。

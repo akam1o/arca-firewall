@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.14）
+## 対応環境（v0.15）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -96,6 +96,14 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 - `show security policies diagnostics` / `show security policy-diagnostics` を追加
   しました。DNS 更新とスケジュール遷移はデーモン監視間隔（5 秒）で反映され、設定
   ファイルには保存されません。
+- v0.15 では VLAN サブインターフェース、LACP ボンド、VRF、インターフェース VRF
+  割り当ての追加任意フィールド（`vlans`、`bonds`、`vrfs`、`interface_vrfs`）を追加
+  しました。既存設定と 3 フィールドの `IFACE` VPP ディレクティブは引き続き有効で、
+  VRF インターフェースは `IFACE <iface> <zone> <table>` を使用します
+  （[network.ja.md](network.ja.md) 参照）。
+- `vpp-ifaces.conf` は既存フィールドを維持し、任意の `vlan <id>`、
+  `bond <bond-if>`、`bond <name> mode <active|passive|on>` 行を追加しました。
+  既存設定は引き続き受け付けます。
 
 ## 既知の制約
 

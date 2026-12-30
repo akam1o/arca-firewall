@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.14)
+## Supported platforms (v0.15)
 
 | Component | Supported |
 | --- | --- |
@@ -104,6 +104,14 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 - `show security policies diagnostics` / `show security policy-diagnostics`
   are additive commands. DNS refresh and schedule transitions use the daemon
   monitor interval (5 seconds) and are not stored in the configuration file.
+- v0.15 adds additive configuration fields for VLAN subinterfaces, LACP bonds,
+  VRFs and interface VRF assignments (`vlans`, `bonds`, `vrfs`,
+  `interface_vrfs`). Existing configurations and the 3-field `IFACE` VPP
+  directive remain valid; VRF interfaces use `IFACE <iface> <zone> <table>`.
+  See [network.md](network.md).
+- `vpp-ifaces.conf` keeps its existing fields and adds optional `vlan <id>`,
+  `bond <bond-if>` and `bond <name> mode <active|passive|on>` lines; existing
+  configurations remain accepted.
 
 ## Known limitations
 

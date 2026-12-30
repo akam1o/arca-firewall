@@ -106,6 +106,18 @@ implementation structure.
   shadowed, unused, inactive and active/used rules.
 - See [docs/policies.md](docs/policies.md) for syntax, behavior and limitations.
 
+### VLANs, LACP bonds and VRFs (v0.15)
+
+- VLAN subinterfaces assigned to zones via `set interfaces <parent> vlan <id>
+  [unit <name>] [zone <zone>]`.
+- LACP/aggregate bonds (`set interfaces <bond> lacp mode <active|passive|on>
+  members <iface>...`) with zone/VRF assignment; the VPP interface setup script
+  and HA controller create VLAN subinterfaces and bonds.
+- VRFs (`set vrf <name> table <id>` and `set interfaces <iface> vrf <name>`);
+  the VPP plugin includes the VRF table in session keys so overlapping address
+  spaces are isolated and replies match the correct VRF.
+- See [docs/network.md](docs/network.md) for configuration and limitations.
+
 ### VPP multi-worker support (v0.12)
 
 - Thread-safe `arca_fw` plugin state under VPP worker threads, with a shared
@@ -201,7 +213,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.14.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.15.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -275,6 +287,19 @@ arca-fw# set security policies from-zone trust to-zone untrust policy allow-offi
 arca-fw# set security policies from-zone trust to-zone untrust policy allow-office then permit
 arca-fw# set security policies from-zone trust to-zone untrust policy allow-office then log session-init
 arca-fw# show security policies diagnostics
+```
+
+### VLANs, LACP and VRFs (v0.15)
+
+```
+arca-fw# set vrf blue table 10
+arca-fw# set vrf red table 20
+arca-fw# set interfaces host-eth1 vlan 100 unit host-eth1.100 zone trust
+arca-fw# set interfaces host-eth2 vlan 100 unit host-eth2.100 zone untrust
+arca-fw# set interfaces host-eth1.100 vrf blue
+arca-fw# set interfaces host-eth2.100 vrf red
+arca-fw# set interfaces bond0 lacp mode active members ens19 ens20 zone trust
+arca-fw# set interfaces bond0 vrf blue
 ```
 
 Tab completes commands, keywords and configured values; `?` lists candidates.

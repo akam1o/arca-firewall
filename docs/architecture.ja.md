@@ -93,6 +93,25 @@ arca-firewalld
   設定検証を行い、コミットと同じ失敗時復元動作で原子的に適用し、永続化して
   確定待ちコミットを解除します。
 
+## VLAN・LACP ボンド・VRF（v0.15）
+
+- `internal/config` は VLAN サブインターフェース（`VLANs`）、LACP ボンド
+  （`Bonds`）、VRF（`VRFs` テーブル ID）、インターフェース VRF 割り当て
+  （`InterfaceVRFs`）をモデル化します。標準の `interfaces` 階層が `vlan`、
+  `lacp mode ... members`、`zone`、`vrf` と削除コマンドを提供し、検証で VRF
+  テーブル重複、VLAN の親／ID 重複、ボンドメンバー重複、ゾーン未割り当てを拒否します。
+- `RenderVPPConfig` は VRF 所属インターフェースに
+  `IFACE <iface> <zone> <vrf-table>` を出力します（それ以外は 3 フィールド）。
+  VPP `arca_fw` プラグインは任意の VRF フィールドを解析してインターフェースごとに
+  保持し、40 バイトのセッションキーに VRF を含め、セッションごとに順方向・逆方向の
+  VRF ID を記録します。SNAT ポート割り当ても送信元 VRF ごとに分離します。HA
+  セッション同期は VRF ID を含み、旧スナップショットも互換受理します。
+- `vpp-ifaces.conf`、`arca-firewall-vpp-ifaces.sh`、HA の
+  `VPPInterfaceController` が `vlan <id>` サブインターフェースと `bond`
+  宣言／メンバー追加に対応し、VPP の `create sub-interfaces`、`create bond`、
+  `bond add` コマンドを使用します。既存のホストインターフェース／rx-queues の
+  挙動を維持します。
+
 ## SRX ポリシーモデル・DNS・スケジュール・診断（v0.14）
 
 - `internal/config` にグローバル名前付きアドレス（静的アドレスと `dns-name` を持つ

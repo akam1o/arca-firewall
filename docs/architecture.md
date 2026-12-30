@@ -105,6 +105,25 @@ touching the data plane.
   atomically with the same restore-on-failure behavior as commit, persists it,
   and clears any pending confirmed commit.
 
+## VLANs, LACP bonds and VRFs (v0.15)
+
+- `internal/config` models VLAN subinterfaces (`VLANs`), LACP bonds (`Bonds`),
+  VRFs (`VRFs` table IDs) and interface VRF assignments (`InterfaceVRFs`).
+  The canonical `interfaces` hierarchy supports `vlan`, `lacp mode ... members`,
+  `zone`, `vrf` and deletion commands; validation rejects duplicate VRF tables,
+  duplicate VLAN parent/ID pairs, overlapping bond members and unassigned
+  interfaces.
+- `RenderVPPConfig` emits `IFACE <iface> <zone> <vrf-table>` for interfaces in
+  a VRF (3 fields otherwise). The VPP `arca_fw` plugin parses the optional VRF
+  field, stores it per interface, includes the VRF in the 40-byte session key
+  and records forward/reverse VRF IDs per session; SNAT port allocation is also
+  isolated per source VRF. HA session sync includes VRF IDs with backward
+  compatibility for old snapshots.
+- `vpp-ifaces.conf`, `arca-firewall-vpp-ifaces.sh` and the HA
+  `VPPInterfaceController` support `vlan <id>` subinterfaces and `bond`
+  declarations/membership using VPP `create sub-interfaces`, `create bond` and
+  `bond add` commands, preserving existing host-interface/rx-queues behavior.
+
 ## SRX policy model, DNS, schedules and diagnostics (v0.14)
 
 - `internal/config` adds global named addresses (`NamedAddress` with static
