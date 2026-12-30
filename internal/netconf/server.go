@@ -38,6 +38,8 @@ type Engine interface {
 	AcquireLock(owner string) error
 	ReleaseLock(owner string) error
 	AllowedManagementSources() []string
+	Authorize(author, action string) error
+	RecordAudit(author, action, detail string, err error)
 }
 
 // Config configures the NETCONF over SSH server.
@@ -292,7 +294,7 @@ func (s *Server) serveNETCONF(ch ssh.Channel, user string) {
 		if err != nil {
 			return
 		}
-		reply, closeSession := s.handleRPC(owner, msg)
+		reply, closeSession := s.handleRPC(owner, user, msg)
 		if reply != "" {
 			if err := writeMessage(writer, reply); err != nil {
 				return
@@ -464,13 +466,23 @@ func rpcData(id string, c config.Config) (string, error) {
 	return fmt.Sprintf(`<rpc-reply xmlns="%s" message-id="%s"><data>%s</data></rpc-reply>`, BaseNamespace, xmlEscape(id), cfgXML), nil
 }
 
-func (s *Server) handleRPC(owner, msg string) (string, bool) {
+func (s *Server) handleRPC(owner, user, msg string) (string, bool) {
 	var req rpcMessage
 	if err := xml.Unmarshal([]byte(msg), &req); err != nil {
 		return rpcError("", "rpc", "malformed-message", err.Error()), false
 	}
 	id := req.MessageID
+	authorize := func(action string) (string, bool) {
+		if err := s.engine.Authorize(user, action); err != nil {
+			s.engine.RecordAudit(user, action, "netconf", err)
+			return rpcError(id, "protocol", "access-denied", err.Error()), false
+		}
+		return "", true
+	}
 	if req.GetConfig != nil {
+		if reply, ok := authorize("show"); !ok {
+			return reply, false
+		}
 		name, err := req.GetConfig.Source.name()
 		if err != nil {
 			return rpcError(id, "protocol", "bad-element", err.Error()), false
@@ -489,6 +501,9 @@ func (s *Server) handleRPC(owner, msg string) (string, bool) {
 		return reply, false
 	}
 	if len(req.Get) > 0 {
+		if reply, ok := authorize("show"); !ok {
+			return reply, false
+		}
 		cfg, err := s.engine.GetDatastore("running")
 		if err != nil {
 			return rpcError(id, "application", "operation-failed", err.Error()), false
@@ -500,6 +515,9 @@ func (s *Server) handleRPC(owner, msg string) (string, bool) {
 		return reply, false
 	}
 	if req.EditConfig != nil {
+		if reply, ok := authorize("set"); !ok {
+			return reply, false
+		}
 		name, err := req.EditConfig.Target.name()
 		if err != nil {
 			return rpcError(id, "protocol", "bad-element", err.Error()), false
@@ -512,14 +530,19 @@ func (s *Server) handleRPC(owner, msg string) (string, bool) {
 		}
 		cfg := ConfigFromXML(*req.EditConfig.Config)
 		if err := s.engine.SetCandidate(owner, cfg); err != nil {
+			s.engine.RecordAudit(user, "set", "netconf edit-config", err)
 			if strings.Contains(err.Error(), "locked by") {
 				return rpcError(id, "protocol", "lock-denied", err.Error()), false
 			}
 			return rpcError(id, "application", "invalid-value", err.Error()), false
 		}
+		s.engine.RecordAudit(user, "set", "netconf edit-config", nil)
 		return rpcOK(id), false
 	}
 	if req.Validate != nil {
+		if reply, ok := authorize("validate"); !ok {
+			return reply, false
+		}
 		name, err := req.Validate.Source.name()
 		if err != nil {
 			return rpcError(id, "protocol", "bad-element", err.Error()), false
@@ -534,32 +557,68 @@ func (s *Server) handleRPC(owner, msg string) (string, bool) {
 		return rpcOK(id), false
 	}
 	if req.Commit != nil {
+		if reply, ok := authorize("commit"); !ok {
+			return reply, false
+		}
 		if len(req.Commit.Confirmed) > 0 {
 			minutes := 5
 			if req.Commit.ConfirmTimeout != nil {
 				minutes = *req.Commit.ConfirmTimeout
 			}
-			if err := s.engine.CommitConfirmed(owner, minutes); err != nil {
+			var err error
+			if ca, ok := s.engine.(interface {
+				CommitConfirmedAs(string, string, int) error
+			}); ok {
+				err = ca.CommitConfirmedAs(owner, user, minutes)
+			} else {
+				err = s.engine.CommitConfirmed(owner, minutes)
+			}
+			if err != nil {
+				s.engine.RecordAudit(user, "commit", "netconf commit confirmed", err)
 				return rpcOpError(id, err), false
 			}
-		} else if err := s.engine.Commit(owner); err != nil {
-			return rpcOpError(id, err), false
+			s.engine.RecordAudit(user, "commit", "netconf commit confirmed", nil)
+		} else {
+			var err error
+			if ca, ok := s.engine.(interface{ CommitAs(string, string) error }); ok {
+				err = ca.CommitAs(owner, user)
+			} else {
+				err = s.engine.Commit(owner)
+			}
+			if err != nil {
+				s.engine.RecordAudit(user, "commit", "netconf commit", err)
+				return rpcOpError(id, err), false
+			}
+			s.engine.RecordAudit(user, "commit", "netconf commit", nil)
 		}
 		return rpcOK(id), false
 	}
 	if len(req.DiscardChanges) > 0 {
+		if reply, ok := authorize("rollback"); !ok {
+			return reply, false
+		}
 		if err := s.engine.DiscardCandidate(owner); err != nil {
+			s.engine.RecordAudit(user, "rollback", "netconf discard-changes", err)
 			return rpcOpError(id, err), false
 		}
+		s.engine.RecordAudit(user, "rollback", "netconf discard-changes", nil)
 		return rpcOK(id), false
 	}
 	if len(req.CancelCommit) > 0 {
+		if reply, ok := authorize("rollback"); !ok {
+			return reply, false
+		}
 		if err := s.engine.CancelCommit(owner); err != nil {
+			s.engine.RecordAudit(user, "rollback", "netconf cancel-commit", err)
 			return rpcOpError(id, err), false
 		}
+		s.engine.RecordAudit(user, "rollback", "netconf cancel-commit", nil)
 		return rpcOK(id), false
 	}
 	if req.Lock != nil {
+		if reply, ok := authorize("configure"); !ok {
+			return reply, false
+		}
 		name, err := req.Lock.Target.name()
 		if err != nil {
 			return rpcError(id, "protocol", "bad-element", err.Error()), false
@@ -573,6 +632,9 @@ func (s *Server) handleRPC(owner, msg string) (string, bool) {
 		return rpcOK(id), false
 	}
 	if req.Unlock != nil {
+		if reply, ok := authorize("exit"); !ok {
+			return reply, false
+		}
 		name, err := req.Unlock.Target.name()
 		if err != nil {
 			return rpcError(id, "protocol", "bad-element", err.Error()), false

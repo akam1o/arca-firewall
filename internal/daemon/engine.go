@@ -37,6 +37,9 @@ type persistentState struct {
 	Committed config.Config  `json:"committed"`
 	Candidate config.Config  `json:"candidate"`
 	Pending   *PendingCommit `json:"pending,omitempty"`
+	Revisions []Revision     `json:"revisions,omitempty"`
+	AuditLog  []AuditEntry   `json:"audit_log,omitempty"`
+	AuditSeq  uint64         `json:"audit_seq,omitempty"`
 }
 
 // Engine owns all configuration state.
@@ -67,6 +70,9 @@ type Engine struct {
 	timerDeadline   time.Time
 	lastNATFailures uint64
 	lastDynamicSig  string
+	Revisions       []Revision
+	AuditLog        []AuditEntry
+	auditSeq        uint64
 
 	SuricataAlerts      []suricata.Alert
 	SuricataAlertCounts map[string]uint64
@@ -111,6 +117,7 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 		e.resolveConfigDNS(&e.Pending.Previous, e.Committed.DNSResolved)
 	}
 	e.resolveConfigDNS(&e.Candidate, e.Committed.DNSResolved)
+	e.ensureRevisionSeeded()
 	var startupErr error
 	if err := e.DP.InstallFailClosed(); err != nil {
 		e.Logger.Printf("error: install fail-closed rule: %v", err)
@@ -340,6 +347,9 @@ func (e *Engine) load() error {
 		e.Committed = st.Committed
 		e.Candidate = st.Candidate
 		e.Pending = st.Pending
+		e.Revisions = st.Revisions
+		e.AuditLog = st.AuditLog
+		e.auditSeq = st.AuditSeq
 		return nil
 	}
 	if !os.IsNotExist(err) {
@@ -362,7 +372,7 @@ func (e *Engine) load() error {
 }
 
 func (e *Engine) persistLocked() error {
-	st := persistentState{Committed: e.Committed, Candidate: e.Candidate, Pending: e.Pending}
+	st := persistentState{Committed: e.Committed, Candidate: e.Candidate, Pending: e.Pending, Revisions: e.Revisions, AuditLog: e.AuditLog, AuditSeq: e.auditSeq}
 	if err := os.MkdirAll(filepath.Dir(e.StatePath), 0755); err != nil {
 		return err
 	}
@@ -747,17 +757,35 @@ func (e *Engine) ValidateCandidate() error {
 
 // Commit applies and commits the candidate configuration.
 func (e *Engine) Commit(owner string) error {
+	return e.CommitAs(owner, owner)
+}
+
+// CommitAs applies and commits the candidate configuration recording author.
+func (e *Engine) CommitAs(owner, author string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := e.checkLockLocked(owner); err != nil {
 		return err
 	}
-	_, err := e.commitLocked([]string{"commit"})
+	if err := e.authorizeLocked(author, "commit"); err != nil {
+		return err
+	}
+	_, err := e.commitLocked([]string{"commit"}, author)
+	if err != nil {
+		e.appendAuditLocked(author, "commit", "error", err.Error())
+	} else {
+		e.appendAuditLocked(author, "commit", "ok", "commit")
+	}
 	return err
 }
 
 // CommitConfirmed applies the candidate configuration with a rollback deadline.
 func (e *Engine) CommitConfirmed(owner string, minutes int) error {
+	return e.CommitConfirmedAs(owner, owner, minutes)
+}
+
+// CommitConfirmedAs applies the candidate with a rollback deadline recording author.
+func (e *Engine) CommitConfirmedAs(owner, author string, minutes int) error {
 	if minutes <= 0 || minutes > 1440 {
 		return fmt.Errorf("confirm-timeout must be 1..1440 minutes")
 	}
@@ -766,7 +794,15 @@ func (e *Engine) CommitConfirmed(owner string, minutes int) error {
 	if err := e.checkLockLocked(owner); err != nil {
 		return err
 	}
-	_, err := e.commitLocked([]string{"commit", "confirmed", strconv.Itoa(minutes)})
+	if err := e.authorizeLocked(author, "commit"); err != nil {
+		return err
+	}
+	_, err := e.commitLocked([]string{"commit", "confirmed", strconv.Itoa(minutes)}, author)
+	if err != nil {
+		e.appendAuditLocked(author, "commit", "error", err.Error())
+	} else {
+		e.appendAuditLocked(author, "commit", "ok", "commit confirmed")
+	}
 	return err
 }
 
@@ -928,9 +964,18 @@ func (e *Engine) Restore(content string) (string, error) {
 
 // RestoreFor is Restore with a configuration lock owner.
 func (e *Engine) RestoreFor(owner, content string) (string, error) {
+	return e.RestoreForAuthor(owner, owner, content)
+}
+
+// RestoreForAuthor is Restore with lock owner and author for RBAC/audit/history.
+func (e *Engine) RestoreForAuthor(owner, author, content string) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := e.checkLockLocked(owner); err != nil {
+		return "", err
+	}
+	if err := e.authorizeLocked(author, "restore"); err != nil {
+		e.appendAuditLocked(author, "restore", "error", err.Error())
 		return "", err
 	}
 	var bundle backupBundle
@@ -984,9 +1029,12 @@ func (e *Engine) RestoreFor(owner, content string) (string, error) {
 		e.timer = nil
 	}
 	e.Pending = nil
+	e.configureTelemetryLocked()
+	e.appendRevisionLocked(author, "restore backup")
 	if err := e.persistLocked(); err != nil {
 		return "", fmt.Errorf("persist state: %w", err)
 	}
+	e.appendAuditLocked(author, "restore", "ok", "configuration restored from backup")
 	e.Logger.Printf("configuration restored from backup")
 	return "restore complete", nil
 }
@@ -1115,6 +1163,11 @@ func sortedZoneCounterZones(counters map[string]uint64, reason string) []string 
 // configuration. "load set" and "load merge" apply the lines on top of the
 // existing candidate; "load override" replaces the candidate.
 func (e *Engine) LoadFor(owner, line, content string) (string, error) {
+	return e.LoadForAuthor(owner, owner, line, content)
+}
+
+// LoadForAuthor loads configuration commands with author for RBAC/audit.
+func (e *Engine) LoadForAuthor(owner, author, line, content string) (string, error) {
 	tokens := strings.Fields(line)
 	if len(tokens) < 2 || tokens[0] != "load" {
 		return "", fmt.Errorf("usage: load set|merge|override <file>")
@@ -1131,6 +1184,10 @@ func (e *Engine) LoadFor(owner, line, content string) (string, error) {
 	if err := e.checkLockLocked(owner); err != nil {
 		return "", err
 	}
+	if err := e.authorizeLocked(author, "load"); err != nil {
+		e.appendAuditLocked(author, "load", "error", err.Error())
+		return "", err
+	}
 	var next config.Config
 	switch action {
 	case "set", "merge":
@@ -1141,11 +1198,13 @@ func (e *Engine) LoadFor(owner, line, content string) (string, error) {
 		return "", fmt.Errorf("unsupported load action %q (want set, merge or override)", action)
 	}
 	if err := next.ApplyConfigContent(content); err != nil {
+		e.appendAuditLocked(author, "load "+action, "error", err.Error())
 		return "", err
 	}
 	next.EnsureDefaults()
 	next.Normalize()
 	e.Candidate = next
+	e.appendAuditLocked(author, "load "+action, "ok", "loaded configuration lines")
 	return "load complete", nil
 }
 
@@ -1163,10 +1222,17 @@ func (e *Engine) ExecuteFor(owner, line, mode string) (string, error) {
 // ExecuteForContext runs one CLI command with an optional configuration
 // hierarchy context used to scope show output.
 func (e *Engine) ExecuteForContext(owner, line, mode string, ctx []string) (string, error) {
+	return e.ExecuteForAuthorContext(owner, owner, line, mode, ctx)
+}
+
+// ExecuteForAuthorContext runs one CLI command with author and context,
+// enforcing RBAC and recording audit entries.
+func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx []string) (out string, retErr error) {
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return "", nil
 	}
+	author = e.normalizeAuthor(author, owner)
 	// Normalize "show | compare" spacing.
 	norm := strings.Join(strings.Fields(strings.ReplaceAll(line, "|", " | ")), " ")
 	tokens := strings.Fields(norm)
@@ -1182,6 +1248,34 @@ func (e *Engine) ExecuteForContext(owner, line, mode string, ctx []string) (stri
 	tokens[0] = cmd
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	action := tokens[0]
+	audit := false
+	switch action {
+	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "commit", "rollback":
+		audit = true
+	}
+	if err := e.authorizeLocked(author, action); err != nil {
+		e.appendAuditLocked(author, action, "error", redactSecrets(line)+": "+err.Error())
+		return "", err
+	}
+	defer func() {
+		if !audit && retErr == nil {
+			return
+		}
+		detail := redactSecrets(line)
+		if retErr != nil {
+			if detail != "" {
+				detail += ": " + retErr.Error()
+			} else {
+				detail = retErr.Error()
+			}
+		}
+		outcome := "ok"
+		if retErr != nil {
+			outcome = "error"
+		}
+		e.appendAuditLocked(author, action, outcome, detail)
+	}()
 	switch tokens[0] {
 	case "help":
 		return helpText, nil
@@ -1287,11 +1381,11 @@ func (e *Engine) ExecuteForContext(owner, line, mode string, ctx []string) (stri
 		}
 		andQuit := false
 		if len(tokens) >= 2 {
-			if sub, err := resolveToken(tokens[1], "check", "confirmed", "and-quit"); err == nil && sub == "and-quit" {
+			if sub, err := resolveToken(tokens[1], "check", "confirmed", "and-quit", "comment"); err == nil && sub == "and-quit" {
 				andQuit = true
 			}
 		}
-		out, err := e.commitLocked(tokens)
+		out, err := e.commitLocked(tokens, author)
 		if err != nil {
 			return "", err
 		}
@@ -1304,7 +1398,7 @@ func (e *Engine) ExecuteForContext(owner, line, mode string, ctx []string) (stri
 		if err := e.checkLockLocked(owner); err != nil {
 			return "", err
 		}
-		return e.rollbackCommandLocked()
+		return e.rollbackCommandLocked(tokens)
 	case "backup":
 		return e.backupLocked()
 	default:
@@ -1428,7 +1522,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		}
 	}
 	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] != "|" {
-		sub, err := resolveToken(tokens[2], "status", "events", "telemetry")
+		sub, err := resolveToken(tokens[2], "status", "events", "telemetry", "commit", "audit")
 		if err != nil {
 			return "", fmt.Errorf("unknown show system command: %v", err)
 		}
@@ -1442,6 +1536,36 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 			return e.Candidate.Render(), nil
 		}
 		return e.activeConfigLocked().Render(), nil
+	}
+	if len(tokens) >= 5 && tokens[1] == "|" && tokens[2] == "compare" && tokens[3] == "rollback" {
+		n, err := strconv.Atoi(tokens[4])
+		if err != nil || n < 0 {
+			return "", fmt.Errorf("usage: show | compare rollback <revision>")
+		}
+		target, err := e.revisionConfigLocked(n)
+		if err != nil {
+			return "", err
+		}
+		diff := config.Diff(target, e.Candidate)
+		if diff == "" {
+			return "No changes.", nil
+		}
+		return diff, nil
+	}
+	if len(tokens) >= 4 && tokens[1] == "compare" && tokens[2] == "rollback" {
+		n, err := strconv.Atoi(tokens[3])
+		if err != nil || n < 0 {
+			return "", fmt.Errorf("usage: show compare rollback <revision>")
+		}
+		target, err := e.revisionConfigLocked(n)
+		if err != nil {
+			return "", err
+		}
+		diff := config.Diff(target, e.Candidate)
+		if diff == "" {
+			return "No changes.", nil
+		}
+		return diff, nil
 	}
 	if len(tokens) >= 2 && tokens[1] == "|" && len(tokens) == 3 && tokens[2] == "compare" {
 		diff := config.Diff(e.Committed, e.Candidate)
@@ -1517,6 +1641,12 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	}
 	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] == "telemetry" {
 		return e.showTelemetryLocked(mode)
+	}
+	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] == "commit" {
+		return e.showCommitsLocked()
+	}
+	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] == "audit" {
+		return e.showAuditLocked(tokens[3:])
 	}
 	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] == "events" {
 		return e.showEventsLocked()
@@ -1988,18 +2118,26 @@ func (e *Engine) showStatusLocked() (string, error) {
 	return b.String(), nil
 }
 
-func (e *Engine) commitLocked(tokens []string) (string, error) {
+func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
+	comment := ""
 	if len(tokens) >= 2 {
-		sub, err := resolveToken(tokens[1], "check", "confirmed", "and-quit")
+		sub, err := resolveToken(tokens[1], "check", "confirmed", "and-quit", "comment")
 		if err != nil {
-			return "", fmt.Errorf("usage: commit | commit check | commit confirmed <minutes> | commit and-quit")
+			return "", fmt.Errorf("usage: commit | commit check | commit confirmed <minutes> | commit and-quit | commit comment <text>")
 		}
 		tokens = append([]string(nil), tokens...)
 		tokens[1] = sub
-		if sub == "and-quit" {
+		switch sub {
+		case "and-quit":
 			if len(tokens) != 2 {
 				return "", fmt.Errorf("usage: commit and-quit")
 			}
+			tokens = tokens[:1]
+		case "comment":
+			if len(tokens) < 3 {
+				return "", fmt.Errorf("usage: commit comment <text>")
+			}
+			comment = strings.Join(tokens[2:], " ")
 			tokens = tokens[:1]
 		}
 	}
@@ -2060,6 +2198,10 @@ func (e *Engine) commitLocked(tokens []string) (string, error) {
 	e.Candidate = e.Committed.Clone()
 	e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
 	e.configureTelemetryLocked()
+	if comment == "" {
+		comment = "commit"
+	}
+	e.appendRevisionLocked(author, comment)
 	if e.Pending != nil {
 		if e.timer != nil {
 			e.timer.Stop()
@@ -2074,7 +2216,23 @@ func (e *Engine) commitLocked(tokens []string) (string, error) {
 	return "commit complete", nil
 }
 
-func (e *Engine) rollbackCommandLocked() (string, error) {
+func (e *Engine) rollbackCommandLocked(tokens []string) (string, error) {
+	if len(tokens) >= 2 {
+		n, err := strconv.Atoi(tokens[1])
+		if err != nil || n < 0 {
+			return "", fmt.Errorf("usage: rollback [revision]")
+		}
+		if n == 0 {
+			e.Candidate = e.Committed.Clone()
+			return "candidate reset to committed configuration", nil
+		}
+		target, err := e.revisionConfigLocked(n)
+		if err != nil {
+			return "", err
+		}
+		e.Candidate = target.Clone()
+		return fmt.Sprintf("candidate loaded from rollback %d", n), nil
+	}
 	if e.Pending != nil {
 		if err := e.rollbackActiveLocked(); err != nil {
 			return "", fmt.Errorf("rollback failed: %w", err)
@@ -2130,7 +2288,13 @@ const helpText = `Commands:
   commit                            apply candidate and make it the committed configuration
   commit confirmed <minutes>        apply candidate, roll back unless confirmed in time
   commit and-quit                   apply candidate and leave configuration mode on success
-  rollback                          discard candidate changes (or cancel a pending commit)
+  commit comment <text>             commit with a history comment
+  rollback [0|N]                    discard candidate changes or load revision N as candidate
+  show | compare rollback <N>       diff candidate against revision N (0=committed, 1=previous)
+  show system commit                list configuration revisions
+  show system audit [limit N]       list audit log entries
+  set system rbac enabled <on|off> | default-role <role> | user <name> role <read-only|operator|admin>
+  save <file>                       save configuration as set commands (CLI command)
   backup                            export committed configuration as JSON backup
   restore <file>                    validate and apply a backup file (CLI command)
   show security policies            policy rules, status and hit counters

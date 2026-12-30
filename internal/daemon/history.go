@@ -1,0 +1,201 @@
+package daemon
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/akam1o/arca-firewall/internal/config"
+)
+
+// Revision is one committed configuration revision.
+type Revision struct {
+	Index     int           `json:"index"`
+	Timestamp time.Time     `json:"timestamp"`
+	Author    string        `json:"author,omitempty"`
+	Comment   string        `json:"comment,omitempty"`
+	Config    config.Config `json:"config"`
+}
+
+// AuditEntry records one management action and its outcome.
+type AuditEntry struct {
+	Seq       uint64    `json:"seq"`
+	Timestamp time.Time `json:"timestamp"`
+	Author    string    `json:"author,omitempty"`
+	Action    string    `json:"action"`
+	Outcome   string    `json:"outcome"`
+	Detail    string    `json:"detail,omitempty"`
+}
+
+var secretRedactRe = regexp.MustCompile(`(?i)(pre-shared-key|psk|password|passwd|token|secret|community)(\s*[=:]?\s*|\s+)([^\s]+)`)
+
+func redactSecrets(s string) string {
+	return secretRedactRe.ReplaceAllString(s, "$1$2********")
+}
+
+func (e *Engine) normalizeAuthor(author, owner string) string {
+	author = strings.TrimSpace(author)
+	if author != "" {
+		return author
+	}
+	owner = strings.TrimSpace(owner)
+	if owner != "" {
+		return owner
+	}
+	return "local"
+}
+
+func (e *Engine) appendRevisionLocked(author, comment string) {
+	author = e.normalizeAuthor(author, "")
+	comment = redactSecrets(strings.TrimSpace(comment))
+	if comment == "" {
+		comment = "commit"
+	}
+	idx := 1
+	if len(e.Revisions) > 0 {
+		idx = e.Revisions[len(e.Revisions)-1].Index + 1
+	}
+	e.Revisions = append(e.Revisions, Revision{
+		Index: idx, Timestamp: e.now(), Author: author, Comment: comment,
+		Config: e.Committed.Clone(),
+	})
+	if len(e.Revisions) > 100 {
+		e.Revisions = e.Revisions[len(e.Revisions)-100:]
+	}
+}
+
+func (e *Engine) appendAuditLocked(author, action, outcome, detail string) {
+	author = e.normalizeAuthor(author, "")
+	e.auditSeq++
+	entry := AuditEntry{
+		Seq: e.auditSeq, Timestamp: e.now(), Author: author,
+		Action: action, Outcome: outcome, Detail: redactSecrets(detail),
+	}
+	e.AuditLog = append(e.AuditLog, entry)
+	if len(e.AuditLog) > 1000 {
+		e.AuditLog = e.AuditLog[len(e.AuditLog)-1000:]
+	}
+}
+
+// RecordAudit records an audit entry for an external management interface.
+func (e *Engine) RecordAudit(author, action, detail string, err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	outcome := "ok"
+	if err != nil {
+		outcome = "error"
+		if detail != "" {
+			detail += ": " + err.Error()
+		} else {
+			detail = err.Error()
+		}
+	}
+	e.appendAuditLocked(author, action, outcome, detail)
+}
+
+func requiredRoleForAction(action string) string {
+	switch action {
+	case "show", "run", "help", "backup", "exit", "quit", "save":
+		return "read-only"
+	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "load", "rollback", "validate":
+		return "operator"
+	case "commit", "restore":
+		return "admin"
+	default:
+		return "admin"
+	}
+}
+
+func (e *Engine) authorizeLocked(author, action string) error {
+	cfg := e.activeConfigLocked()
+	if cfg.RBAC == nil || !cfg.RBAC.Enabled {
+		return nil
+	}
+	role := cfg.RBAC.DefaultRole
+	if role == "" {
+		role = "read-only"
+	}
+	if r, ok := cfg.RBAC.Users[author]; ok && r != "" {
+		role = r
+	}
+	required := requiredRoleForAction(action)
+	if config.RoleRank(role) < config.RoleRank(required) {
+		return fmt.Errorf("permission denied: user %q with role %q cannot perform %q (requires %q)", author, role, action, required)
+	}
+	return nil
+}
+
+// Authorize checks whether author's role permits action.
+func (e *Engine) Authorize(author, action string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.authorizeLocked(author, action)
+}
+
+func (e *Engine) revisionConfigLocked(n int) (config.Config, error) {
+	if n < 0 {
+		return config.Config{}, fmt.Errorf("invalid rollback revision %d", n)
+	}
+	if n == 0 {
+		return e.Committed.Clone(), nil
+	}
+	idx := len(e.Revisions) - 1 - n
+	if idx < 0 || idx >= len(e.Revisions) {
+		return config.Config{}, fmt.Errorf("rollback revision %d not available", n)
+	}
+	return e.Revisions[idx].Config.Clone(), nil
+}
+
+func (e *Engine) showCommitsLocked() (string, error) {
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "REVISION\tTIMESTAMP\tAUTHOR\tCOMMENT")
+	for i := len(e.Revisions) - 1; i >= 0; i-- {
+		rev := e.Revisions[i]
+		rel := len(e.Revisions) - 1 - i
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", rel, rev.Timestamp.Format(time.RFC3339), rev.Author, rev.Comment)
+	}
+	w.Flush()
+	return b.String(), nil
+}
+
+func (e *Engine) showAuditLocked(args []string) (string, error) {
+	limit := 50
+	for i := 0; i < len(args); i++ {
+		if args[i] == "limit" && i+1 < len(args) {
+			n := 0
+			_, err := fmt.Sscanf(args[i+1], "%d", &n)
+			if err != nil || n <= 0 {
+				return "", fmt.Errorf("limit must be a positive integer")
+			}
+			limit = n
+			i++
+		}
+	}
+	entries := e.AuditLog
+	if len(entries) > limit {
+		entries = entries[len(entries)-limit:]
+	}
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "SEQ\tTIMESTAMP\tAUTHOR\tACTION\tOUTCOME\tDETAIL")
+	for _, en := range entries {
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\n", en.Seq, en.Timestamp.Format(time.RFC3339), en.Author, en.Action, en.Outcome, en.Detail)
+	}
+	w.Flush()
+	return b.String(), nil
+}
+
+// ensureRevisionSeeded adds an initial revision when loading older state.
+func (e *Engine) ensureRevisionSeeded() {
+	if len(e.Revisions) == 0 {
+		e.Revisions = append(e.Revisions, Revision{
+			Index: 1, Timestamp: e.now(), Author: "system", Comment: "initial",
+			Config: e.Committed.Clone(),
+		})
+	}
+	sort.SliceStable(e.Revisions, func(i, j int) bool { return e.Revisions[i].Index < e.Revisions[j].Index })
+}

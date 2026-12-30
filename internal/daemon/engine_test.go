@@ -1293,3 +1293,144 @@ func TestEngineTelemetrySyslogAndIPFIX(t *testing.T) {
 		t.Fatalf("show telemetry failed: %v\n%s", err, out)
 	}
 }
+
+func TestConfigHistoryCommitCommentRollbackCompare(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	base := strings.Join([]string{
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security policies from-zone trust to-zone untrust policy p1 match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy p1 then permit",
+	}, "\n")
+	if _, err := e.LoadForAuthor("", "alice", "load set", base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ExecuteForAuthorContext("", "alice", "commit comment first commit", "configure", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ExecuteForAuthorContext("", "bob", "set security policies from-zone trust to-zone untrust policy p2 match protocol tcp destination-port 80", "configure", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ExecuteForAuthorContext("", "bob", "set security policies from-zone trust to-zone untrust policy p2 then deny", "configure", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ExecuteForAuthorContext("", "bob", "commit comment second commit", "configure", nil); err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.Execute("show system commit", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"second commit", "first commit", "bob", "alice"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("show system commit missing %q:\n%s", want, out)
+		}
+	}
+	if len(e.Revisions) < 3 {
+		t.Fatalf("expected initial + 2 revisions, got %d", len(e.Revisions))
+	}
+	// Candidate edit then rollback 0 discards it.
+	if _, err := e.Execute("set security policies from-zone trust to-zone untrust policy p3 match protocol udp destination-port 5000", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("rollback 0", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Candidate.Policies) != 2 {
+		t.Fatalf("rollback 0 did not discard candidate: %+v", e.Candidate.Policies)
+	}
+	// rollback 1 loads previous revision (only p1) into candidate; compare works.
+	if _, err := e.Execute("rollback 1", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Candidate.Policies) != 1 || e.Candidate.Policies[0].Name != "p1" {
+		t.Fatalf("rollback 1 candidate wrong: %+v", e.Candidate.Policies)
+	}
+	out, err = e.Execute("show | compare", "configure")
+	if err != nil || !strings.Contains(out, "p2") {
+		t.Fatalf("compare after rollback 1 failed: %v\n%s", err, out)
+	}
+	// Compare candidate against rollback 2 (initial) shows p1 addition.
+	out, err = e.Execute("show | compare rollback 2", "configure")
+	if err != nil || !strings.Contains(out, "p1") {
+		t.Fatalf("compare rollback 2 failed: %v\n%s", err, out)
+	}
+	// Persisted history survives reload.
+	e2, err := NewEngine(e.ConfigPath, e.StatePath, e.HookDir, dp, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e2.Revisions) != len(e.Revisions) || e2.Revisions[len(e2.Revisions)-1].Comment != "second commit" {
+		t.Fatalf("revisions not persisted: %+v", e2.Revisions)
+	}
+}
+
+func TestAuditLogRedactionAndRBAC(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	// Configure RBAC while no RBAC is enabled yet.
+	for _, cmd := range []string{
+		"set system rbac enabled true",
+		"set system rbac default-role read-only",
+		"set system rbac user alice role admin",
+		"set system rbac user bob role operator",
+		"set system rbac user carol role read-only",
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+	} {
+		if _, err := e.ExecuteForAuthorContext("", "alice", cmd, "configure", nil); err != nil {
+			t.Fatalf("%s: %v", cmd, err)
+		}
+	}
+	if _, err := e.ExecuteForAuthorContext("", "alice", "commit comment rbac enabled", "configure", nil); err != nil {
+		t.Fatal(err)
+	}
+	// read-only can show but cannot mutate.
+	if _, err := e.ExecuteForAuthorContext("", "carol", "show system status", "operational", nil); err != nil {
+		t.Fatalf("carol show failed: %v", err)
+	}
+	if _, err := e.ExecuteForAuthorContext("", "carol", "set zone extra", "configure", nil); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("carol mutation should be denied, got %v", err)
+	}
+	// operator can edit candidate but cannot commit.
+	if _, err := e.ExecuteForAuthorContext("", "bob", "set security policies from-zone trust to-zone untrust policy p1 match protocol tcp destination-port 443", "configure", nil); err != nil {
+		t.Fatalf("bob edit failed: %v", err)
+	}
+	if _, err := e.ExecuteForAuthorContext("", "bob", "set security policies from-zone trust to-zone untrust policy p1 then permit", "configure", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ExecuteForAuthorContext("", "bob", "commit", "configure", nil); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("bob commit should be denied, got %v", err)
+	}
+	if _, err := e.ExecuteForAuthorContext("", "alice", "commit comment bob edit", "configure", nil); err != nil {
+		t.Fatalf("alice commit failed: %v", err)
+	}
+	// Secret redaction in audit detail.
+	secretCmd := "set ipsec profile site_b zone untrust interface host-eth2 local-address 192.0.2.1 remote-address 198.51.100.2 local-subnet 10.1.0.0/24 remote-subnet 10.2.0.0/24 pre-shared-key supersecret123"
+	if _, err := e.ExecuteForAuthorContext("", "alice", secretCmd, "configure", nil); err != nil {
+		t.Fatal(err)
+	}
+	out, err := e.Execute("show system audit limit 100", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"alice", "bob", "carol", "permission denied", "commit", "set"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("audit missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "supersecret123") {
+		t.Fatalf("audit leaked secret:\n%s", out)
+	}
+	if !strings.Contains(out, "pre-shared-key ********") {
+		t.Fatalf("audit did not show redacted secret:\n%s", out)
+	}
+	// Authorize exported helper.
+	if err := e.Authorize("carol", "commit"); err == nil {
+		t.Fatal("Authorize should deny carol commit")
+	}
+	if err := e.Authorize("alice", "commit"); err != nil {
+		t.Fatalf("Authorize alice commit: %v", err)
+	}
+}

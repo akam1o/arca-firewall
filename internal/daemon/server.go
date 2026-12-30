@@ -16,6 +16,7 @@ type Request struct {
 	Mode    string   `json:"mode,omitempty"`
 	Content string   `json:"content,omitempty"`
 	Context []string `json:"context,omitempty"`
+	Author  string   `json:"author,omitempty"`
 }
 
 // Response is the result of one command.
@@ -66,12 +67,16 @@ func handleConn(conn net.Conn, engine *Engine) {
 		}
 		var out string
 		var err error
+		author := req.Author
+		if author == "" {
+			author = owner
+		}
 		if req.Line == "restore" {
-			out, err = engine.RestoreFor(owner, req.Content)
+			out, err = engine.RestoreForAuthor(owner, author, req.Content)
 		} else if strings.HasPrefix(strings.TrimSpace(req.Line), "load ") {
-			out, err = engine.LoadFor(owner, req.Line, req.Content)
+			out, err = engine.LoadForAuthor(owner, author, req.Line, req.Content)
 		} else {
-			out, err = engine.ExecuteForContext(owner, req.Line, req.Mode, req.Context)
+			out, err = engine.ExecuteForAuthorContext(owner, author, req.Line, req.Mode, req.Context)
 		}
 		resp := Response{OK: err == nil, Output: out}
 		if err != nil {

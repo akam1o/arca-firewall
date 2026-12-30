@@ -29,6 +29,7 @@ type fakeEngine struct {
 	commitCalls int
 	lockOwner   string
 	allowed     []string
+	deny        map[string]bool
 }
 
 func newFakeEngine(c config.Config) *fakeEngine {
@@ -144,6 +145,13 @@ func (f *fakeEngine) AllowedManagementSources() []string {
 	defer f.mu.Unlock()
 	return append([]string(nil), f.allowed...)
 }
+func (f *fakeEngine) Authorize(author, action string) error {
+	if f.deny != nil && f.deny[action] {
+		return fmt.Errorf("permission denied: user %q cannot perform %q", author, action)
+	}
+	return nil
+}
+func (f *fakeEngine) RecordAudit(author, action, detail string, err error) {}
 
 func testConfig() config.Config {
 	c := config.NewDefault()
@@ -379,4 +387,26 @@ func TestSourceAllowed(t *testing.T) {
 	if sourceAllowed(addr, []string{"198.51.100.0/24", "2001:db8::/32"}) {
 		t.Fatal("non-matching allowlist should reject")
 	}
+}
+
+func TestNETCONFRBACDenied(t *testing.T) {
+	eng := newFakeEngine(testConfig())
+	eng.deny = map[string]bool{"set": true}
+	srv := NewServer(Config{}, eng, log.New(io.Discard, "", 0))
+	c2 := testConfig()
+	c2.Hostname = "fw2"
+	cfgXML, err := marshalConfigXML(c2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := `<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="1"><edit-config><target><candidate/></target>` + cfgXML + `</edit-config></rpc>`
+	reply, _ := srv.handleRPC("owner", "readonly", msg)
+	if !strings.Contains(reply, "access-denied") || !strings.Contains(reply, "permission denied") {
+		t.Fatalf("expected access-denied: %s", reply)
+	}
+	eng.mu.Lock()
+	if eng.candidate.Hostname != "fw1" {
+		t.Fatalf("candidate changed despite denial: %+v", eng.candidate)
+	}
+	eng.mu.Unlock()
 }
