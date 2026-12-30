@@ -182,6 +182,26 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### Redundant witnesses, maintenance mode and rolling upgrades (v0.30)
+
+- `ARCA_HA_WITNESS` accepts a comma-separated list of independent witnesses.
+  A node is active only while it holds a majority quorum (`floor(N/2)+1`) of
+  witness leases; losing one witness keeps forwarding with quorum, while
+  losing quorum stops forwarding first, then releases reachable leases and
+  demotes. Partial leases from failed quorum acquisition are released. Single
+  witness URLs remain supported.
+- Maintenance mode is controlled by the existence of
+  `/var/lib/arca-firewall/ha-maintenance` (configurable with
+  `ARCA_HA_MAINTENANCE_FILE`) or `ARCA_HA_MAINTENANCE=1`: an active node
+  drains/demotes and releases leases, and a node in maintenance does not
+  promote. `show system status` reports witness/quorum/held counts and
+  maintenance state.
+- Documented a one-node-at-a-time rolling upgrade procedure (standby upgrade,
+  planned switchover, old active upgrade, verification) that preserves quorum
+  and records the leadership interruption. Updated English/Japanese HA,
+  architecture, compatibility, operations, README and roadmap docs and bumped
+  version metadata to 0.30.0.
+
 ### Per-worker sharded VPP sessions, NAT and counters (v0.29)
 
 - Split the VPP plugin's mutable packet-path state into 64 lock-protected shards:
@@ -450,8 +470,9 @@ implementation structure.
 
 ### Active/standby HA (v0.7)
 
-- Two-node active/standby HA with a witness lease service (`arcafw-witness`) for
-  split-brain prevention and fail-closed fencing.
+- Two-node active/standby HA with one or more `arcafw-witness` lease services
+  (majority quorum; single witness supported), maintenance mode and documented
+  rolling-upgrade procedure for split-brain prevention and fail-closed fencing.
 - Configuration and session synchronization from active to standby over TCP/9443;
   existing sessions survive failover.
 - The VPP plugin enforces a short forwarding lease, and `arca-firewall-vpp-ifaces`
@@ -490,7 +511,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.29.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.30.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -613,6 +634,7 @@ arca-fw# show security policies | display json
 ens19 host-ens19 mac 02:00:00:00:00:19 virtual-mac 02:00:00:00:aa:19 10.10.1.1/24
 
 # /etc/arca-firewall/ha.env
+ARCA_HA_WITNESS=http://192.0.2.100:9500,http://192.0.2.101:9500,http://192.0.2.102:9500
 ARCA_HA_FULL_SYNC_SECONDS=30
 ARCA_HA_PATH_TARGETS=192.0.2.1,198.51.100.1
 ARCA_HA_PATH_INTERVAL_MS=1000
@@ -753,8 +775,9 @@ arca-fw# show security nat
   implemented. VPP 26.10 negotiates one traffic-selector range per side, so
   multiple selector pairs use a covering CIDR in the profile while routing only
   the configured remote selectors. See [docs/ipsec.md](docs/ipsec.md).
-- HA is active/standby for two nodes with a required witness service; there is
-  no preemption or VRRP, and a witness outage stops forwarding on both nodes by
+- HA is active/standby for two nodes with one or more required witness
+  services; there is no preemption or VRRP, an even witness count requires all
+  witnesses, and losing more than `N - quorum` witnesses stops forwarding by
   design (see [docs/ha.md](docs/ha.md)).
 - Integrated interface management (v0.27) configures VPP host interfaces,
   bonds, VLAN subinterfaces, IPIP tunnels, MTU and addresses from the CLI and

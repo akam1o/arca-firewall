@@ -161,6 +161,23 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### 冗長 Witness・メンテナンスモード・ローリング更新（v0.30）
+
+- `ARCA_HA_WITNESS` に独立した Witness のベース URL をカンマ区切りで指定できます。
+  ノードは Witness 全体の過半数クォーラム（`floor(N/2)+1`）のリースを保持している間
+  だけアクティブになります。1 台の Witness を失ってもクォーラムが残れば転送を継続し、
+  クォーラムを失うと先に転送を停止してから到達可能なリースを解放し降格します。
+  クォーラム取得失敗時の部分リースは解放します。単一 Witness URL も引き続き利用できます。
+- メンテナンスモードは `/var/lib/arca-firewall/ha-maintenance` の存在
+  （`ARCA_HA_MAINTENANCE_FILE` で変更可能）または `ARCA_HA_MAINTENANCE=1` で制御します。
+  アクティブノードはドレイン／降格してリースを解放し、メンテナンス中のノードは昇格
+  しません。`show system status` は Witness／クォーラム／保持数とメンテナンス状態を
+  表示します。
+- クォーラムを維持し中断時間を記録する 1 ノードずつのローリング更新手順（スタンバイ
+  更新、計画切り替え、旧アクティブ更新、確認）を文書化しました。英語・日本語の HA、
+  アーキテクチャ、互換性、運用、README、ロードマップを更新し、バージョン情報を
+  0.30.0 に更新しました。
+
 ### VPP ワーカー別のセッション・NAT・カウンタ分割（v0.29）
 
 - VPP プラグインのパケット経路の可変状態を 64 個のロック保護シャードへ分割しました。
@@ -407,8 +424,9 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 
 ### アクティブ／スタンバイ HA（v0.7）
 
-- Witness リースサービス（`arcafw-witness`）によるスプリットブレイン防止と
-  フェイルクローズなフェンシングを備えた 2 ノードのアクティブ／スタンバイ HA。
+- 1 台以上の `arcafw-witness` リースサービス（過半数クォーラム、単一 Witness も対応）、
+  メンテナンスモード、ローリング更新手順を備えた 2 ノードのアクティブ／スタンバイ HA
+  によるスプリットブレイン防止とフェイルクローズなフェンシング。
 - アクティブからスタンバイへ TCP/9443 で設定とセッションを同期し、既存セッションは
   フェイルオーバー後も継続。
 - VPP プラグインが短い転送リースを強制し、`arca-firewall-vpp-ifaces` と HA マネージャが
@@ -445,7 +463,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.29.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.30.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -564,6 +582,7 @@ arca-fw# show security policies | display json
 ens19 host-ens19 mac 02:00:00:00:00:19 virtual-mac 02:00:00:00:aa:19 10.10.1.1/24
 
 # /etc/arca-firewall/ha.env
+ARCA_HA_WITNESS=http://192.0.2.100:9500,http://192.0.2.101:9500,http://192.0.2.102:9500
 ARCA_HA_FULL_SYNC_SECONDS=30
 ARCA_HA_PATH_TARGETS=192.0.2.1,198.51.100.1
 ARCA_HA_PATH_INTERVAL_MS=1000
@@ -703,8 +722,9 @@ arca-fw# show security nat
   VPP 26.10 は各側 1 範囲のトラフィックセレクタのみ交渉するため、複数セレクタペアでは
   包含 CIDR を使い、設定されたリモートセレクタだけをルーティングします
   （[docs/ipsec.ja.md](docs/ipsec.ja.md) 参照）。
-- HA は Witness 必須の 2 ノードアクティブ／スタンバイ構成で、プリエンプションや
-  VRRP はありません。Witness 障害時は設計上両ノードとも転送を停止します
+- HA は 1 台以上の Witness が必須の 2 ノードアクティブ／スタンバイ構成で、
+  プリエンプションや VRRP はありません。Witness 台数が偶数の場合は全台が必要で、
+  `N - quorum` を超える Witness 障害時は設計上転送を停止します
   （[docs/ha.ja.md](docs/ha.ja.md) 参照）。
 - 統合インターフェース管理（v0.27）は VPP のホストインターフェース、ボンド、VLAN
   サブインターフェース、IPIP トンネル、MTU、アドレスを CLI から設定し、VPP 再起動後に

@@ -1,21 +1,25 @@
-# Active/standby HA (v0.7)
+# Active/standby HA (v0.7, updated v0.30)
 
 English | [日本語](ha.ja.md)
 
 v0.7 adds active/standby high availability with witness-based leader leasing,
 configuration synchronization and session synchronization between two
 arca-firewall nodes. v0.18 adds incremental session/configuration sync,
-virtual MAC support and path monitoring.
+virtual MAC support and path monitoring. v0.30 adds redundant witnesses with
+majority quorum, maintenance mode and rolling-upgrade procedures.
 
 ## Components
 
 - **Two firewall nodes** with identical VPP data interfaces and
   `/etc/arca-firewall/vpp-ifaces.conf`. Each node runs `arca-firewalld` with
   `ARCA_HA_ENABLED=1`.
-- **Witness service** (`arcafw-witness`) reachable by both nodes. The witness
-  grants one renewable lease at a time and prevents split brain when a node is
-  partitioned or frozen. The witness is required: if it is unreachable, no node
-  forwards traffic (fail-closed).
+- **Witness services** (`arcafw-witness`) reachable by both nodes. Each witness
+  grants one renewable lease at a time. v0.30 supports multiple independent
+  witnesses configured as a comma-separated `ARCA_HA_WITNESS` list (recommend
+  an odd number, for example 3). A node becomes active only while it holds a
+  majority quorum (`floor(N/2)+1`) of witness leases; losing one witness keeps
+  forwarding when quorum remains, while losing quorum demotes the node
+  fail-closed. A single witness URL remains supported (quorum 1).
 - **Management-plane rule** permitting HA sync TCP port 9443 on the `mgmt` zone:
 
   ```
@@ -29,17 +33,57 @@ virtual MAC support and path monitoring.
 
 - On startup an HA node sets the VPP plugin lease to expired and brings its VPP
   data interfaces down (standby, fail-closed).
-- A node becomes active only after the witness grants it a lease. Promotion
-  brings the VPP interfaces up/addresses back, then sets a short plugin lease
-  (`ARCA_HA_PLUGIN_LEASE_SECONDS`, default 3s). The daemon refreshes the plugin
-  lease while it remains active.
-- If the witness lease cannot be renewed or the daemon stops/freezes, the
-  plugin lease expires and the VPP prerouting nodes drop transit traffic. A
-  demoted node also brings its VPP data interfaces down.
+- A node becomes active only after a quorum of witnesses grants it a lease.
+  Promotion brings the VPP interfaces up/addresses back, then sets a short
+  plugin lease (`ARCA_HA_PLUGIN_LEASE_SECONDS`, default 3s). The daemon
+  refreshes the plugin lease while it remains active.
+- The active node renews leases on all witnesses before expiry; if a witness
+  restarted or lost its lease it tries to re-acquire that witness. If fewer
+  than quorum renew/acquire succeed, the node stops forwarding first (plugin
+  lease 0, data interfaces down), then releases reachable leases and demotes.
+  Because a new active node also needs a majority of the same witnesses, two
+  partitions cannot both forward (split-brain is prevented by quorum overlap).
+- If the daemon stops/freezes, the plugin lease expires and the VPP prerouting
+  nodes drop transit traffic. A demoted node also brings its VPP data
+  interfaces down. Partial leases from a failed quorum acquisition are released
+  so they do not block the peer.
 - `ARCA_HA_PREFERRED=active` makes a node try to take the lease first at
   startup; `standby` waits for `ARCA_HA_STANDBY_TIMEOUT_MS` (default 3s) before
   trying. There is no preemption: a recovered preferred node stays standby
   while the peer holds the lease.
+
+## Maintenance mode and rolling upgrades (v0.30)
+
+While the maintenance file exists (default
+`/var/lib/arca-firewall/ha-maintenance`, configurable with
+`ARCA_HA_MAINTENANCE_FILE`), a node does not acquire witness leases. If it is
+currently active it stops forwarding, releases its leases and demotes, and
+`show system status` reports `HA maintenance: enabled`. The file persists
+across daemon restarts and package upgrades; remove it to return the node to
+standby and allow promotion. `ARCA_HA_MAINTENANCE=1` can also force maintenance
+mode from the environment.
+
+Rolling upgrade procedure (one node at a time, preserving quorum):
+
+1. Confirm all witnesses are healthy and `show system status` shows the active
+   node with `held >= quorum`.
+2. On the standby node, create the maintenance file
+   (`sudo touch /var/lib/arca-firewall/ha-maintenance`), upgrade/restart the
+   package and verify the daemon is healthy, then remove the maintenance file.
+   The active node continues forwarding and keeps quorum.
+3. Planned switchover: on the active node create the maintenance file. The
+   node drains (stops forwarding, releases leases, interfaces down); the
+   upgraded standby acquires quorum and becomes active. Record the interruption
+   from `HA last interruption` / traffic probes.
+4. Upgrade and restart the old active node (it remains in maintenance while
+   upgrading), verify health, then remove its maintenance file so it returns as
+   standby.
+5. Verify `show system status` on the new active (`role=active`, quorum held)
+   and standby, and confirm sessions/config are synchronized.
+
+With three witnesses, one witness can be down during the procedure while both
+firewall nodes still reach the remaining two. Do not lose more than
+`N - quorum` witnesses during an upgrade.
 
 ## Configuration and session synchronization
 
@@ -115,7 +159,7 @@ HA settings are node-local and read from environment variables, normally from
 | `ARCA_HA_PREFERRED` | `active` | `active` or `standby` startup preference |
 | `ARCA_HA_LISTEN` | `:9443` | Peer sync listener address |
 | `ARCA_HA_PEER` | empty | Peer base URL, e.g. `http://192.0.2.2:9443` |
-| `ARCA_HA_WITNESS` | empty | Witness base URL, e.g. `http://192.0.2.100:9500` |
+| `ARCA_HA_WITNESS` | empty | Comma-separated witness base URLs, e.g. `http://192.0.2.100:9500,http://192.0.2.101:9500,http://192.0.2.102:9500` (single URL remains valid) |
 | `ARCA_HA_TOKEN` | empty | Shared bearer token for sync and witness |
 | `ARCA_HA_IFACES_CONF` | `/etc/arca-firewall/vpp-ifaces.conf` | Interfaces controlled on promote/demote |
 | `ARCA_HA_HEARTBEAT_MS` | `1000` | Peer sync interval |
@@ -127,6 +171,8 @@ HA settings are node-local and read from environment variables, normally from
 | `ARCA_HA_PATH_INTERVAL_MS` | `1000` | Path probe interval |
 | `ARCA_HA_PATH_FAILURES` | `3` | Consecutive path failures before demotion |
 | `ARCA_HA_VIRTUAL_MAC` | empty | Fallback virtual MAC when not set per interface |
+| `ARCA_HA_MAINTENANCE_FILE` | `/var/lib/arca-firewall/ha-maintenance` | Existence prevents promotion and drains an active node |
+| `ARCA_HA_MAINTENANCE` | `0` | `1` forces maintenance mode from the environment |
 
 In HA mode `arca-firewall-vpp-ifaces.service` creates the configured VPP host
 interfaces in the down state without addresses; promotion/demotion is owned by
@@ -134,9 +180,12 @@ the HA manager.
 
 ## Witness service
 
-Run `arcafw-witness` on a third host or management network reachable by both
-firewall nodes. The package installs `/usr/bin/arcafw-witness` and an optional
-`arcafw-witness.service` unit. Configure the shared token in
+Run one or more `arcafw-witness` instances on third hosts or management
+networks reachable by both firewall nodes. For quorum redundancy deploy an odd
+number (for example three) of independent witness instances and list all their
+base URLs in `ARCA_HA_WITNESS` on both nodes. The package installs
+`/usr/bin/arcafw-witness` and an optional `arcafw-witness.service` unit.
+Configure the same shared token in each witness's
 `/etc/arca-firewall/witness.env` (`ARCA_WITNESS_TOKEN=...`, see
 `/usr/share/doc/arca-firewall/witness.env.example`).
 
@@ -160,7 +209,9 @@ network or behind a TLS-terminating proxy.
 
 ## Operations
 
-- `arcafwctl show system status` shows HA role, lease expiry or last peer sync.
+- `arcafwctl show system status` shows HA role, lease expiry or last peer sync,
+  witness/quorum counts (`HA witnesses: N quorum=Q held=H`) and maintenance
+  state.
 - Prometheus metrics include `arca_firewall_ha_active` (1 active, 0 standby)
   when HA is enabled.
 - Apply configuration changes on the active node. The standby receives them on
@@ -194,12 +245,34 @@ an untrust host, and a separate witness VM:
   interfaces, the daemon re-applied policy, the node re-acquired the lease and
   HTTPS recovered.
 
+## Verification (v0.30 additions)
+
+Automated HA tests cover:
+
+- 3-witness quorum acquisition and renewal; losing one witness keeps the active
+  node forwarding with quorum 2/3, and losing a second witness demotes it
+  fail-closed.
+- A simulated partition where the old active loses quorum on two witnesses and
+  a standby cannot take over until those leases expire; the test verifies the
+  two nodes are never active simultaneously.
+- Maintenance mode draining an active node (plugin lease 0, interfaces down,
+  leases released), blocking promotion while the file exists, and resuming
+  promotion after removal.
+- Environment parsing for comma-separated witness URLs and maintenance settings.
+
+The rolling-upgrade procedure above should be run on the lab HA pair to record
+interruption (`HA last interruption` and traffic probes) for each node upgrade;
+the automated state-machine tests do not replace that lab measurement.
+
 ## Known limitations
 
-- HA is active/standby for two nodes; there is no preemption and no multi-node
-  quorum.
-- The witness is required for forwarding; a witness outage stops traffic on
-  both nodes by design.
+- HA is active/standby for two nodes; there is no preemption and no
+  three-node firewall cluster. Redundant witnesses provide quorum for the two
+  firewall nodes, not additional forwarding nodes.
+- Witnesses are required for forwarding: a node needs a majority of configured
+  witnesses to be active. An even number of witnesses requires all of them for
+  quorum; use an odd count (for example 3) to tolerate one failure. A witness
+  outage beyond `N - quorum` stops forwarding by design.
 - Management-plane filtering is node-local: both nodes need the management
   permit rule for TCP/9443 (and the same management configuration).
 - Virtual MAC is configured per interface in `vpp-ifaces.conf` (or via the

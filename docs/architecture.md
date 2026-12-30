@@ -141,6 +141,24 @@ touching the data plane.
   the same `ExecuteForAuthorContext`/`LoadForAuthor`/`RestoreForAuthor` engine
   paths.
 
+## Redundant witnesses, maintenance mode and rolling upgrades (v0.30)
+
+- `ARCA_HA_WITNESS` accepts comma-separated witness base URLs. `Config.WitnessURLs`
+  is normalized and the manager computes majority quorum `len/2+1`. Acquisition
+  requires quorum grants; partial grants are released on failure. Renewal tries
+  `/lease/renew` on each witness and falls back to `/lease/acquire` for a
+  restarted/expired witness; losing quorum demotes the node.
+- Demotion and shutdown stop forwarding first (`SetLease(0)`, interface
+  demotion), then release reachable witness leases. Because a new active node
+  also needs a majority of the same witnesses, partitions cannot produce two
+  forwarding nodes.
+- Maintenance mode is checked from `ARCA_HA_MAINTENANCE` or the existence of
+  `ARCA_HA_MAINTENANCE_FILE` (default `/var/lib/arca-firewall/ha-maintenance`).
+  While enabled, an active node drains/demotes and releases leases; a standby
+  node skips acquisition. Status reports witness/quorum/held counts and
+  maintenance state. The rolling-upgrade procedure is documented in
+  `docs/ha.md`.
+
 ## Incremental HA sync, virtual MAC and path monitoring (v0.18)
 
 - HA sync payloads carry optional configuration (sent only when its hash

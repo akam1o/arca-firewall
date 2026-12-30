@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.29.0
+## Status at v0.30.0
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -14,6 +14,7 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - VLAN subinterfaces can be assigned to zones, LACP bonds are configured and provisioned through `vpp-ifaces.conf`/HA interfaces, and VRF table IDs isolate overlapping session address spaces in the VPP plugin; see [docs/network.md](docs/network.md) (v0.15).
 - Per-zone DoS thresholds, new-session/packet rate limits and source spoofing protection are enforced in the VPP plugin with per-zone drop counters and Prometheus metrics while established sessions remain unaffected; see [docs/dos.md](docs/dos.md) (v0.16).
 - IPFIX flow export and Syslog session logging, per-session packet/byte counters, top talkers, session/policy filters, packet tracing, structured JSON/XML output and `no-more` support are implemented; see [docs/telemetry.md](docs/telemetry.md) (v0.17).
+- HA supports redundant witnesses with majority quorum, maintenance mode (file or environment) that drains active nodes and blocks promotion, and a documented one-node-at-a-time rolling-upgrade procedure; losing one witness keeps forwarding while quorum remains, and partition tests verify the two nodes are never active simultaneously; see [docs/ha.md](docs/ha.md) (v0.30).
 - HA sync is incremental with periodic/failure full resync, virtual MAC support is available for active/standby data interfaces, and path monitoring can demote an active node on upstream reachability failure; see [docs/ha.md](docs/ha.md) (v0.18).
 - Configuration revision history, audit logging with secret redaction, RBAC across CLI/NETCONF/gRPC, and a gRPC management API are implemented; see [docs/history-rbac.md](docs/history-rbac.md) (v0.19).
 - Named SNAT address pools, twice NAT and hairpin NAT are implemented with bidirectional session translation and pool-exhaustion failure accounting while preserving existing flows; see [docs/nat.md](docs/nat.md) (v0.20).
@@ -31,13 +32,12 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - The VPP plugin splits sessions, NAT port state, rule/NAT counters and zone/screen protection into 64 lock-protected shards, preserving bidirectional session ownership via a generation-checked global session index and unique SNAT ports via a global NAT-port ownership hash; configuration reloads/CLI acquire all shard locks in order and `show rules` aggregates shard counters; see [docs/performance.md](docs/performance.md) (v0.29).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.30
+## Proposed milestones from v0.31
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.30 | Redundant witnesses, maintenance mode and rolling upgrades | Continue forwarding after losing one witness when quorum remains. Prevent dual forwarding during partitions and measure interruption while upgrading one node at a time. |
 | v0.31 | External and API authentication | Map RADIUS, TACACS+ and OIDC users to RBAC roles. Verify scoped API tokens and mTLS and reject access after revocation. |
 | v0.32 | SNMPv3, packet capture and support bundles | Compare monitoring data with CLI output and export scoped, size-limited PCAPs. Exclude secrets and packet captures from support bundles by default. |
 | v0.33 | Transparent firewall | Enforce zone policies in a VPP bridge domain without changing host addresses or gateways. Verify VLAN isolation, ARP and IPv6 ND. |

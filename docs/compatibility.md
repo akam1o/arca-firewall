@@ -133,6 +133,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.30 extends node-local HA settings: `ARCA_HA_WITNESS` accepts a
+  comma-separated witness list (single URL remains valid), and
+  `ARCA_HA_MAINTENANCE_FILE`/`ARCA_HA_MAINTENANCE` control maintenance mode.
+  No configuration schema, CLI, API or persisted format changes are required;
+  `show system status` adds witness/quorum/held and maintenance lines.
 - v0.29 changes only the VPP plugin's internal state layout (64 sharded
   session/NAT/counter tables with a generation-checked global session index and
   global NAT-port ownership hash). Configuration, CLI, NETCONF/gRPC/REST/Web
@@ -223,10 +228,10 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   ownership lock for new allocations; per-shard lock-free counters and
   lock-free session indexing are not implemented yet. See
   [performance.md](performance.md).
-- HA is active/standby for two nodes with a required witness service, no
-  preemption, and no VRRP/shared-MAC support. Management-plane filtering is
-  node-local, so both nodes need the `tcp/9443` management permit rule. See
-  [ha.md](ha.md) for HA limitations.
+- HA is active/standby for two nodes with one or more required witness services
+  (majority quorum; odd count recommended), no preemption, and no VRRP/shared-MAC
+  support. Management-plane filtering is node-local, so both nodes need the
+  `tcp/9443` management permit rule. See [ha.md](ha.md) for HA limitations.
 - IPsec is site-to-site IKEv2; proposals select transforms, while per-profile
   SA lifetimes and PFS group selection are stored/rendered but not exposed by
   the VPP 26.10 IKEv2 profile CLI used here. IKEv2 client profiles, CA-chain/CRL

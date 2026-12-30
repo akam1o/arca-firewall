@@ -126,6 +126,22 @@ arca-firewalld
   `--grpc-addr` で変更・無効化）。リクエストは同じ
   `ExecuteForAuthorContext`／`LoadForAuthor`／`RestoreForAuthor` 経路へ渡します。
 
+## 冗長 Witness・メンテナンスモード・ローリング更新（v0.30）
+
+- `ARCA_HA_WITNESS` は Witness ベース URL のカンマ区切りを受け付けます。
+  `Config.WitnessURLs` を正規化し、マネージャが過半数クォーラム `len/2+1` を
+  計算します。取得はクォーラム数の許可が必要で、失敗時の部分許可は解放します。
+  更新は各 Witness の `/lease/renew` を試し、再起動・失効した Witness には
+  `/lease/acquire` をフォールバックします。クォーラムを失うと降格します。
+- 降格と停止は先に転送を停止（`SetLease(0)`、インターフェースダウン）してから
+  到達可能な Witness リースを解放します。新しいアクティブも同じ Witness 群の
+  過半数を必要とするため、分断で 2 台が同時に転送することはありません。
+- メンテナンスモードは `ARCA_HA_MAINTENANCE` または
+  `ARCA_HA_MAINTENANCE_FILE`（既定 `/var/lib/arca-firewall/ha-maintenance`）の
+  存在で判定します。有効な間、アクティブはドレイン／降格してリースを解放し、
+  スタンバイは取得をスキップします。ステータスに Witness／クォーラム／保持数と
+  メンテナンス状態を表示します。ローリング更新手順は `docs/ha.ja.md` に記載します。
+
 ## HA 差分同期・仮想 MAC・経路監視（v0.18）
 
 - HA 同期ペイロードは任意の設定（ハッシュ変化時のみ送信）、全体セッションフラグ、

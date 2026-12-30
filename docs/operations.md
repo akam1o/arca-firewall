@@ -145,9 +145,10 @@ This list consolidates limitations from the feature guides:
   `ipsec-over-udp` ports. VPP 26.10 profiles negotiate one traffic-selector
   range per side, so multiple selector pairs use a covering CIDR while only
   configured remote selectors are routed (see [ipsec.md](ipsec.md)).
-- HA is two-node active/standby with a required witness service; no preemption
-  or VRRP; witness outage stops forwarding on both nodes by design (see
-  [ha.md](ha.md)).
+- HA is two-node active/standby with one or more required witness services
+  (majority quorum; odd count recommended); no preemption or VRRP; losing more
+  than `N - quorum` witnesses stops forwarding by design. Maintenance mode and
+  the rolling-upgrade procedure are documented in [ha.md](ha.md).
 - Integrated interface management (v0.27) creates/restores VPP host
   interfaces, bonds, VLAN subinterfaces, IPIP tunnels, MTU and addresses from
   the CLI/configuration and recovers interfaces plus zone/VRF bindings after a
