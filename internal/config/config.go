@@ -33,6 +33,10 @@ type Config struct {
 	NamedAddresses  map[string]NamedAddress   `json:"named_addresses,omitempty"`
 	AddressSets     map[string]AddressSet     `json:"address_sets,omitempty"`
 	Schedules       map[string]Schedule       `json:"schedules,omitempty"`
+	VLANs           map[string]VLANSpec       `json:"vlans,omitempty"`
+	InterfaceVRFs   map[string]string         `json:"interface_vrfs,omitempty"`
+	Bonds           map[string]BondSpec       `json:"bonds,omitempty"`
+	VRFs            map[string]VRFSpec        `json:"vrfs,omitempty"`
 	DNSResolved     map[string][]string       `json:"-"`
 	Applications    map[string]Application    `json:"applications,omitempty"`
 	ApplicationSets map[string]ApplicationSet `json:"application_sets,omitempty"`
@@ -163,6 +167,10 @@ func NewDefault() Config {
 		NamedAddresses:  map[string]NamedAddress{},
 		AddressSets:     map[string]AddressSet{},
 		Schedules:       map[string]Schedule{},
+		VLANs:           map[string]VLANSpec{},
+		InterfaceVRFs:   map[string]string{},
+		Bonds:           map[string]BondSpec{},
+		VRFs:            map[string]VRFSpec{},
 		Applications:    map[string]Application{},
 		ApplicationSets: map[string]ApplicationSet{},
 		Interfaces:      map[string]string{},
@@ -214,6 +222,18 @@ func (c *Config) EnsureDefaults() {
 	}
 	if c.Schedules == nil {
 		c.Schedules = map[string]Schedule{}
+	}
+	if c.VLANs == nil {
+		c.VLANs = map[string]VLANSpec{}
+	}
+	if c.InterfaceVRFs == nil {
+		c.InterfaceVRFs = map[string]string{}
+	}
+	if c.Bonds == nil {
+		c.Bonds = map[string]BondSpec{}
+	}
+	if c.VRFs == nil {
+		c.VRFs = map[string]VRFSpec{}
 	}
 	if c.Applications == nil {
 		c.Applications = map[string]Application{}
@@ -274,6 +294,22 @@ func (c Config) Clone() Config {
 	out.Schedules = make(map[string]Schedule, len(c.Schedules))
 	for k, v := range c.Schedules {
 		out.Schedules[k] = Schedule{StartTime: v.StartTime, EndTime: v.EndTime, Days: append([]string(nil), v.Days...)}
+	}
+	out.VLANs = make(map[string]VLANSpec, len(c.VLANs))
+	for k, v := range c.VLANs {
+		out.VLANs[k] = v
+	}
+	out.InterfaceVRFs = make(map[string]string, len(c.InterfaceVRFs))
+	for k, v := range c.InterfaceVRFs {
+		out.InterfaceVRFs[k] = v
+	}
+	out.Bonds = make(map[string]BondSpec, len(c.Bonds))
+	for k, v := range c.Bonds {
+		out.Bonds[k] = BondSpec{Mode: v.Mode, Members: append([]string(nil), v.Members...)}
+	}
+	out.VRFs = make(map[string]VRFSpec, len(c.VRFs))
+	for k, v := range c.VRFs {
+		out.VRFs[k] = v
 	}
 	out.DNSResolved = make(map[string][]string, len(c.DNSResolved))
 	for k, v := range c.DNSResolved {
@@ -346,6 +382,9 @@ func (c Config) Validate() error {
 		}
 	}
 	if err := c.validateAdvanced(); err != nil {
+		return err
+	}
+	if err := c.validateNetwork(); err != nil {
 		return err
 	}
 	for i := range c.IPsecProfiles {
@@ -823,6 +862,14 @@ func (c *Config) Normalize() {
 		sch.Days = days
 		c.Schedules[name] = sch
 	}
+	for name, bond := range c.Bonds {
+		bond.Mode = strings.ToLower(strings.TrimSpace(bond.Mode))
+		if bond.Mode == "" {
+			bond.Mode = "active"
+		}
+		bond.Members = normalizeUniqueStrings(bond.Members)
+		c.Bonds[name] = bond
+	}
 	for i := range c.Policies {
 		c.Policies[i].SourceAddress = normalizeCIDR(c.Policies[i].SourceAddress)
 		c.Policies[i].DestinationAddress = normalizeCIDR(c.Policies[i].DestinationAddress)
@@ -994,9 +1041,9 @@ func (c *Config) Set(args []string) error {
 		return fmt.Errorf("incomplete set command")
 	}
 	target, err := resolveKeyword(args[0],
-		"security", "applications", "system", "zone", "interface", "flow",
+		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
-		"management", "policy", "nat")
+		"management", "policy", "nat", "vrf")
 	if err != nil {
 		return fmt.Errorf("set: %v", err)
 	}
@@ -1005,6 +1052,10 @@ func (c *Config) Set(args []string) error {
 		return c.setSecurity(args[1:])
 	case "applications":
 		return c.setApplications(args[1:])
+	case "interfaces":
+		return c.setInterfaces(args[1:])
+	case "vrf":
+		return c.setVRF(args[1:])
 	case "system":
 		if len(args) == 3 {
 			if kw, err := resolveKeyword(args[1], "hostname"); err == nil && kw == "hostname" {
@@ -1484,9 +1535,9 @@ func (c *Config) Delete(args []string) error {
 		return fmt.Errorf("incomplete delete command")
 	}
 	target, err := resolveKeyword(args[0],
-		"security", "applications", "system", "zone", "interface", "flow",
+		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
-		"management", "policy", "nat")
+		"management", "policy", "nat", "vrf")
 	if err != nil {
 		return fmt.Errorf("delete: %v", err)
 	}
@@ -1495,6 +1546,10 @@ func (c *Config) Delete(args []string) error {
 		return c.deleteSecurity(args[1:])
 	case "applications":
 		return c.deleteApplications(args[1:])
+	case "interfaces":
+		return c.deleteInterfaces(args[1:])
+	case "vrf":
+		return c.deleteVRF(args[1:])
 	case "system":
 		if len(args) == 2 && args[1] == "hostname" {
 			c.Hostname = ""
@@ -1803,9 +1858,45 @@ func (c Config) Render() string {
 	}
 	sort.Strings(ifaces)
 	for _, iface := range ifaces {
-		fmt.Fprintf(&b, "        %s {\n            zone %s;\n        }\n", iface, c.Interfaces[iface])
+		fmt.Fprintf(&b, "        %s {\n            zone %s;\n", iface, c.Interfaces[iface])
+		if vrf := c.InterfaceVRFs[iface]; vrf != "" {
+			fmt.Fprintf(&b, "            vrf %s;\n", vrf)
+		}
+		b.WriteString("        }\n")
 	}
-	b.WriteString("    }\n    nat {\n")
+	b.WriteString("    }\n")
+	if len(c.VRFs) > 0 {
+		b.WriteString("    vrfs {\n")
+		for _, name := range sortedKeys(c.VRFs) {
+			fmt.Fprintf(&b, "        %s {\n            table %d;\n        }\n", name, c.VRFs[name].Table)
+		}
+		b.WriteString("    }\n")
+	}
+	if len(c.VLANs) > 0 {
+		b.WriteString("    vlans {\n")
+		for _, name := range sortedKeys(c.VLANs) {
+			v := c.VLANs[name]
+			fmt.Fprintf(&b, "        %s {\n            parent %s;\n            vlan %d;\n        }\n", name, v.Parent, v.ID)
+		}
+		b.WriteString("    }\n")
+	}
+	if len(c.Bonds) > 0 {
+		b.WriteString("    bonds {\n")
+		for _, name := range sortedKeys(c.Bonds) {
+			bond := c.Bonds[name]
+			mode := bond.Mode
+			if mode == "" {
+				mode = "active"
+			}
+			fmt.Fprintf(&b, "        %s {\n            lacp %s;\n", name, mode)
+			for _, m := range bond.Members {
+				fmt.Fprintf(&b, "            member %s;\n", m)
+			}
+			b.WriteString("        }\n")
+		}
+		b.WriteString("    }\n")
+	}
+	b.WriteString("    nat {\n")
 	for _, n := range c.NATRules {
 		fmt.Fprintf(&b, "        rule %s {\n            type %s;\n", n.Name, n.Kind)
 		if n.Kind == "static" {

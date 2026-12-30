@@ -18,6 +18,10 @@ type XMLConfig struct {
 	NamedAddresses XMLNamedAddresses  `xml:"named-addresses"`
 	AddressSets    XMLAddressSets     `xml:"address-sets"`
 	Schedules      XMLSchedules       `xml:"schedules"`
+	VLANs          XMLVLANs           `xml:"vlans"`
+	Bonds          XMLBonds           `xml:"bonds"`
+	VRFs           XMLVRFs            `xml:"vrfs"`
+	InterfaceVRFs  XMLInterfaceVRFs   `xml:"interface-vrfs"`
 	Applications   XMLApplications    `xml:"applications"`
 	AppSets        XMLApplicationSets `xml:"application-sets"`
 	NATRules       XMLNATRules        `xml:"nat-rules"`
@@ -84,6 +88,40 @@ type XMLSchedule struct {
 }
 type XMLSchedules struct {
 	Schedule []XMLSchedule `xml:"schedule"`
+}
+
+type XMLVLAN struct {
+	Name   string `xml:"name,attr"`
+	Parent string `xml:"parent,attr"`
+	ID     int    `xml:"vlan-id,attr"`
+}
+type XMLVLANs struct {
+	VLAN []XMLVLAN `xml:"vlan"`
+}
+
+type XMLBond struct {
+	Name    string   `xml:"name,attr"`
+	Mode    string   `xml:"mode,attr,omitempty"`
+	Members []string `xml:"member"`
+}
+type XMLBonds struct {
+	Bond []XMLBond `xml:"bond"`
+}
+
+type XMLVRF struct {
+	Name  string `xml:"name,attr"`
+	Table int    `xml:"table,attr"`
+}
+type XMLVRFs struct {
+	VRF []XMLVRF `xml:"vrf"`
+}
+
+type XMLInterfaceVRF struct {
+	Interface string `xml:"interface,attr"`
+	VRF       string `xml:"vrf,attr"`
+}
+type XMLInterfaceVRFs struct {
+	Assignment []XMLInterfaceVRF `xml:"assignment"`
 }
 
 type XMLApplication struct {
@@ -256,6 +294,41 @@ func ConfigToXML(c config.Config) XMLConfig {
 	}
 
 	keys = keys[:0]
+	for k := range c.VLANs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := c.VLANs[k]
+		x.VLANs.VLAN = append(x.VLANs.VLAN, XMLVLAN{Name: k, Parent: v.Parent, ID: v.ID})
+	}
+	keys = keys[:0]
+	for k := range c.Bonds {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		b := c.Bonds[k]
+		x.Bonds.Bond = append(x.Bonds.Bond, XMLBond{Name: k, Mode: b.Mode, Members: append([]string(nil), b.Members...)})
+	}
+	keys = keys[:0]
+	for k := range c.VRFs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		x.VRFs.VRF = append(x.VRFs.VRF, XMLVRF{Name: k, Table: c.VRFs[k].Table})
+	}
+	keys = keys[:0]
+	for k := range c.InterfaceVRFs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		x.InterfaceVRFs.Assignment = append(x.InterfaceVRFs.Assignment, XMLInterfaceVRF{Interface: k, VRF: c.InterfaceVRFs[k]})
+	}
+
+	keys = keys[:0]
 	for k := range c.Applications {
 		keys = append(keys, k)
 	}
@@ -337,6 +410,18 @@ func ConfigFromXML(x XMLConfig) config.Config {
 	}
 	for _, s := range x.Schedules.Schedule {
 		c.Schedules[s.Name] = config.Schedule{StartTime: s.StartTime, EndTime: s.EndTime, Days: append([]string(nil), s.Days...)}
+	}
+	for _, v := range x.VLANs.VLAN {
+		c.VLANs[v.Name] = config.VLANSpec{Parent: v.Parent, ID: v.ID}
+	}
+	for _, b := range x.Bonds.Bond {
+		c.Bonds[b.Name] = config.BondSpec{Mode: b.Mode, Members: append([]string(nil), b.Members...)}
+	}
+	for _, v := range x.VRFs.VRF {
+		c.VRFs[v.Name] = config.VRFSpec{Table: v.Table}
+	}
+	for _, a := range x.InterfaceVRFs.Assignment {
+		c.InterfaceVRFs[a.Interface] = a.VRF
 	}
 	for _, a := range x.Applications.Application {
 		c.Applications[a.Name] = config.Application{Protocol: a.Protocol, DestinationPort: a.DestinationPort}

@@ -910,3 +910,89 @@ func TestSchedulesPolicyFieldsAndDiagnostics(t *testing.T) {
 		t.Fatalf("round-trip changed RenderSet:\noriginal:\n%s\nloaded:\n%s", text, loaded.RenderSet())
 	}
 }
+
+func TestVLANLACPBondAndVRFConfig(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set vrf blue table 10",
+		"set vrf red table 20",
+		"set interfaces host-eth1 vlan 100 unit host-eth1.100 zone trust",
+		"set interfaces host-eth2 vlan 100 unit host-eth2.100 zone untrust",
+		"set interfaces host-eth1.100 vrf blue",
+		"set interfaces host-eth2.100 vrf red",
+		"set interfaces bond0 lacp mode active members ens19 ens20 zone trust",
+		"set interfaces bond0 vrf blue",
+		"set security policies from-zone trust to-zone untrust policy allow-https match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy allow-https then permit",
+	)
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	if c.VLANs["host-eth1.100"].Parent != "host-eth1" || c.VLANs["host-eth1.100"].ID != 100 {
+		t.Fatalf("vlan not stored: %+v", c.VLANs)
+	}
+	if c.InterfaceVRFTable("host-eth1.100") != 10 || c.InterfaceVRFTable("host-eth2.100") != 20 {
+		t.Fatalf("vrf tables wrong: %+v %+v", c.InterfaceVRFs, c.VRFs)
+	}
+	if c.Bonds["bond0"].Mode != "active" || strings.Join(c.Bonds["bond0"].Members, ",") != "ens19,ens20" {
+		t.Fatalf("bond not stored: %+v", c.Bonds["bond0"])
+	}
+	text := c.RenderSet()
+	for _, want := range []string{
+		"set vrf blue table 10",
+		"set interfaces host-eth1 vlan 100 unit host-eth1.100",
+		"set interfaces bond0 lacp mode active members ens19 ens20",
+		"set interfaces host-eth1.100 vrf blue",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("RenderSet missing %q:\n%s", want, text)
+		}
+	}
+	loaded := NewDefault()
+	applyLines(t, &loaded, strings.Split(strings.TrimSpace(text), "\n")...)
+	loaded.Normalize()
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("round-trip validate: %v\n%s", err, text)
+	}
+	if loaded.RenderSet() != text {
+		t.Fatalf("round-trip changed RenderSet:\noriginal:\n%s\nloaded:\n%s", text, loaded.RenderSet())
+	}
+	// Validation failures.
+	bad := c.Clone()
+	bad.VRFs["red"] = VRFSpec{Table: 10}
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "already used") {
+		t.Fatalf("duplicate vrf table should fail, got %v", err)
+	}
+	bad = c.Clone()
+	bad.VLANs["host-eth3.5000"] = VLANSpec{Parent: "host-eth3", ID: 5000}
+	bad.Interfaces["host-eth3.5000"] = "trust"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("vlan id > 4094 should fail")
+	}
+	bad = c.Clone()
+	bad.Bonds["bond0"] = BondSpec{Mode: "active", Members: []string{"ens19", "ens19"}}
+	if err := bad.Validate(); err == nil {
+		t.Fatal("duplicate bond member should fail")
+	}
+	bad = c.Clone()
+	bad.InterfaceVRFs["host-eth1.100"] = "missing"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("undefined vrf should fail")
+	}
+	// Delete helpers.
+	if err := c.Delete([]string{"interfaces", "bond0", "members", "ens20"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(c.Bonds["bond0"].Members, ",") != "ens19" {
+		t.Fatalf("delete member failed: %+v", c.Bonds["bond0"])
+	}
+	if err := c.Delete([]string{"interfaces", "host-eth1", "vlan", "100"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.VLANs["host-eth1.100"]; ok {
+		t.Fatal("delete vlan failed")
+	}
+}

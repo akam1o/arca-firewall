@@ -1029,6 +1029,7 @@ func (c Config) RenderSet() string {
 	for _, iface := range ifaces {
 		fmt.Fprintf(&b, "set security zones security-zone %s interfaces %s\n", c.Interfaces[iface], iface)
 	}
+	b.WriteString(c.RenderNetworkSet())
 	namedNames := make([]string, 0, len(c.NamedAddresses))
 	for name := range c.NamedAddresses {
 		namedNames = append(namedNames, name)
