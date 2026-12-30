@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.21）
+## 対応環境（v0.22）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -108,6 +108,12 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   ディレクティブ、`arca-fw show rules` の `ZONE` カウンタ行を追加しました。
   ゾーン保護を設定しない既存設定・VPP 設定は引き続き有効です
   （[dos.ja.md](dos.ja.md) 参照）。
+- v0.17 ではセッションイベント／出力の拡張（`SESSION` 出力へ追加したセッション別
+  パケット／バイトカウンタ、旧 12 フィールドと新 14 フィールドの両方を受理するパーサ）、
+  追加 CLI コマンド／出力形式（`show system telemetry`、`show security packet-trace`、
+  `show security flow trace`、セッション絞り込み／summary／top-talkers、ポリシー
+  detail／絞り込み、`display json`／`display xml`／`no-more`）を追加しました
+  （[telemetry.ja.md](telemetry.ja.md) 参照）。
 - v0.18 では後方互換の HA 同期フィールド（任意の `config`、`full`、
   `sessions_delta`）、VPP プラグインコマンド `arca-fw sync sessions <file>`、
   `vpp-ifaces.conf` の任意 `virtual-mac <mac>`（または `ARCA_HA_VIRTUAL_MAC`）、
@@ -127,12 +133,13 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `certificate_file`、`disable_nat_traversal`、`udp_encapsulation` とグローバル
   `ipsec_local_key` フィールドを追加し、IPv6 端点・セレクタを受け付けるようにしました。
   `set ipsec local-key`／`delete ipsec local-key` を追加しています。既存の IPv4 PSK
-  プロファイルは引き続き有効です（[ipsec.ja.md](ipsec.ja.md) 参照）。、`SESSION` 出力へ追加したセッション別
-  パケット／バイトカウンタ（パーサは旧 12 フィールドと新 14 フィールドの両方を受理）、
-  追加 CLI コマンド／出力形式（`show system telemetry`、`show security packet-trace`、
-  `show security flow trace`、セッション絞り込み／summary／top-talkers、ポリシー
-  detail／絞り込み、`display json`／`display xml`／`no-more`）を追加しました
-  （[telemetry.ja.md](telemetry.ja.md) 参照）。
+  プロファイルは引き続き有効です（[ipsec.ja.md](ipsec.ja.md) 参照）。
+- v0.22 では Suricata に追加任意の `mode`（`ids`/`ips`）と `failure_policy`
+  （`pass`/`drop`）、`threat_feeds` 設定、`set security threat-feed` コマンド、
+  `show security threat-feed`、CIDR 送信元ブロック・フローブロック・検査障害処理の
+  プラグインディレクティブを追加しました。既存の Suricata IDS 設定とプラグイン
+  コマンドは引き続き有効です（[suricata.ja.md](suricata.ja.md)、
+  [threat-feeds.ja.md](threat-feeds.ja.md) 参照）。
 
 ## 既知の制約
 
@@ -158,9 +165,13 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 - 管理許可リスト（`management.allowed_sources`）は nftables と NETCONF サーバで
   新規管理接続に適用されます。設定ロックはデーモンごとのメモリ上で HA 同期されません
   （[management.ja.md](management.ja.md) 参照）。
-- Suricata 連携は EVE JSON 追尾（IDS／ログ駆動）と VPP プラグインのメモリ上の
-  送信元 IP ブロックです。Suricata 本体の同梱や通信ミラー、ブロックの永続化・HA 同期、
-  イベントの重要度別フィルタはありません（[suricata.ja.md](suricata.ja.md) 参照）。
+- Suricata 連携は EVE ログ駆動です。IPS モードはアラート観測後に検知 5-tuple フロー
+  （必要なら送信元 IP）を遮断する方式で、パケットを保持して同期判定する方式では
+  ありません。検査状態は EVE ログの利用可否・読み取り可否に基づきます。Suricata 本体の
+  同梱や通信ミラー、ブロックの永続化・HA 同期、イベントの重要度別フィルタはありません。
+  脅威情報フィードはプレーンテキストの IP／CIDR ブロックリストで、ローカル状態
+  キャッシュを持ち HA 同期は行いません（[suricata.ja.md](suricata.ja.md)、
+  [threat-feeds.ja.md](threat-feeds.ja.md) 参照）。
 - VPP のデータインターフェースとアドレスは
   `/etc/arca-firewall/vpp-ifaces.conf` から `arca-firewall-vpp-ifaces.service` が設定
   します（または外部で設定）。VPP 再起動時は systemd の順序でインターフェースを再作成し、

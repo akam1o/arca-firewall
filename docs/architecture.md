@@ -297,19 +297,24 @@ touching the data plane.
   tunnel is down the route resolves to drop (`dpo-drop`) so protected traffic
   does not fall back to cleartext.
 
-## Suricata integration (v0.10)
+## Suricata integration (v0.10, extended v0.22)
 
 - `internal/suricata` tails the configured Suricata EVE JSON file, parses
-  `alert`/`drop` events and calls `Engine.HandleSuricataAlert`.
+  `alert`/`drop` events and calls `Engine.HandleSuricataAlert`; v0.22 also
+  reports EVE log availability/readability to the engine.
 - The engine keeps the last 200 alerts, per-signature/category/severity
-  counters and an in-memory blocked-source map with expiry. Expired entries are
-  removed by the daemon monitor loop and the blocklist is pushed to the VPP
-  plugin via `vppctl arca-fw clear blocks` / `block <ip>`.
-- The VPP `arca_fw` plugin keeps up to 1024 IPv4/IPv6 source blocks and drops
-  matching packets in IPv4/IPv6 prerouting before session lookup. Blocks are
-  in-memory only and are cleared on VPP/daemon restart.
-- `show security suricata` lists configuration, recent alerts and blocked
-  sources; metrics expose alert counts, blocked sources and total blocks.
+  counters, in-memory source blocks and (IPS mode) 5-tuple flow blocks with
+  expiry. Expired entries are removed by the daemon monitor loop and pushed to
+  the VPP plugin via `arca-fw clear blocks`/`block` and
+  `arca-fw clear flow-blocks`/`block-flow`.
+- The VPP `arca_fw` plugin keeps up to 4096 IPv4/IPv6 source prefixes (address
+  or CIDR) and 1024 flow blocks and drops matching packets in IPv4/IPv6
+  prerouting before session lookup. Blocks are in-memory only and are cleared
+  on VPP/daemon restart. `inspection drop|pass` controls the fail-closed IPS
+  forwarding gate.
+- `show security suricata` lists configuration, inspection health, recent
+  alerts, blocked sources and blocked flows; metrics expose alert counts,
+  blocked sources/flows and inspection health.
 - Legacy backup checksums from v0.1-v0.8 (before the `suricata` config section)
   are verified using the pre-v0.9 JSON layout.
 
@@ -328,6 +333,27 @@ touching the data plane.
   `urn:arca-firewall:config:1.0`. `edit-config` replaces the whole candidate;
   startup datastore and subtree filtering are not implemented. Candidate
   `<lock>`/`<unlock>` shares the CLI configuration lock (v0.11).
+
+## Suricata IPS and threat feeds (v0.22)
+
+- `internal/suricata` continues to tail EVE JSON; the watcher also reports EVE
+  log availability/readability to the engine (`SetSuricataInspectionHealth`).
+- `config.SuricataConfig` adds `mode` (`ids`/`ips`) and `failure_policy`
+  (`pass`/`drop`). In IPS mode `HandleSuricataAlert` installs a 5-tuple flow
+  block (`SetFlowBlocks`) with `block-timeout` expiry; `block-alerts` continues
+  to add source blocks.
+- The engine tracks inspection health and applies the VPP plugin inspection
+  drop gate (`SetInspectionPolicy`) when IPS mode uses `failure-policy drop` and
+  inspection is unavailable. State changes are logged, counted in metrics and
+  shown in `show security suricata`/`show system status`.
+- `config.ThreatFeeds` plus `internal/threatfeed` fetch and parse plain-text
+  IPv4/IPv6/CIDR feeds. `Engine.PollThreatFeeds` refreshes due feeds, persists
+  last-good entries in daemon state, retains them on fetch/parse failure, logs
+  notifications and synchronizes the plugin source blocklist.
+- The `arca_fw` plugin source blocklist now stores IPv4/IPv6 prefixes (CIDRs,
+  up to 4096 entries), adds a 1024-entry 5-tuple flow blocklist checked in
+  IPv4/IPv6 prerouting, and an `inspection_drop` gate that drops transit
+  traffic when inline inspection fail-closed is active.
 
 ## IPsec (v0.8, extended v0.21)
 

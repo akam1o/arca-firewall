@@ -271,19 +271,21 @@ arca-firewalld
   トンネル停止時は破棄（`dpo-drop`）になるため、保護対象通信が平文へフォールバック
   しません。
 
-## Suricata 連携（v0.10）
+## Suricata 連携（v0.10、v0.22 拡張）
 
 - `internal/suricata` が設定された Suricata EVE JSON ファイルを追尾し、
   `alert`/`drop` イベントを解析して `Engine.HandleSuricataAlert` を呼びます。
+  v0.22 では EVE ログの利用可否・読み取り可否もエンジンへ通知します。
 - エンジンは直近 200 件のアラート、シグネチャ／カテゴリ／重要度別カウンタ、期限付き
-  送信元ブロックマップをメモリに保持します。期限切れはデーモンの監視ループが削除し、
-  ブロックリストは `vppctl arca-fw clear blocks` / `block <ip>` で VPP プラグインへ
-  反映します。
-- VPP `arca_fw` プラグインは最大 1024 件の IPv4/IPv6 送信元ブロックを保持し、
-  IPv4/IPv6 の prerouting でセッション検索前に一致パケットを破棄します。ブロックは
-  メモリ上のみで、VPP／デーモン再起動時に消えます。
-- `show security suricata` は設定、直近アラート、ブロック送信元を表示し、メトリクスは
-  アラート件数、ブロック中送信元数、総ブロック数を公開します。
+  送信元ブロックマップ、IPS モードの 5-tuple フローブロックマップをメモリに保持します。
+  期限切れはデーモンの監視ループが削除し、`vppctl arca-fw clear blocks`／`block` と
+  `arca-fw clear flow-blocks`／`block-flow` で VPP プラグインへ反映します。
+- VPP `arca_fw` プラグインは最大 4096 件の IPv4/IPv6 送信元プレフィックス（アドレス／
+  CIDR）と最大 1024 件のフローブロックを保持し、IPv4/IPv6 の prerouting でセッション
+  検索前に一致パケットを破棄します。ブロックはメモリ上のみで、VPP／デーモン再起動時に
+  消えます。`inspection drop|pass` はフェイルクローズ IPS の転送ゲートを制御します。
+- `show security suricata` は設定、検査状態、直近アラート、ブロック送信元／フローを
+  表示し、メトリクスはアラート件数、ブロック中送信元／フロー数、検査状態を公開します。
 - `suricata` 設定セクション以前の v0.1〜v0.8 の旧バックアップチェックサムは、
   v0.9 以前の JSON レイアウトで検証します。
 
@@ -300,6 +302,27 @@ arca-firewalld
 - 設定は名前空間 `urn:arca-firewall:config:1.0` の XML として表現します。
   `edit-config` は候補全体を置換し、startup データストア、サブツリーフィルタは
   未実装です。候補の `<lock>`/`<unlock>` は CLI の設定ロックと共有されます（v0.11）。
+
+## Suricata IPS・脅威情報フィード（v0.22）
+
+- `internal/suricata` は引き続き EVE JSON を追尾し、Watcher は EVE ログの
+  利用可否・読み取り可否をエンジンへ通知します（`SetSuricataInspectionHealth`）。
+- `config.SuricataConfig` に `mode`（`ids`/`ips`）と `failure_policy`
+  （`pass`/`drop`）を追加しました。IPS モードの `HandleSuricataAlert` は
+  `block-timeout` 期限付きの 5-tuple フローブロックを登録し（`SetFlowBlocks`）、
+  `block-alerts` は引き続き送信元ブロックを追加します。
+- エンジンは検査状態を保持し、IPS モードかつ `failure-policy drop` で検査利用不可の
+  場合に VPP プラグインの検査ドロップゲート（`SetInspectionPolicy`）を適用します。
+  状態変化はログ、メトリクス、`show security suricata`／`show system status` に
+  反映します。
+- `config.ThreatFeeds` と `internal/threatfeed` がプレーンテキストの IPv4/IPv6/CIDR
+  フィードを取得・解析します。`Engine.PollThreatFeeds` は期限の来たフィードを更新し、
+  前回の正常エントリをデーモン状態へ保存し、取得／解析失敗時は保持して通知し、
+  プラグインの送信元ブロックリストを同期します。
+- `arca_fw` プラグインの送信元ブロックリストは IPv4/IPv6 プレフィックス（CIDR、最大
+  4096 件）を保持し、IPv4/IPv6 prerouting で確認する 1024 件の 5-tuple フローブロック
+  リストと、インライン検査フェイルクローズ時に通過通信を破棄する `inspection_drop`
+  ゲートを追加しました。
 
 ## IPsec（v0.8、v0.21 拡張）
 

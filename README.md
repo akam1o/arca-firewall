@@ -182,6 +182,22 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### Suricata inline IPS and threat intelligence feeds (v0.22)
+
+- Suricata `mode ids|ips`: IDS mode logs alerts and passes traffic unless
+  `block-alerts` blocks the source; IPS mode blocks the triggering 5-tuple flow
+  in the VPP plugin (IPv4/IPv6 prerouting) with `block-timeout` expiry.
+- `failure-policy pass|drop` controls forwarding when inline inspection (EVE
+  log availability) is unavailable; the daemon logs/notifies, exposes health in
+  `show security suricata`/status/metrics, and applies the plugin inspection
+  drop gate for fail-closed IPS.
+- Threat intelligence feeds: `set security threat-feed <name> url <url>
+  [interval <seconds>]` fetches IPv4/IPv6/CIDR lists, installs them into the
+  plugin blocklist (CIDR-aware, up to 4096 entries), persists the last good
+  entries, and retains them on update/parse failure with error notification.
+- See [docs/suricata.md](docs/suricata.md) and
+  [docs/threat-feeds.md](docs/threat-feeds.md).
+
 ### IPsec NAT-T, certificate authentication, IPv6 and multiple traffic selectors (v0.21)
 
 - IPv4/IPv6 IKEv2 endpoints and traffic selectors, including IPv4-in-IPv6 and
@@ -217,13 +233,15 @@ implementation structure.
 - See [docs/management.md](docs/management.md) for configuration, verification
   and limitations.
 
-### Suricata EVE JSON integration (v0.10)
+### Suricata EVE JSON integration (v0.10, updated v0.22)
 
 - Tails Suricata EVE JSON alerts (`suricata` configuration section), logs them
   and exposes recent alerts via `arcafwctl show security suricata` and
   Prometheus metrics.
 - Optional automatic source blocking (`block-alerts` / `block-timeout`) using
   the VPP plugin dynamic IPv4/IPv6 blocklist with automatic expiry.
+- `mode ids|ips` adds inline IPS flow blocking and `failure-policy pass|drop`
+  handles inspection failure with notification.
 - See [docs/suricata.md](docs/suricata.md) for configuration, verification and
   limitations.
 
@@ -291,7 +309,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.21.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.22.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -451,6 +469,19 @@ arca-fw# set security nat hairpin hairpin-web from-zone trust to-zone trust prot
 ```
 arca-fw# set ipsec local-key /etc/arca-firewall/ipsec/local.key
 arca-fw# set security ipsec profile site6 zone untrust interface host-ens20 local-address 2001:db8:1::1 remote-address 2001:db8:2::1 local-subnet 2001:db8:10::/64 remote-subnet 2001:db8:20::/64 local-subnet 2001:db8:11::/64 remote-subnet 2001:db8:21::/64 auth-method rsa-sig certificate /etc/arca-firewall/ipsec/peer.pem nat-traversal true udp-encap initiator
+```
+
+### Suricata IPS and threat feeds (v0.22)
+
+```
+arca-fw# set suricata enabled true
+arca-fw# set suricata eve-log /var/log/suricata/eve.json
+arca-fw# set suricata mode ips
+arca-fw# set suricata failure-policy drop
+arca-fw# set security threat-feed badhosts url https://192.0.2.10/badhosts.txt interval 3600
+arca-fw# commit
+arca-fw# show security suricata
+arca-fw# show security threat-feed
 ```
 
 Tab completes commands, keywords and configured values; `?` lists candidates.

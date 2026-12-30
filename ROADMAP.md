@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.21.0
+## Status at v0.22.0
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -18,16 +18,15 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - Configuration revision history, audit logging with secret redaction, RBAC across CLI/NETCONF/gRPC, and a gRPC management API are implemented; see [docs/history-rbac.md](docs/history-rbac.md) (v0.19).
 - Named SNAT address pools, twice NAT and hairpin NAT are implemented with bidirectional session translation and pool-exhaustion failure accounting while preserving existing flows; see [docs/nat.md](docs/nat.md) (v0.20).
 - IPsec NAT-T and ESP over UDP, certificate (RSA signature) authentication, IPv6 endpoints/selectors, and multiple traffic-selector pairs are implemented; tunnel failure keeps protected traffic on the tunnel drop route; see [docs/ipsec.md](docs/ipsec.md) (v0.21).
+- Suricata inline IPS mode blocks the triggering 5-tuple flow with fail-open/fail-closed inspection failure handling and notification; threat intelligence feeds install IPv4/IPv6/CIDR source blocks and retain the last good feed on update failure; see [docs/suricata.md](docs/suricata.md) and [docs/threat-feeds.md](docs/threat-feeds.md) (v0.22).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
-- Suricata EVE JSON alerts can trigger temporary source IP blocks after detection. Inline IPS to block the triggering packet is planned for v0.22.
 
-## Proposed milestones from v0.22
+## Proposed milestones from v0.23
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.22 | Suricata inline IPS, threat intelligence feeds | Log and pass the same test traffic in IDS mode and block it in IPS mode. Verify forwarding policy and notification on inspection failure and retain the last good feed on update failure. |
 | v0.23 | Web UI, dashboard, session viewer | Let read-only users trace sessions to rules and NAT mappings while denying configuration changes. |
 | v0.24 | REST API, Terraform, Ansible | Reapplying identical configuration produces no changes. Invalid updates leave the running configuration intact. |
 | v0.25 | FRR integration, BGP, OSPF, BFD | Verify route learning, withdrawal and convergence after failure. Apply the correct zone policy after route changes. |

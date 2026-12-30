@@ -1,10 +1,11 @@
-# Suricata EVE JSON integration (v0.10)
+# Suricata EVE JSON integration (v0.10, updated v0.22)
 
 English | [日本語](suricata.ja.md)
 
 v0.10 integrates Suricata alerts into arca-firewall by tailing Suricata's EVE
 JSON log (`eve.json`) and optionally blocking the alert source address in the
-VPP data plane for a configurable time.
+VPP data plane for a configurable time. v0.22 adds inline IPS mode (blocking
+the triggering flow) and an inspection failure policy with notification.
 
 ## Configuration
 
@@ -13,7 +14,9 @@ Suricata integration is configured in the firewall configuration:
 ```
 arca-fw# set suricata enabled true
 arca-fw# set suricata eve-log /var/log/suricata/eve.json
-arca-fw# set suricata block-alerts true
+arca-fw# set suricata mode ips
+arca-fw# set suricata failure-policy drop
+arca-fw# set suricata block-alerts false
 arca-fw# set suricata block-timeout 300
 arca-fw# commit
 ```
@@ -22,14 +25,16 @@ arca-fw# commit
 | --- | --- | --- |
 | `enabled` | `false` | Enable EVE JSON ingestion |
 | `eve-log` | `/var/log/suricata/eve.json` | Absolute path to Suricata EVE JSON log |
-| `block-alerts` | `false` | Automatically block the alert source IP |
-| `block-timeout` | `300` | Source block lifetime in seconds (1-86400) |
+| `block-alerts` | `false` | Automatically block the alert source IP (in both IDS and IPS modes) |
+| `block-timeout` | `300` | Source/flow block lifetime in seconds (1-86400) |
+| `mode` | `ids` | `ids` logs alerts and only blocks when `block-alerts` is set; `ips` blocks the triggering 5-tuple flow |
+| `failure-policy` | `pass` | `pass` (fail open) or `drop` (fail closed) when inline inspection is unavailable in `ips` mode |
 
 `delete suricata` resets the whole section to defaults; individual fields can be
-reset with `delete suricata <enabled|eve-log|block-alerts|block-timeout>`.
+reset with `delete suricata <enabled|eve-log|block-alerts|block-timeout|mode|failure-policy>`.
 
 The same settings are available in JSON (`suricata` object) and NETCONF XML
-(`<suricata enabled="..." eve-log="..." block-alerts="..." block-timeout="..."/>`).
+(`<suricata enabled="..." eve-log="..." block-alerts="..." block-timeout="..." mode="..." failure-policy="..."/>`).
 
 Suricata is not bundled with the package (`Suggests: suricata`). Configure
 Suricata to write EVE JSON alerts to the configured path. The daemon tails the
@@ -45,51 +50,81 @@ file is truncated/rotated.
   interface.
 - Alerts are logged (`suricata alert ...`), kept in memory (last 200) for
   `show security suricata`, and counted in Prometheus metrics.
-- With `block-alerts true`, the alert source IP (IPv4 or IPv6) is added to the
-  VPP `arca_fw` plugin dynamic blocklist for `block-timeout` seconds. Repeated
-  alerts refresh the expiry. Expired blocks are removed automatically.
-- The plugin drops packets whose source IP is in the blocklist in IPv4/IPv6
-  prerouting, before session lookup. Existing sessions from that source are also
+- `mode ids` (default): alerts are logged and counted. With `block-alerts true`,
+  the alert source IP (IPv4 or IPv6) is added to the VPP `arca_fw` plugin
+  dynamic blocklist for `block-timeout` seconds. This is the v0.10 IDS
+  behavior; the same traffic continues unless blocked.
+- `mode ips`: in addition to logging, the alert's 5-tuple (protocol, source/
+  destination IP and ports) is added to the plugin flow blocklist for
+  `block-timeout` seconds, so the triggering flow and subsequent packets
+  matching that flow are dropped in IPv4/IPv6 prerouting. `block-alerts true`
+  can still be combined to block the whole source IP as well.
+- Repeated alerts refresh the expiry. Expired blocks are removed automatically.
+- The plugin drops packets matching the blocklist in IPv4/IPv6 prerouting,
+  before session lookup. Existing sessions from a blocked source/flow are also
   dropped while the block is active.
-- Blocks are in memory; they are cleared on daemon/VPP restart. At most 1024
-  source entries are held in the plugin blocklist.
+
+## Inspection failure handling
+
+In `ips` mode the daemon monitors whether the configured EVE log can be opened,
+stat'ed and read. A missing/unreadable log is reported as inspection
+unavailable:
+
+- The daemon logs `suricata inspection unavailable: <reason>` (and
+  `suricata inspection available` on recovery), increments
+  `arca_firewall_suricata_inspection_failures_total`, and shows the state in
+  `show security suricata` / `show system status` and Prometheus metrics.
+- `failure-policy pass` (default) keeps normal forwarding when inspection is
+  unavailable (fail open).
+- `failure-policy drop` installs the VPP plugin inspection drop gate
+  (`arca-fw inspection drop`), dropping all transit IPv4/IPv6 traffic until the
+  log becomes readable again (fail closed). IDS mode never applies the drop
+  gate.
 
 ## Status and metrics
 
-- `arcafwctl show security suricata` displays configuration, recent alerts and
-  currently blocked sources with expiry.
-- `arcafwctl show system status` includes Suricata alert/blocked counts when
-  enabled.
-- VPP CLI: `vppctl arca-fw show blocks` lists active blocks.
+- `arcafwctl show security suricata` displays mode, failure policy, inspection
+  health, configuration, recent alerts, blocked sources and blocked flows.
+- `arcafwctl show system status` includes Suricata mode/inspection and
+  alert/block/flow counts when enabled.
+- VPP CLI: `vppctl arca-fw show blocks`, `vppctl arca-fw show flow-blocks` and
+  `vppctl arca-fw show inspection` show the plugin state.
 - Prometheus metrics:
   - `arca_firewall_suricata_alerts_total{signature="...",category="...",severity="..."}`
   - `arca_firewall_suricata_blocked_sources`
   - `arca_firewall_suricata_blocks_total`
+  - `arca_firewall_suricata_blocked_flows`
+  - `arca_firewall_suricata_flow_blocks_total`
+  - `arca_firewall_suricata_inspection_healthy`
+  - `arca_firewall_suricata_inspection_failures_total`
+  - `arca_firewall_suricata_mode{mode="ids|ips"}`
 
-## Verification (v0.10)
+## Verification (v0.22)
 
-Verified on Debian 13 amd64 with the v0.10.0 package and VPP 26.10:
-
-- Enabled Suricata integration with `eve-log /var/log/suricata/eve.json`,
-  `block-alerts true`, `block-timeout 5`.
-- Appended a Suricata EVE alert with source `10.10.1.10`; the daemon logged the
-  alert, incremented metrics, and `show security suricata` displayed the alert
-  and blocked source.
-- `vppctl arca-fw show blocks` showed `BLOCK 10.10.1.10`; HTTPS traffic from
-  `10.10.1.10` through the firewall was dropped.
-- After the 5-second timeout the daemon logged `suricata unblock source`, the
-  blocklist was empty, and HTTPS traffic recovered.
+- Automated tests verify IDS mode logs and passes traffic without adding flow
+  blocks, IPS mode blocks the triggering flow, `block-alerts` source blocking
+  still works, inspection health changes toggle the drop gate only in IPS mode
+  with `failure-policy drop`, and flow blocks expire.
+- Watcher tests verify EVE log availability is reported to the engine.
+- Plugin changes (CIDR-aware source blocks, flow blocklist, inspection drop
+  gate) are built against VPP 26.10 headers.
 
 ## Known limitations
 
-- Integration is IDS/log-driven (EVE JSON tailing), not inline IPS: Suricata
-  itself must inspect traffic (for example via a mirror/TAP or its own capture
-  setup). arca-firewall does not embed Suricata or mirror VPP traffic to it.
-- All `alert`/`drop` events are treated equally; there is no per-signature or
-  per-severity filtering for automatic blocking yet.
+- Integration remains EVE-log-driven: Suricata must inspect traffic via a
+  mirror/TAP or its own capture setup. arca-firewall does not embed Suricata or
+  mirror VPP traffic to it.
+- "Inline IPS" blocks the triggering 5-tuple (and optionally the source IP)
+  after the EVE alert is observed, rather than holding the packet for synchronous
+  Suricata verdicts. Detection latency is bounded by Suricata's alert output and
+  the daemon's 500 ms EVE polling interval.
+- Inspection health is based on EVE log availability/readability, not a
+  Suricata process heartbeat; a running Suricata with a readable but stalled log
+  is considered available.
 - Blocks are in-memory only and are not persisted across daemon/VPP restarts or
   synchronized over HA.
-- The plugin blocklist is limited to 1024 entries; additional blocks fail with
-  an error logged by the daemon.
-- Blocking is source-IP based; alert metadata (destination, port, signature) is
-  recorded but not used in the drop decision.
+- The plugin source blocklist supports IPv4/IPv6 addresses and CIDRs up to 4096
+  entries; additional blocks fail with an error logged by the daemon. Flow
+  blocks are limited to 1024 entries.
+- Blocking is source/flow based; per-signature or per-severity filtering is not
+  implemented.

@@ -4,7 +4,7 @@
 
 arca-firewall は、ゾーン間の通信をセッション単位で制御する Linux 向けファイアウォールを目指す。最初の利用例は、社内ネットワークから外部への HTTPS 接続とその応答を許可し、外部からの新規接続を拒否する構成とする。
 
-## v0.21.0 時点の実装状況
+## v0.22.0 時点の実装状況
 
 単体構成に加え、[HA](docs/ha.ja.md)、[拠点間 IPsec](docs/ipsec.ja.md)、[NETCONF](docs/netconf.ja.md)、[Suricata 連携](docs/suricata.ja.md) を実装した。現状の主な制約と対応予定は以下のとおり。
 
@@ -18,16 +18,15 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 - 設定リビジョン履歴、シークレットを伏せた監査ログ、CLI／NETCONF／gRPC 共通の RBAC、gRPC 管理 API を実装した。詳細は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照（v0.19）。
 - 名前付き SNAT アドレスプール、Twice NAT、ヘアピン NAT を実装し、双方向のセッション変換と、既存フローを維持したプール枯渇時の変換失敗計上に対応した。詳細は [docs/nat.ja.md](docs/nat.ja.md) を参照（v0.20）。
 - IPsec の NAT-T／ESP over UDP、証明書（RSA 署名）認証、IPv6 端点・セレクタ、複数トラフィックセレクタペアを実装した。トンネル停止時は保護対象通信をトンネルの drop ルートに留める。詳細は [docs/ipsec.ja.md](docs/ipsec.ja.md) を参照（v0.21）。
+- Suricata インライン IPS モードは検知した 5-tuple フローを遮断し、検査障害時のフェイルオープン／フェイルクローズと通知に対応する。脅威情報フィードは IPv4/IPv6/CIDR の送信元ブロックを登録し、更新失敗時に前回の正常データを保持する。詳細は [docs/suricata.ja.md](docs/suricata.ja.md) と [docs/threat-feeds.ja.md](docs/threat-feeds.ja.md) を参照（v0.22）。
 - VPP プラグインは複数 VPP ワーカーに対応し、共有状態をスレッドセーフに保護する。ワーカー数別のスループット、接続/秒、セッション数、p99 遅延のラボ測定結果は [docs/performance.ja.md](docs/performance.ja.md) に公開（v0.12）。HA はセッションを差分同期し、定期および失敗時に全体再同期する（v0.18）。
-- Suricata の EVE JSON を読み、検知後に送信元 IP を一時遮断できる。検知したパケット自体を止めるインライン IPS は v0.22 で扱う。
 
-## v0.22 以降の開発計画案
+## v0.23 以降の開発計画案
 
 バージョンは開発順序の目安で、リリース日は未定。設定履歴、監視、API は arca-router と操作方法を揃える方針とする。
 
 | 段階 | 開発範囲 | 完了条件 |
 | --- | --- | --- |
-| v0.22 | Suricata インライン IPS、脅威情報フィード | 同じ試験通信を IDS では記録して通し、IPS では遮断する。検査停止時の転送方針と通知、フィード更新失敗時の前回データ保持を検証する |
 | v0.23 | Web UI、ダッシュボード、セッション表示 | 閲覧権限でセッションから適用ルールと NAT 変換を追跡でき、設定変更は拒否される |
 | v0.24 | REST API、Terraform、Ansible | 同じ設定を再適用しても差分が生じず、無効な変更は稼働設定に影響を与えない |
 | v0.25 | FRR 連携、BGP、OSPF、BFD | 経路の学習・撤回と障害時の収束を確認し、経路変更後も正しいゾーンポリシーを適用する |

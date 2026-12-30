@@ -161,6 +161,21 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### Suricata インライン IPS・脅威情報フィード（v0.22）
+
+- Suricata `mode ids|ips`: IDS はアラートを記録し `block-alerts` 指定時のみ送信元を
+  遮断、IPS は検知した 5-tuple フローを VPP プラグイン（IPv4/IPv6 prerouting）で
+  `block-timeout` 秒間遮断します。
+- `failure-policy pass|drop` でインライン検査（EVE ログの利用可否）が不能な場合の
+  転送方針を設定。デーモンはログ／通知、`show security suricata`／status／メトリクスで
+  状態を表示し、フェイルクローズ IPS ではプラグインの検査ドロップゲートを適用します。
+- 脅威情報フィード: `set security threat-feed <name> url <url> [interval <seconds>]`
+  で IPv4/IPv6/CIDR リストを取得し、プラグインのブロックリスト（CIDR 対応、最大 4096
+  件）へ登録します。前回の正常エントリを保存し、更新／解析失敗時は保持してエラーを
+  通知します。
+- 詳細は [docs/suricata.ja.md](docs/suricata.ja.md) と
+  [docs/threat-feeds.ja.md](docs/threat-feeds.ja.md) を参照。
+
 ### IPsec NAT-T・証明書認証・IPv6・複数トラフィックセレクタ（v0.21）
 
 - IPv4/IPv6 の IKEv2 端点とトラフィックセレクタに対応し、IPIP トンネルで
@@ -192,12 +207,14 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   切断時に自動解放。
 - 設定、検証結果、制約は [docs/management.ja.md](docs/management.ja.md) を参照。
 
-### Suricata EVE JSON 連携（v0.10）
+### Suricata EVE JSON 連携（v0.10、v0.22 更新）
 
 - Suricata EVE JSON アラートを追尾（`suricata` 設定セクション）してログ出力し、
   `arcafwctl show security suricata` と Prometheus メトリクスで直近アラートを公開。
 - VPP プラグインの動的 IPv4/IPv6 ブロックリストと自動期限切れによる任意の送信元
   自動ブロック（`block-alerts` / `block-timeout`）。
+- `mode ids|ips` によるインライン IPS フローブロックと、`failure-policy pass|drop`
+  による検査障害時の転送方針・通知。
 - 設定、検証結果、制約は [docs/suricata.ja.md](docs/suricata.ja.md) を参照。
 
 ### NETCONF over SSH（v0.9）
@@ -260,7 +277,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.21.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.22.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -417,6 +434,19 @@ arca-fw# set security nat hairpin hairpin-web from-zone trust to-zone trust prot
 ```
 arca-fw# set ipsec local-key /etc/arca-firewall/ipsec/local.key
 arca-fw# set security ipsec profile site6 zone untrust interface host-ens20 local-address 2001:db8:1::1 remote-address 2001:db8:2::1 local-subnet 2001:db8:10::/64 remote-subnet 2001:db8:20::/64 local-subnet 2001:db8:11::/64 remote-subnet 2001:db8:21::/64 auth-method rsa-sig certificate /etc/arca-firewall/ipsec/peer.pem nat-traversal true udp-encap initiator
+```
+
+### Suricata IPS・脅威情報フィード（v0.22）
+
+```
+arca-fw# set suricata enabled true
+arca-fw# set suricata eve-log /var/log/suricata/eve.json
+arca-fw# set suricata mode ips
+arca-fw# set suricata failure-policy drop
+arca-fw# set security threat-feed badhosts url https://192.0.2.10/badhosts.txt interval 3600
+arca-fw# commit
+arca-fw# show security suricata
+arca-fw# show security threat-feed
 ```
 
 Tab はコマンド・キーワード・設定済みの値を補完し、`?` は候補を一覧表示します。

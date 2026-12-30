@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.21)
+## Supported platforms (v0.22)
 
 | Component | Supported |
 | --- | --- |
@@ -142,6 +142,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   `ipsec_local_key` fields; IPv6 endpoints/selectors are now accepted, and
   `set ipsec local-key` / `delete ipsec local-key` are added. Existing IPv4 PSK
   profiles remain valid. See [ipsec.md](ipsec.md).
+- v0.22 adds additive Suricata `mode` (`ids`/`ips`) and `failure_policy`
+  (`pass`/`drop`) fields, `threat_feeds` configuration, `set security
+  threat-feed` commands, `show security threat-feed`, and plugin directives for
+  CIDR source blocks, flow blocks and inspection failure handling. Existing
+  Suricata IDS configuration and plugin commands remain valid. See
+  [suricata.md](suricata.md) and [threat-feeds.md](threat-feeds.md).
 
 ## Known limitations
 
@@ -169,10 +175,14 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   management connections in nftables and the NETCONF server; configuration locks
   are in-memory per daemon and not HA-synchronized. See
   [management.md](management.md).
-- Suricata integration is EVE JSON tailing (IDS/log-driven) with optional
-  in-memory source-IP blocking in the VPP plugin; it does not embed Suricata or
-  mirror traffic, blocks are not persisted/HA-synced, and all alert/drop events
-  are treated equally. See [suricata.md](suricata.md).
+- Suricata integration is EVE JSON tailing; IPS mode blocks the triggering
+  5-tuple flow (and optionally the source IP) after the alert is observed rather
+  than holding packets for synchronous verdicts. Inspection health is based on
+  EVE log availability/readability. It does not embed Suricata or mirror
+  traffic, blocks are not persisted/HA-synced, and all alert/drop events are
+  treated equally. Threat feeds are plain-text IP/CIDR blocklists with local
+  state caching and no HA synchronization. See [suricata.md](suricata.md) and
+  [threat-feeds.md](threat-feeds.md).
 - VPP data interfaces and addresses are configured by
   `arca-firewall-vpp-ifaces.service` from `/etc/arca-firewall/vpp-ifaces.conf`
   (or externally); if VPP restarts, the setup unit recreates them and the
