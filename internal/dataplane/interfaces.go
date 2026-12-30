@@ -362,8 +362,13 @@ func trailingID(name string) int {
 }
 
 // reconcileInterfaces creates/restores configured VPP interfaces, addresses,
-// MTU, VLAN subinterfaces, aggregates and tunnels before policy is loaded.
+// MTU, VLAN subinterfaces, aggregates, tunnels and bridge domains before policy
+// is loaded.
 func (d *VPPDataPlane) reconcileInterfaces(cfg config.Config) error {
+	return d.reconcileInterfacesWithPrevious(cfg, config.Config{})
+}
+
+func (d *VPPDataPlane) reconcileInterfacesWithPrevious(cfg, previous config.Config) error {
 	plans := buildInterfacePlans(cfg)
 	if len(plans) == 0 {
 		return nil
@@ -497,6 +502,59 @@ func (d *VPPDataPlane) reconcileInterfaces(cfg config.Config) error {
 			}
 		}
 	}
+	if err := d.reconcileBridgeDomains(cfg, previous); err != nil {
+		return err
+	}
+	return nil
+}
+
+func bridgeMembership(cfg config.Config) map[string]int {
+	out := map[string]int{}
+	for _, bd := range cfg.BridgeDomains {
+		if bd == nil {
+			continue
+		}
+		for _, member := range bd.Members {
+			out[member] = bd.DomainID
+		}
+	}
+	return out
+}
+
+// reconcileBridgeDomains attaches bridge-domain members in VPP and detaches
+// interfaces that were removed from a previously committed bridge domain.
+// Each bridge domain is provisioned as a separate VPP L2 bridge, preserving
+// VLAN isolation when members are dot1q subinterfaces.
+func (d *VPPDataPlane) reconcileBridgeDomains(cfg, previous config.Config) error {
+	desired := bridgeMembership(cfg)
+	old := bridgeMembership(previous)
+	for member, oldID := range old {
+		if newID, ok := desired[member]; ok && newID == oldID {
+			continue
+		}
+		if err := d.vppCommand("set", "interface", "l3", member); err != nil && !benignVPPError(err) {
+			return fmt.Errorf("detach bridge member %s: %w", member, err)
+		}
+	}
+	type attach struct {
+		member string
+		id     int
+	}
+	attaches := make([]attach, 0, len(desired))
+	for member, id := range desired {
+		attaches = append(attaches, attach{member: member, id: id})
+	}
+	sort.Slice(attaches, func(i, j int) bool {
+		if attaches[i].id != attaches[j].id {
+			return attaches[i].id < attaches[j].id
+		}
+		return attaches[i].member < attaches[j].member
+	})
+	for _, a := range attaches {
+		if err := d.vppCommand("set", "interface", "l2", "bridge", a.member, strconv.Itoa(a.id)); err != nil && !benignVPPError(err) {
+			return fmt.Errorf("attach bridge member %s to domain %d: %w", a.member, a.id, err)
+		}
+	}
 	return nil
 }
 
@@ -506,7 +564,7 @@ func (d *VPPDataPlane) reconcileInterfaces(cfg config.Config) error {
 func (d *VPPDataPlane) RecoverInterfaces(cfg config.Config) error {
 	plans := buildInterfacePlans(cfg)
 	if len(plans) == 0 {
-		return nil
+		return d.reconcileBridgeDomains(cfg, config.Config{})
 	}
 	live, err := d.showInterfaceNames()
 	if err != nil {
@@ -531,7 +589,7 @@ func (d *VPPDataPlane) RecoverInterfaces(cfg config.Config) error {
 	if !missing && pluginOK {
 		return nil
 	}
-	if err := d.reconcileInterfaces(cfg); err != nil {
+	if err := d.reconcileInterfacesWithPrevious(cfg, config.Config{}); err != nil {
 		return err
 	}
 	if missing || !pluginOK {

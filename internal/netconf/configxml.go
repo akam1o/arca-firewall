@@ -20,6 +20,7 @@ type XMLConfig struct {
 	Schedules        XMLSchedules        `xml:"schedules"`
 	VLANs            XMLVLANs            `xml:"vlans"`
 	InterfaceConfigs XMLInterfaceConfigs `xml:"interface-configs"`
+	BridgeDomains    XMLBridgeDomains    `xml:"bridge-domains"`
 	Bonds            XMLBonds            `xml:"bonds"`
 	VRFs             XMLVRFs             `xml:"vrfs"`
 	InterfaceVRFs    XMLInterfaceVRFs    `xml:"interface-vrfs"`
@@ -261,6 +262,14 @@ type XMLInterfaceConfig struct {
 	Aggregate     string             `xml:"aggregate,attr,omitempty"`
 	Tunnel        *XMLTunnel         `xml:"tunnel,omitempty"`
 	Units         []XMLInterfaceUnit `xml:"unit,omitempty"`
+}
+type XMLBridgeDomain struct {
+	Name     string   `xml:"name,attr"`
+	DomainID int      `xml:"domain-id,attr"`
+	Members  []string `xml:"interface,omitempty"`
+}
+type XMLBridgeDomains struct {
+	BridgeDomain []XMLBridgeDomain `xml:"bridge-domain"`
 }
 type XMLInterfaceConfigs struct {
 	Interface []XMLInterfaceConfig `xml:"interface"`
@@ -760,6 +769,12 @@ func ConfigToXML(c config.Config) XMLConfig {
 		x.InterfaceConfigs.Interface = append(x.InterfaceConfigs.Interface, xc)
 	}
 	keys = keys[:0]
+	for _, name := range sortedMapKeysGeneric(c.BridgeDomains) {
+		bd := c.BridgeDomains[name]
+		if bd != nil {
+			x.BridgeDomains.BridgeDomain = append(x.BridgeDomains.BridgeDomain, XMLBridgeDomain{Name: name, DomainID: bd.DomainID, Members: append([]string(nil), bd.Members...)})
+		}
+	}
 	for k := range c.Bonds {
 		keys = append(keys, k)
 	}
@@ -1155,6 +1170,9 @@ func ConfigFromXML(x XMLConfig) config.Config {
 			}
 		}
 		c.InterfaceConfigs[xc.Name] = ic
+	}
+	for _, bd := range x.BridgeDomains.BridgeDomain {
+		c.BridgeDomains[bd.Name] = &config.BridgeDomain{Name: bd.Name, DomainID: bd.DomainID, Members: append([]string(nil), bd.Members...)}
 	}
 	for _, b := range x.Bonds.Bond {
 		c.Bonds[b.Name] = config.BondSpec{Mode: b.Mode, Members: append([]string(nil), b.Members...), Junos: b.Junos}

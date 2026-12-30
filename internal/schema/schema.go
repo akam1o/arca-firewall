@@ -766,6 +766,10 @@ func build() *Node {
 		auth,
 		snmp,
 	)
+	bridgeDomain := inst("bridge-domain", "name", "", "transparent bridge domain",
+		alias(leaf("domain-id", "id", "", "VPP bridge domain ID"), "id"),
+		alias(trailingLeaf("interface", "interface...", "interfaces", "bridge member interfaces"), "interfaces"),
+	)
 
 	legacyZone := legacy(inst("zone", "zone", "zones", "legacy zone alias"))
 	legacyInterface := legacy(inst("interface", "interface", "interfaces", "legacy interface alias",
@@ -798,6 +802,7 @@ func build() *Node {
 		security,
 		applications,
 		interfaces,
+		bridgeDomain,
 		vrf,
 		telemetry,
 		routing,

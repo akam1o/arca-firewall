@@ -110,7 +110,7 @@ func (d *VPPDataPlane) Apply(cfg, previous config.Config) error {
 		d.ipsecDirty = true
 		return err
 	}
-	if err := d.reconcileInterfaces(cfg); err != nil {
+	if err := d.reconcileInterfacesWithPrevious(cfg, previous); err != nil {
 		d.ipsecDirty = true
 		return err
 	}
@@ -326,6 +326,24 @@ func RenderVPPConfigAt(cfg config.Config, now time.Time) string {
 	}
 	for _, p := range profiles {
 		fmt.Fprintf(&b, "IPSEC_LOCAL %s %s\n", p.LocalAddress, p.RemoteAddress)
+	}
+	bdNames := make([]string, 0, len(cfg.BridgeDomains))
+	for name := range cfg.BridgeDomains {
+		bdNames = append(bdNames, name)
+	}
+	sort.Strings(bdNames)
+	for _, name := range bdNames {
+		bd := cfg.BridgeDomains[name]
+		if bd == nil || bd.DomainID == 0 {
+			continue
+		}
+		members := append([]string(nil), bd.Members...)
+		sort.Strings(members)
+		if len(members) == 0 {
+			fmt.Fprintf(&b, "BRIDGE %s %d\n", name, bd.DomainID)
+		} else {
+			fmt.Fprintf(&b, "BRIDGE %s %d %s\n", name, bd.DomainID, strings.Join(members, ","))
+		}
 	}
 
 	for _, p := range cfg.Policies {

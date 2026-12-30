@@ -23,6 +23,7 @@
 #include <vnet/ip/ip4_inlines.h>
 #include <vnet/ip/ip_packet.h>
 #include <vnet/udp/udp.h>
+#include <vnet/l2/l2_in_out_feat_arc.h>
 #include <vnet/tcp/tcp.h>
 #include <vpp/app/version.h>
 #include <vppinfra/lock.h>
@@ -1354,6 +1355,28 @@ load_config_file (const char *path, char *err, int err_len)
       }
       next->zone_by_iface[idx] = (u32) z;
       next->vrf_by_iface[idx] = (u16) vrf;
+    } else if (strcmp (toks[0], "BRIDGE") == 0 && (nt == 3 || nt == 4)) {
+      u32 bd_id = (u32) strtoul (toks[2], NULL, 10);
+      if (bd_id < 1 || bd_id > 16777215) {
+        snprintf (err, err_len, "line %d: invalid bridge domain id", lineno);
+        rc = -1;
+        break;
+      }
+      if (nt == 4) {
+        char members[4096];
+        snprintf (members, sizeof (members), "%s", toks[3]);
+        char *msave = NULL;
+        for (char *m = strtok_r (members, ",", &msave); m; m = strtok_r (NULL, ",", &msave)) {
+          u32 idx;
+          if (iface_sw_if_index (m, &idx) != 0) {
+            snprintf (err, err_len, "line %d: bridge member %s not found", lineno, m);
+            rc = -1;
+            break;
+          }
+        }
+        if (rc != 0)
+          break;
+      }
     } else if (strcmp (toks[0], "RULE") == 0 && nt == 9) {
       if (next->n_rules >= ARCA_MAX_RULES) {
         snprintf (err, err_len, "line %d: too many rules", lineno);
@@ -1644,6 +1667,10 @@ load_config_file (const char *path, char *err, int err_len)
     vnet_feature_enable_disable ("ip6-unicast", "arca-fw-prerouting-v6", sw->sw_if_index, 1, 0, 0);
     vnet_feature_enable_disable ("ip6-output", "arca-fw-postrouting-v6", sw->sw_if_index, 0, 0, 0);
     vnet_feature_enable_disable ("ip6-output", "arca-fw-postrouting-v6", sw->sw_if_index, 1, 0, 0);
+    vnet_l2_feature_enable_disable ("l2-output-ip4", "arca-fw-l2-ip4", sw->sw_if_index, 0, 0, 0);
+    vnet_l2_feature_enable_disable ("l2-output-ip4", "arca-fw-l2-ip4", sw->sw_if_index, 1, 0, 0);
+    vnet_l2_feature_enable_disable ("l2-output-ip6", "arca-fw-l2-ip6", sw->sw_if_index, 0, 0, 0);
+    vnet_l2_feature_enable_disable ("l2-output-ip6", "arca-fw-l2-ip6", sw->sw_if_index, 1, 0, 0);
   }
   return 0;
 }
@@ -2860,6 +2887,431 @@ VNET_FEATURE_INIT (arca_fw_postrouting_feature, static) = {
   .arc_name = "ip4-output",
   .node_name = "arca-fw-postrouting",
   .runs_before = VNET_FEATURES ("ip4-dvr-reinject", "interface-output"),
+};
+
+
+/* ---------------- transparent L2 bridge firewall ---------------- */
+
+static int
+l2_ip_offset (vlib_main_t *vm, vlib_buffer_t *b, u16 want_ethertype, int *l3_off)
+{
+  u32 len = vlib_buffer_length_in_chain (vm, b);
+  if (len < 14)
+    return -1;
+  u8 *p = vlib_buffer_get_current (b);
+  u16 et = ((u16) p[12] << 8) | p[13];
+  int off = 14;
+  while ((et == 0x8100 || et == 0x88a8 || et == 0x9100) && off + 4 <= (int) len) {
+    et = ((u16) p[off + 2] << 8) | p[off + 3];
+    off += 4;
+  }
+  if (et != want_ethertype)
+    return -1;
+  *l3_off = off;
+  return 0;
+}
+
+static uword
+arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
+{
+  u32 n = frame->n_vectors;
+  u32 *from = vlib_frame_vector_args (frame);
+  u16 *nexts = clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
+  u32 now = arca_now ();
+  for (u32 i = 0; i < n; i++) {
+    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+    vnet_feature_next_u16 (&nexts[i], b);
+    u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
+    u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
+    if (rx == ~0u || tx == ~0u || rx >= ARCA_MAX_IFACES || tx >= ARCA_MAX_IFACES) {
+      nexts[i] = 0;
+      continue;
+    }
+    int l3_off = 0;
+    if (l2_ip_offset (vm, b, 0x0800, &l3_off) != 0) {
+      nexts[i] = 0;
+      continue;
+    }
+    ip4_header_t *ip4;
+    u8 proto;
+    u32 src, dst;
+    u16 sport, dport;
+    int has_ports;
+    u8 tcp_flags;
+    if (parse_packet (b, l3_off, &ip4, &proto, &src, &dst, &sport, &dport, &has_ports, &tcp_flags) != 0) {
+      nexts[i] = 0;
+      continue;
+    }
+    u8 src_b[4], dst_b[4];
+    u32_to_bytes (src, src_b);
+    u32_to_bytes (dst, dst_b);
+    int shard = (int) shard_for_packet (4, proto, src_b, dst_b, sport, dport);
+    arca_shard_t *sh = &fw_main.shards[shard];
+    clib_spinlock_lock (&sh->lock);
+    if (fw_main.lease_active && now > fw_main.lease_until) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    if (fw_main.inspection_drop) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    if (block_lookup (4, src_b) || flow_block_lookup (4, proto, src_b, dst_b, sport, dport)) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    u16 from_vrf = rx < ARCA_MAX_IFACES ? fw_main.vrf_by_iface[rx] : 0;
+    u16 to_vrf = tx < ARCA_MAX_IFACES ? fw_main.vrf_by_iface[tx] : 0;
+    u8 from_zone = rx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[rx] : 0;
+    u8 to_zone = tx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[tx] : 0;
+    if (zone_anti_spoof_drop (sh, from_zone, 4, src_b)) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    arca_key_t k;
+    make_key4 (src, dst, sport, dport, proto, from_vrf, &k);
+    u64 val = 0;
+    int owner_sh = -1, sidx = -1;
+    u32 gen = 0;
+    arca_session_t *s = NULL;
+    if (hash_lookup (&k, &val) && unpack_session_val (val, &owner_sh, &sidx, &gen)) {
+      if (owner_sh != shard) {
+        clib_spinlock_unlock (&sh->lock);
+        shard = owner_sh;
+        sh = &fw_main.shards[shard];
+        clib_spinlock_lock (&sh->lock);
+      }
+      arca_session_t *cand = &sh->sessions[sidx];
+      if (cand->used && cand->gen == gen && cand->family == 4 && !fw_session_expired (cand, now)) {
+        s = cand;
+      } else if (cand->used && cand->gen == gen && fw_session_expired (cand, now)) {
+        fw_session_free (shard, sidx);
+      } else {
+        hash_del (&k);
+      }
+    }
+    if (s) {
+      int forward = (src == s->o_src && dst == s->o_dst &&
+                     sport == s->o_sport && dport == s->o_dport);
+      if (!forward)
+        s->seen_reply = 1;
+      s->packets++;
+      s->bytes += vlib_buffer_length_in_chain (vm, b);
+      s->last_seen = now;
+      s->timeout = fw_session_timeout (s->proto, s->seen_reply);
+      fw_session_tcp_event (shard, sidx, forward, tcp_flags);
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    if (!from_zone || !to_zone) {
+      sh->default_drops++;
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    if (!zone_packet_allow (sh, from_zone, now) ||
+        !screen_allow (sh, from_zone, 4, src_b, dst_b, proto, sport, dport, tcp_flags, now)) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    int matched = -1;
+    for (int r = 0; r < fw_main.n_rules; r++) {
+      if (rule_matches (&fw_main.rules[r], from_zone, to_zone, proto, dport, 4, src_b, dst_b)) {
+        matched = r;
+        break;
+      }
+    }
+    if (matched < 0) {
+      sh->default_drops++;
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    arca_rule_t *rule = &fw_main.rules[matched];
+    sh->rule_hits[matched]++;
+    if (!rule->action) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    if (ARCA_SESSION_LIMIT_REACHED ()) {
+      fw_sessions_cleanup (shard, now);
+      if (ARCA_SESSION_LIMIT_REACHED ()) {
+        sh->session_limit_drops++;
+        nexts[i] = 0;
+        clib_spinlock_unlock (&sh->lock);
+        continue;
+      }
+    }
+    if (!zone_session_allow (sh, from_zone, now)) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    int idx = fw_session_alloc (shard);
+    if (idx < 0) {
+      sh->session_limit_drops++;
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    s = &sh->sessions[idx];
+    memset (s, 0, sizeof (*s));
+    s->used = 1;
+    s->gen = ++sh->next_gen;
+    s->family = 4;
+    s->proto = proto;
+    s->from_zone = from_zone;
+    s->to_zone = to_zone;
+    s->from_vrf = from_vrf;
+    s->to_vrf = to_vrf;
+    s->o_src = s->t_src = src;
+    s->o_dst = s->t_dst = dst;
+    s->o_sport = s->t_sport = sport;
+    s->o_dport = s->t_dport = dport;
+    s->last_seen = now;
+    s->timeout = fw_session_timeout (proto, 0);
+    s->packets = 1;
+    s->bytes = vlib_buffer_length_in_chain (vm, b);
+    snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
+    fw_session_mark_active (shard, from_zone);
+    fw_session_add_keys (shard, idx, s);
+    fw_event_add (1, s, NULL);
+    clib_spinlock_unlock (&sh->lock);
+  }
+  vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
+  clib_mem_free (nexts);
+  return n;
+}
+
+static uword
+arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
+{
+  u32 n = frame->n_vectors;
+  u32 *from = vlib_frame_vector_args (frame);
+  u16 *nexts = clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
+  u32 now = arca_now ();
+  for (u32 i = 0; i < n; i++) {
+    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+    vnet_feature_next_u16 (&nexts[i], b);
+    u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
+    u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
+    if (rx == ~0u || tx == ~0u || rx >= ARCA_MAX_IFACES || tx >= ARCA_MAX_IFACES) {
+      nexts[i] = 0;
+      continue;
+    }
+    int l3_off = 0;
+    if (l2_ip_offset (vm, b, 0x86dd, &l3_off) != 0) {
+      nexts[i] = 0;
+      continue;
+    }
+    ip6_header_t *ip6;
+    u8 proto, src[16], dst[16];
+    u16 sport, dport;
+    int has_ports;
+    u8 icmp_type, tcp_flags;
+    if (parse_packet6 (b, l3_off, &ip6, &proto, src, dst, &sport, &dport, &has_ports, &icmp_type, &tcp_flags) != 0) {
+      nexts[i] = 0;
+      continue;
+    }
+    if (proto == 58 && ((icmp_type >= 1 && icmp_type <= 4) ||
+                        (icmp_type >= 133 && icmp_type <= 136)))
+      continue; /* allow ICMPv6 errors and ND (RS/RA/NS/NA) for transparent bridging */
+    int shard = (int) shard_for_packet (6, proto, src, dst, sport, dport);
+    arca_shard_t *sh = &fw_main.shards[shard];
+    clib_spinlock_lock (&sh->lock);
+    if (fw_main.lease_active && now > fw_main.lease_until) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    if (fw_main.inspection_drop) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    if (block_lookup (6, src) || flow_block_lookup (6, proto, src, dst, sport, dport)) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    u16 from_vrf = rx < ARCA_MAX_IFACES ? fw_main.vrf_by_iface[rx] : 0;
+    u16 to_vrf = tx < ARCA_MAX_IFACES ? fw_main.vrf_by_iface[tx] : 0;
+    u8 from_zone = rx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[rx] : 0;
+    u8 to_zone = tx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[tx] : 0;
+    if (zone_anti_spoof_drop (sh, from_zone, 6, src)) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    arca_key_t k;
+    make_key6 (src, dst, sport, dport, proto, from_vrf, &k);
+    u64 val = 0;
+    int owner_sh = -1, sidx = -1;
+    u32 gen = 0;
+    arca_session_t *s = NULL;
+    if (hash_lookup (&k, &val) && unpack_session_val (val, &owner_sh, &sidx, &gen)) {
+      if (owner_sh != shard) {
+        clib_spinlock_unlock (&sh->lock);
+        shard = owner_sh;
+        sh = &fw_main.shards[shard];
+        clib_spinlock_lock (&sh->lock);
+      }
+      arca_session_t *cand = &sh->sessions[sidx];
+      if (cand->used && cand->gen == gen && cand->family == 6 && !fw_session_expired (cand, now)) {
+        s = cand;
+      } else if (cand->used && cand->gen == gen && fw_session_expired (cand, now)) {
+        fw_session_free (shard, sidx);
+      } else {
+        hash_del (&k);
+      }
+    }
+    if (s) {
+      int forward = (memcmp (src, s->o_src6, 16) == 0 && memcmp (dst, s->o_dst6, 16) == 0 &&
+                     sport == s->o_sport && dport == s->o_dport);
+      if (!forward)
+        s->seen_reply = 1;
+      s->packets++;
+      s->bytes += vlib_buffer_length_in_chain (vm, b);
+      s->last_seen = now;
+      s->timeout = fw_session_timeout (s->proto, s->seen_reply);
+      fw_session_tcp_event (shard, sidx, forward, tcp_flags);
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    if (!from_zone || !to_zone) {
+      sh->default_drops++;
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    if (!zone_packet_allow (sh, from_zone, now) ||
+        !screen_allow (sh, from_zone, 6, src, dst, proto, sport, dport, tcp_flags, now)) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    int matched = -1;
+    for (int r = 0; r < fw_main.n_rules; r++) {
+      if (rule_matches (&fw_main.rules[r], from_zone, to_zone, proto, dport, 6, src, dst)) {
+        matched = r;
+        break;
+      }
+    }
+    if (matched < 0) {
+      sh->default_drops++;
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    arca_rule_t *rule = &fw_main.rules[matched];
+    sh->rule_hits[matched]++;
+    if (!rule->action) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    if (ARCA_SESSION_LIMIT_REACHED ()) {
+      fw_sessions_cleanup (shard, now);
+      if (ARCA_SESSION_LIMIT_REACHED ()) {
+        sh->session_limit_drops++;
+        nexts[i] = 0;
+        clib_spinlock_unlock (&sh->lock);
+        continue;
+      }
+    }
+    if (!zone_session_allow (sh, from_zone, now)) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    int idx = fw_session_alloc (shard);
+    if (idx < 0) {
+      sh->session_limit_drops++;
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    s = &sh->sessions[idx];
+    memset (s, 0, sizeof (*s));
+    s->used = 1;
+    s->gen = ++sh->next_gen;
+    s->family = 6;
+    s->proto = proto;
+    s->from_zone = from_zone;
+    s->to_zone = to_zone;
+    s->from_vrf = from_vrf;
+    s->to_vrf = to_vrf;
+    memcpy (s->o_src6, src, 16);
+    memcpy (s->o_dst6, dst, 16);
+    memcpy (s->t_src6, src, 16);
+    memcpy (s->t_dst6, dst, 16);
+    s->o_sport = s->t_sport = sport;
+    s->o_dport = s->t_dport = dport;
+    s->last_seen = now;
+    s->timeout = fw_session_timeout (proto, 0);
+    s->packets = 1;
+    s->bytes = vlib_buffer_length_in_chain (vm, b);
+    snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
+    fw_session_mark_active (shard, from_zone);
+    fw_session_add_keys (shard, idx, s);
+    fw_event_add (1, s, NULL);
+    clib_spinlock_unlock (&sh->lock);
+  }
+  vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
+  clib_mem_free (nexts);
+  return n;
+}
+
+VLIB_NODE_FN (arca_fw_l2_ip4_node) (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
+{
+  return arca_fw_l2_ip4_fn (vm, node, frame);
+}
+
+VLIB_REGISTER_NODE (arca_fw_l2_ip4_node) = {
+  .name = "arca-fw-l2-ip4",
+  .vector_size = sizeof (u32),
+  .type = VLIB_NODE_TYPE_INTERNAL,
+  .n_errors = ARRAY_LEN (arca_fw_error_strings),
+  .error_strings = arca_fw_error_strings,
+  .n_next_nodes = 1,
+  .next_nodes = {
+    [0] = "error-drop",
+  },
+};
+
+VNET_FEATURE_INIT (arca_fw_l2_ip4_feature, static) = {
+  .arc_name = "l2-output-ip4",
+  .node_name = "arca-fw-l2-ip4",
+  .runs_before = VNET_FEATURES ("l2-output-feat-arc-end"),
+};
+
+VLIB_NODE_FN (arca_fw_l2_ip6_node) (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
+{
+  return arca_fw_l2_ip6_fn (vm, node, frame);
+}
+
+VLIB_REGISTER_NODE (arca_fw_l2_ip6_node) = {
+  .name = "arca-fw-l2-ip6",
+  .vector_size = sizeof (u32),
+  .type = VLIB_NODE_TYPE_INTERNAL,
+  .n_errors = ARRAY_LEN (arca_fw_error_strings),
+  .error_strings = arca_fw_error_strings,
+  .n_next_nodes = 1,
+  .next_nodes = {
+    [0] = "error-drop",
+  },
+};
+
+VNET_FEATURE_INIT (arca_fw_l2_ip6_feature, static) = {
+  .arc_name = "l2-output-ip6",
+  .node_name = "arca-fw-l2-ip6",
+  .runs_before = VNET_FEATURES ("l2-output-feat-arc-end"),
 };
 
 /* ---------------- CLI ---------------- */

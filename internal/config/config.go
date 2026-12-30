@@ -36,6 +36,7 @@ type Config struct {
 	Schedules        map[string]Schedule           `json:"schedules,omitempty"`
 	VLANs            map[string]VLANSpec           `json:"vlans,omitempty"`
 	InterfaceConfigs map[string]*InterfaceConfig   `json:"interface_configs,omitempty"`
+	BridgeDomains    map[string]*BridgeDomain      `json:"bridge_domains,omitempty"`
 	InterfaceVRFs    map[string]string             `json:"interface_vrfs,omitempty"`
 	Bonds            map[string]BondSpec           `json:"bonds,omitempty"`
 	VRFs             map[string]VRFSpec            `json:"vrfs,omitempty"`
@@ -224,6 +225,7 @@ func NewDefault() Config {
 		Schedules:        map[string]Schedule{},
 		VLANs:            map[string]VLANSpec{},
 		InterfaceConfigs: map[string]*InterfaceConfig{},
+		BridgeDomains:    map[string]*BridgeDomain{},
 		InterfaceVRFs:    map[string]string{},
 		Bonds:            map[string]BondSpec{},
 		VRFs:             map[string]VRFSpec{},
@@ -406,6 +408,7 @@ func (c Config) Clone() Config {
 			Protocols:      append([]string(nil), v.Protocols...),
 		}
 	}
+	out.BridgeDomains = c.cloneBridgeDomains()
 	out.IPsecProfiles = make([]IPsecProfile, len(c.IPsecProfiles))
 	for i, p := range c.IPsecProfiles {
 		p.TrafficSelectors = append([]IPsecTrafficSelector(nil), p.TrafficSelectors...)
@@ -707,6 +710,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validateNetwork(); err != nil {
+		return err
+	}
+	if err := c.validateBridgeDomains(); err != nil {
 		return err
 	}
 	if err := c.validateInterfaceConfigs(); err != nil {
@@ -1228,6 +1234,7 @@ func (c *Config) Normalize() {
 		c.ZoneProtections[zone] = p
 	}
 	c.normalizeInterfaceConfigs()
+	c.normalizeBridgeDomains()
 	c.NormalizeTelemetry()
 	c.NormalizeRBAC()
 	c.normalizeAuth()
@@ -1410,7 +1417,7 @@ func (c *Config) Set(args []string) error {
 		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
 		"threat-feed", "management", "policy", "nat", "vrf", "telemetry", "routing",
-		"routing-options", "protocols", "policy-options", "routing-instances")
+		"routing-options", "protocols", "policy-options", "routing-instances", "bridge-domain")
 	if err != nil {
 		return fmt.Errorf("set: %v", err)
 	}
@@ -1435,6 +1442,8 @@ func (c *Config) Set(args []string) error {
 		return c.setPolicyOptions(args[1:])
 	case "routing-instances":
 		return c.setRoutingInstances(args[1:])
+	case "bridge-domain":
+		return c.setBridgeDomain(args[1:])
 	case "system":
 		if len(args) >= 2 {
 			kw, err := resolveKeyword(args[1], "hostname", "rbac", "auth", "snmp")
@@ -2042,7 +2051,7 @@ func (c *Config) Delete(args []string) error {
 		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
 		"threat-feed", "management", "policy", "nat", "vrf", "telemetry", "routing",
-		"routing-options", "protocols", "policy-options", "routing-instances")
+		"routing-options", "protocols", "policy-options", "routing-instances", "bridge-domain")
 	if err != nil {
 		return fmt.Errorf("delete: %v", err)
 	}
@@ -2067,6 +2076,8 @@ func (c *Config) Delete(args []string) error {
 		return c.deletePolicyOptions(args[1:])
 	case "routing-instances":
 		return c.deleteRoutingInstances(args[1:])
+	case "bridge-domain":
+		return c.deleteBridgeDomain(args[1:])
 	case "system":
 		if len(args) >= 2 {
 			kw, err := resolveKeyword(args[1], "hostname", "rbac", "auth", "snmp")
@@ -2408,6 +2419,7 @@ func (c Config) Render() string {
 	c.renderAuthHuman(&b)
 	c.renderSNMPHuman(&b)
 	b.WriteString("}\n")
+	c.renderBridgeDomainsHuman(&b)
 	if c.Management != nil && len(c.Management.AllowedSources) > 0 {
 		b.WriteString("management {\n")
 		for _, src := range c.Management.AllowedSources {
