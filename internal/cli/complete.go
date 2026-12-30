@@ -223,6 +223,8 @@ func completeConfigTargets(verb string, args []string, dyn Dynamic) []Candidate 
 				c("policy", "legacy policy alias"),
 				c("zone", "legacy zone alias"),
 				c("interface", "legacy interface alias"),
+				c("interfaces", "VLAN, LACP, VRF interface settings"),
+				c("vrf", "VRF table"),
 				c("address-book", "legacy address-book alias"),
 				c("application", "legacy application alias"),
 				c("application-set", "legacy application-set alias"),
@@ -240,6 +242,8 @@ func completeConfigTargets(verb string, args []string, dyn Dynamic) []Candidate 
 			c("policy", "legacy policy alias"),
 			c("zone", "legacy zone alias"),
 			c("interface", "legacy interface alias"),
+			c("interfaces", "VLAN, LACP, VRF interface settings"),
+			c("vrf", "VRF table"),
 			c("address-book", "legacy address-book alias"),
 			c("application", "legacy application alias"),
 			c("application-set", "legacy application-set alias"),
@@ -272,6 +276,17 @@ func completeConfigTargets(verb string, args []string, dyn Dynamic) []Candidate 
 		}
 		if len(args) == 3 {
 			return values(dyn.Zones, "zone")
+		}
+	case "interfaces":
+		if len(args) == 1 {
+			return values(dyn.Interfaces, "interface")
+		}
+		if len(args) == 2 {
+			return list(c("zone", "zone assignment"), c("vrf", "VRF assignment"), c("vlan", "VLAN subinterface"), c("lacp", "LACP bond"), c("members", "bond members"))
+		}
+	case "vrf":
+		if len(args) == 2 {
+			return list(c("table", "VRF table ID"))
 		}
 	case "policy":
 		return completeLegacyPolicy(verb, args[1:], dyn)

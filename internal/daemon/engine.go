@@ -2007,6 +2007,11 @@ const helpText = `Commands:
   delete security ipsec profile <name>
   set security flow session-limit <n>
   set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
+  set vrf <name> table <id> / delete vrf <name>
+  set interfaces <iface> zone <zone> | vrf <name>
+  set interfaces <parent> vlan <id> [unit <name>] [zone <zone>] / delete interfaces <parent> vlan <id>
+  set interfaces <bond> lacp mode <active|passive|on> members <iface>... [zone <zone>]
+  delete interfaces <iface> [members <iface>... | vrf | zone]
   load set|merge|override <file|terminal>  load set-format configuration lines (CLI command)
   commit check                      validate candidate without applying
   commit                            apply candidate and make it the committed configuration
