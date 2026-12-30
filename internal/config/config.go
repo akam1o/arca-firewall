@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"net"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -50,6 +49,7 @@ type Config struct {
 	IPsecProfiles   []IPsecProfile            `json:"ipsec_profiles,omitempty"`
 	IPsecLocalKey   string                    `json:"ipsec_local_key,omitempty"`
 	Suricata        SuricataConfig            `json:"suricata"`
+	ThreatFeeds     map[string]ThreatFeed     `json:"threat_feeds,omitempty"`
 	Management      *ManagementConfig         `json:"management,omitempty"`
 	Policies        []Policy                  `json:"policies,omitempty"`
 	Flow            Flow                      `json:"flow"`
@@ -113,15 +113,20 @@ func (p IPsecProfile) TunnelInterface() string {
 // SuricataConfig configures Suricata EVE JSON alert ingestion and optional
 // automatic source blocking.
 type SuricataConfig struct {
-	Enabled      bool   `json:"enabled"`
-	EveLog       string `json:"eve_log"`
-	BlockAlerts  bool   `json:"block_alerts"`
-	BlockTimeout int    `json:"block_timeout"`
+	Enabled       bool   `json:"enabled"`
+	EveLog        string `json:"eve_log"`
+	BlockAlerts   bool   `json:"block_alerts"`
+	BlockTimeout  int    `json:"block_timeout"`
+	Mode          string `json:"mode,omitempty"`
+	FailurePolicy string `json:"failure_policy,omitempty"`
 }
 
 // DefaultSuricata returns the default Suricata integration settings.
 func DefaultSuricata() SuricataConfig {
-	return SuricataConfig{EveLog: "/var/log/suricata/eve.json", BlockTimeout: 300}
+	return SuricataConfig{
+		EveLog: "/var/log/suricata/eve.json", BlockTimeout: 300,
+		Mode: SuricataModeIDS, FailurePolicy: SuricataFailurePass,
+	}
 }
 
 // ManagementConfig holds management-plane access restrictions.
@@ -271,6 +276,15 @@ func (c *Config) EnsureDefaults() {
 	if c.Suricata.BlockTimeout <= 0 {
 		c.Suricata.BlockTimeout = ds.BlockTimeout
 	}
+	if c.Suricata.Mode == "" {
+		c.Suricata.Mode = ds.Mode
+	}
+	if c.Suricata.FailurePolicy == "" {
+		c.Suricata.FailurePolicy = ds.FailurePolicy
+	}
+	if c.ThreatFeeds == nil {
+		c.ThreatFeeds = map[string]ThreatFeed{}
+	}
 }
 
 // Clone returns a deep copy of the configuration.
@@ -296,6 +310,10 @@ func (c Config) Clone() Config {
 	for i, p := range c.IPsecProfiles {
 		p.TrafficSelectors = append([]IPsecTrafficSelector(nil), p.TrafficSelectors...)
 		out.IPsecProfiles[i] = p
+	}
+	out.ThreatFeeds = make(map[string]ThreatFeed, len(c.ThreatFeeds))
+	for k, v := range c.ThreatFeeds {
+		out.ThreatFeeds[k] = v
 	}
 	if c.Management != nil {
 		out.Management = &ManagementConfig{AllowedSources: append([]string(nil), c.Management.AllowedSources...)}
@@ -448,7 +466,6 @@ func (c Config) Validate() error {
 	if err := c.validateRBAC(); err != nil {
 		return err
 	}
-	c.normalizeIPsecProfiles()
 	for name, entries := range c.AddressBooks {
 		if !identRe.MatchString(name) {
 			return fmt.Errorf("invalid address-book name %q", name)
@@ -681,14 +698,11 @@ func (c Config) Validate() error {
 			}
 		}
 	}
-	if c.Suricata.Enabled && strings.TrimSpace(c.Suricata.EveLog) == "" {
-		return fmt.Errorf("suricata eve-log must be set when suricata is enabled")
+	if err := validateSuricataConfig(c.Suricata); err != nil {
+		return err
 	}
-	if c.Suricata.EveLog != "" && !filepath.IsAbs(c.Suricata.EveLog) {
-		return fmt.Errorf("suricata eve-log must be an absolute path")
-	}
-	if c.Suricata.BlockTimeout < 1 || c.Suricata.BlockTimeout > 86400 {
-		return fmt.Errorf("suricata block-timeout must be 1..86400 seconds")
+	if err := c.validateThreatFeeds(); err != nil {
+		return err
 	}
 	if c.Flow.SessionLimit <= 0 {
 		return fmt.Errorf("flow session-limit must be positive")
@@ -929,20 +943,9 @@ func (c *Config) Normalize() {
 		n.InternalAddress = normalizeIP(n.InternalAddress)
 		n.ExternalAddress = normalizeIP(n.ExternalAddress)
 	}
-	for i := range c.IPsecProfiles {
-		p := &c.IPsecProfiles[i]
-		p.LocalAddress = normalizeIP(p.LocalAddress)
-		p.RemoteAddress = normalizeIP(p.RemoteAddress)
-		p.LocalTrafficSelector = normalizeCIDR(p.LocalTrafficSelector)
-		p.RemoteTrafficSelector = normalizeCIDR(p.RemoteTrafficSelector)
-		if p.Protocol == "" {
-			p.Protocol = "any"
-		}
-		if p.PortRangeStart == 0 && p.PortRangeEnd == 0 {
-			p.PortRangeStart = 0
-			p.PortRangeEnd = 65535
-		}
-	}
+	c.normalizeIPsecProfiles()
+	normalizeSuricataConfig(&c.Suricata)
+	c.normalizeThreatFeeds()
 	for name, entries := range c.AddressBooks {
 		seen := map[string]bool{}
 		out := make([]string, 0, len(entries))
@@ -1088,7 +1091,7 @@ func (c *Config) Set(args []string) error {
 	target, err := resolveKeyword(args[0],
 		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
-		"management", "policy", "nat", "vrf", "telemetry")
+		"threat-feed", "management", "policy", "nat", "vrf", "telemetry")
 	if err != nil {
 		return fmt.Errorf("set: %v", err)
 	}
@@ -1249,6 +1252,8 @@ func (c *Config) Set(args []string) error {
 		return c.setIPsec(args[1:])
 	case "suricata":
 		return c.setSuricata(args[1:])
+	case "threat-feed":
+		return c.setThreatFeed(args[1:])
 	case "management":
 		return c.setManagement(args[1:])
 	case "policy":
@@ -1294,7 +1299,7 @@ func parseOnOff(s string) (bool, error) {
 
 func (c *Config) setSuricata(args []string) error {
 	if len(args) != 2 {
-		return fmt.Errorf("usage: set suricata <enabled|eve-log|block-alerts|block-timeout> <value>")
+		return fmt.Errorf("usage: set suricata <enabled|eve-log|block-alerts|block-timeout|mode|failure-policy> <value>")
 	}
 	switch args[0] {
 	case "enabled":
@@ -1317,6 +1322,26 @@ func (c *Config) setSuricata(args []string) error {
 			return fmt.Errorf("block-timeout must be an integer")
 		}
 		c.Suricata.BlockTimeout = n
+	case "mode":
+		m := strings.ToLower(strings.TrimSpace(args[1]))
+		switch m {
+		case "ids", "detect", "alert":
+			c.Suricata.Mode = SuricataModeIDS
+		case "ips", "inline", "prevent":
+			c.Suricata.Mode = SuricataModeIPS
+		default:
+			return fmt.Errorf("suricata mode must be ids or ips")
+		}
+	case "failure-policy", "fail-policy":
+		p := strings.ToLower(strings.TrimSpace(args[1]))
+		switch p {
+		case "pass", "fail-open", "open":
+			c.Suricata.FailurePolicy = SuricataFailurePass
+		case "drop", "fail-closed", "closed":
+			c.Suricata.FailurePolicy = SuricataFailureDrop
+		default:
+			return fmt.Errorf("suricata failure-policy must be pass or drop")
+		}
 	default:
 		return fmt.Errorf("unknown suricata keyword %q", args[0])
 	}
@@ -1650,7 +1675,7 @@ func (c *Config) Delete(args []string) error {
 	target, err := resolveKeyword(args[0],
 		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
-		"management", "policy", "nat", "vrf", "telemetry")
+		"threat-feed", "management", "policy", "nat", "vrf", "telemetry")
 	if err != nil {
 		return fmt.Errorf("delete: %v", err)
 	}
@@ -1818,13 +1843,15 @@ func (c *Config) Delete(args []string) error {
 			c.Management.AllowedSources = out
 		}
 		return nil
+	case "threat-feed":
+		return c.deleteThreatFeed(args[1:])
 	case "suricata":
 		if len(args) == 1 {
 			c.Suricata = DefaultSuricata()
 			return nil
 		}
 		if len(args) != 2 {
-			return fmt.Errorf("usage: delete suricata [enabled|eve-log|block-alerts|block-timeout]")
+			return fmt.Errorf("usage: delete suricata [enabled|eve-log|block-alerts|block-timeout|mode|failure-policy]")
 		}
 		d := DefaultSuricata()
 		switch args[1] {
@@ -1836,6 +1863,10 @@ func (c *Config) Delete(args []string) error {
 			c.Suricata.BlockAlerts = d.BlockAlerts
 		case "block-timeout":
 			c.Suricata.BlockTimeout = d.BlockTimeout
+		case "mode":
+			c.Suricata.Mode = d.Mode
+		case "failure-policy":
+			c.Suricata.FailurePolicy = d.FailurePolicy
 		default:
 			return fmt.Errorf("unknown suricata keyword %q", args[1])
 		}
@@ -2189,8 +2220,21 @@ func (c Config) Render() string {
 		b.WriteString("        }\n")
 	}
 	b.WriteString("    }\n    suricata {\n")
-	fmt.Fprintf(&b, "        enabled %v;\n        eve-log %s;\n        block-alerts %v;\n        block-timeout %d;\n", c.Suricata.Enabled, c.Suricata.EveLog, c.Suricata.BlockAlerts, c.Suricata.BlockTimeout)
+	fmt.Fprintf(&b, "        enabled %v;\n        eve-log %s;\n        block-alerts %v;\n        block-timeout %d;\n        mode %s;\n        failure-policy %s;\n", c.Suricata.Enabled, c.Suricata.EveLog, c.Suricata.BlockAlerts, c.Suricata.BlockTimeout, c.Suricata.Mode, c.Suricata.FailurePolicy)
 	b.WriteString("    }\n")
+	if len(c.ThreatFeeds) > 0 {
+		b.WriteString("    threat-feeds {\n")
+		names := make([]string, 0, len(c.ThreatFeeds))
+		for name := range c.ThreatFeeds {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			feed := c.ThreatFeeds[name]
+			fmt.Fprintf(&b, "        feed %s {\n            url %s;\n            interval %d;\n        }\n", name, feed.URL, feed.Interval)
+		}
+		b.WriteString("    }\n")
+	}
 	if len(c.Schedules) > 0 {
 		b.WriteString("    schedules {\n")
 		scheduleNames := make([]string, 0, len(c.Schedules))

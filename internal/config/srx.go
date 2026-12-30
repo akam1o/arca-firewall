@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	securityTargets     = []string{"zones", "policies", "address-book", "nat", "ipsec", "flow", "schedules"}
+	securityTargets     = []string{"zones", "policies", "address-book", "nat", "ipsec", "flow", "schedules", "threat-feed"}
 	securityZoneTargets = []string{"security-zone"}
 	interfaceKeywords   = []string{"interfaces", "interface"}
 	matchKeywords       = []string{
@@ -80,6 +80,8 @@ func (c *Config) setSecurity(args []string) error {
 		return c.setNAT(args[1:])
 	case "ipsec":
 		return c.setIPsec(args[1:])
+	case "threat-feed":
+		return c.setThreatFeed(args[1:])
 	case "flow":
 		return c.Set(append([]string{"flow"}, args[1:]...))
 	case "schedules":
@@ -220,6 +222,8 @@ func (c *Config) deleteSecurity(args []string) error {
 		return c.Delete(append([]string{"nat"}, args[1:]...))
 	case "ipsec":
 		return c.Delete(append([]string{"ipsec"}, args[1:]...))
+	case "threat-feed":
+		return c.deleteThreatFeed(args[1:])
 	case "flow":
 		return c.Delete(append([]string{"flow"}, args[1:]...))
 	case "schedules":
@@ -1163,6 +1167,9 @@ func (c Config) RenderSet() string {
 	fmt.Fprintf(&b, "set suricata eve-log %s\n", c.Suricata.EveLog)
 	fmt.Fprintf(&b, "set suricata block-alerts %v\n", c.Suricata.BlockAlerts)
 	fmt.Fprintf(&b, "set suricata block-timeout %d\n", c.Suricata.BlockTimeout)
+	fmt.Fprintf(&b, "set suricata mode %s\n", c.Suricata.Mode)
+	fmt.Fprintf(&b, "set suricata failure-policy %s\n", c.Suricata.FailurePolicy)
+	b.WriteString(c.RenderThreatFeedsSet())
 	if c.Management != nil {
 		for _, src := range c.Management.AllowedSources {
 			fmt.Fprintf(&b, "set management allowed-source %s\n", src)

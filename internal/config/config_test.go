@@ -1425,3 +1425,86 @@ func TestIPsecV021IPv6CertificateNATAndMultipleSelectors(t *testing.T) {
 		t.Fatalf("delete local-key failed: %v %q", err, c.IPsecLocalKey)
 	}
 }
+
+func TestSuricataIPSAndThreatFeedConfig(t *testing.T) {
+	c := NewDefault()
+	if c.Suricata.Mode != "ids" || c.Suricata.FailurePolicy != "pass" {
+		t.Fatalf("unexpected suricata defaults: %+v", c.Suricata)
+	}
+	applyLines(t, &c,
+		"set suricata enabled true",
+		"set suricata mode ips",
+		"set suricata failure-policy drop",
+		"set security threat-feed badhosts url https://192.0.2.10/feed.txt interval 60",
+		"set security threat-feed localfeed url /var/lib/arca-firewall/local-feed.txt",
+	)
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if c.Suricata.Mode != "ips" || c.Suricata.FailurePolicy != "drop" {
+		t.Fatalf("suricata mode/policy not stored: %+v", c.Suricata)
+	}
+	if len(c.ThreatFeeds) != 2 || c.ThreatFeeds["badhosts"].Interval != 60 || c.ThreatFeeds["localfeed"].Interval != DefaultThreatFeedInterval {
+		t.Fatalf("unexpected threat feeds: %+v", c.ThreatFeeds)
+	}
+	render := c.Render()
+	for _, want := range []string{"mode ips;", "failure-policy drop;", "feed badhosts {", "url https://192.0.2.10/feed.txt;", "interval 60;", "feed localfeed {"} {
+		if !strings.Contains(render, want) {
+			t.Fatalf("render missing %q:\n%s", want, render)
+		}
+	}
+	text := c.RenderSet()
+	for _, want := range []string{
+		"set suricata mode ips",
+		"set suricata failure-policy drop",
+		"set security threat-feed badhosts url https://192.0.2.10/feed.txt interval 60",
+		"set security threat-feed localfeed url /var/lib/arca-firewall/local-feed.txt interval 3600",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("RenderSet missing %q:\n%s", want, text)
+		}
+	}
+	loaded := NewDefault()
+	applyLines(t, &loaded, strings.Split(strings.TrimSpace(text), "\n")...)
+	loaded.Normalize()
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("round-trip validate: %v\n%s", err, text)
+	}
+	if loaded.RenderSet() != text {
+		t.Fatalf("round-trip changed RenderSet:\noriginal:\n%s\nloaded:\n%s", text, loaded.RenderSet())
+	}
+	bad := c.Clone()
+	bad.ThreatFeeds["badhosts"] = ThreatFeed{URL: "ftp://example.invalid/feed", Interval: 60}
+	if err := bad.Validate(); err == nil {
+		t.Fatal("unsupported feed scheme should fail")
+	}
+	bad = c.Clone()
+	bad.ThreatFeeds["badhosts"] = ThreatFeed{URL: "https://example.invalid/feed", Interval: 0}
+	bad.Normalize()
+	if bad.ThreatFeeds["badhosts"].Interval != DefaultThreatFeedInterval {
+		t.Fatalf("interval default not applied: %+v", bad.ThreatFeeds["badhosts"])
+	}
+	bad = c.Clone()
+	bad.Suricata.Mode = "bogus"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("invalid suricata mode should fail")
+	}
+	bad = c.Clone()
+	bad.Suricata.FailurePolicy = "bogus"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("invalid failure-policy should fail")
+	}
+	if err := c.Delete([]string{"security", "threat-feed", "badhosts"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.ThreatFeeds["badhosts"]; ok {
+		t.Fatal("delete threat-feed failed")
+	}
+	if err := c.Delete([]string{"suricata", "mode"}); err != nil {
+		t.Fatal(err)
+	}
+	if c.Suricata.Mode != "ids" {
+		t.Fatalf("delete suricata mode failed: %+v", c.Suricata)
+	}
+}

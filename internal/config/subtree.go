@@ -150,7 +150,7 @@ func (c Config) RenderSubtree(ctx []string) string {
 		return book
 	case "schedules", "vrfs", "vlans", "bonds":
 		return extractBlock(full, ctx[1])
-	case "nat", "ipsec", "suricata", "flow":
+	case "nat", "ipsec", "suricata", "threat-feeds", "flow":
 		block := extractBlock(full, ctx[1])
 		if block == "" {
 			return full

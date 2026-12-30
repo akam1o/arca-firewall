@@ -440,3 +440,26 @@ func TestConfigXMLIPsecV021RoundTrip(t *testing.T) {
 		t.Fatalf("round trip mismatch:\n%s\n---\n%s", a, b)
 	}
 }
+
+func TestConfigXMLSuricataIPSAndThreatFeedRoundTrip(t *testing.T) {
+	c := testConfig()
+	c.Suricata.Mode = "ips"
+	c.Suricata.FailurePolicy = "drop"
+	c.ThreatFeeds = map[string]config.ThreatFeed{
+		"badhosts": {URL: "https://192.0.2.10/feed.txt", Interval: 120},
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	out := ConfigFromXML(ConfigToXML(c))
+	out.Normalize()
+	if err := out.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := c.Marshal()
+	b, _ := out.Marshal()
+	if string(a) != string(b) {
+		t.Fatalf("round trip mismatch:\n%s\n---\n%s", a, b)
+	}
+}

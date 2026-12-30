@@ -33,6 +33,7 @@ type XMLConfig struct {
 	IPsecLocalKey   string             `xml:"ipsec-local-key,attr,omitempty"`
 	Policies        XMLPolicies        `xml:"policies"`
 	Suricata        XMLSuricata        `xml:"suricata"`
+	ThreatFeeds     XMLThreatFeeds     `xml:"threat-feeds"`
 	Management      *XMLManagement     `xml:"management,omitempty"`
 	Flow            XMLFlow            `xml:"flow"`
 }
@@ -42,10 +43,21 @@ type XMLManagement struct {
 }
 
 type XMLSuricata struct {
-	Enabled      bool   `xml:"enabled,attr"`
-	EveLog       string `xml:"eve-log,attr"`
-	BlockAlerts  bool   `xml:"block-alerts,attr"`
-	BlockTimeout int    `xml:"block-timeout,attr"`
+	Enabled       bool   `xml:"enabled,attr"`
+	EveLog        string `xml:"eve-log,attr"`
+	BlockAlerts   bool   `xml:"block-alerts,attr"`
+	BlockTimeout  int    `xml:"block-timeout,attr"`
+	Mode          string `xml:"mode,attr,omitempty"`
+	FailurePolicy string `xml:"failure-policy,attr,omitempty"`
+}
+
+type XMLThreatFeed struct {
+	Name     string `xml:"name,attr"`
+	URL      string `xml:"url,attr"`
+	Interval int    `xml:"interval,attr,omitempty"`
+}
+type XMLThreatFeeds struct {
+	Feed []XMLThreatFeed `xml:"feed"`
 }
 
 type XMLZones struct {
@@ -293,6 +305,7 @@ func ConfigToXML(c config.Config) XMLConfig {
 		Suricata: XMLSuricata{
 			Enabled: c.Suricata.Enabled, EveLog: c.Suricata.EveLog,
 			BlockAlerts: c.Suricata.BlockAlerts, BlockTimeout: c.Suricata.BlockTimeout,
+			Mode: c.Suricata.Mode, FailurePolicy: c.Suricata.FailurePolicy,
 		},
 		Flow: XMLFlow{
 			SessionLimit:   c.Flow.SessionLimit,
@@ -489,6 +502,15 @@ func ConfigToXML(c config.Config) XMLConfig {
 		}
 		x.IPsecProfiles.Profile = append(x.IPsecProfiles.Profile, xp)
 	}
+	feedNames := make([]string, 0, len(c.ThreatFeeds))
+	for name := range c.ThreatFeeds {
+		feedNames = append(feedNames, name)
+	}
+	sort.Strings(feedNames)
+	for _, name := range feedNames {
+		feed := c.ThreatFeeds[name]
+		x.ThreatFeeds.Feed = append(x.ThreatFeeds.Feed, XMLThreatFeed{Name: name, URL: feed.URL, Interval: feed.Interval})
+	}
 	for _, p := range c.Policies {
 		x.Policies.Policy = append(x.Policies.Policy, XMLPolicy{
 			Name: p.Name, FromZone: p.FromZone, ToZone: p.ToZone,
@@ -621,6 +643,13 @@ func ConfigFromXML(x XMLConfig) config.Config {
 	c.Suricata = config.SuricataConfig{
 		Enabled: x.Suricata.Enabled, EveLog: x.Suricata.EveLog,
 		BlockAlerts: x.Suricata.BlockAlerts, BlockTimeout: x.Suricata.BlockTimeout,
+		Mode: x.Suricata.Mode, FailurePolicy: x.Suricata.FailurePolicy,
+	}
+	if len(x.ThreatFeeds.Feed) > 0 {
+		c.ThreatFeeds = map[string]config.ThreatFeed{}
+		for _, feed := range x.ThreatFeeds.Feed {
+			c.ThreatFeeds[feed.Name] = config.ThreatFeed{URL: feed.URL, Interval: feed.Interval}
+		}
 	}
 	if x.Management != nil && len(x.Management.AllowedSources) > 0 {
 		c.Management = &config.ManagementConfig{AllowedSources: append([]string(nil), x.Management.AllowedSources...)}
