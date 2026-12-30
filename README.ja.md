@@ -137,6 +137,18 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - `show system status` に経路監視状態と直近の中断時間を表示。
 - 設定と制約は [docs/ha.ja.md](docs/ha.ja.md) を参照。
 
+### 設定履歴・監査ログ・RBAC・gRPC（v0.19）
+
+- `commit comment <text>`、`show system commit`、`rollback 0`/`rollback N`、
+  `show | compare rollback N`、`save <file>` によるリビジョン履歴（デーモン状態へ永続化）。
+- `show system audit [limit N]` で CLI／NETCONF／gRPC の実行者・操作・結果・詳細を
+  記録し、シークレット値を伏せて表示。
+- `set system rbac ...` による `read-only`／`operator`／`admin` ロールを CLI／
+  NETCONF／gRPC 全体で適用。
+- `127.0.0.1:9444` で gRPC 管理 API（`arca.firewall.v1.Firewall/Execute`、
+  `google.protobuf.Struct`）を提供。
+- 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
+
 ### VPP マルチワーカー対応（v0.12）
 
 - VPP ワーカースレッド下で `arca_fw` プラグイン状態を保護。セッション、NAT ポート
@@ -222,7 +234,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.18.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.19.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -346,6 +358,21 @@ ARCA_HA_PATH_INTERVAL_MS=1000
 ARCA_HA_PATH_FAILURES=3
 
 arca-fw> show system status
+```
+
+### 設定履歴・監査・RBAC・gRPC（v0.19）
+
+```
+arca-fw# commit comment allow office web
+arca-fw# show system commit
+arca-fw# rollback 1
+arca-fw# show | compare rollback 1
+arca-fw# show system audit limit 20
+arca-fw# set system rbac enabled true
+arca-fw# set system rbac user alice role admin
+arca-fw# set system rbac user bob role operator
+arca-fw# set system rbac user carol role read-only
+sudo arcafwctl --user alice save /tmp/fw.set
 ```
 
 Tab はコマンド・キーワード・設定済みの値を補完し、`?` は候補を一覧表示します。

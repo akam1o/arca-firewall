@@ -105,6 +105,26 @@ touching the data plane.
   atomically with the same restore-on-failure behavior as commit, persists it,
   and clears any pending confirmed commit.
 
+## Configuration history, audit logs, RBAC and gRPC (v0.19)
+
+- `Engine` persists configuration `Revision`s and `AuditEntry` records in the
+  daemon state file. Successful commits append revisions with author/comment;
+  `rollback 0` discards the candidate, `rollback N` loads an earlier revision
+  into the candidate and `show | compare rollback N` diffs against it.
+- Mutating CLI/NETCONF/gRPC operations record audit entries with author,
+  action, outcome and redacted detail (pre-shared keys/passwords/tokens/secrets
+  masked). `show system commit` and `show system audit` expose the history.
+- `RBACConfig` (`set system rbac ...`) defines users, roles (`read-only`,
+  `operator`, `admin`) and default role. `Engine.Authorize` is enforced in
+  `ExecuteForAuthorContext`, NETCONF RPCs and the gRPC API; the author comes
+  from `arcafwctl --user`/`$USER`, NETCONF SSH username, or gRPC request
+  user/`x-arca-user` metadata.
+- `internal/grpcapi` serves `arca.firewall.v1.Firewall/Execute` using standard
+  protobuf `Struct` request/response over gRPC (default listener
+  `127.0.0.1:9444`, `--grpc-addr` to change/disable). Requests are routed to
+  the same `ExecuteForAuthorContext`/`LoadForAuthor`/`RestoreForAuthor` engine
+  paths.
+
 ## Incremental HA sync, virtual MAC and path monitoring (v0.18)
 
 - HA sync payloads carry optional configuration (sent only when its hash

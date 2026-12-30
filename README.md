@@ -155,6 +155,19 @@ implementation structure.
 - `show system status` reports path monitor state and last interruption time.
 - See [docs/ha.md](docs/ha.md) for configuration and limitations.
 
+### Configuration history, audit logs, RBAC and gRPC (v0.19)
+
+- Revision history with `commit comment <text>`, `show system commit`,
+  `rollback 0`/`rollback N`, `show | compare rollback N`, and `save <file>`;
+  history persists in daemon state.
+- Audit log (`show system audit [limit N]`) recording author, action, outcome
+  and redacted details across CLI, NETCONF and gRPC; secret values are masked.
+- RBAC (`set system rbac ...`) with `read-only`, `operator` and `admin` roles
+  enforced across CLI, NETCONF and gRPC.
+- gRPC management API on `127.0.0.1:9444` (`arca.firewall.v1.Firewall/Execute`
+  using `google.protobuf.Struct`).
+- See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
+
 ### VPP multi-worker support (v0.12)
 
 - Thread-safe `arca_fw` plugin state under VPP worker threads, with a shared
@@ -250,7 +263,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.18.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.19.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -377,6 +390,21 @@ ARCA_HA_PATH_INTERVAL_MS=1000
 ARCA_HA_PATH_FAILURES=3
 
 arca-fw> show system status
+```
+
+### Configuration history, audit, RBAC and gRPC (v0.19)
+
+```
+arca-fw# commit comment allow office web
+arca-fw# show system commit
+arca-fw# rollback 1
+arca-fw# show | compare rollback 1
+arca-fw# show system audit limit 20
+arca-fw# set system rbac enabled true
+arca-fw# set system rbac user alice role admin
+arca-fw# set system rbac user bob role operator
+arca-fw# set system rbac user carol role read-only
+sudo arcafwctl --user alice save /tmp/fw.set
 ```
 
 Tab completes commands, keywords and configured values; `?` lists candidates.

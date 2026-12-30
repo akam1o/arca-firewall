@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.18)
+## Supported platforms (v0.19)
 
 | Component | Supported |
 | --- | --- |
@@ -127,6 +127,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   `virtual-mac <mac>` in `vpp-ifaces.conf` (or `ARCA_HA_VIRTUAL_MAC`), and
   optional path monitoring env vars. Older active nodes that send full
   snapshots remain accepted by the standby. See [ha.md](ha.md).
+- v0.19 adds optional `rbac` configuration, revision/audit fields in the
+  daemon state file, additive CLI commands (`commit comment`, `rollback N`,
+  `show | compare rollback N`, `show system commit`, `show system audit`,
+  `save`, `set system rbac ...`), and a gRPC API (`--grpc-addr`, default
+  `127.0.0.1:9444`). Older state files without revisions/audit load with an
+  initial revision seeded. See [history-rbac.md](history-rbac.md).
 
 ## Known limitations
 

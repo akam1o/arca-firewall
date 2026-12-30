@@ -93,6 +93,25 @@ arca-firewalld
   設定検証を行い、コミットと同じ失敗時復元動作で原子的に適用し、永続化して
   確定待ちコミットを解除します。
 
+## 設定履歴・監査ログ・RBAC・gRPC（v0.19）
+
+- `Engine` は設定 `Revision` と `AuditEntry` をデーモン状態ファイルへ永続化します。
+  成功した commit は実行者・コメント付きでリビジョンを追加し、`rollback 0` は候補を
+  破棄、`rollback N` は過去リビジョンを候補へ読み込み、`show | compare rollback N`
+  はそのリビジョンとの差分を表示します。
+- CLI／NETCONF／gRPC の変更操作は、実行者・操作・結果・伏せ字済み詳細（pre-shared-key、
+  パスワード、トークン、シークレットをマスク）で監査エントリを記録します。
+  `show system commit` と `show system audit` で履歴を表示します。
+- `RBACConfig`（`set system rbac ...`）がユーザー、ロール（`read-only`、`operator`、
+  `admin`）、既定ロールを定義します。`Engine.Authorize` を
+  `ExecuteForAuthorContext`、NETCONF RPC、gRPC API で適用し、実行者は
+  `arcafwctl --user`／`$USER`、NETCONF SSH ユーザー名、gRPC の request `user`／
+  `x-arca-user` メタデータから取得します。
+- `internal/grpcapi` は標準 protobuf `Struct` のリクエスト／レスポンスで
+  `arca.firewall.v1.Firewall/Execute` を提供します（既定待ち受け `127.0.0.1:9444`、
+  `--grpc-addr` で変更・無効化）。リクエストは同じ
+  `ExecuteForAuthorContext`／`LoadForAuthor`／`RestoreForAuthor` 経路へ渡します。
+
 ## HA 差分同期・仮想 MAC・経路監視（v0.18）
 
 - HA 同期ペイロードは任意の設定（ハッシュ変化時のみ送信）、全体セッションフラグ、

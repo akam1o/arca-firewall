@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.18.0
+## Status at v0.19.0
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -15,16 +15,16 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - Per-zone DoS thresholds, new-session/packet rate limits and source spoofing protection are enforced in the VPP plugin with per-zone drop counters and Prometheus metrics while established sessions remain unaffected; see [docs/dos.md](docs/dos.md) (v0.16).
 - IPFIX flow export and Syslog session logging, per-session packet/byte counters, top talkers, session/policy filters, packet tracing, structured JSON/XML output and `no-more` support are implemented; see [docs/telemetry.md](docs/telemetry.md) (v0.17).
 - HA sync is incremental with periodic/failure full resync, virtual MAC support is available for active/standby data interfaces, and path monitoring can demote an active node on upstream reachability failure; see [docs/ha.md](docs/ha.md) (v0.18).
+- Configuration revision history, audit logging with secret redaction, RBAC across CLI/NETCONF/gRPC, and a gRPC management API are implemented; see [docs/history-rbac.md](docs/history-rbac.md) (v0.19).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 - Suricata EVE JSON alerts can trigger temporary source IP blocks after detection. Inline IPS to block the triggering packet is planned for v0.22.
 
-## Proposed milestones from v0.19
+## Proposed milestones from v0.20
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.19 | Configuration history, audit logs, RBAC, gRPC | Compare and restore revisions. Enforce permissions across management interfaces and record authors, changes and outcomes with secrets redacted. |
 | v0.20 | Hairpin NAT, NAT pools, twice NAT | Verify bidirectional translation for each mode. Preserve existing flows and log new translation failures on pool exhaustion. |
 | v0.21 | IPsec NAT-T, certificate authentication, IPv6, multiple traffic selectors | Establish tunnels behind NAT and over IPv6. Verify continuity during rekeying and block all protected traffic on tunnel failure. |
 | v0.22 | Suricata inline IPS, threat intelligence feeds | Log and pass the same test traffic in IDS mode and block it in IPS mode. Verify forwarding policy and notification on inspection failure and retain the last good feed on update failure. |
@@ -45,7 +45,7 @@ Versions indicate the proposed order of work. Release dates remain open. We aim 
 
 - **v0.14 (verified in v0.14.0):** Define named addresses, `dns-name` entries and `address-set` groups under `security address-book global` and reference them directly by name in policies. Verify matches for `any`, lists such as `[ office-a office-b ]` and built-in applications such as `arca-https`. Set `description`, `scheduler-name`, `then log session-init` and `then log session-close` independently and verify schedules and log output.
 - **v0.17 (verified in v0.17.0):** Check `show security policies` details, hit counts and zone filters against actual data. Verify `show security flow session` summaries and prefix, port and protocol filters. Support `display json`, `display xml` and `no-more`.
-- **v0.19:** Track revisions with `commit comment` and `show system commit`. Discard pending edits with `rollback 0` and verify restoration and comparison of the previous revision with `rollback 1` and `show | compare rollback 1`. Test configuration import and export with `load merge terminal` and `save`.
+- **v0.19 (verified in v0.19.0):** Track revisions with `commit comment` and `show system commit`. Discard pending edits with `rollback 0` and verify restoration and comparison of the previous revision with `rollback 1` and `show | compare rollback 1`. Test configuration import and export with `load merge terminal` and `save`.
 
 ### v0.13 CLI acceptance tests (verified in v0.13.0)
 
