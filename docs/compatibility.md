@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.15)
+## Supported platforms (v0.16)
 
 | Component | Supported |
 | --- | --- |
@@ -112,6 +112,10 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 - `vpp-ifaces.conf` keeps its existing fields and adds optional `vlan <id>`,
   `bond <bond-if>` and `bond <name> mode <active|passive|on>` lines; existing
   configurations remain accepted.
+- v0.16 adds additive `zone_protections` configuration and the
+  `ZONE_PROTECT` VPP directive plus `ZONE` counter lines in
+  `arca-fw show rules`. Existing configurations and VPP configs without
+  zone protection remain valid. See [dos.md](dos.md).
 
 ## Known limitations
 

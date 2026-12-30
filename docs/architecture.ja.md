@@ -93,6 +93,24 @@ arca-firewalld
   設定検証を行い、コミットと同じ失敗時復元動作で原子的に適用し、永続化して
   確定待ちコミットを解除します。
 
+## DoS 対策・レート制限・送信元詐称対策（v0.16）
+
+- `internal/config` にゾーン単位の `ZoneProtection` 設定（最大セッション数、
+  セッション／パケットのトークンバケットのレート・バースト、anti-spoof、許可送信元
+  プレフィックス／参照）を `security zones security-zone <zone> protection` 配下に
+  追加しました。`RenderVPPConfig` は `ZONE_PROTECT <zone> <max> <rate> <burst>
+  <packet-rate> <packet-burst> <anti> <allowed-csv>` 行を出力します。
+- VPP プラグインはゾーンごとの保護状態、アクティブセッション数、秒単位のトークン
+  バケットを保持します。anti-spoof と packet-rate はプリルーティングで新規フロー
+  パケットに適用し、max-session と session-rate はポストルーティングで新規セッション
+  確定時に適用します。既存セッションはレートバケット対象外で、ゾーン別破棄を個別に
+  計上します。
+- `arca-fw show rules` は `ZONE <zone> <session-drops> <rate-drops> <packet-drops>
+  <spoof-drops> <active-sessions>` 行を出力し、Go データプレーンが
+  `zone:<zone>:<reason>` カウンタへ解析します。`show security zones protection` が
+  設定とカウンタを表示し、Prometheus は
+  `arca_firewall_zone_drops_total{zone,reason}` を公開します。
+
 ## VLAN・LACP ボンド・VRF（v0.15）
 
 - `internal/config` は VLAN サブインターフェース（`VLANs`）、LACP ボンド

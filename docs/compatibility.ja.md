@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.15）
+## 対応環境（v0.16）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -104,6 +104,10 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 - `vpp-ifaces.conf` は既存フィールドを維持し、任意の `vlan <id>`、
   `bond <bond-if>`、`bond <name> mode <active|passive|on>` 行を追加しました。
   既存設定は引き続き受け付けます。
+- v0.16 では追加任意の `zone_protections` 設定、VPP の `ZONE_PROTECT`
+  ディレクティブ、`arca-fw show rules` の `ZONE` カウンタ行を追加しました。
+  ゾーン保護を設定しない既存設定・VPP 設定は引き続き有効です
+  （[dos.ja.md](dos.ja.md) 参照）。
 
 ## 既知の制約
 

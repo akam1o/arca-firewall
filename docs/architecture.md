@@ -105,6 +105,24 @@ touching the data plane.
   atomically with the same restore-on-failure behavior as commit, persists it,
   and clears any pending confirmed commit.
 
+## DoS protection, rate limits and spoofing protection (v0.16)
+
+- `internal/config` adds per-zone `ZoneProtection` settings (max sessions,
+  session/packet token-bucket rate and burst, anti-spoof and allowed source
+  prefixes/references) under `security zones security-zone <zone> protection`.
+  `RenderVPPConfig` emits `ZONE_PROTECT <zone> <max> <rate> <burst>
+  <packet-rate> <packet-burst> <anti> <allowed-csv>` lines.
+- The VPP plugin keeps per-zone protection state, active-session counters and
+  second-granularity token buckets. Anti-spoof and packet-rate checks run on
+  new-flow packets in prerouting; max-session and session-rate checks run when
+  new sessions are finalized in postrouting. Established sessions bypass the
+  rate buckets, and per-zone drops are counted separately.
+- `arca-fw show rules` emits `ZONE <zone> <session-drops> <rate-drops>
+  <packet-drops> <spoof-drops> <active-sessions>` lines; the Go dataplane
+  parses them into `zone:<zone>:<reason>` counters. `show security zones
+  protection` displays configuration and counters, and Prometheus exports
+  `arca_firewall_zone_drops_total{zone,reason}`.
+
 ## VLANs, LACP bonds and VRFs (v0.15)
 
 - `internal/config` models VLAN subinterfaces (`VLANs`), LACP bonds (`Bonds`),

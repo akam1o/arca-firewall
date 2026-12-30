@@ -101,6 +101,17 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   応答を正しい VRF へ対応付け。
 - 設定と制約は [docs/network.ja.md](docs/network.ja.md) を参照。
 
+### DoS 対策・レート制限・送信元詐称対策（v0.16）
+
+- `security zones security-zone <zone> protection` 配下のゾーン単位設定:
+  `max-sessions`、`session-rate`/`session-burst`、`packet-rate`/`packet-burst`、
+  `anti-spoof`、`allowed-source`。
+- 既存セッションは新規セッション／パケットのレートバケット対象外で、超過や詐称の
+  新規フローを破棄してゾーン別に計上。
+- `show security zones protection` と Prometheus
+  `arca_firewall_zone_drops_total{zone,reason}` でゾーン別破棄カウンタを公開。
+- 設定と制約は [docs/dos.ja.md](docs/dos.ja.md) を参照。
+
 ### VPP マルチワーカー対応（v0.12）
 
 - VPP ワーカースレッド下で `arca_fw` プラグイン状態を保護。セッション、NAT ポート
@@ -186,7 +197,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.15.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.16.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -270,6 +281,18 @@ arca-fw# set interfaces host-eth1.100 vrf blue
 arca-fw# set interfaces host-eth2.100 vrf red
 arca-fw# set interfaces bond0 lacp mode active members ens19 ens20 zone trust
 arca-fw# set interfaces bond0 vrf blue
+```
+
+### DoS 対策・送信元詐称対策（v0.16）
+
+```
+arca-fw# set security zones security-zone trust protection max-sessions 1000
+arca-fw# set security zones security-zone trust protection session-rate 100
+arca-fw# set security zones security-zone trust protection session-burst 200
+arca-fw# set security zones security-zone trust protection packet-rate 10000
+arca-fw# set security zones security-zone trust protection anti-spoof
+arca-fw# set security zones security-zone trust protection allowed-source 192.0.2.0/24
+arca-fw# show security zones protection
 ```
 
 Tab はコマンド・キーワード・設定済みの値を補完し、`?` は候補を一覧表示します。

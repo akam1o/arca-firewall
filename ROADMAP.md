@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.15.0
+## Status at v0.16.0
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -12,16 +12,16 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - The CLI provides a Junos SRX-style hierarchy with context-aware completion and `?`, logical `edit`/`up`/`top`, independent `match`/`then` editing, `insert`/`activate`/`deactivate`/`rename`, scoped `show`/`show | display set`, atomic `load set`/`load set terminal` with `load override`, canonical `interfaces` and unambiguous abbreviations, `commit and-quit`, `match`/`except`/`count` pipes and legacy shorthand aliases; see [docs/cli.md](docs/cli.md) (v0.13/v0.13.1).
 - The SRX policy model supports global named addresses, DNS names, address sets, built-in applications, daily schedules, policy descriptions/log flags and shadowed/unused diagnostics with periodic DNS/schedule refresh; see [docs/policies.md](docs/policies.md) (v0.14).
 - VLAN subinterfaces can be assigned to zones, LACP bonds are configured and provisioned through `vpp-ifaces.conf`/HA interfaces, and VRF table IDs isolate overlapping session address spaces in the VPP plugin; see [docs/network.md](docs/network.md) (v0.15).
+- Per-zone DoS thresholds, new-session/packet rate limits and source spoofing protection are enforced in the VPP plugin with per-zone drop counters and Prometheus metrics while established sessions remain unaffected; see [docs/dos.md](docs/dos.md) (v0.16).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes the entire session table on each heartbeat (v0.18).
 - Suricata EVE JSON alerts can trigger temporary source IP blocks after detection. Inline IPS to block the triggering packet is planned for v0.22.
 
-## Proposed milestones from v0.16
+## Proposed milestones from v0.17
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.16 | DoS protection, rate limits, source spoofing protection | Set per-zone thresholds, count excess and spoofed packets dropped and preserve unaffected established flows. |
 | v0.17 | IPFIX, Syslog, top talkers, packet tracing | Correlate exported flows and logs with sessions and compare predicted routing, NAT and policy decisions with observed forwarding. |
 | v0.18 | Incremental HA sync, virtual MAC, path monitoring | Test resynchronization after link loss and failover on path failure. Verify TCP and NAT continuity, prevent dual forwarding and measure interruption time. |
 | v0.19 | Configuration history, audit logs, RBAC, gRPC | Compare and restore revisions. Enforce permissions across management interfaces and record authors, changes and outcomes with secrets redacted. |

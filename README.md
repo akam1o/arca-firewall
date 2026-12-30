@@ -118,6 +118,17 @@ implementation structure.
   spaces are isolated and replies match the correct VRF.
 - See [docs/network.md](docs/network.md) for configuration and limitations.
 
+### DoS protection, rate limits and source spoofing protection (v0.16)
+
+- Per-zone protection under `security zones security-zone <zone> protection`:
+  `max-sessions`, `session-rate`/`session-burst`, `packet-rate`/`packet-burst`,
+  `anti-spoof` and `allowed-source`.
+- Existing sessions bypass new-session and packet rate buckets; excess and
+  spoofed new flows are dropped and counted per zone.
+- `show security zones protection` and Prometheus
+  `arca_firewall_zone_drops_total{zone,reason}` expose per-zone drop counters.
+- See [docs/dos.md](docs/dos.md) for configuration and limitations.
+
 ### VPP multi-worker support (v0.12)
 
 - Thread-safe `arca_fw` plugin state under VPP worker threads, with a shared
@@ -213,7 +224,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.15.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.16.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -300,6 +311,18 @@ arca-fw# set interfaces host-eth1.100 vrf blue
 arca-fw# set interfaces host-eth2.100 vrf red
 arca-fw# set interfaces bond0 lacp mode active members ens19 ens20 zone trust
 arca-fw# set interfaces bond0 vrf blue
+```
+
+### DoS protection and spoofing protection (v0.16)
+
+```
+arca-fw# set security zones security-zone trust protection max-sessions 1000
+arca-fw# set security zones security-zone trust protection session-rate 100
+arca-fw# set security zones security-zone trust protection session-burst 200
+arca-fw# set security zones security-zone trust protection packet-rate 10000
+arca-fw# set security zones security-zone trust protection anti-spoof
+arca-fw# set security zones security-zone trust protection allowed-source 192.0.2.0/24
+arca-fw# show security zones protection
 ```
 
 Tab completes commands, keywords and configured values; `?` lists candidates.
