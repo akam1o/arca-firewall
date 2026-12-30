@@ -18,6 +18,10 @@ type InterfaceSpec struct {
 	VPPIf    string
 	MAC      string
 	RxQueues int
+	VLAN     int
+	Bond     string
+	IsBond   bool
+	Mode     string
 	Addrs    []string
 }
 
@@ -28,7 +32,10 @@ type InterfaceController interface {
 }
 
 // ParseIfacesConf parses /etc/arca-firewall/vpp-ifaces.conf.
-// Format: <linux-if> <vpp-if> [mac <mac>] <addr/prefix>...
+// Format:
+//
+//	<linux-if> <vpp-if> [mac <mac>] [rx-queues <n>] [vlan <id>] [bond <bond-if>] <addr/prefix>...
+//	bond <bond-if> [mode <active|passive|on>] [mac <mac>] <addr/prefix>...
 func ParseIfacesConf(path string) ([]InterfaceSpec, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -49,19 +56,46 @@ func ParseIfacesConf(path string) ([]InterfaceSpec, error) {
 		if len(fields) < 2 {
 			return nil, fmt.Errorf("invalid vpp-ifaces line: %q", line)
 		}
-		spec := InterfaceSpec{LinuxIf: fields[0], VPPIf: fields[1]}
-		for i := 2; i < len(fields); i++ {
-			if fields[i] == "mac" && i+1 < len(fields) {
-				spec.MAC = fields[i+1]
-				i++
-				continue
+		spec := InterfaceSpec{}
+		start := 2
+		if fields[0] == "bond" {
+			spec.IsBond = true
+			spec.VPPIf = fields[1]
+			spec.Mode = "active"
+		} else {
+			spec.LinuxIf = fields[0]
+			spec.VPPIf = fields[1]
+		}
+		for i := start; i < len(fields); i++ {
+			switch fields[i] {
+			case "mac":
+				if i+1 < len(fields) {
+					spec.MAC = fields[i+1]
+					i++
+				}
+			case "rx-queues":
+				if i+1 < len(fields) {
+					spec.RxQueues, _ = strconv.Atoi(fields[i+1])
+					i++
+				}
+			case "vlan":
+				if i+1 < len(fields) {
+					spec.VLAN, _ = strconv.Atoi(fields[i+1])
+					i++
+				}
+			case "bond":
+				if i+1 < len(fields) {
+					spec.Bond = fields[i+1]
+					i++
+				}
+			case "mode":
+				if i+1 < len(fields) {
+					spec.Mode = fields[i+1]
+					i++
+				}
+			default:
+				spec.Addrs = append(spec.Addrs, fields[i])
 			}
-			if fields[i] == "rx-queues" && i+1 < len(fields) {
-				spec.RxQueues, _ = strconv.Atoi(fields[i+1])
-				i++
-				continue
-			}
-			spec.Addrs = append(spec.Addrs, fields[i])
 		}
 		specs = append(specs, spec)
 	}
@@ -108,21 +142,55 @@ func (c *VPPInterfaceController) Promote() error {
 	if err != nil {
 		return err
 	}
+	// First create host interfaces and bonds.
 	for _, s := range specs {
+		if s.IsBond {
+			mode := s.Mode
+			if mode == "" {
+				mode = "active"
+			}
+			_, _ = c.run(c.vppctlPath(), "create", "bond", "mode", mode)
+			continue
+		}
 		_, _ = c.run("ip", "link", "set", s.LinuxIf, "up")
 		createArgs := []string{"create", "host-interface", "name", s.LinuxIf}
 		if s.RxQueues > 0 {
 			createArgs = append(createArgs, "num-rx-queues", strconv.Itoa(s.RxQueues))
 		}
 		_, _ = c.run(c.vppctlPath(), createArgs...)
-		if s.MAC != "" {
-			_, _ = c.run(c.vppctlPath(), "set", "interface", "mac", "address", s.VPPIf, s.MAC)
+		if s.VLAN > 0 {
+			_, _ = c.run(c.vppctlPath(), "create", "sub-interfaces", s.VPPIf, strconv.Itoa(s.VLAN))
 		}
-		if _, err := c.run(c.vppctlPath(), "set", "interface", "state", s.VPPIf, "up"); err != nil {
-			return fmt.Errorf("promote %s: %w", s.VPPIf, err)
+	}
+	// Then wire bonds/members, addresses and states.
+	for _, s := range specs {
+		if s.IsBond {
+			if s.MAC != "" {
+				_, _ = c.run(c.vppctlPath(), "set", "interface", "mac", "address", s.VPPIf, s.MAC)
+			}
+			if _, err := c.run(c.vppctlPath(), "set", "interface", "state", s.VPPIf, "up"); err != nil {
+				return fmt.Errorf("promote %s: %w", s.VPPIf, err)
+			}
+			for _, addr := range s.Addrs {
+				_, _ = c.run(c.vppctlPath(), "set", "interface", "ip", "address", s.VPPIf, addr)
+			}
+			continue
+		}
+		target := s.VPPIf
+		if s.VLAN > 0 {
+			target = s.VPPIf + "." + strconv.Itoa(s.VLAN)
+		}
+		if s.MAC != "" {
+			_, _ = c.run(c.vppctlPath(), "set", "interface", "mac", "address", target, s.MAC)
+		}
+		if s.Bond != "" {
+			_, _ = c.run(c.vppctlPath(), "bond", "add", s.Bond, s.VPPIf)
+			_, _ = c.run(c.vppctlPath(), "set", "interface", "state", s.VPPIf, "up")
+		} else if _, err := c.run(c.vppctlPath(), "set", "interface", "state", target, "up"); err != nil {
+			return fmt.Errorf("promote %s: %w", target, err)
 		}
 		for _, addr := range s.Addrs {
-			_, _ = c.run(c.vppctlPath(), "set", "interface", "ip", "address", s.VPPIf, addr)
+			_, _ = c.run(c.vppctlPath(), "set", "interface", "ip", "address", target, addr)
 		}
 	}
 	return nil
@@ -135,6 +203,13 @@ func (c *VPPInterfaceController) Demote() error {
 		return err
 	}
 	for _, s := range specs {
+		if s.IsBond {
+			_, _ = c.run(c.vppctlPath(), "set", "interface", "state", s.VPPIf, "down")
+			continue
+		}
+		if s.VLAN > 0 {
+			_, _ = c.run(c.vppctlPath(), "set", "interface", "state", s.VPPIf+"."+strconv.Itoa(s.VLAN), "down")
+		}
 		_, _ = c.run(c.vppctlPath(), "set", "interface", "state", s.VPPIf, "down")
 	}
 	return nil

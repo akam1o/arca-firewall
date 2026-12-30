@@ -67,3 +67,67 @@ func TestVPPInterfaceControllerPromoteDemote(t *testing.T) {
 		t.Fatalf("demote did not set interface down: %v", calls)
 	}
 }
+
+func TestParseIfacesConfVLANAndBond(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "vpp-ifaces.conf")
+	data := `ens19 host-ens19 bond bond0
+ens20 host-ens20 bond bond0
+bond bond0 mode active 10.0.0.1/24
+ens21 host-ens21 vlan 100 10.0.100.1/24
+`
+	if err := os.WriteFile(p, []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+	specs, err := ParseIfacesConf(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(specs) != 4 {
+		t.Fatalf("got %d specs", len(specs))
+	}
+	if !specs[2].IsBond || specs[2].VPPIf != "bond0" || specs[2].Mode != "active" || len(specs[2].Addrs) != 1 {
+		t.Fatalf("unexpected bond spec: %+v", specs[2])
+	}
+	if specs[0].Bond != "bond0" || specs[3].VLAN != 100 || len(specs[3].Addrs) != 1 {
+		t.Fatalf("unexpected member/vlan spec: %+v %+v", specs[0], specs[3])
+	}
+	var calls []string
+	c := &VPPInterfaceController{
+		ConfPath: p,
+		Runner: func(name string, args ...string) ([]byte, error) {
+			calls = append(calls, name+" "+strings.Join(args, " "))
+			return []byte("ok"), nil
+		},
+	}
+	if err := c.Promote(); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(calls, "\n")
+	for _, want := range []string{
+		"vppctl create bond mode active",
+		"vppctl bond add bond0 host-ens19",
+		"vppctl set interface state bond0 up",
+		"vppctl set interface ip address bond0 10.0.0.1/24",
+		"vppctl create sub-interfaces host-ens21 100",
+		"vppctl set interface state host-ens21.100 up",
+		"vppctl set interface ip address host-ens21.100 10.0.100.1/24",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing call %q in:\n%s", want, joined)
+		}
+	}
+	calls = nil
+	if err := c.Demote(); err != nil {
+		t.Fatal(err)
+	}
+	joined = strings.Join(calls, "\n")
+	for _, want := range []string{
+		"vppctl set interface state bond0 down",
+		"vppctl set interface state host-ens21.100 down",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing demote call %q in:\n%s", want, joined)
+		}
+	}
+}
