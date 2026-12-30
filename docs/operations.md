@@ -148,10 +148,11 @@ This list consolidates limitations from the feature guides:
 - HA is two-node active/standby with a required witness service; no preemption
   or VRRP; witness outage stops forwarding on both nodes by design (see
   [ha.md](ha.md)).
-- VPP data interfaces, addresses, MTU and VLAN/bond creation are configured
-  through `vpp-ifaces.conf` / external VPP setup (integrated CLI interface
-  management is planned for v0.27); after VPP restart the setup unit recreates
-  them and the daemon reapplies policy.
+- Integrated interface management (v0.27) creates/restores VPP host
+  interfaces, bonds, VLAN subinterfaces, IPIP tunnels, MTU and addresses from
+  the CLI/configuration and recovers interfaces plus zone/VRF bindings after a
+  VPP restart; `vpp-ifaces.conf` remains supported for MAC/RX-queue/HA state
+  control (see [network.md](network.md)).
 - The VPP plugin supports worker threads with a single shared spinlock;
   per-worker session/NAT/counter sharding and lock-free scaling are future work
   (see [performance.md](performance.md)).

@@ -8,7 +8,9 @@ v0.13 では Junos SRX を参考にした階層型の設定操作を追加しま
 セット、スケジュール、組み込みアプリケーション、ポリシーの説明・ログ指定、ポリシー
 診断を追加しました（[policies.ja.md](policies.ja.md) 参照）。v0.26.1 では共通の
 階層スキーマが全設定階層の階層移動、補完、`?`、省略入力、階層別表示を統一します。
-従来の短縮構文も互換エイリアスとして利用できます。
+v0.27 では arca-router の `interfaces … unit … family …` 構文を使った統合インター
+フェース管理を追加しました（[network.ja.md](network.ja.md) 参照）。従来の短縮構文も
+互換エイリアスとして利用できます。
 
 ## 対話モード
 
@@ -98,7 +100,12 @@ set system rbac enabled <true|false> | default-role <role> | user <name> role <r
 set management allowed-source <ip-or-cidr>
 set telemetry ipfix collector <host> port <port> [protocol <udp|tcp>] [source-id <id>] [interval <seconds>]
 set telemetry syslog host <host> port <port> [protocol <udp|tcp>] [facility <name>]
-set interfaces <iface> zone <zone> | vrf <name> | vlan <id> [unit <name>] [zone <zone>] | lacp mode <active|passive|on> members <iface>...
+set interfaces <iface> zone <zone> | vrf <name> | mtu <68..65535> | description <text>
+set interfaces <iface> unit <n> [vlan-id <id>] [family inet|inet6 address <cidr>] [zone <zone>] [vrf <name>]
+set interfaces <iface> ether-options 802.3ad <ae>
+set interfaces <ae> aggregated-ether-options lacp <active|passive|on>
+set interfaces <st> tunnel source <ip> destination <ip> [protocol ipip]
+set interfaces <iface> vlan <id> [unit <name>] [zone <zone>] | lacp mode <active|passive|on> members <iface>...
 set vrf <name> table <id>
 set routing frr <enabled|config-file|reload-command|sync-routes> <value>
 set routing bgp local-as <asn> | router-id <ipv4> | neighbor <ip> remote-as <asn> ... | network <cidr> [route-map <name>]

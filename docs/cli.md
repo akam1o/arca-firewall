@@ -9,8 +9,9 @@ addresses, DNS names, address sets, schedules, built-in applications, policy
 metadata/log flags and policy diagnostics; see [policies.md](policies.md).
 v0.26.1 introduces a shared hierarchy schema that drives navigation,
 completion, `?`, abbreviations and scoped rendering for every configuration
-hierarchy. The existing short-form commands remain available as compatibility
-aliases.
+hierarchy. v0.27 adds integrated interface management using arca-router's
+`interfaces … unit … family …` syntax (see [network.md](network.md)). The
+existing short-form commands remain available as compatibility aliases.
 
 ## Interactive mode
 
@@ -102,7 +103,12 @@ set system rbac enabled <true|false> | default-role <role> | user <name> role <r
 set management allowed-source <ip-or-cidr>
 set telemetry ipfix collector <host> port <port> [protocol <udp|tcp>] [source-id <id>] [interval <seconds>]
 set telemetry syslog host <host> port <port> [protocol <udp|tcp>] [facility <name>]
-set interfaces <iface> zone <zone> | vrf <name> | vlan <id> [unit <name>] [zone <zone>] | lacp mode <active|passive|on> members <iface>...
+set interfaces <iface> zone <zone> | vrf <name> | mtu <68..65535> | description <text>
+set interfaces <iface> unit <n> [vlan-id <id>] [family inet|inet6 address <cidr>] [zone <zone>] [vrf <name>]
+set interfaces <iface> ether-options 802.3ad <ae>
+set interfaces <ae> aggregated-ether-options lacp <active|passive|on>
+set interfaces <st> tunnel source <ip> destination <ip> [protocol ipip]
+set interfaces <iface> vlan <id> [unit <name>] [zone <zone>] | lacp mode <active|passive|on> members <iface>...
 set vrf <name> table <id>
 set routing frr <enabled|config-file|reload-command|sync-routes> <value>
 set routing bgp local-as <asn> | router-id <ipv4> | neighbor <ip> remote-as <asn> ... | network <cidr> [route-map <name>]

@@ -182,6 +182,25 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### Integrated interface management (v0.27)
+
+- The canonical `interfaces` hierarchy now aligns with arca-router's
+  `interfaces … unit … family …` syntax: configure IPv4/IPv6 addresses under
+  `unit <n> family inet|inet6 address <cidr>`, VLAN IDs with
+  `unit <n> vlan-id <id>`, and interface MTU with `mtu <n>`.
+- Aggregated links use `set interfaces <member> ether-options 802.3ad ae0`
+  and `set interfaces ae0 aggregated-ether-options lacp active|passive|on`;
+  the existing `bond … lacp … members …` and `vlan … unit …` syntax remains
+  available as compatibility aliases.
+- Tunnel interfaces (`st0`, `st1`, …) support IPIP source/destination
+  configuration (`set interfaces st0 tunnel source <ip> destination <ip>`)
+  together with unit addresses and MTU.
+- The daemon creates/restores VPP host interfaces, bonds, VLAN subinterfaces,
+  tunnels, MTU, addresses and interface state on apply and automatically
+  recovers missing interfaces plus zone/VRF bindings after a VPP restart.
+  `show interfaces [terse|<name>]` displays configured MTU, zones and
+  addresses. See [docs/network.md](docs/network.md).
+
 ### Shared configuration schema for the SRX-style CLI (v0.26.1)
 
 - A single hierarchy schema now drives `edit`/`up`/`top`, relative
@@ -392,7 +411,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.26.1_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.27.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -657,11 +676,12 @@ arca-fw# show security nat
 - HA is active/standby for two nodes with a required witness service; there is
   no preemption or VRRP, and a witness outage stops forwarding on both nodes by
   design (see [docs/ha.md](docs/ha.md)).
-- VPP data interfaces, addresses, MTU and VLAN/bond creation are configured by
-  `arca-firewall-vpp-ifaces.service` from `/etc/arca-firewall/vpp-ifaces.conf`
-  (or externally; integrated CLI interface management is planned for v0.27); if
-  VPP restarts, the setup unit recreates them and the daemon reapplies policy
-  via systemd ordering.
+- Integrated interface management (v0.27) configures VPP host interfaces,
+  bonds, VLAN subinterfaces, IPIP tunnels, MTU and addresses from the CLI and
+  automatically restores interfaces and zone/VRF bindings after a VPP restart.
+  `/etc/arca-firewall/vpp-ifaces.conf` and `arca-firewall-vpp-ifaces.service`
+  remain supported for MAC/RX-queue/HA state control; do not configure
+  conflicting addresses in both places.
 - The `arca_fw_plugin` supports VPP worker threads with a single shared spinlock
   for session/NAT/state updates; per-worker sharded tables and lock-free scaling
   are future work. See [docs/performance.md](docs/performance.md).

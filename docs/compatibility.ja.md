@@ -95,6 +95,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 - v0.26.1 では階層移動、補完、`?`、省略入力、設定表示に単一の共通階層スキーマを
   使用します。コマンド・キーワードの曖昧な省略は拒否し、`interface` のような完全な
   従来エイリアスは引き続き受け付けます。
+- v0.27 では `interfaces … unit … family inet|inet6 address …`、`mtu`、`vlan-id`、
+  `ether-options 802.3ad`、`aggregated-ether-options lacp`、`tunnel source|destination`
+  と `show interfaces [terse|<name>]` を追加します。設定フィールド（JSON/XML および
+  バックアップの `interface_configs`）は追加のみで、従来の `vlan`／`lacp` 構文も
+  引き続き受け付けます。
 - 無効化したポリシーは JSON/XML の追加任意フィールド `inactive` に保存され、
   ポリシー判定とデータプレーン描画では除外されます。
 - v0.14 ではグローバル名前付きアドレス、アドレスセット、スケジュール、ポリシーの

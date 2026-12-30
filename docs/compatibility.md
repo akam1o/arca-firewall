@@ -103,6 +103,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 - v0.26.1 uses one shared hierarchy schema for navigation, completion, `?`,
   abbreviations and rendering; ambiguous command/keyword abbreviations are
   rejected and exact legacy aliases such as `interface` remain accepted.
+- v0.27 adds `interfaces … unit … family inet|inet6 address …`, `mtu`,
+  `vlan-id`, `ether-options 802.3ad`, `aggregated-ether-options lacp` and
+  `tunnel source|destination`, plus `show interfaces [terse|<name>]`. These
+  are additive configuration fields (`interface_configs` in JSON/XML and
+  backup bundles); legacy `vlan`/`lacp` interface syntax remains accepted.
 - Inactive policies are stored with the additive optional `inactive` field in
   JSON and XML and are skipped by policy matching and data-plane rendering.
 - v0.14 adds additive configuration fields for global named addresses, address

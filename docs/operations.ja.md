@@ -145,10 +145,11 @@ VPP を再起動し、サービス／status を待って `/etc/arca-firewall/con
 - HA は Witness 必須の 2 ノードアクティブ／スタンバイ構成で、プリエンプションや
   VRRP はありません。Witness 障害時は設計上両ノードとも転送を停止します
   （[ha.ja.md](ha.ja.md) 参照）。
-- VPP データインターフェース、アドレス、MTU、VLAN／ボンド作成は
-  `vpp-ifaces.conf` ／外部 VPP 設定で行います（SRX 風 CLI への統合インターフェース
-  管理は v0.27 予定）。VPP 再起動後はセットアップユニットが再作成し、デーモンが
-  ポリシーを再適用します。
+- 統合インターフェース管理（v0.27）は CLI／設定から VPP のホストインターフェース、
+  ボンド、VLAN サブインターフェース、IPIP トンネル、MTU、アドレスを作成・復旧し、
+  VPP 再起動後にインターフェースとゾーン／VRF 割り当てを自動復元します。
+  `vpp-ifaces.conf` は MAC／RX キュー／HA 状態制御用として引き続き利用できます
+  （[network.ja.md](network.ja.md) 参照）。
 - VPP プラグインはワーカースレッドに対応しますが単一の共有スピンロックを使用します。
   ワーカー別セッション／NAT／カウンタ分割とロックレススケーリングは今後の課題です
   （[performance.ja.md](performance.ja.md) 参照）。

@@ -1,9 +1,118 @@
-# VLANs, LACP bonds and VRFs (v0.15)
+# Interface management, VLANs, LACP bonds and VRFs (v0.15, v0.27)
 
 English | [日本語](network.ja.md)
 
 v0.15 adds VLAN-aware interface zones, LACP/aggregate interfaces and VRF
-isolation for overlapping address spaces.
+isolation for overlapping address spaces. v0.27 integrates interface
+management into the CLI and VPP data plane with arca-router-compatible
+`interfaces … unit … family …` syntax, IPv4/IPv6 addresses, MTU, VLAN IDs,
+aggregated links (`ae`), tunnels (`st`) and automatic restoration after a VPP
+restart.
+
+## Integrated interface management (v0.27)
+
+Configure physical/host, aggregate and tunnel interfaces under the canonical
+`interfaces` hierarchy using the same `unit` / `family` structure as
+arca-router:
+
+```
+set interfaces ge-0/0/0 host-interface eth1
+set interfaces ge-0/0/0 mtu 9000
+set interfaces ge-0/0/0 description uplink to core
+set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/24
+set interfaces ge-0/0/0 unit 0 family inet6 address 2001:db8:1::1/64
+set interfaces ge-0/0/0 unit 0 zone trust
+set interfaces ge-0/0/0 unit 7 vlan-id 20
+set interfaces ge-0/0/0 unit 7 family inet address 198.51.100.1/24
+set interfaces ge-0/0/0 unit 7 zone untrust
+```
+
+- `unit <n>` is the logical unit number. Unit `0` is the base interface; units
+  greater than `0` become VPP subinterfaces named `<interface>.<unit>`.
+- `vlan-id <id>` (1..4094) creates a dot1q subinterface. When the unit number
+  and VLAN ID differ, the daemon uses `create sub-interfaces <parent> <unit>
+  dot1q <vlan-id> exact-match` so the logical unit remains independent of the
+  tag, matching arca-router.
+- `family inet address <cidr>` and `family inet6 address <cidr>` add IPv4 and
+  IPv6 addresses to the unit. Family/address mismatches, invalid CIDRs,
+  duplicate VLAN IDs on the same parent and undefined zone/VRF references are
+  rejected by `commit check`.
+- `mtu <68..65535>` sets the VPP packet MTU on the interface (and inherited by
+  its subinterfaces). `description <text>` is stored and shown in configuration
+  output.
+- `zone <zone>` / `vrf <name>` can be placed under `unit <n>` or assigned with
+  the existing `security zones security-zone <zone> interfaces <iface>` and
+  `set interfaces <iface> vrf <name>` commands.
+- `host-interface <linux-if>` maps a logical VPP interface name to a Linux
+  interface. Without it, `host-<name>` maps to Linux `<name>` and names without
+  `/` use themselves as the Linux interface name. Interfaces that already exist
+  in VPP (for example created by `vpp-ifaces.conf` or an external tool) are
+  still configured with MTU/addresses/state.
+
+The legacy `set interfaces <parent> vlan <id> [unit <name>] [zone <zone>]`
+syntax remains supported as a compatibility alias and maps to the same VLAN
+subinterface model.
+
+### Aggregated links (`ae`)
+
+```
+set interfaces ens19 ether-options 802.3ad ae0
+set interfaces ens20 ether-options 802.3ad ae0
+set interfaces ae0 aggregated-ether-options lacp active
+set interfaces ae0 mtu 9216
+set interfaces ae0 unit 7 vlan-id 20
+set interfaces ae0 unit 7 family inet address 198.51.100.10/24
+set interfaces ae0 unit 7 zone trust
+```
+
+- `ether-options 802.3ad <ae>` adds a physical member to an aggregate.
+  Members must be physical interfaces without units and cannot belong to two
+  aggregates.
+- `aggregated-ether-options lacp active|passive|on` sets the LACP mode. The
+  daemon creates the VPP bond in LACP mode and attaches members with `bond
+  add`.
+- The existing `set interfaces bond0 lacp mode active members ens19 ens20`
+  syntax remains available as a compatibility alias and still renders in its
+  legacy form.
+
+### Tunnels (`st`)
+
+```
+set interfaces st0 tunnel source 192.0.2.1 destination 198.51.100.2
+set interfaces st0 mtu 1400
+set interfaces st0 unit 0 family inet address 10.20.0.1/30
+set interfaces st0 unit 0 zone untrust
+```
+
+- Tunnel interfaces are named `st0`, `st1`, … and use IPIP (`protocol ipip`,
+  the default). `source`/`destination` must be IP addresses of the same family
+  and must differ.
+- The daemon creates an IPIP tunnel with `create ipip tunnel src <source> dst
+  <destination>` and renames it to the configured `st` interface name. Tunnel
+  interfaces can be assigned zones/VRFs and unit addresses like other
+  interfaces.
+
+### VPP provisioning and restart recovery
+
+On apply/startup, the daemon reconciles interfaces before loading the plugin
+policy configuration:
+
+1. create host interfaces (`create host-interface name <linux-if>`), bonds
+   (`create bond mode lacp id <id>`) and tunnels (`create ipip tunnel ...`),
+   renaming them to the configured logical names when needed;
+2. attach bond members, set packet MTU, assign IPv4/IPv6 addresses and bring
+   interfaces up;
+3. create VLAN subinterfaces and configure their MTU/addresses/state;
+4. load the plugin configuration (`IFACE <name> <zone> [<vrf-table>]`, rules,
+   NAT and IPsec state).
+
+After a VPP restart, the daemon periodically checks for missing managed
+interfaces and missing plugin configuration. When a restart is detected it
+recreates the interfaces and reloads the plugin configuration, restoring zone
+and VRF assignments automatically. `show interfaces [terse|<name>]` displays
+the configured interface names, MTU, zones, addresses and VLAN/aggregate/tunnel
+metadata. `show configuration` and `show configuration | display set` include
+the integrated interface settings and remain scoped under `edit interfaces …`.
 
 ## VLANs
 
@@ -95,11 +204,19 @@ arca-fw# show configuration | display set
 
 ## Limitations
 
-- VLAN subinterfaces and bonds are provisioned through `vpp-ifaces.conf` (or
-  external VPP configuration); the firewall daemon manages zone/VRF policy
-  mapping, not VPP link creation.
-- VLANs use a single tag (`dot1q`) by default in the setup script; provider
-  bridging (`dot1ad`) and stacked tags are not exposed in `vpp-ifaces.conf`.
+- Integrated interface management provisions VPP host interfaces, bonds,
+  VLAN subinterfaces, IPIP tunnels, MTU and addresses from the firewall
+  configuration. `/etc/arca-firewall/vpp-ifaces.conf`, its setup script and
+  the HA interface controller remain supported for MAC addresses, RX queues,
+  virtual MACs and HA promotion/demotion; do not configure conflicting
+  addresses in both places.
+- VLANs use a single 802.1q tag (`dot1q`) with exact-match; provider bridging
+  (`dot1ad`) and stacked/QinQ tags are not exposed.
+- Tunnel interfaces support IPIP only (`protocol ipip`); GRE, VXLAN and
+  WireGuard are not part of v0.27.
+- Interface state is brought up by the data plane in standalone mode; HA
+  promotion/demotion still uses the interface controller / `vpp-ifaces.conf`
+  state management.
 - VRF isolation is applied to transit forwarding sessions in the VPP plugin;
   Linux management-plane (`to-zone local`) rules remain in the host nftables
   table.

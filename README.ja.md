@@ -161,6 +161,24 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### インターフェース管理の統合（v0.27）
+
+- 標準の `interfaces` 階層が arca-router の `interfaces … unit … family …`
+  構文に揃い、`unit <n> family inet|inet6 address <cidr>` で IPv4/IPv6
+  アドレス、`unit <n> vlan-id <id>` で VLAN ID、`mtu <n>` で MTU を設定できます。
+- リンク集約は `set interfaces <member> ether-options 802.3ad ae0` と
+  `set interfaces ae0 aggregated-ether-options lacp active|passive|on`
+  で設定し、従来の `bond … lacp … members …` や
+  `vlan … unit …` 構文も互換エイリアスとして維持します。
+- トンネルインターフェース（`st0`、`st1` …）は
+  `set interfaces st0 tunnel source <ip> destination <ip>` による IPIP の
+  送信元／宛先設定と、unit のアドレス・MTU 設定に対応します。
+- デーモンは適用時および起動時に VPP のホストインターフェース、ボンド、
+  VLAN サブインターフェース、トンネル、MTU、アドレス、状態を作成・復旧し、
+  VPP 再起動後は不足しているインターフェースとゾーン／VRF 割り当てを自動的に
+  復元します。`show interfaces [terse|<name>]` で設定済みの MTU、ゾーン、
+  アドレスを表示します。詳細は [docs/network.ja.md](docs/network.ja.md) を参照。
+
 ### SRX 風 CLI の共通設定スキーマ（v0.26.1）
 
 - 単一の階層スキーマが、全設定階層（`system`、`management`、`telemetry`、
@@ -352,7 +370,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.26.1_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.27.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -611,10 +629,11 @@ arca-fw# show security nat
 - HA は Witness 必須の 2 ノードアクティブ／スタンバイ構成で、プリエンプションや
   VRRP はありません。Witness 障害時は設計上両ノードとも転送を停止します
   （[docs/ha.ja.md](docs/ha.ja.md) 参照）。
-- VPP のデータインターフェース、アドレス、MTU、VLAN／ボンド作成は
-  `vpp-ifaces.conf`／外部 VPP 設定で行います（SRX 風 CLI への統合インターフェース管理は
-  v0.27 予定）。VPP 再起動時はセットアップユニットが再作成し、デーモンがポリシーを
-  再適用します。
+- 統合インターフェース管理（v0.27）は VPP のホストインターフェース、ボンド、VLAN
+  サブインターフェース、IPIP トンネル、MTU、アドレスを CLI から設定し、VPP 再起動後に
+  インターフェースとゾーン／VRF 割り当てを自動復元します。`vpp-ifaces.conf` と
+  `arca-firewall-vpp-ifaces.service` は MAC／RX キュー／HA 状態制御用として引き続き
+  利用できますが、同じインターフェースに競合するアドレスを二重設定しないでください。
 - `arca_fw_plugin` は VPP ワーカースレッドに対応しますが、セッション／NAT／状態更新に
   単一の共有スピンロックを使用します。ワーカー別テーブル分割とロックレススケーリングは
   今後の課題です（[docs/performance.ja.md](docs/performance.ja.md) 参照）。
