@@ -2,7 +2,39 @@
 
 [日本語](web-ui.ja.md) · [Roadmap](../ROADMAP.md)
 
-These mockups and acceptance criteria describe planned behavior. Addresses and measurements are illustrative. v0.23.0 covers both traffic investigation and editing and committing candidate configuration.
+v0.23.0 implements this Web UI: traffic investigation, candidate editing, comparison, validation and commits share the same configuration engine as the CLI and NETCONF. Addresses and measurements in the mockup are illustrative.
+
+## Running the Web UI
+
+The Web UI is disabled by default. Enable it with `--web-addr` and provide TLS
+certificate/key files and a users file:
+
+```
+arca-firewalld --web-addr 127.0.0.1:9443 \
+  --web-tls-cert /etc/arca-firewall/web-tls.crt \
+  --web-tls-key /etc/arca-firewall/web-tls.key \
+  --web-users /etc/arca-firewall/web_users
+```
+
+- HTTPS (TLS 1.2+) and HTTP Basic authentication are mandatory; `Start` refuses
+  to listen without a certificate/key and at least one user.
+- The users file (mode 0600) has one `username:password` or
+  `username:sha256:<hex>` entry per line (`#` comments allowed).
+- The Debian service passes `ARCA_WEB_ADDR`, `ARCA_WEB_TLS_CERT`,
+  `ARCA_WEB_TLS_KEY` and `ARCA_WEB_USERS` (see `web.env.example`).
+- Sessions use an HttpOnly/Secure/SameSite cookie and a per-session CSRF token.
+  Mutating requests require the CSRF token even for administrators.
+- Web changes require RBAC to be enabled (`set system rbac enabled true`) and an
+  appropriate role: `operator` for lock/edit/compare/commit check, `admin` for
+  commit/commit confirmed/confirm. Reads are available to any authenticated
+  user; RBAC-disabled sessions can inspect but all Web changes are denied.
+- Candidate edits use the shared CLI/NETCONF configuration lock (`web-<session>`
+  owner) and `load merge` semantics; Compare/Commit Check/Commit return and
+  verify the server-side candidate hash, rejecting stale application after the
+  candidate changes. Secrets are redacted in candidate/committed/diff output.
+- Pending confirmed commits are shown on every page with the server deadline,
+  countdown and confirm action; rollback/confirmation behavior uses the existing
+  daemon pending-commit timer and persisted state.
 
 ## Trace traffic from the dashboard
 

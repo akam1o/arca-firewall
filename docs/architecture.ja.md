@@ -303,6 +303,27 @@ arca-firewalld
   `edit-config` は候補全体を置換し、startup データストア、サブツリーフィルタは
   未実装です。候補の `<lock>`/`<unlock>` は CLI の設定ロックと共有されます（v0.11）。
 
+## Web UI（v0.23）
+
+- `internal/webui` が `--web-addr`（既定で無効）で HTTPS 専用の Web UI と JSON API を
+  提供し、TLS 証明書／鍵とユーザーファイル（平文または sha256）による HTTP Basic
+  認証を必須とします。
+- ブラウザーセッションは HttpOnly/Secure/SameSite Cookie とセッションごとの CSRF
+  トークンを使用し、変更ルートはすべてサーバー側で CSRF を検証します。RBAC は表示
+  制御と独立してサーバー側で検証し、RBAC 無効時は Web 変更を拒否します。ロールは
+  ロック・編集・比較・検証を `operator`、適用・確定を `admin` に対応付けます。
+- `daemon.Engine` は `WebSnapshot`（ダッシュボード、ポリシー／NAT 追跡と終了状態を
+  含むセッション、ポリシー、NAT ルール、ゾーンマトリクス、インターフェース、
+  システム／HA、監査、秘密情報を伏せた候補／確定／差分、候補ハッシュ）と
+  `WebLock`／`WebUnlock`／`WebApply`／`WebCheck`／`WebCommit` を公開します。
+- 候補編集は CLI／NETCONF と共有するロックと `load merge` 相当を使用します。
+  Commit Check は `validate` として認可し、Commit はエンジンロック下でレビュー済み
+  候補ハッシュを原子的に検証するため、比較後に変更された候補は拒否されます。操作と
+  拒否は監査ログへ記録します。
+- 確定待ちの一時適用は既存のデーモンタイマーと永続化状態を利用し、全画面に期限・
+  残り時間を表示します。ブラウザー切断後やデーモン再起動後もロールバック／確定を
+  維持します。
+
 ## Suricata IPS・脅威情報フィード（v0.22）
 
 - `internal/suricata` は引き続き EVE JSON を追尾し、Watcher は EVE ログの

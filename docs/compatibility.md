@@ -2,7 +2,7 @@
 
 English | [日本語](compatibility.ja.md)
 
-## Supported platforms (v0.22)
+## Supported platforms (v0.23)
 
 | Component | Supported |
 | --- | --- |
@@ -148,6 +148,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   CIDR source blocks, flow blocks and inspection failure handling. Existing
   Suricata IDS configuration and plugin commands remain valid. See
   [suricata.md](suricata.md) and [threat-feeds.md](threat-feeds.md).
+- v0.23 adds the optional Web UI HTTPS server (`--web-addr`, `--web-tls-cert`,
+  `--web-tls-key`, `--web-users`; disabled by default), Web UI config/API
+  routes, and Web-specific daemon methods for candidate locking, editing,
+  validation and hash-checked commits. Existing CLI/NETCONF/gRPC behavior and
+  configuration schema remain compatible. See [web-ui.md](web-ui.md).
 
 ## Known limitations
 

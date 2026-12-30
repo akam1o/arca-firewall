@@ -182,6 +182,21 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### Web UI dashboard, session viewer and candidate workflow (v0.23)
+
+- Authenticated HTTPS Web UI (`--web-addr`, `--web-tls-cert`, `--web-tls-key`,
+  `--web-users`; disabled by default) with dashboard, server-side filtered and
+  paginated session viewer, policy/NAT tracing links, zone matrix, network,
+  system/HA and audit views.
+- Candidate configuration workflow using the shared CLI/NETCONF lock and engine:
+  apply `set`/`delete` commands, Compare (redacted diff), Commit Check
+  (authorized as `validate`), Commit Confirmed with timeout/countdown on every
+  page, and Commit/confirm.
+- RBAC and CSRF enforced server-side; Web changes are denied while RBAC is
+  disabled; stale candidate hashes after comparison are rejected; actions are
+  audited and pending rollback survives browser disconnect/daemon restart.
+- See [docs/web-ui.md](docs/web-ui.md) for setup, permissions and limitations.
+
 ### Suricata inline IPS and threat intelligence feeds (v0.22)
 
 - Suricata `mode ids|ips`: IDS mode logs alerts and passes traffic unless
@@ -309,7 +324,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.22.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.23.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

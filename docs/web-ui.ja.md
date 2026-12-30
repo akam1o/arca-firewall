@@ -2,7 +2,37 @@
 
 [English](web-ui.md) · [ロードマップ](../ROADMAP.ja.md)
 
-以下は実装予定の画面と受け入れ条件。数値とアドレスは架空の例。v0.23.0 から、通信の調査と候補設定の編集・確定を同じ画面構成で扱う。
+v0.23.0 でこの Web UI を実装しました。通信の調査と候補設定の編集・比較・検証・確定を CLI／NETCONF と同じ設定エンジンで扱います。画面案の数値とアドレスは架空の例です。
+
+## Web UI の起動
+
+Web UI は既定で無効です。`--web-addr` と TLS 証明書／鍵、ユーザーファイルを指定して有効化します:
+
+```
+arca-firewalld --web-addr 127.0.0.1:9443 \
+  --web-tls-cert /etc/arca-firewall/web-tls.crt \
+  --web-tls-key /etc/arca-firewall/web-tls.key \
+  --web-users /etc/arca-firewall/web_users
+```
+
+- HTTPS（TLS 1.2 以上）と HTTP Basic 認証は必須です。証明書／鍵やユーザーが
+  なければ起動を拒否します。
+- ユーザーファイル（0600）は 1 行 1 件の `username:password` または
+  `username:sha256:<hex>`（`#` コメント可）です。
+- Debian のサービスは `ARCA_WEB_ADDR`、`ARCA_WEB_TLS_CERT`、`ARCA_WEB_TLS_KEY`、
+  `ARCA_WEB_USERS` を渡します（`web.env.example` 参照）。
+- セッションは HttpOnly/Secure/SameSite Cookie とセッションごとの CSRF トークンを使い、
+  変更要求は管理者でも CSRF トークン必須です。
+- Web からの変更には RBAC の有効化（`set system rbac enabled true`）と権限が必要です。
+  `operator` はロック取得・候補編集・比較・Commit Check、`admin` は Commit／
+  Commit Confirmed／確定が可能です。閲覧は認証済みユーザーなら可能ですが、RBAC 無効時は
+  閲覧のみで Web からの変更はすべて拒否されます。
+- 候補編集は CLI／NETCONF と共有する設定ロック（所有者 `web-<session>`）と
+  `load merge` 相当で行います。Compare／Commit Check／Commit はサーバー側の候補ハッシュを
+  返し・検証し、比較後に候補が変わった場合は適用を拒否します。候補／確定済み／差分の
+  秘密情報はサーバー側で伏せます。
+- 確定待ちの一時適用は全画面にサーバーの期限・残り時間・確定操作を表示し、既存の
+  デーモンの期限タイマーと永続化された状態でロールバック／確定します。
 
 ## ダッシュボードから通信を追う
 

@@ -161,6 +161,20 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### Web UI ダッシュボード・セッション表示・候補設定ワークフロー（v0.23）
+
+- 認証付き HTTPS Web UI（`--web-addr`、`--web-tls-cert`、`--web-tls-key`、
+  `--web-users`、既定で無効）で、ダッシュボード、サーバー側絞り込み／ページ分割の
+  セッションビュー、ポリシー／NAT 追跡リンク、ゾーンマトリクス、ネットワーク、
+  システム／HA、監査を表示。
+- CLI／NETCONF と共有する設定ロック・エンジンを使った候補設定ワークフロー:
+  `set`/`delete` 適用、Compare（秘密情報を伏せた差分）、Commit Check（`validate` で
+  認可）、全画面に期限／残り時間を表示する Commit Confirmed、Commit／確定。
+- RBAC と CSRF をサーバー側で検証し、RBAC 無効時は Web 変更を拒否。比較後に候補が
+  変わった場合の適用を拒否し、操作を監査。確定待ちはブラウザー切断後やデーモン再起動後も
+  ロールバック／確定を維持。
+- 詳細は [docs/web-ui.ja.md](docs/web-ui.ja.md) を参照。
+
 ### Suricata インライン IPS・脅威情報フィード（v0.22）
 
 - Suricata `mode ids|ips`: IDS はアラートを記録し `block-alerts` 指定時のみ送信元を
@@ -277,7 +291,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.22.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.23.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

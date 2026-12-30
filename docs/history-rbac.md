@@ -72,7 +72,7 @@ Roles:
 
 When RBAC is disabled (default) all users are allowed. When enabled, users not
 listed in `users` receive `default-role` (default `read-only`). RBAC is
-enforced by the CLI Unix socket server, NETCONF RPCs and the gRPC API.
+enforced by the CLI Unix socket server, NETCONF RPCs, the gRPC API and the Web UI (which additionally denies all Web changes while RBAC is disabled).
 
 ## gRPC API
 

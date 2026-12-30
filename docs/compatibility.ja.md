@@ -2,7 +2,7 @@
 
 [English](compatibility.md) | 日本語
 
-## 対応環境（v0.22）
+## 対応環境（v0.23）
 
 | コンポーネント | 対応 |
 | --- | --- |
@@ -140,6 +140,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   プラグインディレクティブを追加しました。既存の Suricata IDS 設定とプラグイン
   コマンドは引き続き有効です（[suricata.ja.md](suricata.ja.md)、
   [threat-feeds.ja.md](threat-feeds.ja.md) 参照）。
+- v0.23 では任意の Web UI HTTPS サーバ（`--web-addr`、`--web-tls-cert`、
+  `--web-tls-key`、`--web-users`、既定で無効）、Web UI の設定／API ルート、候補の
+  ロック・編集・検証・ハッシュ検証付き確定を行う Web 用デーモンメソッドを追加しました。
+  既存の CLI／NETCONF／gRPC の挙動と設定スキーマは互換です
+  （[web-ui.ja.md](web-ui.ja.md) 参照）。
 
 ## 既知の制約
 

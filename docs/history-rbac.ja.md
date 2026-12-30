@@ -69,7 +69,8 @@ delete system rbac
 
 RBAC が無効（既定）の場合は全ユーザーを許可します。有効時、`users` にないユーザーには
 `default-role`（既定 `read-only`）が適用されます。CLI Unix ソケットサーバ、NETCONF
-RPC、gRPC API のすべてで検査します。
+RPC、gRPC API、Web UI で検査します（Web UI は RBAC 無効時に Web からの変更をすべて
+拒否します）。
 
 ## gRPC API
 

@@ -334,6 +334,28 @@ touching the data plane.
   startup datastore and subtree filtering are not implemented. Candidate
   `<lock>`/`<unlock>` shares the CLI configuration lock (v0.11).
 
+## Web UI (v0.23)
+
+- `internal/webui` serves an HTTPS-only Web UI and JSON API on `--web-addr`
+  (disabled by default) with mandatory TLS certificate/key and HTTP Basic
+  authentication from a users file (plaintext or sha256 entries).
+- Browser sessions use an HttpOnly/Secure/SameSite cookie and a per-session CSRF
+  token; all mutating routes verify CSRF server-side. RBAC is enforced
+  server-side and independently of visible controls; Web changes are denied
+  whenever RBAC is disabled, and roles map to lock/edit/compare/validate
+  (`operator`) and apply/confirm (`admin`).
+- `daemon.Engine` exposes `WebSnapshot` (read-only dashboard, sessions with
+  policy/NAT tracing and ended-session state, policies, NAT rules, zone matrix,
+  interfaces, system/HA, audit, redacted candidate/committed/diff and candidate
+  hash) plus `WebLock`/`WebUnlock`/`WebApply`/`WebCheck`/`WebCommit`.
+- Candidate edits use the shared CLI/NETCONF lock and `load merge` semantics.
+  Commit Check authorizes as `validate`; commits verify the reviewed candidate
+  hash atomically under the engine lock so a candidate changed after comparison
+  is rejected. Actions and denials are recorded in the audit log.
+- Pending confirmed commits reuse the daemon timer/persisted state: the server
+  exposes the deadline/remaining time on every page and rollback/confirmation
+  survives browser disconnect and daemon restart.
+
 ## Suricata IPS and threat feeds (v0.22)
 
 - `internal/suricata` continues to tail EVE JSON; the watcher also reports EVE
