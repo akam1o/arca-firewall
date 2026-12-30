@@ -14,7 +14,9 @@ NAT ルールセット、Security Screen、host-inbound-traffic の階層を追�
 （[nat.ja.md](nat.ja.md)、[dos.ja.md](dos.ja.md)、[management.ja.md](management.ja.md)
 参照）。v0.28 では arca-router と共通の経路設定階層（`routing-options`、`protocols`、
 `policy-options`、`routing-instances`。[routing.ja.md](routing.ja.md) 参照）と
-`show route`、`show bgp summary` を追加しました。従来の短縮構文も互換エイリアスとして
+`show route`、`show bgp summary` を追加しました。v0.28.1 では `security ike` と
+`security ipsec` の proposal／policy／gateway／vpn 階層、`show security ike` を
+追加しました（[ipsec.ja.md](ipsec.ja.md) 参照）。従来の短縮構文も互換エイリアスとして
 利用できます。
 
 ## 対話モード
@@ -99,6 +101,12 @@ set security nat source|destination|static rule-set <name> [from zone <zone>] [t
 set security screen ids-option <name> <tcp|icmp|udp|ip> <option> ...
 set security zones security-zone <zone> screen <profile>
 set security zones security-zone <zone> host-inbound-traffic system-services <service>... | protocols <protocol>...
+set security ike proposal <name> encryption-algorithm <alg> hash-algorithm <alg> dh-group <group> [lifetime-seconds <n>]
+set security ike policy <name> proposals <proposal>... (pre-shared-key <key> | auth-method rsa-sig certificate <file>)
+set security ike gateway <name> ike-policy <policy> local-interface <iface> remote-address <ip> [local-address <ip>] [local-id <id>] [remote-id <id>] [nat-traversal false] [udp-encapsulation] [initiator]
+set security ipsec proposal <name> protocol esp encryption-algorithm <alg> authentication-algorithm <alg> [lifetime-seconds <n>]
+set security ipsec policy <name> proposals <proposal>... [perfect-forward-secrecy keys <group>]
+set security ipsec vpn <name> bind-interface st0.0 ike gateway <gateway> ike ipsec-policy <policy> traffic-selector local <cidr> remote <cidr> [zone <zone>] [protocol <p>] [port-range <a-b>] [initiate]
 set security ipsec profile <name> ...
 set security flow session-limit <n>
 set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>

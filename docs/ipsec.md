@@ -1,13 +1,76 @@
-# Site-to-site IPsec VPN (v0.8, updated v0.21)
+# Site-to-site IPsec VPN (v0.8, updated v0.21 and v0.28.1)
 
 English | [日本語](ipsec.ja.md)
 
 v0.8 adds IPv4 IKEv2 site-to-site IPsec VPN profiles applied through the VPP
 IKEv2 and IPsec plugins. v0.21 adds IPv6 endpoints and traffic selectors,
 certificate (RSA signature) authentication, NAT traversal (NAT-T), ESP over
-UDP, and multiple traffic-selector pairs per profile.
+UDP, and multiple traffic-selector pairs per profile. v0.28.1 adds separate
+`security ike` (`proposal`, `policy`, `gateway`) and `security ipsec`
+(`proposal`, `policy`, `vpn`) hierarchies so proposals and policies can be
+reused across sites and VPNs can bind to an interfaces-managed tunnel such as
+`st0.0`. The legacy `security ipsec profile` / `set ipsec profile` syntax
+remains supported.
 
-## Configuration
+## Separate IKE and IPsec hierarchy (v0.28.1)
+
+Define IKE and ESP proposals/policies once, bind each remote peer to an IKE
+gateway, and bind each VPN to a tunnel interface and traffic selectors:
+
+```
+set interfaces st0 tunnel source 192.0.2.1 destination 198.51.100.2
+set interfaces st0 unit 0 zone untrust
+
+set security ike proposal ike_prop encryption-algorithm aes-256-cbc hash-algorithm sha-384 dh-group group15 lifetime-seconds 28800
+set security ike policy ike_pol proposals ike_prop pre-shared-key <pre-shared-key>
+set security ike gateway site_b_gw ike-policy ike_pol local-interface host-ens20 local-address 192.0.2.1 remote-address 198.51.100.2 initiator
+
+set security ipsec proposal esp_prop protocol esp encryption-algorithm aes-gcm-256 authentication-algorithm none lifetime-seconds 3600
+set security ipsec policy ipsec_pol proposals esp_prop perfect-forward-secrecy keys group15
+set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ipsec-policy ipsec_pol traffic-selector local 192.0.2.0/24 remote 198.51.100.0/24 initiate
+```
+
+(Use documentation addresses as shown; replace with your site addressing.)
+
+- `security ike proposal <name>` supports `encryption-algorithm`
+  (`aes-256-cbc`, `aes-192-cbc`, `aes-128-cbc`, `aes-256-gcm`,
+  `aes-128-gcm`), `hash-algorithm` (`sha-256`, `sha-384`, `sha-512`, `sha-1`,
+  `none`), `dh-group` (`group14`, `group15`, `group16`, `group19`, `group20`,
+  `group21`, `group2`, `group5`) and `lifetime-seconds` (60..86400).
+- `security ike policy <name>` references one or more `proposals`, and sets
+  `pre-shared-key <key>` (or `pre-shared-key ascii-text <key>`), or
+  `auth-method rsa-sig certificate <peer-cert-file>` (using the global
+  `set security ipsec local-key`).
+- `security ike gateway <name>` binds `ike-policy`, `local-interface`,
+  `local-address` / `remote-address` (or `address`), optional identities,
+  `nat-traversal false`, `udp-encapsulation` and `initiator`. If the gateway
+  omits local/remote addresses, they are resolved from the bound tunnel
+  interface's `tunnel source` / `tunnel destination`; when both are present they
+  must match.
+- `security ipsec proposal <name>` sets `protocol esp`, encryption and
+  authentication algorithms, and lifetime. `security ipsec policy <name>`
+  references one or more proposals and optional
+  `perfect-forward-secrecy keys <group>`.
+- `security ipsec vpn <name>` binds `bind-interface st0.0` (st<N> or st<N>.0),
+  `ike gateway <gateway>`, `ike ipsec-policy <policy>`, one or more
+  `traffic-selector local <cidr> remote <cidr>` pairs, optional `zone`,
+  `protocol`/`port-range` narrowing and `initiate`. The zone is taken from the
+  tunnel interface's unit zone when `zone` is omitted. Binding the same tunnel
+  interface to two VPNs is rejected.
+- Proposals and policies are reusable: multiple gateways can reference the same
+  IKE policy/proposal and multiple VPNs can reference the same IPsec
+  policy/proposal. VPN names must not collide with legacy profile names.
+- The effective VPN is converted to the same VPP IKEv2/IPsec profile model as
+  legacy profiles, using the bound tunnel interface (`st0.0` uses the logical
+  `st0` interface created by `interfaces st0 tunnel ...`). Removing a VPN
+  withdraws its profile and remote-subnet routes but leaves an
+  interfaces-managed `st0` interface in place.
+- `arcafwctl show security ike [proposals|policies|gateways]` lists the IKE
+  hierarchy; `show security ipsec` lists effective legacy and VPN profiles with
+  their tunnel interface. `show configuration | display set` and NETCONF XML
+  round-trip the new hierarchy.
+
+## Legacy profile configuration
 
 Configure an IPsec profile on each firewall and assign its tunnel interface to a
 zone. Traffic entering/leaving the tunnel is evaluated by the normal zone
@@ -107,11 +170,13 @@ VPP IKEv2 CLI token parser does not accept hyphens.
 
 ## VPP mapping
 
-For each profile the daemon:
+For each effective profile (legacy or derived from `security ipsec vpn`) the
+daemon:
 
 1. sets the global local key (`set ikev2 local key <file>`) when configured;
-2. creates an IPIP tunnel (`create ipip tunnel src <local> dst <remote>`) and
-   renames it to `ipsec-<profile>`;
+2. for legacy profiles creates an IPIP tunnel (`create ipip tunnel src <local>
+   dst <remote>`) and renames it to `ipsec-<profile>`; VPN profiles use their
+   bound tunnel interface (for example `st0` for `bind-interface st0.0`);
 3. assigns a deterministic tunnel address (`169.254.0.0/16` for IPv4 inner
    selectors or `fd00::/8` for IPv6 inner selectors) to enable input on the
    tunnel interface;
@@ -133,8 +198,10 @@ the crypto engine package.
 
 ## Status and operations
 
-- `arcafwctl show security ipsec` lists configured profiles (including auth,
-  NAT-T state and traffic selectors) and active IKEv2 SAs.
+- `arcafwctl show security ike` lists IKE proposals, policies and gateways;
+  `arcafwctl show security ipsec` lists effective profiles (legacy and VPN,
+  including auth, NAT-T state, traffic selectors and tunnel interface) and
+  active IKEv2 SAs.
 - `arcafwctl show security ipsec sa` returns the IKEv2 SA status (the VPP 26.10
   detailed SA formatter is not used because it can crash on partial SAs).
 - Prometheus metrics include `arca_firewall_ipsec_profiles`.
@@ -155,6 +222,17 @@ the crypto engine package.
   matching a configured local endpoint pair bypass transit policy after the
   inner packet has already been evaluated by zone policy (IPv4 and IPv6).
 
+## Verification (v0.28.1 additions)
+
+- Config tests cover parsing, validation, reuse of proposals/policies across
+  gateways/VPNs, st0.0 binding, effective profile derivation, RenderSet and
+  NETCONF XML round-trip, scoped show and delete operations.
+- Dataplane tests cover VPP IKEv2 commands for proposal transforms, tunnel
+  binding to st0, route installation only via the tunnel (no WAN fallback) and
+  VPN withdrawal leaving the interfaces-managed st0 in place.
+- Daemon tests cover `show security ike`, `show security ipsec` and effective
+  profile metrics; CLI tests cover completion and context validation.
+
 ## Verification (v0.21)
 
 - Automated tests cover IPv6 endpoints/selectors, certificate auth rendering,
@@ -169,7 +247,10 @@ the crypto engine package.
 
 - IPsec is site-to-site IKEv2 only; IKEv2 client/road-warrior profiles are not
   implemented.
-- Transforms are fixed (no per-profile algorithm selection).
+- Transforms are configurable through IKE/IPsec proposals, but the VPP 26.10
+  IKEv2 profile CLI does not expose per-profile SA lifetimes or PFS group
+  selection in this integration; those values are stored and rendered for
+  configuration compatibility while VPP uses its defaults.
 - Certificate authentication uses a single global local private key and a
   configured peer certificate (public key) per profile; CA chains, CRL/OCSP and
   multiple local keys are not implemented. IKEv2 AUTH uses RSA signatures and

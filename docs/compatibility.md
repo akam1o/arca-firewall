@@ -125,6 +125,14 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the v0.25 `set routing ...` syntax remains accepted. Route sync now passes
   next-hop IPs, output interfaces, ECMP paths and VRF table IDs to VPP, and
   configured static routes are synchronized as well.
+- v0.28.1 adds additive `ike_proposals`, `ike_policies`, `ike_gateways`,
+  `ipsec_proposals`, `ipsec_policies` and `ipsec_vpns` configuration fields and
+  the `security ike proposal|policy|gateway` / `security ipsec
+  proposal|policy|vpn` hierarchies, plus `show security ike`. Legacy
+  `security ipsec profile` / `set ipsec profile` remains accepted; VPNs derive
+  the same effective VPP profile model and bind to interfaces-managed tunnels
+  such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
+  are redacted from human/API/audit output.
 - Inactive policies are stored with the additive optional `inactive` field in
   JSON and XML and are skipped by policy matching and data-plane rendering.
 - v0.14 adds additive configuration fields for global named addresses, address
@@ -211,9 +219,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   preemption, and no VRRP/shared-MAC support. Management-plane filtering is
   node-local, so both nodes need the `tcp/9443` management permit rule. See
   [ha.md](ha.md) for HA limitations.
-- IPsec is site-to-site IKEv2 with fixed transforms; IKEv2 client profiles,
-  per-profile transforms, CA-chain/CRL validation, multiple local keys and
-  custom `ipsec-over-udp` ports are not supported. VPP 26.10 negotiates one
+- IPsec is site-to-site IKEv2; proposals select transforms, while per-profile
+  SA lifetimes and PFS group selection are stored/rendered but not exposed by
+  the VPP 26.10 IKEv2 profile CLI used here. IKEv2 client profiles, CA-chain/CRL
+  validation, multiple local keys and custom `ipsec-over-udp` ports are not
+  supported. VPP 26.10 negotiates one
   traffic-selector range per side, so multiple selector pairs use a covering
   CIDR while only configured remote selectors are routed. Transit ESP is
   filtered by zone policy (`protocol esp`); local IPsec endpoint pairs bypass

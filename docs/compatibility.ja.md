@@ -116,6 +116,13 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   JSON/XML／バックアップで追加のみで、v0.25 の `set routing ...` 構文も引き続き
   受け付けます。ルート同期は next-hop IP、出力インターフェース、ECMP パス、VRF
   テーブル ID を VPP へ渡し、設定済み静的ルートも同期します。
+- v0.28.1 では `ike_proposals`、`ike_policies`、`ike_gateways`、
+  `ipsec_proposals`、`ipsec_policies`、`ipsec_vpns` の追加設定フィールドと、
+  `security ike proposal|policy|gateway`／`security ipsec proposal|policy|vpn`
+  階層、`show security ike` を追加します。従来の `security ipsec profile`／
+  `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
+  変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
+  バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
 - 無効化したポリシーは JSON/XML の追加任意フィールド `inactive` に保存され、
   ポリシー判定とデータプレーン描画では除外されます。
 - v0.14 ではグローバル名前付きアドレス、アドレスセット、スケジュール、ポリシーの
@@ -199,9 +206,10 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   VRRP・共通 MAC 対応はありません。管理プレーンのフィルタはノードローカルのため、
   両ノードに `tcp/9443` の管理許可ルールが必要です。HA の制約は
   [ha.ja.md](ha.ja.md) を参照してください。
-- IPsec はサイト間 IKEv2 の固定変換方式のみです。IKEv2 クライアント、プロファイル別
-  変換方式、CA チェーン／CRL 検証、複数ローカル鍵、カスタム `ipsec-over-udp` ポートは
-  未対応です。VPP 26.10 は各側 1 範囲のトラフィックセレクタのみ交渉するため、複数
+- IPsec はサイト間 IKEv2 で、プロポーザルにより変換方式を選択できます。プロファイル
+  単位の SA ライフタイムと PFS グループは保持・表示しますが、この連携で使用する
+  VPP 26.10 の IKEv2 プロファイル CLI では公開していません。IKEv2 クライアント、
+  CA チェーン／CRL 検証、複数ローカル鍵、カスタム `ipsec-over-udp` ポートは未対応です。VPP 26.10 は各側 1 範囲のトラフィックセレクタのみ交渉するため、複数
   セレクタペアでは包含 CIDR を使い、設定されたリモートセレクタだけをルーティング
   します。通過 ESP はゾーンポリシー（`protocol esp`）で評価され、ローカル IPsec 端点
   ペアは IPv4/IPv6 の ESP と ESP-in-UDP をバイパスします

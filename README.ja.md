@@ -161,6 +161,25 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### IKE と IPsec の設定階層分離（v0.28.1）
+
+- `security ike`（`proposal`、`policy`、`gateway`）と `security ipsec`
+  （`proposal`、`policy`、`vpn`）の独立した階層を追加しました。IKE／IPsec の
+  プロポーザルとポリシーは複数ゲートウェイ・VPN で再利用できます。
+- `security ipsec vpn <name> bind-interface st0.0` で interfaces 管理トンネル
+  （`interfaces st0 tunnel ...`）へ VPN をバインドし、1 つ以上の
+  `traffic-selector local <cidr> remote <cidr>`、任意のゾーン、プロトコル／ポート
+  絞り込み、開始指定に対応します。ゲートウェイの端点アドレスを省略した場合は
+  トンネルの送信元／宛先から解決し、両方指定時は一致を検証します。
+- 有効 VPN はプロポーザル変換を含めて既存の VPP IKEv2／IPsec プロファイル経路で
+  適用し、リモートセレクタのルートはバインド先トンネルのみに追加します（WAN への
+  平文フォールバックなし）。VPN 削除時も interfaces 管理の `st0` は維持します。
+- `show security ike [proposals|policies|gateways]` を追加し、`show security ipsec`
+  にトンネルバインドを表示、JSON／NETCONF XML 往復、共通スキーマの補完・階層表示、
+  PSK 伏せ字処理、従来の `security ipsec profile` 互換を維持しました。英語・日本語の
+  IPsec、CLI、アーキテクチャ、互換性、README、ロードマップを更新し、バージョン情報を
+  0.28.1 に更新しました。
+
 ### 共通経路設定階層・ECMP・VRF（v0.28）
 
 - arca-router と共通の経路設定階層を追加しました:
@@ -411,7 +430,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.28.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.28.1_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -662,11 +681,13 @@ arca-fw# show security nat
 
 - IPv6 の NAT/NAPT、NAT64/NPTv6、CGNAT は未対応です（NAT ルールは IPv4 のみ。
   [docs/nat.ja.md](docs/nat.ja.md) 参照）。
-- IPsec はサイト間 IKEv2 の固定変換方式のみです。IKEv2 クライアント、プロファイル別
-  変換方式、CA チェーン／CRL 検証、複数ローカル鍵、カスタム `ipsec-over-udp` ポートは
-  未対応です。VPP 26.10 は各側 1 範囲のトラフィックセレクタのみ交渉するため、複数
-  セレクタペアでは包含 CIDR を使い、設定されたリモートセレクタだけをルーティング
-  します（[docs/ipsec.ja.md](docs/ipsec.ja.md) 参照）。
+- IPsec はサイト間 IKEv2 で、プロポーザルにより変換方式を設定できます。プロファイル
+  単位の SA ライフタイムと PFS グループは保持・表示しますが、この連携で使用する
+  VPP 26.10 の IKEv2 プロファイル CLI では公開していません。IKEv2 クライアント、
+  CA チェーン／CRL 検証、複数ローカル鍵、カスタム `ipsec-over-udp` ポートは未対応です。
+  VPP 26.10 は各側 1 範囲のトラフィックセレクタのみ交渉するため、複数セレクタペアでは
+  包含 CIDR を使い、設定されたリモートセレクタだけをルーティングします
+  （[docs/ipsec.ja.md](docs/ipsec.ja.md) 参照）。
 - HA は Witness 必須の 2 ノードアクティブ／スタンバイ構成で、プリエンプションや
   VRRP はありません。Witness 障害時は設計上両ノードとも転送を停止します
   （[docs/ha.ja.md](docs/ha.ja.md) 参照）。

@@ -182,6 +182,27 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### Separate IKE and IPsec hierarchies (v0.28.1)
+
+- Added independent `security ike` (`proposal`, `policy`, `gateway`) and
+  `security ipsec` (`proposal`, `policy`, `vpn`) hierarchies. IKE/IPsec
+  proposals and policies are reusable across multiple gateways and VPNs.
+- `security ipsec vpn <name> bind-interface st0.0` binds a VPN to an
+  interfaces-managed tunnel (`interfaces st0 tunnel ...`), supports one or more
+  `traffic-selector local <cidr> remote <cidr>` pairs, optional zone,
+  protocol/port narrowing and initiation; tunnel source/destination can supply
+  missing gateway endpoint addresses and must match when both are configured.
+- Effective VPNs are applied through the existing VPP IKEv2/IPsec profile path
+  using proposal transforms, with remote-selector routes only via the bound
+  tunnel (no WAN cleartext fallback). Removing a VPN leaves the interfaces-managed
+  `st0` tunnel in place.
+- Added `show security ike [proposals|policies|gateways]`, extended
+  `show security ipsec` with tunnel binding, JSON/NETCONF XML round-trip,
+  shared schema completion/scoped show, PSK redaction updates and legacy
+  `security ipsec profile` compatibility. Updated English/Japanese IPsec, CLI,
+  architecture, compatibility, README and roadmap docs and bumped version
+  metadata to 0.28.1.
+
 ### Shared routing hierarchy, ECMP and VRFs (v0.28)
 
 - Added the routing hierarchy shared with arca-router:
@@ -454,7 +475,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.28.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.28.1_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -710,12 +731,13 @@ arca-fw# show security nat
 
 - IPv6 NAT/NAPT, NAT64/NPTv6 and CGNAT are not implemented (NAT rules are IPv4
   only; see [docs/nat.md](docs/nat.md)).
-- IPsec is site-to-site IKEv2 with fixed transforms; IKEv2 client profiles,
-  per-profile transforms, CA-chain/CRL validation, multiple local keys and
-  custom `ipsec-over-udp` ports are not implemented. VPP 26.10 negotiates one
-  traffic-selector range per side, so multiple selector pairs use a covering
-  CIDR in the profile while routing only the configured remote selectors. See
-  [docs/ipsec.md](docs/ipsec.md).
+- IPsec is site-to-site IKEv2; proposals configure transforms, while per-profile
+  SA lifetimes and PFS group selection are stored/rendered but not exposed by
+  the VPP 26.10 IKEv2 profile CLI used here. IKEv2 client profiles, CA-chain/CRL
+  validation, multiple local keys and custom `ipsec-over-udp` ports are not
+  implemented. VPP 26.10 negotiates one traffic-selector range per side, so
+  multiple selector pairs use a covering CIDR in the profile while routing only
+  the configured remote selectors. See [docs/ipsec.md](docs/ipsec.md).
 - HA is active/standby for two nodes with a required witness service; there is
   no preemption or VRRP, and a witness outage stops forwarding on both nodes by
   design (see [docs/ha.md](docs/ha.md)).

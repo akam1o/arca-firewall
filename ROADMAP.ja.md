@@ -4,7 +4,7 @@
 
 arca-firewall は、ゾーン間の通信をセッション単位で制御する Linux 向けファイアウォールを目指す。最初の利用例は、社内ネットワークから外部への HTTPS 接続とその応答を許可し、外部からの新規接続を拒否する構成とする。
 
-## v0.28.0 時点の実装状況
+## v0.28.1 時点の実装状況
 
 単体構成に加え、[HA](docs/ha.ja.md)、[拠点間 IPsec](docs/ipsec.ja.md)、[NETCONF](docs/netconf.ja.md)、[Suricata 連携](docs/suricata.ja.md) を実装した。現状の主な制約と対応予定は以下のとおり。
 
@@ -17,6 +17,7 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 - HA 同期は差分同期と定期／失敗時の全体再同期に対応し、アクティブ／スタンバイのデータインターフェースに仮想 MAC を設定でき、経路監視により上流到達性障害時はアクティブを降格できる。詳細は [docs/ha.ja.md](docs/ha.ja.md) を参照（v0.18）。
 - 設定リビジョン履歴、シークレットを伏せた監査ログ、CLI／NETCONF／gRPC 共通の RBAC、gRPC 管理 API を実装した。詳細は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照（v0.19）。
 - 名前付き SNAT アドレスプール、Twice NAT、ヘアピン NAT を実装し、双方向のセッション変換と、既存フローを維持したプール枯渇時の変換失敗計上に対応した。詳細は [docs/nat.ja.md](docs/nat.ja.md) を参照（v0.20）。
+- `security ike`（`proposal`、`policy`、`gateway`）と `security ipsec`（`proposal`、`policy`、`vpn`）の階層を分離し、プロポーザル／ポリシーを複数拠点で再利用でき、VPN を `st0.0` のような interfaces 管理トンネルへバインドして、保護対象通信をトンネルルートのみに留め WAN への平文フォールバックを防ぐ。詳細は [docs/ipsec.ja.md](docs/ipsec.ja.md) を参照（v0.28.1）。
 - IPsec の NAT-T／ESP over UDP、証明書（RSA 署名）認証、IPv6 端点・セレクタ、複数トラフィックセレクタペアを実装した。トンネル停止時は保護対象通信をトンネルの drop ルートに留める。詳細は [docs/ipsec.ja.md](docs/ipsec.ja.md) を参照（v0.21）。
 - Suricata インライン IPS モードは検知した 5-tuple フローを遮断し、検査障害時のフェイルオープン／フェイルクローズと通知に対応する。脅威情報フィードは IPv4/IPv6/CIDR の送信元ブロックを登録し、更新失敗時に前回の正常データを保持する。詳細は [docs/suricata.ja.md](docs/suricata.ja.md) と [docs/threat-feeds.ja.md](docs/threat-feeds.ja.md) を参照（v0.22）。
 - 認証付き HTTPS Web UI がダッシュボード、ポリシー／NAT へのセッション追跡、ゾーンマトリクス、ネットワーク／システム／監査表示、共有ロックと RBAC／CSRF 検証付きの候補編集（Compare、Commit Check、Commit Confirmed、Commit）を提供する。詳細は [docs/web-ui.ja.md](docs/web-ui.ja.md) を参照（v0.23）。
@@ -29,13 +30,12 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 - 共通の設定階層スキーマが全設定階層の `edit`/`up`/`top`、相対 `set`/`delete`、階層別 `show`、補完、`?`、一意な省略入力、設定表示を統一し、従来の短縮構文も互換エイリアスとして維持する。詳細は [docs/cli.ja.md](docs/cli.ja.md) を参照（v0.26.1）。
 - VPP プラグインは複数 VPP ワーカーに対応し、共有状態をスレッドセーフに保護する。ワーカー数別のスループット、接続/秒、セッション数、p99 遅延のラボ測定結果は [docs/performance.ja.md](docs/performance.ja.md) に公開（v0.12）。HA はセッションを差分同期し、定期および失敗時に全体再同期する（v0.18）。
 
-## v0.28.1 以降の開発計画案
+## v0.29 以降の開発計画案
 
 バージョンは開発順序の目安で、リリース日は未定。設定履歴、監視、API は arca-router と操作方法を揃える方針とする。
 
 | 段階 | 開発範囲 | 完了条件 |
 | --- | --- | --- |
-| v0.28.1 | IKE と IPsec の設定階層分離 | `security ike` の `proposal` / `policy` / `gateway` と `security ipsec` の `proposal` / `policy` / `vpn` を個別に編集する。複数拠点での設定再利用、`st0.0` へのバインド、トンネル断時の平文流出防止を検証する |
 | v0.29 | VPP ワーカー別のセッション・NAT・カウンタ管理 | 共有ロックの競合を減らし、往復のセッション対応と NAT ポートの一意性を維持する。変更前後の性能をワーカー数別に比較する |
 | v0.30 | Witness 冗長化、保守モード、ローリング更新 | Witness 1 台の停止時も定足数があれば転送を継続する。分断時の二重転送を防ぎ、片系ずつ更新して通信中断時間を測定する |
 | v0.31 | 外部認証と API 認証 | RADIUS、TACACS+、OIDC の利用者を RBAC に対応付ける。権限を限定した API トークンと mTLS を検証し、失効後のアクセスを拒否する |

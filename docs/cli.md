@@ -15,7 +15,9 @@ v0.27.1 adds NAT rule-set, security screen and host-inbound-traffic hierarchies
 (see [nat.md](nat.md), [dos.md](dos.md), [management.md](management.md)). v0.28
 adds the routing hierarchy shared with arca-router (`routing-options`,
 `protocols`, `policy-options`, `routing-instances`; see
-[routing.md](routing.md)) plus `show route` and `show bgp summary`. The existing
+[routing.md](routing.md)) plus `show route` and `show bgp summary`. v0.28.1 adds
+separate `security ike` and `security ipsec` proposal/policy/gateway/vpn
+hierarchies and `show security ike` (see [ipsec.md](ipsec.md)). The existing
 short-form commands remain available as compatibility aliases.
 
 ## Interactive mode
@@ -102,6 +104,12 @@ set security nat source|destination|static rule-set <name> [from zone <zone>] [t
 set security screen ids-option <name> <tcp|icmp|udp|ip> <option> ...
 set security zones security-zone <zone> screen <profile>
 set security zones security-zone <zone> host-inbound-traffic system-services <service>... | protocols <protocol>...
+set security ike proposal <name> encryption-algorithm <alg> hash-algorithm <alg> dh-group <group> [lifetime-seconds <n>]
+set security ike policy <name> proposals <proposal>... (pre-shared-key <key> | auth-method rsa-sig certificate <file>)
+set security ike gateway <name> ike-policy <policy> local-interface <iface> remote-address <ip> [local-address <ip>] [local-id <id>] [remote-id <id>] [nat-traversal false] [udp-encapsulation] [initiator]
+set security ipsec proposal <name> protocol esp encryption-algorithm <alg> authentication-algorithm <alg> [lifetime-seconds <n>]
+set security ipsec policy <name> proposals <proposal>... [perfect-forward-secrecy keys <group>]
+set security ipsec vpn <name> bind-interface st0.0 ike gateway <gateway> ike ipsec-policy <policy> traffic-selector local <cidr> remote <cidr> [zone <zone>] [protocol <p>] [port-range <a-b>] [initiate]
 set security ipsec profile <name> ...
 set security flow session-limit <n>
 set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>

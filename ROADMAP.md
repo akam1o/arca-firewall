@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.28.0
+## Status at v0.28.1
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -17,6 +17,7 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - HA sync is incremental with periodic/failure full resync, virtual MAC support is available for active/standby data interfaces, and path monitoring can demote an active node on upstream reachability failure; see [docs/ha.md](docs/ha.md) (v0.18).
 - Configuration revision history, audit logging with secret redaction, RBAC across CLI/NETCONF/gRPC, and a gRPC management API are implemented; see [docs/history-rbac.md](docs/history-rbac.md) (v0.19).
 - Named SNAT address pools, twice NAT and hairpin NAT are implemented with bidirectional session translation and pool-exhaustion failure accounting while preserving existing flows; see [docs/nat.md](docs/nat.md) (v0.20).
+- Separate `security ike` (`proposal`, `policy`, `gateway`) and `security ipsec` (`proposal`, `policy`, `vpn`) hierarchies allow proposal/policy reuse across sites, bind VPNs to interfaces-managed tunnels such as `st0.0`, and keep protected traffic on the tunnel route with no cleartext WAN fallback; see [docs/ipsec.md](docs/ipsec.md) (v0.28.1).
 - IPsec NAT-T and ESP over UDP, certificate (RSA signature) authentication, IPv6 endpoints/selectors, and multiple traffic-selector pairs are implemented; tunnel failure keeps protected traffic on the tunnel drop route; see [docs/ipsec.md](docs/ipsec.md) (v0.21).
 - Suricata inline IPS mode blocks the triggering 5-tuple flow with fail-open/fail-closed inspection failure handling and notification; threat intelligence feeds install IPv4/IPv6/CIDR source blocks and retain the last good feed on update failure; see [docs/suricata.md](docs/suricata.md) and [docs/threat-feeds.md](docs/threat-feeds.md) (v0.22).
 - The authenticated HTTPS Web UI provides dashboard, session tracing to policy/NAT, zone matrix, network/system/audit views and candidate editing with Compare, Commit Check, Commit Confirmed and Commit under RBAC/CSRF enforcement and shared locking; see [docs/web-ui.md](docs/web-ui.md) (v0.23).
@@ -29,13 +30,12 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - A shared configuration hierarchy schema now drives `edit`/`up`/`top`, relative `set`/`delete`, scoped `show`, completion, `?`, unambiguous abbreviations and rendering across all configuration hierarchies; legacy shorthand remains available as compatibility aliases; see [docs/cli.md](docs/cli.md) (v0.26.1).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.28.1
+## Proposed milestones from v0.29
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.28.1 | Separate IKE and IPsec hierarchies | Edit `proposal`, `policy` and `gateway` under `security ike` and `proposal`, `policy` and `vpn` under `security ipsec` independently. Verify reuse across sites, binding to `st0.0` and prevention of cleartext leaks on tunnel failure. |
 | v0.29 | Per-worker VPP sessions, NAT and counters | Reduce shared lock contention while preserving bidirectional session ownership and unique NAT port allocations. Compare performance before and after by worker count. |
 | v0.30 | Redundant witnesses, maintenance mode and rolling upgrades | Continue forwarding after losing one witness when quorum remains. Prevent dual forwarding during partitions and measure interruption while upgrading one node at a time. |
 | v0.31 | External and API authentication | Map RADIUS, TACACS+ and OIDC users to RBAC roles. Verify scoped API tokens and mTLS and reject access after revocation. |
