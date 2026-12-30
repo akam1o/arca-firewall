@@ -453,14 +453,14 @@ func parseVPPSessions(output string) []Session {
 	}
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
-		if len(fields) == 0 || fields[0] != "SESSION" || len(fields) != 12 {
+		if len(fields) == 0 || fields[0] != "SESSION" || (len(fields) != 12 && len(fields) != 14) {
 			continue
 		}
 		expires, err := strconv.Atoi(fields[11])
 		if err != nil {
 			continue
 		}
-		sessions = append(sessions, Session{
+		sess := Session{
 			Protocol:     fields[1],
 			Src:          fields[2],
 			SrcPort:      port(fields[3]),
@@ -472,7 +472,12 @@ func parseVPPSessions(output string) []Session {
 			TransDstPort: port(fields[9]),
 			Rule:         strings.ReplaceAll(fields[10], "|", "/"),
 			Expires:      expires,
-		})
+		}
+		if len(fields) == 14 {
+			sess.Packets, _ = strconv.ParseUint(fields[12], 10, 64)
+			sess.Bytes, _ = strconv.ParseUint(fields[13], 10, 64)
+		}
+		sessions = append(sessions, sess)
 	}
 	return sessions
 }

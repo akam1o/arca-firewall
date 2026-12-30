@@ -93,6 +93,8 @@ type Session struct {
 	Mark         uint32
 	Rule         string
 	Expires      int
+	Packets      uint64
+	Bytes        uint64
 }
 
 // FormatSessionExpiry is a helper for tests and session formatting.

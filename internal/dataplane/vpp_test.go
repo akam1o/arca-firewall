@@ -509,3 +509,13 @@ func TestRenderZoneProtectionAndParseZoneCounters(t *testing.T) {
 		t.Fatalf("unexpected zone counters: %#v", counters)
 	}
 }
+
+func TestParseVPPSessionsWithCounters(t *testing.T) {
+	out := `SESSION tcp 192.0.2.10 40000 198.51.100.10 443 198.51.100.1 40001 198.51.100.10 443 trust|untrust|allow-https 60 5 1234
+END
+`
+	sessions := parseVPPSessions(out)
+	if len(sessions) != 1 || sessions[0].Packets != 5 || sessions[0].Bytes != 1234 {
+		t.Fatalf("unexpected parsed sessions: %+v", sessions)
+	}
+}

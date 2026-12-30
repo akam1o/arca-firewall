@@ -132,6 +132,8 @@ typedef struct {
   u32 o_src, o_dst, t_src, t_dst;
   u8 o_src6[16], o_dst6[16], t_src6[16], t_dst6[16];
   u16 o_sport, o_dport, t_sport, t_dport;
+  u64 packets;
+  u64 bytes;
   u64 last_seen;
   u32 timeout;
   char rule_key[ARCA_KEY_RULE];
@@ -1338,6 +1340,8 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
                        sport == s->o_dport && dport == s->o_sport);
         if (reverse)
           s->seen_reply = 1;
+        s->packets++;
+        s->bytes += vlib_buffer_length_in_chain (vm, b);
         s->last_seen = now;
         s->timeout = fw_session_timeout (s->proto, s->seen_reply);
         fw_session_tcp_event (sidx, !reverse, tcp_flags);
@@ -1467,6 +1471,8 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     s->o_dport = s->t_dport = dport;
     s->last_seen = now;
     s->timeout = fw_session_timeout (proto, 0);
+    s->packets = 1;
+    s->bytes = vlib_buffer_length_in_chain (vm, b);
     snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
     fw_main.active_sessions++;
     fw_session_add_keys (idx, s);
@@ -1812,6 +1818,8 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
         rewrite_packet (b, 0, ip4, proto, s->o_dst, s->o_src, s->o_dport, s->o_sport);
         s->seen_reply = 1;
       }
+      s->packets++;
+      s->bytes += vlib_buffer_length_in_chain (vm, b);
       s->last_seen = now;
       s->timeout = fw_session_timeout (s->proto, s->seen_reply);
       fw_session_tcp_event (sidx, forward, tcp_flags);
@@ -2058,6 +2066,8 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       s->t_sport = t_sport;
       s->last_seen = now;
       s->timeout = fw_session_timeout (proto, 0);
+      s->packets++;
+      s->bytes += vlib_buffer_length_in_chain (vm, b);
       snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
       if (nat_name[0])
         snprintf (s->nat_name, sizeof (s->nat_name), "%s", nat_name);
@@ -2092,6 +2102,8 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       s->t_dport = t_dport;
       s->last_seen = now;
       s->timeout = fw_session_timeout (proto, 0);
+      s->packets = 1;
+      s->bytes = vlib_buffer_length_in_chain (vm, b);
       snprintf (s->rule_key, sizeof (s->rule_key), "%s", rule->key);
       if (nat_name[0])
         snprintf (s->nat_name, sizeof (s->nat_name), "%s", nat_name);
@@ -2204,8 +2216,8 @@ show_sessions (vlib_main_t *vm)
       snprintf (tsp, sizeof (tsp), "%u", s->t_sport);
       snprintf (tdp, sizeof (tdp), "%u", s->t_dport);
     }
-    vlib_cli_output (vm, "SESSION %s %s %s %s %s %s %s %s %s %s %u", proto_name (s->proto),
-                     os, osp, od, odp, ts, tsp, td, tdp, s->rule_key, rem);
+    vlib_cli_output (vm, "SESSION %s %s %s %s %s %s %s %s %s %s %u %llu %llu", proto_name (s->proto),
+                     os, osp, od, odp, ts, tsp, td, tdp, s->rule_key, rem, s->packets, s->bytes);
   }
   clib_spinlock_unlock (&fw_main.lock);
   vlib_cli_output (vm, "END");
