@@ -171,16 +171,41 @@ type XMLRoutingInstance struct {
 	Interfaces         []string `xml:"interface,omitempty"`
 	Table              int      `xml:"table,attr,omitempty"`
 }
+type XMLWANLink struct {
+	Name             string `xml:"name,attr"`
+	Interface        string `xml:"interface,attr"`
+	Gateway          string `xml:"gateway,attr"`
+	Probe            string `xml:"probe,attr,omitempty"`
+	Interval         int    `xml:"interval,attr,omitempty"`
+	Timeout          int    `xml:"timeout,attr,omitempty"`
+	FailureThreshold int    `xml:"failure-threshold,attr,omitempty"`
+	SuccessThreshold int    `xml:"success-threshold,attr,omitempty"`
+	Priority         int    `xml:"priority,attr,omitempty"`
+	Table            int    `xml:"table,attr,omitempty"`
+	Disabled         bool   `xml:"disabled,attr,omitempty"`
+}
+type XMLPolicyBasedRoute struct {
+	Name               string `xml:"name,attr"`
+	FromZone           string `xml:"from-zone,attr,omitempty"`
+	SourceAddress      string `xml:"source-address,attr,omitempty"`
+	DestinationAddress string `xml:"destination-address,attr,omitempty"`
+	Protocol           string `xml:"protocol,attr,omitempty"`
+	DestinationPort    int    `xml:"destination-port,attr,omitempty"`
+	WANLink            string `xml:"wan-link,attr"`
+	Disabled           bool   `xml:"disabled,attr,omitempty"`
+}
 type XMLRouting struct {
-	FRR              XMLFRR               `xml:"frr"`
-	RouterID         string               `xml:"router-id,attr,omitempty"`
-	BGP              *XMLBGP              `xml:"bgp,omitempty"`
-	OSPF             *XMLOSPF             `xml:"ospf,omitempty"`
-	BFD              *XMLBFD              `xml:"bfd,omitempty"`
-	StaticRoutes     []XMLStaticRoute     `xml:"static-route,omitempty"`
-	PrefixLists      []XMLPrefixList      `xml:"prefix-list,omitempty"`
-	PolicyStatements []XMLPolicyStatement `xml:"policy-statement,omitempty"`
-	RoutingInstances []XMLRoutingInstance `xml:"routing-instance,omitempty"`
+	FRR               XMLFRR                `xml:"frr"`
+	RouterID          string                `xml:"router-id,attr,omitempty"`
+	BGP               *XMLBGP               `xml:"bgp,omitempty"`
+	OSPF              *XMLOSPF              `xml:"ospf,omitempty"`
+	BFD               *XMLBFD               `xml:"bfd,omitempty"`
+	StaticRoutes      []XMLStaticRoute      `xml:"static-route,omitempty"`
+	PrefixLists       []XMLPrefixList       `xml:"prefix-list,omitempty"`
+	PolicyStatements  []XMLPolicyStatement  `xml:"policy-statement,omitempty"`
+	RoutingInstances  []XMLRoutingInstance  `xml:"routing-instance,omitempty"`
+	WANLinks          []XMLWANLink          `xml:"wan-link,omitempty"`
+	PolicyBasedRoutes []XMLPolicyBasedRoute `xml:"policy-based-route,omitempty"`
 }
 
 type XMLZones struct {
@@ -1095,6 +1120,12 @@ func ConfigToXML(c config.Config) XMLConfig {
 			}
 			xr.PolicyStatements = append(xr.PolicyStatements, xps)
 		}
+		for _, link := range r.WANLinks {
+			xr.WANLinks = append(xr.WANLinks, XMLWANLink{Name: link.Name, Interface: link.Interface, Gateway: link.Gateway, Probe: link.Probe, Interval: link.Interval, Timeout: link.Timeout, FailureThreshold: link.FailureThreshold, SuccessThreshold: link.SuccessThreshold, Priority: link.Priority, Table: link.Table, Disabled: link.Disabled})
+		}
+		for _, rule := range r.PolicyBasedRoutes {
+			xr.PolicyBasedRoutes = append(xr.PolicyBasedRoutes, XMLPolicyBasedRoute{Name: rule.Name, FromZone: rule.FromZone, SourceAddress: rule.SourceAddress, DestinationAddress: rule.DestinationAddress, Protocol: rule.Protocol, DestinationPort: rule.DestinationPort, WANLink: rule.WANLink, Disabled: rule.Disabled})
+		}
 		for _, name := range sortedMapKeysGeneric(r.RoutingInstances) {
 			inst := r.RoutingInstances[name]
 			if inst != nil {
@@ -1422,6 +1453,12 @@ func ConfigFromXML(x XMLConfig) config.Config {
 				}
 				r.PolicyStatements[ps.Name] = out
 			}
+		}
+		for _, link := range x.Routing.WANLinks {
+			r.WANLinks = append(r.WANLinks, config.WANLink{Name: link.Name, Interface: link.Interface, Gateway: link.Gateway, Probe: link.Probe, Interval: link.Interval, Timeout: link.Timeout, FailureThreshold: link.FailureThreshold, SuccessThreshold: link.SuccessThreshold, Priority: link.Priority, Table: link.Table, Disabled: link.Disabled})
+		}
+		for _, rule := range x.Routing.PolicyBasedRoutes {
+			r.PolicyBasedRoutes = append(r.PolicyBasedRoutes, config.PolicyBasedRoute{Name: rule.Name, FromZone: rule.FromZone, SourceAddress: rule.SourceAddress, DestinationAddress: rule.DestinationAddress, Protocol: rule.Protocol, DestinationPort: rule.DestinationPort, WANLink: rule.WANLink, Disabled: rule.Disabled})
 		}
 		if len(x.Routing.RoutingInstances) > 0 {
 			r.RoutingInstances = map[string]*config.RoutingInstance{}

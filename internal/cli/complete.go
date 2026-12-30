@@ -41,6 +41,7 @@ type Dynamic struct {
 	Users           []string
 	NATRuleSets     []string
 	Screens         []string
+	WANLinks        []string
 }
 
 // ParseDynamic extracts names from "show configuration | display set" output.
@@ -76,6 +77,8 @@ func ParseDynamic(text string) Dynamic {
 				add(&d.AddressBooks, f[5])
 				add(&d.AddressSets, f[5])
 			}
+		case f[1] == "routing-options" && len(f) >= 4 && f[2] == "wan-link":
+			add(&d.WANLinks, f[3])
 		case f[1] == "security" && f[2] == "address-book":
 			add(&d.AddressBooks, f[3])
 		case f[1] == "security" && f[2] == "schedules":
@@ -355,6 +358,8 @@ func completeSchema(args []string, verb string, dyn Dynamic) []Candidate {
 			return dyn.NATRuleSets
 		case "screens":
 			return dyn.Screens
+		case "wan-links":
+			return dyn.WANLinks
 		}
 		return nil
 	}
@@ -983,6 +988,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 				c("suricata", "Suricata status"),
 				c("threat-feed", "threat feed status"),
 				c("routing", "FRR/BGP/OSPF/BFD routing"),
+				c("wan", "multi-WAN link health and PBR"),
 				c("address-book", "address books"),
 				c("applications", "applications"),
 				c("zones", "zone protection and counters"),

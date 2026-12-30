@@ -43,6 +43,7 @@ type DataPlane interface {
 	SetInspectionPolicy(drop bool) error
 	ReadRoutes() ([]routing.RouteEntry, error)
 	SyncRoutes(routes []routing.RouteEntry) error
+	SyncPolicyRoutes(routes []routing.PolicyRoute) error
 }
 
 // FlowBlock identifies a 5-tuple to drop in the data plane.

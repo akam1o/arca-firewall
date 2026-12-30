@@ -102,6 +102,10 @@ type Engine struct {
 	RouteTable                 *routing.RouteTable
 	RoutingError               string
 	RouteChangesTotal          uint64
+	WANMonitor                 *routing.WANMonitor
+	WANProber                  func(config.WANLink) error
+	WANError                   string
+	lastWANSignature           string
 
 	lockOwner string
 	lockSince time.Time
@@ -127,6 +131,7 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 		SuricataInspectionOK: true,
 		ThreatFeeds:          map[string]*ThreatFeedState{},
 		RouteTable:           routing.NewRouteTable(),
+		WANMonitor:           routing.NewWANMonitor(),
 	}
 	e.externalIdentities = map[string]externalIdentity{}
 	e.authSvc = auth.NewService(e.ConfigForSync)
@@ -1305,6 +1310,30 @@ func (e *Engine) Metrics() (string, error) {
 		b.WriteString("# TYPE arca_firewall_route_changes_total counter\n")
 		fmt.Fprintf(&b, "arca_firewall_route_changes_total %d\n", e.RouteChangesTotal)
 	}
+	if cfg.Routing != nil && (len(cfg.Routing.WANLinks) > 0 || len(cfg.Routing.PolicyBasedRoutes) > 0) {
+		var states []routing.WANState
+		if e.WANMonitor != nil {
+			states = e.WANMonitor.States()
+		}
+		b.WriteString("# TYPE arca_firewall_wan_link_healthy gauge\n")
+		for _, st := range states {
+			v := 0
+			if st.Healthy {
+				v = 1
+			}
+			fmt.Fprintf(&b, "arca_firewall_wan_link_healthy{link=\"%s\"} %d\n", esc(st.Name), v)
+		}
+		b.WriteString("# TYPE arca_firewall_wan_probes_total counter\n")
+		for _, st := range states {
+			fmt.Fprintf(&b, "arca_firewall_wan_probes_total{link=\"%s\",result=\"success\"} %d\n", esc(st.Name), st.Probes-st.Failures)
+			fmt.Fprintf(&b, "arca_firewall_wan_probes_total{link=\"%s\",result=\"failure\"} %d\n", esc(st.Name), st.Failures)
+		}
+		if e.WANMonitor != nil {
+			effective := e.WANMonitor.EffectivePolicyRoutes(cfg)
+			b.WriteString("# TYPE arca_firewall_policy_routes gauge\n")
+			fmt.Fprintf(&b, "arca_firewall_policy_routes %d\n", len(effective))
+		}
+	}
 	if e.HAStatus != nil {
 		_, enabled, active := e.HAStatus()
 		if enabled {
@@ -1699,7 +1728,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		tokens[1] = kw
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
-		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ike", "ipsec", "suricata", "threat-feed", "threat-feeds", "routing", "address-book", "applications", "zones", "screen", "packet-trace")
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ike", "ipsec", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace")
 		if err != nil {
 			return "", fmt.Errorf("unknown show security command: %v", err)
 		}
@@ -1853,6 +1882,9 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "routing" {
 		return e.showRoutingLocked()
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "wan" {
+		return e.showWANLocked()
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && (tokens[2] == "threat-feed" || tokens[2] == "threat-feeds") {
 		return e.showThreatFeedsLocked()
@@ -2849,6 +2881,22 @@ func (e *Engine) showStatusLocked() (string, error) {
 		if e.RoutingError != "" {
 			fmt.Fprintf(&b, "Routing error: %s\n", e.RoutingError)
 		}
+		if len(cfg.Routing.WANLinks) > 0 || len(cfg.Routing.PolicyBasedRoutes) > 0 {
+			var states []routing.WANState
+			if e.WANMonitor != nil {
+				states = e.WANMonitor.States()
+			}
+			up := 0
+			for _, st := range states {
+				if st.Healthy {
+					up++
+				}
+			}
+			fmt.Fprintf(&b, "WAN: links=%d up=%d pbr=%d\n", len(states), up, len(cfg.Routing.PolicyBasedRoutes))
+			if e.WANError != "" {
+				fmt.Fprintf(&b, "WAN error: %s\n", e.WANError)
+			}
+		}
 	}
 	if e.HAStatus != nil {
 		if text, enabled, _ := e.HAStatus(); enabled {
@@ -3028,6 +3076,9 @@ const helpText = `Commands:
   set routing ospf router-id <ip> | interface <iface> area <area> [passive] [bfd] [cost <n>]
   set routing bfd enabled <true|false> | timers <min-rx> <min-tx> <multiplier> | min-rx <ms> | min-tx <ms> | multiplier <n>
   delete routing [frr [enabled]|bgp [neighbor <ip>|network <cidr>]|ospf [interface <iface>]|bfd]
+  set routing-options wan-link <name> interface <iface> gateway <ip> [probe <ip>] [interval <s>] [timeout <s>] [failure-threshold <n>] [success-threshold <n>] [priority <n>] [table <id>] [disabled]
+  set routing-options policy-based-route <name> [from-zone <zone>] [source-address <cidr|book>] [destination-address <cidr|book>] [protocol <proto>] [destination-port <port>] then wan-link <name> [disabled]
+  delete routing-options wan-link|policy-based-route <name>
   set security ipsec profile <name> zone <zone> interface <vpp-if> local-address <ip> remote-address <ip>
       local-subnet <cidr> remote-subnet <cidr> [local-subnet <cidr> remote-subnet <cidr> ...]
       (pre-shared-key <key> | auth-method rsa-sig certificate <peer-cert>)
@@ -3089,6 +3140,7 @@ const helpText = `Commands:
   show security suricata            Suricata IDS/IPS status, alerts, blocked sources and flows
   show security threat-feed         threat intelligence feed status and entries
   show security routing             FRR/BGP/OSPF/BFD status and learned routes
+  show security wan                 multi-WAN link health, effective PBR rules and defaults
   show security address-book        configured address books
   show security applications        configured applications and application sets
   show system events                recent session start/close events

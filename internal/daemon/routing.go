@@ -53,7 +53,9 @@ func applyRouteContext(cfg config.Config, routes []routing.RouteEntry) {
 		for j := range r.Paths {
 			p := &r.Paths[j]
 			p.Zone = cfg.Interfaces[p.Interface]
-			p.Table = cfg.InterfaceVRFTable(p.Interface)
+			if p.Table == 0 {
+				p.Table = cfg.InterfaceVRFTable(p.Interface)
+			}
 		}
 		if len(r.Paths) > 0 {
 			r.NextHop = r.Paths[0].NextHop
@@ -87,9 +89,51 @@ func mergeRoutes(dynamic, static []routing.RouteEntry) []routing.RouteEntry {
 	return out
 }
 
+func mergeWANRoutes(routes, wan []routing.RouteEntry) []routing.RouteEntry {
+	if len(wan) == 0 {
+		return routes
+	}
+	index := map[string]int{}
+	for i, r := range routes {
+		index[r.Prefix] = i
+	}
+	for _, wr := range wan {
+		if wr.Prefix == "" {
+			continue
+		}
+		if i, ok := index[wr.Prefix]; ok {
+			// Keep the explicit route's main-table path but retain per-WAN
+			// table routes so PBR/pinned sessions still have a default route.
+			for _, p := range wr.Paths {
+				if p.Table == 0 {
+					continue
+				}
+				found := false
+				for _, ep := range routes[i].Paths {
+					if ep.Table == p.Table && ep.Interface == p.Interface && ep.NextHop == p.NextHop {
+						found = true
+						break
+					}
+				}
+				if !found {
+					routes[i].Paths = append(routes[i].Paths, p)
+				}
+			}
+			continue
+		}
+		index[wr.Prefix] = len(routes)
+		routes = append(routes, wr)
+	}
+	return routes
+}
+
 func (e *Engine) pollRoutingLocked() {
 	cfg := e.activeConfigLocked()
 	staticRoutes := staticRouteEntries(cfg)
+	var wanRoutes []routing.RouteEntry
+	if e.WANMonitor != nil {
+		wanRoutes = e.WANMonitor.RouteEntries(cfg)
+	}
 	var routes []routing.RouteEntry
 	if routingEnabled(cfg) {
 		dynamic, err := e.DP.ReadRoutes()
@@ -101,9 +145,11 @@ func (e *Engine) pollRoutingLocked() {
 			return
 		}
 		routes = mergeRoutes(dynamic, staticRoutes)
-	} else if len(staticRoutes) > 0 {
-		routes = staticRoutes
 	} else {
+		routes = mergeRoutes(nil, staticRoutes)
+	}
+	routes = mergeWANRoutes(routes, wanRoutes)
+	if len(routes) == 0 {
 		if len(e.RouteTable.Entries()) > 0 {
 			_, withdrawn, _ := e.RouteTable.Update(nil)
 			for _, r := range withdrawn {
@@ -211,6 +257,10 @@ func (e *Engine) showRoutingLocked() (string, error) {
 			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\n", rt.Prefix, rt.Protocol, rt.NextHop, rt.Interface, zone, rt.Metric)
 		}
 		w.Flush()
+	}
+	if len(r.WANLinks) > 0 || len(r.PolicyBasedRoutes) > 0 {
+		wanText, _ := e.showWANLocked()
+		b.WriteString(wanText)
 	}
 	return b.String(), nil
 }

@@ -122,6 +122,10 @@ func (c *Config) setRoutingOptions(args []string) error {
 		return nil
 	case "static":
 		return c.setRoutingStaticRoute(args[1:])
+	case "wan-link":
+		return c.setWANLink(args[1:])
+	case "policy-based-route":
+		return c.setPolicyBasedRoute(args[1:])
 	default:
 		return fmt.Errorf("unknown routing-options keyword %q", args[0])
 	}
@@ -852,6 +856,7 @@ func (c *Config) syncRoutingInstanceVRF(name string) {
 }
 
 func (c *Config) normalizeRoutingSyntax() {
+	c.normalizeWAN()
 	r := c.Routing
 	if r == nil {
 		return
@@ -925,6 +930,9 @@ func (c *Config) normalizeRoutingSyntax() {
 }
 
 func (c Config) validateRoutingSyntax() error {
+	if err := c.validateWAN(); err != nil {
+		return err
+	}
 	r := c.Routing
 	if r == nil {
 		return nil
@@ -1124,6 +1132,10 @@ func (c *Config) deleteRoutingOptions(args []string) error {
 		} else {
 			return fmt.Errorf("usage: delete routing-options static route <prefix> [next-hop <ip>]")
 		}
+	case "wan-link":
+		return c.deleteWANLink(args[1:])
+	case "policy-based-route":
+		return c.deletePolicyBasedRoute(args[1:])
 	default:
 		return fmt.Errorf("unknown routing-options delete keyword %q", args[0])
 	}
@@ -1409,6 +1421,7 @@ func (c Config) RenderRoutingSharedSet() string {
 			b.WriteString("\n")
 		}
 	}
+	b.WriteString(c.RenderWANSet())
 	if r.BGP != nil {
 		if r.BGP.RouterID != "" && r.BGP.RouterID != r.RouterID {
 			fmt.Fprintf(&b, "set protocols bgp router-id %s\n", r.BGP.RouterID)
@@ -1639,7 +1652,7 @@ func (c Config) renderRoutingSyntaxHuman(b *strings.Builder) {
 	if r == nil {
 		return
 	}
-	if r.RouterID != "" || (r.BGP != nil && r.BGP.LocalAS != 0) || len(r.StaticRoutes) > 0 {
+	if r.RouterID != "" || (r.BGP != nil && r.BGP.LocalAS != 0) || len(r.StaticRoutes) > 0 || len(r.WANLinks) > 0 || len(r.PolicyBasedRoutes) > 0 {
 		b.WriteString("routing-options {\n")
 		if r.RouterID != "" {
 			fmt.Fprintf(b, "    router-id %s;\n", r.RouterID)
@@ -1666,6 +1679,7 @@ func (c Config) renderRoutingSyntaxHuman(b *strings.Builder) {
 			}
 			b.WriteString("    }\n")
 		}
+		c.renderWANHuman(b)
 		b.WriteString("}\n")
 	}
 	if r.BGP != nil || r.OSPF != nil || r.BFD != nil {

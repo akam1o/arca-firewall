@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/akam1o/arca-firewall/internal/config"
+	"github.com/akam1o/arca-firewall/internal/routing"
 )
 
 // VPPDataPlane applies transit policies and NAT through the VPP arca-fw
@@ -29,6 +30,9 @@ type VPPDataPlane struct {
 	Runner         func(name string, args ...string) ([]byte, error)
 	ipsecDirty     bool
 	routedPrefixes map[string]map[string]routePath
+	appliedConfig  config.Config
+	policyRoutes   []routing.PolicyRoute
+	hasApplied     bool
 }
 
 // NewVPPDataPlane returns the production VPP + Linux management data plane.
@@ -126,8 +130,25 @@ func (d *VPPDataPlane) Apply(cfg, previous config.Config) error {
 		d.ipsecDirty = true
 		return err
 	}
+	d.appliedConfig = cfg.Clone()
+	d.hasApplied = true
 	d.ipsecDirty = false
 	return nil
+}
+
+// SyncPolicyRoutes re-renders the VPP plugin configuration with the effective
+// policy-based routes selected from current WAN health. Sessions remain pinned
+// to the table stored when they were created.
+func (d *VPPDataPlane) SyncPolicyRoutes(routes []routing.PolicyRoute) error {
+	d.policyRoutes = append([]routing.PolicyRoute(nil), routes...)
+	if !d.hasApplied {
+		return nil
+	}
+	path := d.ConfigPath
+	if path == "" {
+		path = "/run/arca-firewall/vpp.conf"
+	}
+	return d.loadVPPConfig(path, RenderVPPConfigWithPolicyRoutes(d.appliedConfig, d.policyRoutes))
 }
 
 // InstallFailClosed clears all VPP forwarding policy so transit traffic is
@@ -222,6 +243,17 @@ func RenderVPPConfig(cfg config.Config) string {
 
 // RenderVPPConfigAt renders the VPP plugin configuration at a specific time.
 func RenderVPPConfigAt(cfg config.Config, now time.Time) string {
+	m := routing.NewWANMonitor()
+	return renderVPPConfigAt(cfg, now, m.EffectivePolicyRoutes(cfg))
+}
+
+// RenderVPPConfigWithPolicyRoutes renders the VPP plugin configuration with
+// explicit effective policy-based routes.
+func RenderVPPConfigWithPolicyRoutes(cfg config.Config, routes []routing.PolicyRoute) string {
+	return renderVPPConfigAt(cfg, time.Now(), routes)
+}
+
+func renderVPPConfigAt(cfg config.Config, now time.Time, pbrRoutes []routing.PolicyRoute) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "FLOW %d %d %d %d %d\n",
 		cfg.Flow.SessionLimit, cfg.Flow.TCPEstablished, cfg.Flow.TCPUnreplied,
@@ -344,6 +376,34 @@ func RenderVPPConfigAt(cfg config.Config, now time.Time) string {
 		} else {
 			fmt.Fprintf(&b, "BRIDGE %s %d %s\n", name, bd.DomainID, strings.Join(members, ","))
 		}
+	}
+
+	for _, pr := range pbrRoutes {
+		from := pr.FromZone
+		if from == "" {
+			from = "any"
+		}
+		src := "any"
+		if pr.Sources != nil {
+			if len(pr.Sources) == 0 {
+				src = "none"
+			} else {
+				src = strings.Join(pr.Sources, ",")
+			}
+		}
+		dst := "any"
+		if pr.Destinations != nil {
+			if len(pr.Destinations) == 0 {
+				dst = "none"
+			} else {
+				dst = strings.Join(pr.Destinations, ",")
+			}
+		}
+		proto := pr.Protocol
+		if proto == "" {
+			proto = "any"
+		}
+		fmt.Fprintf(&b, "PBR %s %s %s %s %d %d\n", from, src, dst, proto, pr.DestinationPort, pr.Table)
 	}
 
 	for _, p := range cfg.Policies {

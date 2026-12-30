@@ -153,6 +153,7 @@ typedef struct {
   u32 gen;
   u16 from_vrf;
   u16 to_vrf;
+  u16 pbr_table;
   u16 nat_rule;
   u32 o_src, o_dst, t_src, t_dst;
   u8 o_src6[16], o_dst6[16], t_src6[16], t_dst6[16];
@@ -169,6 +170,7 @@ typedef struct {
 #define ARCA_MAX_BLOCKS 4096
 #define ARCA_MAX_FLOW_BLOCKS 1024
 #define ARCA_MAX_IPSEC_LOCAL 64
+#define ARCA_MAX_PBR 256
 
 typedef struct {
   u8 used;
@@ -192,6 +194,15 @@ typedef struct {
   u8 local[16];
   u8 remote[16];
 } arca_ipsec_local_t;
+
+typedef struct {
+  u8 from_zone; /* 0 = any */
+  u8 proto;     /* 0 = any */
+  u16 dport;
+  u16 table;
+  arca_cidr_set_t src;
+  arca_cidr_set_t dst;
+} arca_pbr_t;
 
 typedef struct {
   u64 seq;
@@ -247,6 +258,8 @@ typedef struct {
   int n_rules;
   arca_nat_t nat[ARCA_MAX_NAT];
   int n_nat;
+  arca_pbr_t pbr[ARCA_MAX_PBR];
+  int n_pbr;
 
   u32 session_limit;
   u32 timeout_tcp_established;
@@ -1172,6 +1185,24 @@ rule_matches (arca_rule_t *r, u8 from_zone, u8 to_zone, u8 proto, u16 dport,
 }
 
 static int
+pbr_lookup (u8 family, u8 from_zone, u8 proto, u16 dport, const u8 *src, const u8 *dst)
+{
+  for (int i = 0; i < fw_main.n_pbr; i++) {
+    arca_pbr_t *r = &fw_main.pbr[i];
+    if (r->from_zone && r->from_zone != from_zone)
+      continue;
+    if (!match_app (r->proto, r->dport, proto, dport))
+      continue;
+    if (!cidr_set_contains (&r->src, family, src))
+      continue;
+    if (!cidr_set_contains (&r->dst, family, dst))
+      continue;
+    return (int) r->table;
+  }
+  return 0;
+}
+
+static int
 find_permit_rule (const char *key)
 {
   for (int i = 0; i < fw_main.n_rules; i++) {
@@ -1377,6 +1408,45 @@ load_config_file (const char *path, char *err, int err_len)
         if (rc != 0)
           break;
       }
+    } else if (strcmp (toks[0], "PBR") == 0 && nt == 7) {
+      if (next->n_pbr >= ARCA_MAX_PBR) {
+        snprintf (err, err_len, "line %d: too many pbr rules", lineno);
+        rc = -1;
+        break;
+      }
+      arca_pbr_t *pr = &next->pbr[next->n_pbr++];
+      memset (pr, 0, sizeof (*pr));
+      if (strcmp (toks[1], "any") == 0) {
+        pr->from_zone = 0;
+      } else {
+        int z = zone_id (next, toks[1]);
+        if (z <= 0 || z > ARCA_MAX_ZONES) {
+          snprintf (err, err_len, "line %d: invalid pbr from-zone", lineno);
+          rc = -1;
+          break;
+        }
+        pr->from_zone = (u8) z;
+      }
+      if (parse_cidr_csv (toks[2], &pr->src) != 0 || parse_cidr_csv (toks[3], &pr->dst) != 0) {
+        snprintf (err, err_len, "line %d: invalid pbr cidr", lineno);
+        rc = -1;
+        break;
+      }
+      int proto = parse_proto (toks[4]);
+      if (proto < 0) {
+        snprintf (err, err_len, "line %d: invalid pbr proto", lineno);
+        rc = -1;
+        break;
+      }
+      pr->proto = (u8) proto;
+      pr->dport = (u16) strtoul (toks[5], NULL, 10);
+      u32 table = (u32) strtoul (toks[6], NULL, 10);
+      if (table < 1 || table > 65535) {
+        snprintf (err, err_len, "line %d: invalid pbr table", lineno);
+        rc = -1;
+        break;
+      }
+      pr->table = (u16) table;
     } else if (strcmp (toks[0], "RULE") == 0 && nt == 9) {
       if (next->n_rules >= ARCA_MAX_RULES) {
         snprintf (err, err_len, "line %d: too many rules", lineno);
@@ -1605,6 +1675,8 @@ load_config_file (const char *path, char *err, int err_len)
   fw_main.n_rules = next->n_rules;
   memcpy (fw_main.nat, next->nat, sizeof (fw_main.nat));
   fw_main.n_nat = next->n_nat;
+  memcpy (fw_main.pbr, next->pbr, sizeof (fw_main.pbr));
+  fw_main.n_pbr = next->n_pbr;
   fw_main.session_limit = next->session_limit;
   fw_main.timeout_tcp_established = next->timeout_tcp_established;
   fw_main.timeout_tcp_unreplied = next->timeout_tcp_unreplied;
@@ -1885,6 +1957,8 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
                        sport == s->o_dport && dport == s->o_sport);
         if (reverse)
           s->seen_reply = 1;
+        if (!reverse && s->pbr_table)
+          vnet_buffer (b)->sw_if_index[VLIB_TX] = s->pbr_table;
         s->packets++;
         s->bytes += vlib_buffer_length_in_chain (vm, b);
         s->last_seen = now;
@@ -1895,6 +1969,11 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
       } else {
         hash_del (&k);
       }
+    }
+    if (!found6) {
+      int pbr_table = pbr_lookup (6, from_zone6, proto, dport, src, dst);
+      if (pbr_table)
+        vnet_buffer (b)->sw_if_index[VLIB_TX] = (u32) pbr_table;
     }
     if (!found6 && !zone_packet_allow (sh, from_zone6, now)) {
       nexts[i] = 0;
@@ -1985,6 +2064,11 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     u8 to_zone = tx < ARCA_MAX_IFACES ? (u8) fw_main.zone_by_iface[tx] : 0;
     from_vrf = rx < ARCA_MAX_IFACES ? fw_main.vrf_by_iface[rx] : 0;
     u16 to_vrf = tx < ARCA_MAX_IFACES ? fw_main.vrf_by_iface[tx] : 0;
+    int pbr_table = 0;
+    if (s && s->pbr_table)
+      pbr_table = s->pbr_table;
+    else
+      pbr_table = pbr_lookup (6, from_zone, proto, dport, src, dst);
     if (s && !s->pending) {
       int forward = (memcmp (src, s->o_src6, 16) == 0 && memcmp (dst, s->o_dst6, 16) == 0 &&
                      sport == s->o_sport && dport == s->o_dport);
@@ -2060,6 +2144,8 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
       s->to_zone = to_zone;
       s->from_vrf = from_vrf;
       s->to_vrf = to_vrf;
+      if (!s->pbr_table && pbr_table)
+        s->pbr_table = (u16) pbr_table;
       if (old_zone != from_zone) {
         fw_zone_account_dec (old_zone);
         fw_zone_account_inc (from_zone);
@@ -2090,6 +2176,7 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
       s->to_zone = to_zone;
       s->from_vrf = from_vrf;
       s->to_vrf = to_vrf;
+      s->pbr_table = (u16) pbr_table;
       fw_session_mark_active (shard, from_zone);
       memcpy (s->o_src6, src, 16);
       memcpy (s->o_dst6, dst, 16);
@@ -2510,6 +2597,8 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
         forward = 1;
       if (forward) {
         rewrite_packet (b, 0, ip4, proto, s->t_src, s->t_dst, s->t_sport, s->t_dport);
+        if (s->pbr_table)
+          vnet_buffer (b)->sw_if_index[VLIB_TX] = s->pbr_table;
       } else {
         rewrite_packet (b, 0, ip4, proto, s->o_dst, s->o_src, s->o_dport, s->o_sport);
         s->seen_reply = 1;
@@ -2522,6 +2611,9 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
+    int pbr_table = pbr_lookup (4, from_zone, proto, dport, src_b, dst_b);
+    if (pbr_table)
+      vnet_buffer (b)->sw_if_index[VLIB_TX] = (u32) pbr_table;
     if (!zone_packet_allow (sh, from_zone, now)) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
@@ -2561,6 +2653,7 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
         ns->proto = proto;
         ns->from_vrf = from_vrf;
         ns->to_vrf = 0;
+        ns->pbr_table = (u16) pbr_table;
         ns->o_src = src;
         ns->o_dst = dst;
         ns->o_sport = sport;
@@ -2694,6 +2787,20 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
     u8 p_src_b[4], p_dst_b[4];
     u32_to_bytes (p_src, p_src_b);
     u32_to_bytes (p_dst, p_dst_b);
+    int pbr_table = 0;
+    if (s && s->pbr_table) {
+      pbr_table = s->pbr_table;
+    } else if (s) {
+      u8 os[4], od[4];
+      u32_to_bytes (s->o_src, os);
+      u32_to_bytes (s->o_dst, od);
+      pbr_table = pbr_lookup (4, from_zone, proto, s->o_dport, os, od);
+    } else {
+      u8 cs[4], cd[4];
+      u32_to_bytes (cur_src, cs);
+      u32_to_bytes (cur_dst, cd);
+      pbr_table = pbr_lookup (4, from_zone, proto, cur_dport, cs, cd);
+    }
     int matched = -1;
     for (int r = 0; r < fw_main.n_rules; r++) {
       if (rule_matches (&fw_main.rules[r], from_zone, to_zone, proto, p_dport, 4, p_src_b, p_dst_b)) {
@@ -2784,6 +2891,8 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       }
       s->from_vrf = from_vrf;
       s->to_vrf = to_vrf;
+      if (!s->pbr_table && pbr_table)
+        s->pbr_table = (u16) pbr_table;
       s->nat_flags = nat_flags;
       s->nat_port_claimed = port_claimed;
       s->t_src = t_src;
@@ -2817,6 +2926,7 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       s->to_zone = to_zone;
       s->from_vrf = from_vrf;
       s->to_vrf = to_vrf;
+      s->pbr_table = (u16) pbr_table;
       s->nat_flags = nat_flags;
       s->nat_port_claimed = port_claimed;
       s->o_src = o_src;
@@ -3435,9 +3545,9 @@ export_sessions (vlib_main_t *vm)
         snprintf (tsp, sizeof (tsp), "%u", s->t_sport);
         snprintf (tdp, sizeof (tdp), "%u", s->t_dport);
       }
-      vlib_cli_output (vm, "SYNC %s %s %s %s %s %s %s %s %s %s %u %u %u %u",
+      vlib_cli_output (vm, "SYNC %s %s %s %s %s %s %s %s %s %s %u %u %u %u %u",
                        proto_name (s->proto), os, osp, od, odp, ts, tsp, td, tdp,
-                       s->rule_key, rem, s->seen_reply, s->from_vrf, s->to_vrf);
+                       s->rule_key, rem, s->seen_reply, s->from_vrf, s->to_vrf, s->pbr_table);
     }
   }
   unlock_all_shards ();
@@ -3507,7 +3617,7 @@ import_sessions_file (vlib_main_t *vm, const char *path)
     char *save = NULL;
     for (char *t = strtok_r (line, " \t\r\n", &save); t && nt < 32; t = strtok_r (NULL, " \t\r\n", &save))
       toks[nt++] = t;
-    if ((nt != 13 && nt != 15) || strcmp (toks[0], "SYNC") != 0)
+    if ((nt != 13 && nt != 15 && nt != 16) || strcmp (toks[0], "SYNC") != 0)
       continue;
     int proto = parse_proto_name (toks[1]);
     if (proto < 0)
@@ -3570,10 +3680,12 @@ import_sessions_file (vlib_main_t *vm, const char *path)
     s->last_seen = now;
     s->timeout = rem;
     s->seen_reply = (u8) atoi (toks[12]);
-    if (nt == 15) {
+    if (nt >= 15) {
       s->from_vrf = (u16) strtoul (toks[13], NULL, 10);
       s->to_vrf = (u16) strtoul (toks[14], NULL, 10);
     }
+    if (nt == 16)
+      s->pbr_table = (u16) strtoul (toks[15], NULL, 10);
     snprintf (s->rule_key, sizeof (s->rule_key), "%s", toks[10]);
     if (family == 4 && (s->o_src != s->t_src || s->o_sport != s->t_sport))
       s->nat_flags = 1;
@@ -3651,7 +3763,7 @@ sync_sessions_file (vlib_main_t *vm, const char *path)
       }
       continue;
     }
-    if (strcmp (toks[0], "SYNC") != 0 || (nt != 13 && nt != 15))
+    if (strcmp (toks[0], "SYNC") != 0 || (nt != 13 && nt != 15 && nt != 16))
       continue;
     int proto = parse_proto_name (toks[1]);
     if (proto < 0)
@@ -3681,8 +3793,9 @@ sync_sessions_file (vlib_main_t *vm, const char *path)
     u32 rem = (u32) strtoul (toks[11], NULL, 10);
     if (rem == 0)
       rem = 1;
-    u16 from_vrf = nt == 15 ? (u16) strtoul (toks[13], NULL, 10) : 0;
-    u16 to_vrf = nt == 15 ? (u16) strtoul (toks[14], NULL, 10) : 0;
+    u16 from_vrf = nt >= 15 ? (u16) strtoul (toks[13], NULL, 10) : 0;
+    u16 to_vrf = nt >= 15 ? (u16) strtoul (toks[14], NULL, 10) : 0;
+    u16 pbr_table = nt == 16 ? (u16) strtoul (toks[15], NULL, 10) : 0;
     int shard = -1, idx = -1;
     for (int sh = 0; sh < ARCA_NUM_SHARDS && idx < 0; sh++) {
       arca_shard_t *shd = &fw_main.shards[sh];
@@ -3747,6 +3860,7 @@ sync_sessions_file (vlib_main_t *vm, const char *path)
     s->seen_reply = (u8) atoi (toks[12]);
     s->from_vrf = from_vrf;
     s->to_vrf = to_vrf;
+    s->pbr_table = pbr_table;
     snprintf (s->rule_key, sizeof (s->rule_key), "%s", toks[10]);
     if (family == 4 && (s->o_src != s->t_src || s->o_sport != s->t_sport))
       s->nat_flags = 1;

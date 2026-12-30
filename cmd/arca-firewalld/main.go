@@ -177,6 +177,7 @@ func main() {
 				engine.PollEvents()
 				engine.ExpireSuricataBlocks()
 				engine.PollThreatFeeds()
+				engine.PollWAN()
 				engine.PollRouting()
 				engine.ExportTelemetry()
 				if ticks%5 == 0 {

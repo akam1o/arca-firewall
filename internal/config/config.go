@@ -489,6 +489,8 @@ func (c Config) Clone() Config {
 			b := *c.Routing.BFD
 			r.BFD = &b
 		}
+		r.WANLinks = append([]WANLink(nil), c.Routing.WANLinks...)
+		r.PolicyBasedRoutes = append([]PolicyBasedRoute(nil), c.Routing.PolicyBasedRoutes...)
 		r.StaticRoutes = make([]StaticRoute, len(c.Routing.StaticRoutes))
 		for i, route := range c.Routing.StaticRoutes {
 			route.NextHops = append([]string(nil), route.NextHops...)

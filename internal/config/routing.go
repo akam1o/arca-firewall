@@ -19,15 +19,17 @@ const (
 
 // RoutingConfig configures FRR-based dynamic routing (BGP, OSPF, BFD).
 type RoutingConfig struct {
-	FRR              FRRConfig                   `json:"frr,omitempty"`
-	RouterID         string                      `json:"router_id,omitempty"`
-	BGP              *BGPConfig                  `json:"bgp,omitempty"`
-	OSPF             *OSPFConfig                 `json:"ospf,omitempty"`
-	BFD              *BFDConfig                  `json:"bfd,omitempty"`
-	StaticRoutes     []StaticRoute               `json:"static_routes,omitempty"`
-	PrefixLists      map[string]*PrefixList      `json:"prefix_lists,omitempty"`
-	PolicyStatements map[string]*PolicyStatement `json:"policy_statements,omitempty"`
-	RoutingInstances map[string]*RoutingInstance `json:"routing_instances,omitempty"`
+	FRR               FRRConfig                   `json:"frr,omitempty"`
+	RouterID          string                      `json:"router_id,omitempty"`
+	BGP               *BGPConfig                  `json:"bgp,omitempty"`
+	OSPF              *OSPFConfig                 `json:"ospf,omitempty"`
+	BFD               *BFDConfig                  `json:"bfd,omitempty"`
+	StaticRoutes      []StaticRoute               `json:"static_routes,omitempty"`
+	PrefixLists       map[string]*PrefixList      `json:"prefix_lists,omitempty"`
+	PolicyStatements  map[string]*PolicyStatement `json:"policy_statements,omitempty"`
+	RoutingInstances  map[string]*RoutingInstance `json:"routing_instances,omitempty"`
+	WANLinks          []WANLink                   `json:"wan_links,omitempty"`
+	PolicyBasedRoutes []PolicyBasedRoute          `json:"policy_based_routes,omitempty"`
 }
 
 type FRRConfig struct {
@@ -99,7 +101,8 @@ func (c *Config) ensureRouting() *RoutingConfig {
 func (r *RoutingConfig) empty() bool {
 	return !r.FRR.Enabled && r.FRR.ConfigFile == "" && r.FRR.ReloadCommand == "" &&
 		r.RouterID == "" && r.BGP == nil && r.OSPF == nil && r.BFD == nil &&
-		len(r.StaticRoutes) == 0 && len(r.PrefixLists) == 0 && len(r.PolicyStatements) == 0 && len(r.RoutingInstances) == 0
+		len(r.StaticRoutes) == 0 && len(r.PrefixLists) == 0 && len(r.PolicyStatements) == 0 && len(r.RoutingInstances) == 0 &&
+		len(r.WANLinks) == 0 && len(r.PolicyBasedRoutes) == 0
 }
 
 func validOSPFArea(s string) bool {

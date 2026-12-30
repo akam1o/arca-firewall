@@ -64,10 +64,11 @@ func (f *fakeDP) SetBlockedSources(sources []string) error {
 	f.mu.Unlock()
 	return nil
 }
-func (f *fakeDP) SetFlowBlocks(blocks []dataplane.FlowBlock) error { return nil }
-func (f *fakeDP) SetInspectionPolicy(drop bool) error              { return nil }
-func (f *fakeDP) ReadRoutes() ([]routing.RouteEntry, error)        { return nil, nil }
-func (f *fakeDP) SyncRoutes(routes []routing.RouteEntry) error     { return nil }
+func (f *fakeDP) SetFlowBlocks(blocks []dataplane.FlowBlock) error    { return nil }
+func (f *fakeDP) SetInspectionPolicy(drop bool) error                 { return nil }
+func (f *fakeDP) ReadRoutes() ([]routing.RouteEntry, error)           { return nil, nil }
+func (f *fakeDP) SyncRoutes(routes []routing.RouteEntry) error        { return nil }
+func (f *fakeDP) SyncPolicyRoutes(routes []routing.PolicyRoute) error { return nil }
 func (f *fakeDP) Lease() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

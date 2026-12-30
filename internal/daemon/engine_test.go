@@ -43,6 +43,8 @@ type fakeDP struct {
 	syncedRoutes   []routing.RouteEntry
 	routeSyncs     int
 	readRoutesErr  error
+	policyRoutes   []routing.PolicyRoute
+	policySyncs    int
 }
 
 func (f *fakeDP) Apply(cfg, prev config.Config) error {
@@ -98,6 +100,11 @@ func (f *fakeDP) ReadRoutes() ([]routing.RouteEntry, error) {
 func (f *fakeDP) SyncRoutes(routes []routing.RouteEntry) error {
 	f.routeSyncs++
 	f.syncedRoutes = append([]routing.RouteEntry(nil), routes...)
+	return nil
+}
+func (f *fakeDP) SyncPolicyRoutes(routes []routing.PolicyRoute) error {
+	f.policySyncs++
+	f.policyRoutes = append([]routing.PolicyRoute(nil), routes...)
 	return nil
 }
 
