@@ -153,9 +153,10 @@ This list consolidates limitations from the feature guides:
   the CLI/configuration and recovers interfaces plus zone/VRF bindings after a
   VPP restart; `vpp-ifaces.conf` remains supported for MAC/RX-queue/HA state
   control (see [network.md](network.md)).
-- The VPP plugin supports worker threads with a single shared spinlock;
-  per-worker session/NAT/counter sharding and lock-free scaling are future work
-  (see [performance.md](performance.md)).
+- The VPP plugin supports worker threads with 64 sharded session/NAT/counter
+  tables, a short-lived global session index lock and a global NAT-port
+  ownership lock for new allocations; per-shard lock-free counters/indexing are
+  future work (see [performance.md](performance.md)).
 - FRR integration is external: arca-firewall renders FRR config and reloads it
   via a configured `frr-reload.py`-compatible command; route sync installs
   next-hop IPs, output interfaces, ECMP paths and VRF table IDs (`ip route ...

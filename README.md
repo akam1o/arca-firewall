@@ -182,6 +182,21 @@ implementation structure.
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
 
+### Per-worker sharded VPP sessions, NAT and counters (v0.29)
+
+- Split the VPP plugin's mutable packet-path state into 64 lock-protected shards:
+  each shard owns a session slice/free list, rule/NAT hit counters, zone
+  protection token buckets/drop counters and screen state. A global session
+  index maps flow keys to `(owner shard, index, generation)` with a short-lived
+  lock, preserving bidirectional session ownership across workers.
+- SNAT port uniqueness is maintained with a global NAT-port ownership hash and
+  lock taken only for new allocations/releases, not established packets.
+  Configuration reloads and CLI operations acquire all shard locks in order;
+  global session/zone limits use atomic counters and `show rules` aggregates
+  shard counters and reports `SHARDS 64`.
+- Updated English/Japanese performance, architecture, compatibility, operations,
+  README and roadmap docs and bumped version metadata to 0.29.0.
+
 ### Separate IKE and IPsec hierarchies (v0.28.1)
 
 - Added independent `security ike` (`proposal`, `policy`, `gateway`) and
@@ -475,7 +490,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.28.1_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.29.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -747,9 +762,11 @@ arca-fw# show security nat
   `/etc/arca-firewall/vpp-ifaces.conf` and `arca-firewall-vpp-ifaces.service`
   remain supported for MAC/RX-queue/HA state control; do not configure
   conflicting addresses in both places.
-- The `arca_fw_plugin` supports VPP worker threads with a single shared spinlock
-  for session/NAT/state updates; per-worker sharded tables and lock-free scaling
-  are future work. See [docs/performance.md](docs/performance.md).
+- The `arca_fw_plugin` supports VPP worker threads with 64 sharded session/NAT/
+  counter tables, a short-lived global session index lock and a global NAT-port
+  ownership lock for new allocations; per-shard lock-free counters and
+  lock-free session indexing are future work. See
+  [docs/performance.md](docs/performance.md).
 - FRR integration is external: the daemon renders FRR configuration and reloads
   it via a configured `frr-reload.py`-compatible command. Route sync installs
   next-hop IPs, output interfaces, ECMP paths and VRF table IDs

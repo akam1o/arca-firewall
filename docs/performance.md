@@ -1,9 +1,11 @@
-# VPP multi-worker support and performance (v0.12)
+# VPP multi-worker support and performance (v0.12, updated v0.29)
 
 English | [日本語](performance.ja.md)
 
 v0.12 makes the `arca_fw` VPP plugin safe when VPP runs with multiple worker
-threads and publishes lab measurements by worker count.
+threads and publishes lab measurements by worker count. v0.29 replaces the
+single global state lock described below with the sharded design in the
+v0.29 section.
 
 ## Implementation
 
@@ -36,6 +38,42 @@ threads and publishes lab measurements by worker count.
   cpu { main-core 1 workers 2 }
   ```
 
+## Per-worker sharded sessions, NAT and counters (v0.29)
+
+v0.29 replaces the single global state lock with sharded plugin state while
+preserving bidirectional session ownership and unique NAT port allocation:
+
+- `ARCA_NUM_SHARDS` (64) shards each own a spinlock, a session slice with its
+  own free list, active session count, rule/NAT hit counters, zone-protection
+  token buckets/drop counters and screen token buckets/drop counters.
+- A global session index (protected by a short-lived `hash_lock` only for the
+  bihash lookup/add/delete) maps each flow key to `(owner shard, local index,
+  generation)`. Forward and reverse packets for one session therefore always
+  reach the same owner shard even when processed by different VPP workers; a
+  stale alias is rejected by the generation check and lazily removed.
+- Packet nodes parse outside the lock, compute a home shard from the packet
+  tuple, lock that shard for configuration checks and lookup, and switch to the
+  owner shard when the session belongs to another shard. Established packets
+  update only per-shard state under the shard lock; packet rewriting and graph
+  enqueueing stay in the worker context.
+- SNAT port uniqueness uses a global NAT-port ownership hash
+  (`nat_port_hash` + `nat_port_lock`). The lock is taken only for new SNAT
+  allocations (and release on session teardown), not for established packets,
+  so concurrent workers cannot allocate the same translated port/address/VRF.
+- Configuration reloads and CLI operations acquire all shard locks in a fixed
+  ascending order, so they see a consistent view and do not race with packet
+  processing holding a single shard lock. Events use a separate event lock.
+- `vppctl arca-fw show rules` aggregates per-shard rule/NAT hits, zone/screen
+  drops and global active session counts; it also reports `SHARDS 64`.
+  HA session export/import/sync iterate all shards and preserve NAT port claims.
+- The global active-session and per-zone active-session limits use atomic
+  counters so the configured global `session-limit` and per-zone limits remain
+  enforced across shards.
+
+Use the same v0.12 traffic procedure below to compare worker counts before and
+after the change. The v0.12 measurements remain the recorded baseline; new lab
+numbers should be recorded on the same reference VM before claiming a speedup.
+
 ## Lab measurements
 
 Measured on Debian 13 amd64 with the v0.12.0 package and VPP 26.10:
@@ -61,10 +99,10 @@ NAT concurrency check with 2 workers: 20 simultaneous UDP/5000 flows from the
 trust host using a SNAT range of 40000-40050 all succeeded (20/20), received
 unique translated ports 40000-40019, and recorded 0 NAT translation failures.
 
-These numbers are lab observations, not performance guarantees: the traffic
-endpoints are single-vCPU VMs and the plugin currently uses a single shared
-spinlock, so throughput and latency depend heavily on endpoint CPU and on
-contention in the firewall. Per-worker sharded session tables are future work.
+These v0.12 numbers are lab observations, not performance guarantees: the
+traffic endpoints are single-vCPU VMs, so throughput and latency depend heavily
+on endpoint CPU and on firewall contention. They are retained as the baseline
+for comparing the v0.29 sharded plugin.
 
 ## Verification
 
@@ -77,10 +115,15 @@ contention in the firewall. Per-worker sharded session tables are future work.
 
 ## Known limitations
 
-- A single global spinlock serializes plugin state updates across workers;
-  packet parsing and rewrite are inside the locked region in the current
-  implementation, limiting scaling under high contention.
-- Per-worker session tables, lock-free counters and NAT pools are not
-  implemented yet.
+- A short-lived global hash lock still protects the session index lookup/add/
+  delete, and a global NAT-port lock protects new SNAT port allocations and
+  releases. Established packet processing does not take either lock unless the
+  session is created/closed or NAT state changes.
+- Per-shard counters are aggregated on `show rules`; there is no per-shard CLI
+  counter breakdown. Session arrays are statically partitioned with a small
+  per-shard headroom; the global session limit remains enforced atomically.
+- Configuration reloads/CLI operations acquire all shard locks, so they pause
+  packet processing briefly.
 - Benchmark results depend on the lab VM CPU and single-vCPU traffic endpoints;
-  no hardware performance thresholds are claimed.
+  no hardware performance thresholds are claimed. v0.29 numbers must be measured
+  with the same procedure before claiming a performance improvement.

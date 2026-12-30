@@ -267,17 +267,28 @@ touching the data plane.
   status in `show security policies`. The shared CLI/NETCONF lock and
   commit/rollback behavior are unchanged.
 
-## Multi-worker VPP support (v0.12)
+## Multi-worker VPP support (v0.12, sharded in v0.29)
 
-- The `arca_fw` plugin protects all mutable state (sessions, bihash, NAT port
-  allocation, counters, events, blocklist, IPsec endpoint pairs, lease and
-  config reload) with a global spinlock (`fw_main.lock`). Packet nodes and CLI
-  operations acquire the same lock; packet parsing/rewriting/enqueueing stay in
-  the calling worker context.
+- The `arca_fw` plugin splits packet-path mutable state into 64 shards
+  (`ARCA_NUM_SHARDS`). Each shard has its own spinlock, session slice/free list,
+  active session count, rule/NAT hit counters, zone-protection token
+  buckets/drop counters and screen state. A global session index (short-lived
+  `hash_lock`) maps each flow key to `(owner shard, index, generation)` so
+  forward/reverse packets reach the same owner shard and stale aliases are
+  rejected by generation checks.
+- Packet nodes parse outside the lock, choose a home shard from the packet
+  tuple, lock that shard for config checks and lookup, and switch to the owner
+  shard when needed. Established packets update only per-shard state under the
+  shard lock. SNAT port uniqueness uses a global NAT-port ownership hash with a
+  lock taken only for new allocations/releases. Config reloads and CLI
+  operations acquire all shard locks in ascending order; global active-session
+  and per-zone active-session limits use atomics. `show rules` aggregates
+  shard counters and reports `SHARDS 64`.
 - Time is read from the current VPP thread (`vlib_time_now(vlib_get_main())`).
 - `vpp-ifaces.conf` supports optional `rx-queues <n>` (setup script and HA
   interface controller) so host-interface RX queues can be distributed across
-  VPP workers. Lab measurements by worker count are in `docs/performance.md`.
+  VPP workers. Lab measurements by worker count and the v0.29 design are in
+  `docs/performance.md`.
 
 ## Management controls, ESP filtering and locks (v0.11)
 

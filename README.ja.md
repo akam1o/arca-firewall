@@ -161,6 +161,21 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
 
+### VPP ワーカー別のセッション・NAT・カウンタ分割（v0.29）
+
+- VPP プラグインのパケット経路の可変状態を 64 個のロック保護シャードへ分割しました。
+  各シャードはセッション配列／フリーリスト、ルール／NAT ヒットカウンタ、ゾーン保護の
+  トークンバケット／破棄カウンタ、Screen 状態を保持します。グローバルなセッション
+  インデックスがフローキーを `(所有シャード、インデックス、世代)` へ対応付け、
+  双方向セッションの所有権をワーカー間で維持します。
+- SNAT ポートの一意性はグローバルな NAT ポート所有ハッシュで維持し、ロックは新規
+  割り当て／解放時のみ取得して確立済みパケットでは取得しません。設定リロードと CLI
+  操作は全シャードロックを順序取得し、グローバルなセッション／ゾーン上限はアトミック
+  カウンタで維持します。`show rules` はシャード別カウンタを集計し `SHARDS 64` を
+  表示します。
+- 英語・日本語の性能、アーキテクチャ、互換性、運用、README、ロードマップを更新し、
+  バージョン情報を 0.29.0 に更新しました。
+
 ### IKE と IPsec の設定階層分離（v0.28.1）
 
 - `security ike`（`proposal`、`policy`、`gateway`）と `security ipsec`
@@ -430,7 +445,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.28.1_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.29.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -696,9 +711,11 @@ arca-fw# show security nat
   インターフェースとゾーン／VRF 割り当てを自動復元します。`vpp-ifaces.conf` と
   `arca-firewall-vpp-ifaces.service` は MAC／RX キュー／HA 状態制御用として引き続き
   利用できますが、同じインターフェースに競合するアドレスを二重設定しないでください。
-- `arca_fw_plugin` は VPP ワーカースレッドに対応しますが、セッション／NAT／状態更新に
-  単一の共有スピンロックを使用します。ワーカー別テーブル分割とロックレススケーリングは
-  今後の課題です（[docs/performance.ja.md](docs/performance.ja.md) 参照）。
+- `arca_fw_plugin` は VPP ワーカースレッドに対応し、セッション／NAT／カウンタを 64
+  シャードに分割します。セッションインデックスには短時間のグローバルロック、新規 NAT
+  ポート割り当てにはグローバルなポート所有ロックを使用します。シャード別のロックレス
+  カウンタとロックレスなセッションインデックスは今後の課題です
+  （[docs/performance.ja.md](docs/performance.ja.md) 参照）。
 - FRR 連携は外部プロセスです。デーモンは FRR 設定を生成し設定済みの
   `frr-reload.py` 互換コマンドでリロードします。ルート同期は BGP／OSPF／IS-IS の
   動的ルートと設定済み静的ルートについて、next-hop IP、出力インターフェース、ECMP

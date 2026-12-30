@@ -99,8 +99,9 @@ zone mapping. See `docs/routing.md`.
 
 - IPv6 NAT/NAPT is not implemented; NAT rules are IPv4 only.
 - `arca_fw_plugin` supports VPP worker threads with a shared spinlock for
-  session/NAT/state updates (v0.12); lock-free per-worker session tables are
-  future work. See `docs/performance.md`.
+  session/NAT/state updates (v0.12) and now uses 64 sharded session/NAT/counter
+  tables (v0.29); per-shard lock-free counters/indexing remain future work. See
+  `docs/performance.md`.
 - VPP data interface creation and IP addressing are managed by the packaging
   setup service / HA manager (VPP host interfaces from
   `/etc/arca-firewall/vpp-ifaces.conf`). If VPP restarts, the setup service and

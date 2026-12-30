@@ -133,6 +133,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.29 changes only the VPP plugin's internal state layout (64 sharded
+  session/NAT/counter tables with a generation-checked global session index and
+  global NAT-port ownership hash). Configuration, CLI, NETCONF/gRPC/REST/Web
+  APIs and persisted formats are unchanged; `show rules` output keeps its
+  existing lines and adds a trailing `SHARDS 64` line (ignored by older
+  parsers).
 - Inactive policies are stored with the additive optional `inactive` field in
   JSON and XML and are skipped by policy matching and data-plane rendering.
 - v0.14 adds additive configuration fields for global named addresses, address
@@ -212,9 +218,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 ## Known limitations
 
 - IPv6 NAT/NAPT is not implemented; NAT rules are IPv4 only.
-- The VPP plugin supports VPP worker threads; a shared spinlock protects
-  session/NAT/state updates, so per-worker sharded tables and lock-free scaling
-  are not implemented yet. See [performance.md](performance.md).
+- The VPP plugin supports VPP worker threads with 64 sharded session/NAT/
+  counter tables, a short-lived global session index lock and a global NAT-port
+  ownership lock for new allocations; per-shard lock-free counters and
+  lock-free session indexing are not implemented yet. See
+  [performance.md](performance.md).
 - HA is active/standby for two nodes with a required witness service, no
   preemption, and no VRRP/shared-MAC support. Management-plane filtering is
   node-local, so both nodes need the `tcp/9443` management permit rule. See

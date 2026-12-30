@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.28.1
+## Status at v0.29.0
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -28,15 +28,15 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - NAT rule sets (`security nat source|destination|static rule-set`) preserve translation order, reusable `security screen ids-option` profiles can be shared across zones, and zone `host-inbound-traffic` permissions intersect with `to-zone local` policies for traffic to the firewall; see [docs/nat.md](docs/nat.md), [docs/dos.md](docs/dos.md) and [docs/management.md](docs/management.md) (v0.27.1).
 - Integrated interface management aligns `interfaces … unit … family …` with arca-router, adds IPv4/IPv6 addresses, MTU, VLAN IDs, aggregated links (`ae`) and IPIP tunnels (`st`), provisions VPP interfaces and automatically restores interfaces and zone/VRF bindings after a VPP restart; see [docs/network.md](docs/network.md) (v0.27).
 - A shared configuration hierarchy schema now drives `edit`/`up`/`top`, relative `set`/`delete`, scoped `show`, completion, `?`, unambiguous abbreviations and rendering across all configuration hierarchies; legacy shorthand remains available as compatibility aliases; see [docs/cli.md](docs/cli.md) (v0.26.1).
+- The VPP plugin splits sessions, NAT port state, rule/NAT counters and zone/screen protection into 64 lock-protected shards, preserving bidirectional session ownership via a generation-checked global session index and unique SNAT ports via a global NAT-port ownership hash; configuration reloads/CLI acquire all shard locks in order and `show rules` aggregates shard counters; see [docs/performance.md](docs/performance.md) (v0.29).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.29
+## Proposed milestones from v0.30
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.29 | Per-worker VPP sessions, NAT and counters | Reduce shared lock contention while preserving bidirectional session ownership and unique NAT port allocations. Compare performance before and after by worker count. |
 | v0.30 | Redundant witnesses, maintenance mode and rolling upgrades | Continue forwarding after losing one witness when quorum remains. Prevent dual forwarding during partitions and measure interruption while upgrading one node at a time. |
 | v0.31 | External and API authentication | Map RADIUS, TACACS+ and OIDC users to RBAC roles. Verify scoped API tokens and mTLS and reject access after revocation. |
 | v0.32 | SNMPv3, packet capture and support bundles | Compare monitoring data with CLI output and export scoped, size-limited PCAPs. Exclude secrets and packet captures from support bundles by default. |

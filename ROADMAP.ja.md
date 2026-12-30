@@ -4,7 +4,7 @@
 
 arca-firewall は、ゾーン間の通信をセッション単位で制御する Linux 向けファイアウォールを目指す。最初の利用例は、社内ネットワークから外部への HTTPS 接続とその応答を許可し、外部からの新規接続を拒否する構成とする。
 
-## v0.28.1 時点の実装状況
+## v0.29.0 時点の実装状況
 
 単体構成に加え、[HA](docs/ha.ja.md)、[拠点間 IPsec](docs/ipsec.ja.md)、[NETCONF](docs/netconf.ja.md)、[Suricata 連携](docs/suricata.ja.md) を実装した。現状の主な制約と対応予定は以下のとおり。
 
@@ -28,15 +28,15 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 - NAT ルールセット（`security nat source|destination|static rule-set`）が変換順序を保持し、再利用可能な `security screen ids-option` プロファイルを複数ゾーンで共有でき、ゾーンの `host-inbound-traffic` 許可と `to-zone local` ポリシーを組み合わせて装置宛て通信を制御できる。詳細は [docs/nat.ja.md](docs/nat.ja.md)、[docs/dos.ja.md](docs/dos.ja.md)、[docs/management.ja.md](docs/management.ja.md) を参照（v0.27.1）。
 - インターフェース管理の統合により `interfaces … unit … family …` を arca-router と揃え、IPv4/IPv6 アドレス、MTU、VLAN ID、リンク集約（`ae`）、IPIP トンネル（`st`）を設定できる。VPP インターフェースを作成し、VPP 再起動後もインターフェースとゾーン／VRF 割り当てを自動復旧する。詳細は [docs/network.ja.md](docs/network.ja.md) を参照（v0.27）。
 - 共通の設定階層スキーマが全設定階層の `edit`/`up`/`top`、相対 `set`/`delete`、階層別 `show`、補完、`?`、一意な省略入力、設定表示を統一し、従来の短縮構文も互換エイリアスとして維持する。詳細は [docs/cli.ja.md](docs/cli.ja.md) を参照（v0.26.1）。
+- VPP プラグインはセッション、NAT ポート状態、ルール／NAT カウンタ、ゾーン／Screen 保護を 64 個のロック保護シャードへ分割し、世代チェック付きグローバルセッションインデックスで双方向セッションの所有権を、グローバルな NAT ポート所有ハッシュで SNAT ポートの一意性を維持する。設定リロード／CLI は全シャードロックを順序取得し、`show rules` はシャード別カウンタを集計する。詳細は [docs/performance.ja.md](docs/performance.ja.md) を参照（v0.29）。
 - VPP プラグインは複数 VPP ワーカーに対応し、共有状態をスレッドセーフに保護する。ワーカー数別のスループット、接続/秒、セッション数、p99 遅延のラボ測定結果は [docs/performance.ja.md](docs/performance.ja.md) に公開（v0.12）。HA はセッションを差分同期し、定期および失敗時に全体再同期する（v0.18）。
 
-## v0.29 以降の開発計画案
+## v0.30 以降の開発計画案
 
 バージョンは開発順序の目安で、リリース日は未定。設定履歴、監視、API は arca-router と操作方法を揃える方針とする。
 
 | 段階 | 開発範囲 | 完了条件 |
 | --- | --- | --- |
-| v0.29 | VPP ワーカー別のセッション・NAT・カウンタ管理 | 共有ロックの競合を減らし、往復のセッション対応と NAT ポートの一意性を維持する。変更前後の性能をワーカー数別に比較する |
 | v0.30 | Witness 冗長化、保守モード、ローリング更新 | Witness 1 台の停止時も定足数があれば転送を継続する。分断時の二重転送を防ぎ、片系ずつ更新して通信中断時間を測定する |
 | v0.31 | 外部認証と API 認証 | RADIUS、TACACS+、OIDC の利用者を RBAC に対応付ける。権限を限定した API トークンと mTLS を検証し、失効後のアクセスを拒否する |
 | v0.32 | SNMPv3、パケットキャプチャ、診断情報の一括取得 | 監視値を CLI と照合し、対象と取得量を限定した PCAP を出力できる。診断資料に秘密情報や PCAP を既定で含めない |
