@@ -134,8 +134,15 @@ func NormalizeContext(tokens []string) ([]string, error) {
 		if len(tokens) == 4 {
 			return out, nil
 		}
+		if tokens[4] == "protection" {
+			out = append(out, "protection")
+			if len(tokens) > 5 {
+				out = append(out, tokens[5:]...)
+			}
+			return out, nil
+		}
 		if len(tokens) != 6 {
-			return nil, fmt.Errorf("usage: edit security zones security-zone <name> [interfaces <iface>]")
+			return nil, fmt.Errorf("usage: edit security zones security-zone <name> [interfaces <iface> | protection ...]")
 		}
 		ikw, err := Resolve(tokens[4], "interfaces", "interface")
 		if err != nil {

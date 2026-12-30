@@ -349,10 +349,21 @@ func completeSecurity(verb string, args []string, dyn Dynamic) []Candidate {
 				return values(dyn.Zones, "zone")
 			}
 			if len(args) == 3 {
-				return list(c("interfaces", "zone interfaces"))
+				return list(c("interfaces", "zone interfaces"), c("protection", "DoS and spoofing protection"))
 			}
 			if len(args) == 4 && (args[3] == "interfaces" || args[3] == "interface") {
 				return values(dyn.Interfaces, "interface")
+			}
+			if len(args) == 4 && args[3] == "protection" {
+				return list(
+					c("max-sessions", "per-zone session limit"),
+					c("session-rate", "new sessions per second"),
+					c("session-burst", "session burst"),
+					c("packet-rate", "new-flow packets per second"),
+					c("packet-burst", "packet burst"),
+					c("anti-spoof", "source spoofing protection"),
+					c("allowed-source", "allowed source address or address book"),
+				)
 			}
 		}
 	case "policies":
@@ -704,6 +715,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 				c("suricata", "Suricata status"),
 				c("address-book", "address books"),
 				c("applications", "applications"),
+				c("zones", "zone protection and counters"),
 			)
 		}
 		if args[len(args)-1] == "|" {
@@ -711,6 +723,9 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		}
 		if args[1] == "policies" && len(args) == 2 {
 			return list(c("diagnostics", "shadowed/unused policy diagnostics"))
+		}
+		if args[1] == "zones" && len(args) == 2 {
+			return list(c("protection", "zone DoS protection and counters"))
 		}
 		if args[1] == "flow" && len(args) == 2 {
 			return list(c("session", "active sessions"))
@@ -802,7 +817,8 @@ func ValidContext(tokens []string) bool {
 		if tokens[2] != "security-zone" {
 			return false
 		}
-		return len(tokens) == 4 || (len(tokens) == 6 && (tokens[4] == "interfaces" || tokens[4] == "interface"))
+		return len(tokens) == 4 || (len(tokens) >= 5 && tokens[4] == "protection") ||
+			(len(tokens) == 6 && (tokens[4] == "interfaces" || tokens[4] == "interface"))
 	case "policies":
 		if len(tokens) == 2 {
 			return true

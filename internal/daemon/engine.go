@@ -965,6 +965,19 @@ func (e *Engine) Metrics() (string, error) {
 	fmt.Fprintf(&b, "arca_firewall_policy_decisions_total{action=\"deny\"} %d\n", denyTotal)
 	b.WriteString("# TYPE arca_firewall_default_drops_total counter\n")
 	fmt.Fprintf(&b, "arca_firewall_default_drops_total %d\n", counters[dataplane.DefaultDropComment])
+	zoneMetricReasons := []string{"session-limit-drops", "rate-drops", "packet-drops", "spoof-drops"}
+	zoneMetricNames := map[string]string{
+		"session-limit-drops": "session_limit",
+		"rate-drops":          "rate_limit",
+		"packet-drops":        "packet_rate",
+		"spoof-drops":         "spoof",
+	}
+	for _, reason := range zoneMetricReasons {
+		for _, zone := range sortedZoneCounterZones(counters, reason) {
+			fmt.Fprintf(&b, "arca_firewall_zone_drops_total{zone=\"%s\",reason=\"%s\"} %d\n",
+				esc(zone), zoneMetricNames[reason], counters[dataplane.ZoneCounterKey(zone, reason)])
+		}
+	}
 	b.WriteString("# TYPE arca_firewall_management_default_drops_total counter\n")
 	fmt.Fprintf(&b, "arca_firewall_management_default_drops_total %d\n", counters[dataplane.InputDropComment])
 	b.WriteString("# TYPE arca_firewall_session_limit_drops_total counter\n")
@@ -1007,6 +1020,19 @@ func (e *Engine) Metrics() (string, error) {
 		}
 	}
 	return b.String(), nil
+}
+
+func sortedZoneCounterZones(counters map[string]uint64, reason string) []string {
+	suffix := ":" + reason
+	var zones []string
+	for k := range counters {
+		if !strings.HasPrefix(k, "zone:") || !strings.HasSuffix(k, suffix) {
+			continue
+		}
+		zones = append(zones, strings.TrimSuffix(strings.TrimPrefix(k, "zone:"), suffix))
+	}
+	sort.Strings(zones)
+	return zones
 }
 
 // LoadFor loads configuration commands from content into the candidate
@@ -1297,7 +1323,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		tokens[1] = kw
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
-		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ipsec", "suricata", "address-book", "applications")
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "ipsec", "suricata", "address-book", "applications", "zones")
 		if err != nil {
 			return "", fmt.Errorf("unknown show security command: %v", err)
 		}
@@ -1364,6 +1390,9 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 			return e.Candidate.RenderSet(), nil
 		}
 		return e.activeConfigLocked().RenderSet(), nil
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "zones" {
+		return e.showZoneProtectionLocked(mode)
 	}
 	if len(tokens) >= 4 && tokens[1] == "security" && tokens[2] == "policies" && tokens[3] == "diagnostics" {
 		return e.showPolicyDiagnosticsLocked(mode)
@@ -1437,6 +1466,52 @@ func (e *Engine) showPoliciesLocked(mode string) (string, error) {
 		fmt.Fprintf(&b, "Session table: %d/%d\n", st.Count, st.Max)
 		fmt.Fprintf(&b, "Session table full drops: %d\n", st.TableFullDrops())
 	}
+	return b.String(), nil
+}
+
+func (e *Engine) showZoneProtectionLocked(mode string) (string, error) {
+	cfg := e.activeConfigLocked()
+	if mode == "configure" {
+		cfg = e.Candidate
+	}
+	counters, err := e.DP.Counters()
+	if err != nil {
+		return "", err
+	}
+	zoneSet := map[string]bool{}
+	for _, z := range cfg.Zones {
+		zoneSet[z] = true
+	}
+	for z := range cfg.ZoneProtections {
+		zoneSet[z] = true
+	}
+	zones := make([]string, 0, len(zoneSet))
+	for z := range zoneSet {
+		zones = append(zones, z)
+	}
+	sort.Strings(zones)
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "ZONE\tMAX-SESSIONS\tSESSION-RATE\tSESSION-BURST\tPACKET-RATE\tPACKET-BURST\tANTI-SPOOF\tALLOWED\tSESSION-DROPS\tRATE-DROPS\tPACKET-DROPS\tSPOOF-DROPS")
+	for _, z := range zones {
+		p := cfg.ZoneProtections[z]
+		anti := "off"
+		if p.AntiSpoof {
+			anti = "on"
+		}
+		allowed := "-"
+		if p.AntiSpoof {
+			allowed = strings.Join(cfg.ZoneProtectionAllowedCIDRs(z), ",")
+		}
+		fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%d\t%d\t%d\t%d\n",
+			z, p.MaxSessions, p.SessionRate, p.SessionBurst, p.PacketRate, p.PacketBurst,
+			anti, allowed,
+			counters[dataplane.ZoneCounterKey(z, "session-limit-drops")],
+			counters[dataplane.ZoneCounterKey(z, "rate-drops")],
+			counters[dataplane.ZoneCounterKey(z, "packet-drops")],
+			counters[dataplane.ZoneCounterKey(z, "spoof-drops")])
+	}
+	w.Flush()
 	return b.String(), nil
 }
 
@@ -1983,6 +2058,8 @@ const helpText = `Commands:
   show ... | match|except <regex> | count  filter show output
   run show <command>                run an operational show command from configuration mode
   set security zones security-zone <name> [interfaces <iface>]
+  set security zones security-zone <name> protection max-sessions <n> | session-rate <n> | session-burst <n> | packet-rate <n> | packet-burst <n> | anti-spoof | allowed-source <cidr|name>
+  delete security zones security-zone <name> protection [field]
   delete security zones security-zone <name> [interfaces <iface>]
   set security policies from-zone <src> to-zone <dst> policy <name> [match ...] [then <permit|deny> | then log <session-init|session-close>]
   set security policies ... policy <name> description <text> | scheduler-name <schedule>
@@ -2023,6 +2100,7 @@ const helpText = `Commands:
   show security policies            policy rules, status and hit counters
   show security policies diagnostics  shadowed/unused/inactive policy diagnostics
   show security policy-diagnostics  alias for policy diagnostics
+  show security zones protection    per-zone DoS thresholds and drop counters
   show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp|icmpv6>
       source <ip> destination <ip> [destination-port <port>]
   show security flow session        active sessions with original/translated endpoints, rule, expiry and reason

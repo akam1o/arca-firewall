@@ -1026,3 +1026,59 @@ func TestPollEventsHonorsPolicyLogFlags(t *testing.T) {
 		t.Fatalf("unexpected session-close log for allow-init:\n%s", out)
 	}
 }
+
+func TestShowZoneProtectionAndMetrics(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	base := strings.Join([]string{
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security zones security-zone trust protection max-sessions 100",
+		"set security zones security-zone trust protection session-rate 20",
+		"set security zones security-zone trust protection anti-spoof",
+		"set security zones security-zone trust protection allowed-source 192.0.2.0/24",
+	}, "\n")
+	if _, err := e.LoadFor("", "load set", base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	dp.counters = map[string]uint64{
+		dataplane.ZoneCounterKey("trust", "session-limit-drops"): 2,
+		dataplane.ZoneCounterKey("trust", "rate-drops"):          3,
+		dataplane.ZoneCounterKey("trust", "packet-drops"):        4,
+		dataplane.ZoneCounterKey("trust", "spoof-drops"):         5,
+	}
+	out, err := e.Execute("show security zones protection", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "trust") || !strings.Contains(out, "192.0.2.0/24") || !strings.Contains(out, "anti-spoof") && !strings.Contains(out, "on") {
+		t.Fatalf("zone protection output missing fields:\n%s", out)
+	}
+	var trustLine string
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "trust ") {
+			trustLine = line
+		}
+	}
+	fields := strings.Fields(trustLine)
+	if len(fields) < 12 || strings.Join(fields[len(fields)-4:], ",") != "2,3,4,5" {
+		t.Fatalf("unexpected zone protection counters line: %q\n%s", trustLine, out)
+	}
+	metrics, err := e.Metrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`arca_firewall_zone_drops_total{zone="trust",reason="session_limit"} 2`,
+		`arca_firewall_zone_drops_total{zone="trust",reason="rate_limit"} 3`,
+		`arca_firewall_zone_drops_total{zone="trust",reason="packet_rate"} 4`,
+		`arca_firewall_zone_drops_total{zone="trust",reason="spoof"} 5`,
+	} {
+		if !strings.Contains(metrics, want) {
+			t.Errorf("metrics missing %q:\n%s", want, metrics)
+		}
+	}
+}
