@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/akam1o/arca-firewall/internal/auth"
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/webui"
 )
@@ -207,5 +208,51 @@ func TestRESTAPIStartRequiresTLSAndUsers(t *testing.T) {
 	}
 	if err := NewServer("127.0.0.1:0", "cert", "key", nil, eng, nil).Start(); err == nil {
 		t.Fatal("missing users should fail")
+	}
+}
+
+func TestRESTAPIBearerTokenScopeAndRevocation(t *testing.T) {
+	cfg := config.NewDefault()
+	tok := &config.APIToken{Token: "api-token-secret-123", Role: "operator", Scopes: []string{"read"}}
+	cfg.Auth = &config.AuthConfig{APITokens: map[string]*config.APIToken{"ci": tok}}
+	svc := auth.NewService(func() config.Config { return cfg })
+	eng := &fakeEngine{
+		configResp: ConfigResponse{Hash: "abc", Revision: 1, Set: "set zone trust"},
+		snapshot:   webui.Snapshot{System: webui.System{Hostname: "fw"}, Dashboard: webui.Dashboard{Hostname: "fw"}},
+	}
+	srv := NewServer("127.0.0.1:0", "", "", nil, eng, log.New(io.Discard, "", 0))
+	srv.SetAuthService(svc)
+	client, ts := newRESTClient(t, srv)
+	defer ts.Close()
+	doBearer := func(path, token string) *http.Response {
+		req, err := http.NewRequest("GET", ts.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	resp := doBearer("/api/v1/health", "api-token-secret-123")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("scoped read token status %d", resp.StatusCode)
+	}
+	// A token without read scope cannot read API endpoints.
+	tok.Scopes = []string{"configure"}
+	resp = doBearer("/api/v1/health", "api-token-secret-123")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("configure-only token read status %d", resp.StatusCode)
+	}
+	tok.Scopes = []string{"read"}
+	tok.Revoked = true
+	resp = doBearer("/api/v1/health", "api-token-secret-123")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("revoked token status %d", resp.StatusCode)
 	}
 }
