@@ -288,9 +288,20 @@ func RenderVPPConfigAt(cfg config.Config, now time.Time) string {
 				if proto == "" {
 					proto = "any"
 				}
-				fmt.Fprintf(&b, "SNAT %s %s %s %s %d %s %s %s %d %d\n",
-					n.Name, n.FromZone, n.ToZone, proto, app.DestinationPort,
-					src, dst, n.TranslateSource, n.PortRangeStart, n.PortRangeEnd)
+				if n.TranslateSourcePool != "" {
+					pool := cfg.NATPools[n.TranslateSourcePool]
+					portStart, portEnd := n.PortRangeStart, n.PortRangeEnd
+					if portStart == 0 && portEnd == 0 {
+						portStart, portEnd = pool.PortRangeStart, pool.PortRangeEnd
+					}
+					fmt.Fprintf(&b, "SNAT_POOL %s %s %s %s %d %s %s %s %d %d\n",
+						n.Name, n.FromZone, n.ToZone, proto, app.DestinationPort,
+						src, dst, strings.Join(pool.Addresses, ","), portStart, portEnd)
+				} else {
+					fmt.Fprintf(&b, "SNAT %s %s %s %s %d %s %s %s %d %d\n",
+						n.Name, n.FromZone, n.ToZone, proto, app.DestinationPort,
+						src, dst, n.TranslateSource, n.PortRangeStart, n.PortRangeEnd)
+				}
 			}
 		case "dnat":
 			src := cidrCSV(n.SourceAddress, n.SourceAddressBook, cfg.AddressBooks)
@@ -303,6 +314,19 @@ func RenderVPPConfigAt(cfg config.Config, now time.Time) string {
 				fmt.Fprintf(&b, "DNAT %s %s %s %s %d %s %s %s %d\n",
 					n.Name, n.FromZone, n.ToZone, proto, app.DestinationPort,
 					src, dst, n.TranslateDestination, n.TranslatePort)
+			}
+		case "twice", "hairpin":
+			src := cidrCSV(n.SourceAddress, n.SourceAddressBook, cfg.AddressBooks)
+			dst := cidrCSV(n.DestinationAddress, n.DestinationAddressBook, cfg.AddressBooks)
+			for _, app := range cfg.UniqueNATAppMatches(n) {
+				proto := app.Protocol
+				if proto == "" {
+					proto = "any"
+				}
+				fmt.Fprintf(&b, "TWICE %s %s %s %s %d %s %s %s %s %d %d %d\n",
+					n.Name, n.FromZone, n.ToZone, proto, app.DestinationPort,
+					src, dst, n.TranslateSource, n.TranslateDestination, n.TranslatePort,
+					n.PortRangeStart, n.PortRangeEnd)
 			}
 		}
 	}

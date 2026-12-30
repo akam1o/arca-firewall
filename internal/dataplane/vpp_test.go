@@ -537,3 +537,79 @@ func TestSyncSessionsCommand(t *testing.T) {
 		t.Fatalf("unexpected command: %q", got)
 	}
 }
+
+func TestRenderNATPoolsTwiceHairpin(t *testing.T) {
+	c := sampleConfig(t)
+	for _, args := range [][]string{
+		{"security", "nat", "pool", "web-pool", "address", "198.51.100.1"},
+		{"security", "nat", "pool", "web-pool", "address", "198.51.100.2"},
+		{"security", "nat", "pool", "web-pool", "port-range", "40000-40100"},
+		{"security", "nat", "snat", "snat-pool", "from-zone", "trust", "to-zone", "untrust", "protocol", "tcp", "destination-port", "443", "translate", "source-pool", "web-pool"},
+		{"security", "nat", "twice", "twice-1", "from-zone", "trust", "to-zone", "untrust", "protocol", "tcp", "destination-port", "8080", "destination-address", "203.0.113.10", "translate", "source", "192.0.2.1", "translate", "destination", "10.0.0.20", "translate-port", "80"},
+		{"security", "nat", "hairpin", "hairpin-1", "from-zone", "trust", "to-zone", "trust", "protocol", "tcp", "destination-port", "443", "destination-address", "198.51.100.10", "translate", "source", "192.0.2.1", "translate", "destination", "10.0.0.30"},
+	} {
+		if err := c.Set(args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	out := RenderVPPConfig(c)
+	for _, want := range []string{
+		"SNAT_POOL snat-pool trust untrust tcp 443 any any 198.51.100.1,198.51.100.2 40000 40100",
+		"TWICE twice-1 trust untrust tcp 8080 any 203.0.113.10/32 192.0.2.1 10.0.0.20 80 0 0",
+		"TWICE hairpin-1 trust trust tcp 443 any 198.51.100.10/32 192.0.2.1 10.0.0.30 0 0 0",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("VPP config missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestTraceFlowPoolTwiceHairpin(t *testing.T) {
+	c := sampleConfig(t)
+	for _, args := range [][]string{
+		{"security", "nat", "pool", "web-pool", "address", "198.51.100.1"},
+		{"security", "nat", "pool", "web-pool", "address", "198.51.100.2"},
+		{"security", "nat", "snat", "snat-pool", "from-zone", "trust", "to-zone", "untrust", "protocol", "tcp", "destination-port", "443", "translate", "source-pool", "web-pool"},
+		{"security", "nat", "twice", "twice-1", "from-zone", "trust", "to-zone", "untrust", "protocol", "tcp", "destination-port", "8080", "destination-address", "203.0.113.10", "translate", "source", "192.0.2.1", "translate", "destination", "10.0.0.20", "translate-port", "80"},
+		{"security", "nat", "hairpin", "hairpin-1", "from-zone", "trust", "to-zone", "trust", "protocol", "tcp", "destination-port", "443", "destination-address", "198.51.100.10", "translate", "source", "192.0.2.1", "translate", "destination", "10.0.0.30"},
+		{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-twice", "match", "protocol", "tcp", "destination-port", "80", "destination-address", "10.0.0.20"},
+		{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-twice", "then", "permit"},
+		{"security", "policies", "from-zone", "trust", "to-zone", "trust", "policy", "allow-hairpin", "match", "protocol", "tcp", "destination-port", "443", "destination-address", "10.0.0.30"},
+		{"security", "policies", "from-zone", "trust", "to-zone", "trust", "policy", "allow-hairpin", "then", "permit"},
+	} {
+		if err := c.Set(args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.TraceFlow(config.TraceQuery{FromZone: "trust", ToZone: "untrust", Protocol: "tcp", Source: "192.0.2.10", Destination: "203.0.113.10", DestinationPort: 8080})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "permit" || res.Rule != "trust/untrust/allow-twice" || res.NATRule != "twice-1" || res.NATKind != "twice" ||
+		res.TranslatedSource != "192.0.2.1" || res.TranslatedDestination != "10.0.0.20" || res.TranslatedDestinationPort != 80 {
+		t.Fatalf("unexpected twice trace: %+v", res)
+	}
+	res, err = c.TraceFlow(config.TraceQuery{FromZone: "trust", ToZone: "trust", Protocol: "tcp", Source: "192.0.2.10", Destination: "198.51.100.10", DestinationPort: 443})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "permit" || res.Rule != "trust/trust/allow-hairpin" || res.NATRule != "hairpin-1" ||
+		res.TranslatedSource != "192.0.2.1" || res.TranslatedDestination != "10.0.0.30" {
+		t.Fatalf("unexpected hairpin trace: %+v", res)
+	}
+	res, err = c.TraceFlow(config.TraceQuery{FromZone: "trust", ToZone: "untrust", Protocol: "tcp", Source: "192.0.2.10", Destination: "198.51.100.10", DestinationPort: 443})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.NATRule != "snat-pool" || res.TranslatedSource != "198.51.100.1" {
+		t.Fatalf("unexpected pool trace: %+v", res)
+	}
+}

@@ -93,6 +93,7 @@ enum {
   ARCA_NAT_SNAT = 1,
   ARCA_NAT_DNAT = 2,
   ARCA_NAT_STATIC = 3,
+  ARCA_NAT_TWICE = 4,
 };
 
 typedef struct {
@@ -105,6 +106,9 @@ typedef struct {
   arca_cidr_set_t src;
   arca_cidr_set_t dst;
   u32 translate_ip;
+  u32 translate_ip2;
+  u32 pool_ips[16];
+  int pool_count;
   u16 port_start;
   u16 port_end;
   u16 translate_port;
@@ -1084,6 +1088,86 @@ load_config_file (const char *path, char *err, int err_len)
       n->translate_ip = ntohl (in.s_addr);
       n->port_start = (u16) strtoul (toks[9], NULL, 10);
       n->port_end = (u16) strtoul (toks[10], NULL, 10);
+    } else if (strcmp (toks[0], "SNAT_POOL") == 0 && nt == 11) {
+      if (next->n_nat >= ARCA_MAX_NAT) {
+        snprintf (err, err_len, "line %d: too many nat rules", lineno);
+        rc = -1;
+        break;
+      }
+      arca_nat_t *n = &next->nat[next->n_nat++];
+      memset (n, 0, sizeof (*n));
+      n->kind = ARCA_NAT_SNAT;
+      snprintf (n->name, sizeof (n->name), "%s", toks[1]);
+      int fz = zone_id (next, toks[2]), tz = zone_id (next, toks[3]);
+      int proto = parse_proto (toks[4]);
+      if (fz <= 0 || tz <= 0 || proto < 0) {
+        snprintf (err, err_len, "line %d: invalid snat pool", lineno);
+        rc = -1;
+        break;
+      }
+      n->from_zone = (u8) fz;
+      n->to_zone = (u8) tz;
+      n->proto = (u8) proto;
+      n->dport = (u16) strtoul (toks[5], NULL, 10);
+      if (parse_cidr_csv (toks[6], &n->src) != 0 || parse_cidr_csv (toks[7], &n->dst) != 0) {
+        snprintf (err, err_len, "line %d: invalid snat pool cidr", lineno);
+        rc = -1;
+        break;
+      }
+      char poolbuf[2048];
+      snprintf (poolbuf, sizeof (poolbuf), "%s", toks[8]);
+      char *psave = NULL;
+      int bad = 0;
+      for (char *tok = strtok_r (poolbuf, ",", &psave); tok; tok = strtok_r (NULL, ",", &psave)) {
+        if (n->pool_count >= 16) { bad = 1; break; }
+        struct in_addr in;
+        if (inet_pton (AF_INET, tok, &in) != 1) { bad = 1; break; }
+        n->pool_ips[n->pool_count++] = ntohl (in.s_addr);
+      }
+      if (bad || n->pool_count == 0) {
+        snprintf (err, err_len, "line %d: invalid snat pool addresses", lineno);
+        rc = -1;
+        break;
+      }
+      n->port_start = (u16) strtoul (toks[9], NULL, 10);
+      n->port_end = (u16) strtoul (toks[10], NULL, 10);
+    } else if (strcmp (toks[0], "TWICE") == 0 && nt == 13) {
+      if (next->n_nat >= ARCA_MAX_NAT) {
+        snprintf (err, err_len, "line %d: too many nat rules", lineno);
+        rc = -1;
+        break;
+      }
+      arca_nat_t *n = &next->nat[next->n_nat++];
+      memset (n, 0, sizeof (*n));
+      n->kind = ARCA_NAT_TWICE;
+      snprintf (n->name, sizeof (n->name), "%s", toks[1]);
+      int fz = zone_id (next, toks[2]), tz = zone_id (next, toks[3]);
+      int proto = parse_proto (toks[4]);
+      if (fz <= 0 || tz <= 0 || proto < 0) {
+        snprintf (err, err_len, "line %d: invalid twice nat", lineno);
+        rc = -1;
+        break;
+      }
+      n->from_zone = (u8) fz;
+      n->to_zone = (u8) tz;
+      n->proto = (u8) proto;
+      n->dport = (u16) strtoul (toks[5], NULL, 10);
+      if (parse_cidr_csv (toks[6], &n->src) != 0 || parse_cidr_csv (toks[7], &n->dst) != 0) {
+        snprintf (err, err_len, "line %d: invalid twice nat cidr", lineno);
+        rc = -1;
+        break;
+      }
+      struct in_addr in1, in2;
+      if (inet_pton (AF_INET, toks[8], &in1) != 1 || inet_pton (AF_INET, toks[9], &in2) != 1) {
+        snprintf (err, err_len, "line %d: invalid twice nat addresses", lineno);
+        rc = -1;
+        break;
+      }
+      n->translate_ip2 = ntohl (in1.s_addr);
+      n->translate_ip = ntohl (in2.s_addr);
+      n->translate_port = (u16) strtoul (toks[10], NULL, 10);
+      n->port_start = (u16) strtoul (toks[11], NULL, 10);
+      n->port_end = (u16) strtoul (toks[12], NULL, 10);
     } else if (strcmp (toks[0], "DNAT") == 0 && nt == 10) {
       if (next->n_nat >= ARCA_MAX_NAT) {
         snprintf (err, err_len, "line %d: too many nat rules", lineno);
@@ -1688,7 +1772,7 @@ apply_dnat_rules (u8 from_zone, u8 proto, u32 src, u32 dst, u16 dport,
 {
   for (int i = 0; i < fw_main.n_nat; i++) {
     arca_nat_t *n = &fw_main.nat[i];
-    if (n->kind == ARCA_NAT_DNAT) {
+    if (n->kind == ARCA_NAT_DNAT || n->kind == ARCA_NAT_TWICE) {
       u8 sb[4], db[4];
       u32_to_bytes (src, sb);
       u32_to_bytes (dst, db);
@@ -1725,11 +1809,57 @@ apply_snat_rules (u8 from_zone, u8 to_zone, u8 proto, u32 o_src, u32 o_dst,
       if (!nat_match_rule (n, from_zone, to_zone, proto, o_dport, o_src, o_dst))
         continue;
       n->attempts++;
+      *nat_flags |= 1;
+      snprintf (nat_name, nat_name_len, "%s", n->name);
+      if (n->pool_count > 0) {
+        int allocated = 0;
+        if (n->port_start && (proto == 6 || proto == 17)) {
+          for (int j = 0; j < n->pool_count; j++) {
+            int p = alloc_snat_port (n->pool_ips[j], proto, n->port_start, n->port_end, from_vrf);
+            if (p >= 0) {
+              *new_src = n->pool_ips[j];
+              *new_sport = (u16) p;
+              allocated = 1;
+              break;
+            }
+          }
+        } else if (proto == 6 || proto == 17) {
+          for (int j = 0; j < n->pool_count; j++) {
+            if (!port_in_use (n->pool_ips[j], o_sport, proto, from_vrf, -1)) {
+              *new_src = n->pool_ips[j];
+              *new_sport = o_sport;
+              allocated = 1;
+              break;
+            }
+          }
+        } else {
+          *new_src = n->pool_ips[0];
+          allocated = 1;
+        }
+        if (!allocated) {
+          fw_main.nat_failures++;
+          return -1;
+        }
+        return 0;
+      }
       *new_src = n->translate_ip;
+      if (n->port_start && (proto == 6 || proto == 17)) {
+        int p = alloc_snat_port (n->translate_ip, proto, n->port_start, n->port_end, from_vrf);
+        if (p < 0) {
+          fw_main.nat_failures++;
+          return -1;
+        }
+        *new_sport = (u16) p;
+      }
+      return 0;
+    } else if (n->kind == ARCA_NAT_TWICE) {
+      if (!nat_match_rule (n, from_zone, to_zone, proto, o_dport, o_src, o_dst))
+        continue;
+      *new_src = n->translate_ip2;
       *nat_flags |= 1;
       snprintf (nat_name, nat_name_len, "%s", n->name);
       if (n->port_start && (proto == 6 || proto == 17)) {
-        int p = alloc_snat_port (n->translate_ip, proto, n->port_start, n->port_end, from_vrf);
+        int p = alloc_snat_port (n->translate_ip2, proto, n->port_start, n->port_end, from_vrf);
         if (p < 0) {
           fw_main.nat_failures++;
           return -1;
