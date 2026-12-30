@@ -41,6 +41,9 @@ func (c *Config) setSecurity(args []string) error {
 				if len(args) == 3 {
 					return c.Set([]string{"zone", args[2]})
 				}
+				if len(args) >= 5 && args[3] == "protection" {
+					return c.setZoneProtection(args[2], args[4:])
+				}
 				if len(args) == 5 {
 					ifaceKw, err := resolveKeyword(args[3], interfaceKeywords...)
 					if err != nil {
@@ -178,6 +181,9 @@ func (c *Config) deleteSecurity(args []string) error {
 			if kw == "security-zone" {
 				if len(args) == 3 {
 					return c.Delete([]string{"zone", args[2]})
+				}
+				if len(args) >= 4 && args[3] == "protection" {
+					return c.deleteZoneProtection(args[2], args[4:])
 				}
 				if len(args) == 5 {
 					ifaceKw, err := resolveKeyword(args[3], interfaceKeywords...)
@@ -1029,6 +1035,7 @@ func (c Config) RenderSet() string {
 	for _, iface := range ifaces {
 		fmt.Fprintf(&b, "set security zones security-zone %s interfaces %s\n", c.Interfaces[iface], iface)
 	}
+	b.WriteString(c.RenderZoneProtectionSet())
 	b.WriteString(c.RenderNetworkSet())
 	namedNames := make([]string, 0, len(c.NamedAddresses))
 	for name := range c.NamedAddresses {

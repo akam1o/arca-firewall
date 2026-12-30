@@ -10,26 +10,27 @@ import (
 const ConfigNamespace = "urn:arca-firewall:config:1.0"
 
 type XMLConfig struct {
-	XMLName        xml.Name           `xml:"config"`
-	Hostname       string             `xml:"hostname,omitempty"`
-	Zones          XMLZones           `xml:"zones"`
-	Interfaces     XMLInterfaces      `xml:"interfaces"`
-	AddressBooks   XMLAddressBooks    `xml:"address-books"`
-	NamedAddresses XMLNamedAddresses  `xml:"named-addresses"`
-	AddressSets    XMLAddressSets     `xml:"address-sets"`
-	Schedules      XMLSchedules       `xml:"schedules"`
-	VLANs          XMLVLANs           `xml:"vlans"`
-	Bonds          XMLBonds           `xml:"bonds"`
-	VRFs           XMLVRFs            `xml:"vrfs"`
-	InterfaceVRFs  XMLInterfaceVRFs   `xml:"interface-vrfs"`
-	Applications   XMLApplications    `xml:"applications"`
-	AppSets        XMLApplicationSets `xml:"application-sets"`
-	NATRules       XMLNATRules        `xml:"nat-rules"`
-	IPsecProfiles  XMLIPsecProfiles   `xml:"ipsec-profiles"`
-	Policies       XMLPolicies        `xml:"policies"`
-	Suricata       XMLSuricata        `xml:"suricata"`
-	Management     *XMLManagement     `xml:"management,omitempty"`
-	Flow           XMLFlow            `xml:"flow"`
+	XMLName         xml.Name           `xml:"config"`
+	Hostname        string             `xml:"hostname,omitempty"`
+	Zones           XMLZones           `xml:"zones"`
+	Interfaces      XMLInterfaces      `xml:"interfaces"`
+	AddressBooks    XMLAddressBooks    `xml:"address-books"`
+	NamedAddresses  XMLNamedAddresses  `xml:"named-addresses"`
+	AddressSets     XMLAddressSets     `xml:"address-sets"`
+	Schedules       XMLSchedules       `xml:"schedules"`
+	VLANs           XMLVLANs           `xml:"vlans"`
+	Bonds           XMLBonds           `xml:"bonds"`
+	VRFs            XMLVRFs            `xml:"vrfs"`
+	InterfaceVRFs   XMLInterfaceVRFs   `xml:"interface-vrfs"`
+	ZoneProtections XMLZoneProtections `xml:"zone-protections"`
+	Applications    XMLApplications    `xml:"applications"`
+	AppSets         XMLApplicationSets `xml:"application-sets"`
+	NATRules        XMLNATRules        `xml:"nat-rules"`
+	IPsecProfiles   XMLIPsecProfiles   `xml:"ipsec-profiles"`
+	Policies        XMLPolicies        `xml:"policies"`
+	Suricata        XMLSuricata        `xml:"suricata"`
+	Management      *XMLManagement     `xml:"management,omitempty"`
+	Flow            XMLFlow            `xml:"flow"`
 }
 
 type XMLManagement struct {
@@ -122,6 +123,20 @@ type XMLInterfaceVRF struct {
 }
 type XMLInterfaceVRFs struct {
 	Assignment []XMLInterfaceVRF `xml:"assignment"`
+}
+
+type XMLZoneProtection struct {
+	Zone           string   `xml:"zone,attr"`
+	MaxSessions    int      `xml:"max-sessions,attr,omitempty"`
+	SessionRate    int      `xml:"session-rate,attr,omitempty"`
+	SessionBurst   int      `xml:"session-burst,attr,omitempty"`
+	PacketRate     int      `xml:"packet-rate,attr,omitempty"`
+	PacketBurst    int      `xml:"packet-burst,attr,omitempty"`
+	AntiSpoof      bool     `xml:"anti-spoof,attr,omitempty"`
+	AllowedSources []string `xml:"allowed-source"`
+}
+type XMLZoneProtections struct {
+	Protection []XMLZoneProtection `xml:"zone-protection"`
 }
 
 type XMLApplication struct {
@@ -329,6 +344,20 @@ func ConfigToXML(c config.Config) XMLConfig {
 	}
 
 	keys = keys[:0]
+	for k := range c.ZoneProtections {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		p := c.ZoneProtections[k]
+		x.ZoneProtections.Protection = append(x.ZoneProtections.Protection, XMLZoneProtection{
+			Zone: k, MaxSessions: p.MaxSessions, SessionRate: p.SessionRate, SessionBurst: p.SessionBurst,
+			PacketRate: p.PacketRate, PacketBurst: p.PacketBurst, AntiSpoof: p.AntiSpoof,
+			AllowedSources: append([]string(nil), p.AllowedSources...),
+		})
+	}
+
+	keys = keys[:0]
 	for k := range c.Applications {
 		keys = append(keys, k)
 	}
@@ -422,6 +451,13 @@ func ConfigFromXML(x XMLConfig) config.Config {
 	}
 	for _, a := range x.InterfaceVRFs.Assignment {
 		c.InterfaceVRFs[a.Interface] = a.VRF
+	}
+	for _, p := range x.ZoneProtections.Protection {
+		c.ZoneProtections[p.Zone] = config.ZoneProtection{
+			MaxSessions: p.MaxSessions, SessionRate: p.SessionRate, SessionBurst: p.SessionBurst,
+			PacketRate: p.PacketRate, PacketBurst: p.PacketBurst, AntiSpoof: p.AntiSpoof,
+			AllowedSources: append([]string(nil), p.AllowedSources...),
+		}
 	}
 	for _, a := range x.Applications.Application {
 		c.Applications[a.Name] = config.Application{Protocol: a.Protocol, DestinationPort: a.DestinationPort}

@@ -996,3 +996,87 @@ func TestVLANLACPBondAndVRFConfig(t *testing.T) {
 		t.Fatal("delete vlan failed")
 	}
 }
+
+func TestZoneProtectionConfig(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security address-book global address office 192.0.2.0/24",
+		"set security zones security-zone trust protection max-sessions 100",
+		"set security zones security-zone trust protection session-rate 20",
+		"set security zones security-zone trust protection session-burst 40",
+		"set security zones security-zone trust protection packet-rate 1000",
+		"set security zones security-zone trust protection packet-burst 2000",
+		"set security zones security-zone trust protection anti-spoof",
+		"set security zones security-zone trust protection allowed-source office",
+		"set security zones security-zone untrust protection max-sessions 500",
+	)
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	p := c.ZoneProtections["trust"]
+	if p.MaxSessions != 100 || p.SessionRate != 20 || p.SessionBurst != 40 || p.PacketRate != 1000 || p.PacketBurst != 2000 || !p.AntiSpoof {
+		t.Fatalf("unexpected protection: %+v", p)
+	}
+	if got := strings.Join(c.ZoneProtectionAllowedCIDRs("trust"), ","); got != "192.0.2.0/24" {
+		t.Fatalf("allowed cidrs: %q", got)
+	}
+	text := c.RenderSet()
+	for _, want := range []string{
+		"set security zones security-zone trust protection max-sessions 100",
+		"set security zones security-zone trust protection session-rate 20",
+		"set security zones security-zone trust protection anti-spoof",
+		"set security zones security-zone trust protection allowed-source office",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("RenderSet missing %q:\n%s", want, text)
+		}
+	}
+	loaded := NewDefault()
+	applyLines(t, &loaded, strings.Split(strings.TrimSpace(text), "\n")...)
+	loaded.Normalize()
+	if err := loaded.Validate(); err != nil {
+		t.Fatalf("round-trip validate: %v\n%s", err, text)
+	}
+	if loaded.RenderSet() != text {
+		t.Fatalf("round-trip changed RenderSet:\noriginal:\n%s\nloaded:\n%s", text, loaded.RenderSet())
+	}
+	// Delete fields and whole protection.
+	applyLines(t, &c,
+		"delete security zones security-zone trust protection anti-spoof",
+		"delete security zones security-zone trust protection allowed-source office",
+		"delete security zones security-zone untrust protection",
+	)
+	if _, ok := c.ZoneProtections["trust"]; !ok {
+		t.Fatal("partial delete removed protection")
+	}
+	if c.ZoneProtections["trust"].AntiSpoof || len(c.ZoneProtections["trust"].AllowedSources) != 0 {
+		t.Fatalf("delete anti-spoof/allowed-source failed: %+v", c.ZoneProtections["trust"])
+	}
+	if _, ok := c.ZoneProtections["untrust"]; ok {
+		t.Fatal("delete protection failed")
+	}
+	// Validation failures.
+	bad := c.Clone()
+	bad.ZoneProtections["missing"] = ZoneProtection{MaxSessions: 10}
+	if err := bad.Validate(); err == nil {
+		t.Fatal("undefined zone protection should fail")
+	}
+	bad = c.Clone()
+	bad.ZoneProtections["trust"] = ZoneProtection{SessionBurst: 10}
+	if err := bad.Validate(); err == nil {
+		t.Fatal("burst without rate should fail")
+	}
+	bad = c.Clone()
+	bad.ZoneProtections["trust"] = ZoneProtection{AntiSpoof: true}
+	if err := bad.Validate(); err == nil {
+		t.Fatal("anti-spoof without allowed-source should fail")
+	}
+	bad = c.Clone()
+	bad.ZoneProtections["trust"] = ZoneProtection{AntiSpoof: true, AllowedSources: []string{"missing-book"}}
+	if err := bad.Validate(); err == nil {
+		t.Fatal("undefined allowed-source should fail")
+	}
+}

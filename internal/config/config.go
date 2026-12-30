@@ -37,6 +37,7 @@ type Config struct {
 	InterfaceVRFs   map[string]string         `json:"interface_vrfs,omitempty"`
 	Bonds           map[string]BondSpec       `json:"bonds,omitempty"`
 	VRFs            map[string]VRFSpec        `json:"vrfs,omitempty"`
+	ZoneProtections map[string]ZoneProtection `json:"zone_protections,omitempty"`
 	DNSResolved     map[string][]string       `json:"-"`
 	Applications    map[string]Application    `json:"applications,omitempty"`
 	ApplicationSets map[string]ApplicationSet `json:"application_sets,omitempty"`
@@ -171,6 +172,7 @@ func NewDefault() Config {
 		InterfaceVRFs:   map[string]string{},
 		Bonds:           map[string]BondSpec{},
 		VRFs:            map[string]VRFSpec{},
+		ZoneProtections: map[string]ZoneProtection{},
 		Applications:    map[string]Application{},
 		ApplicationSets: map[string]ApplicationSet{},
 		Interfaces:      map[string]string{},
@@ -234,6 +236,9 @@ func (c *Config) EnsureDefaults() {
 	}
 	if c.VRFs == nil {
 		c.VRFs = map[string]VRFSpec{}
+	}
+	if c.ZoneProtections == nil {
+		c.ZoneProtections = map[string]ZoneProtection{}
 	}
 	if c.Applications == nil {
 		c.Applications = map[string]Application{}
@@ -311,6 +316,11 @@ func (c Config) Clone() Config {
 	for k, v := range c.VRFs {
 		out.VRFs[k] = v
 	}
+	out.ZoneProtections = make(map[string]ZoneProtection, len(c.ZoneProtections))
+	for k, v := range c.ZoneProtections {
+		v.AllowedSources = append([]string(nil), v.AllowedSources...)
+		out.ZoneProtections[k] = v
+	}
 	out.DNSResolved = make(map[string][]string, len(c.DNSResolved))
 	for k, v := range c.DNSResolved {
 		out.DNSResolved[k] = append([]string(nil), v...)
@@ -385,6 +395,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validateNetwork(); err != nil {
+		return err
+	}
+	if err := c.validateZoneProtection(); err != nil {
 		return err
 	}
 	for i := range c.IPsecProfiles {
@@ -869,6 +882,28 @@ func (c *Config) Normalize() {
 		}
 		bond.Members = normalizeUniqueStrings(bond.Members)
 		c.Bonds[name] = bond
+	}
+	for zone, p := range c.ZoneProtections {
+		var sources []string
+		seen := map[string]bool{}
+		for _, src := range p.AllowedSources {
+			if isAddressLiteral(src) {
+				src = normalizeCIDR(src)
+			}
+			if src != "" && !seen[src] {
+				seen[src] = true
+				sources = append(sources, src)
+			}
+		}
+		sort.Strings(sources)
+		p.AllowedSources = sources
+		if p.SessionRate > 0 && p.SessionBurst == 0 {
+			p.SessionBurst = p.SessionRate
+		}
+		if p.PacketRate > 0 && p.PacketBurst == 0 {
+			p.PacketBurst = p.PacketRate
+		}
+		c.ZoneProtections[zone] = p
 	}
 	for i := range c.Policies {
 		c.Policies[i].SourceAddress = normalizeCIDR(c.Policies[i].SourceAddress)
@@ -1877,6 +1912,36 @@ func (c Config) Render() string {
 		for _, name := range sortedKeys(c.VLANs) {
 			v := c.VLANs[name]
 			fmt.Fprintf(&b, "        %s {\n            parent %s;\n            vlan %d;\n        }\n", name, v.Parent, v.ID)
+		}
+		b.WriteString("    }\n")
+	}
+	if len(c.ZoneProtections) > 0 {
+		b.WriteString("    zone-protection {\n")
+		for _, zone := range sortedKeys(c.ZoneProtections) {
+			p := c.ZoneProtections[zone]
+			fmt.Fprintf(&b, "        %s {\n", zone)
+			if p.MaxSessions > 0 {
+				fmt.Fprintf(&b, "            max-sessions %d;\n", p.MaxSessions)
+			}
+			if p.SessionRate > 0 {
+				fmt.Fprintf(&b, "            session-rate %d;\n", p.SessionRate)
+			}
+			if p.SessionBurst > 0 {
+				fmt.Fprintf(&b, "            session-burst %d;\n", p.SessionBurst)
+			}
+			if p.PacketRate > 0 {
+				fmt.Fprintf(&b, "            packet-rate %d;\n", p.PacketRate)
+			}
+			if p.PacketBurst > 0 {
+				fmt.Fprintf(&b, "            packet-burst %d;\n", p.PacketBurst)
+			}
+			if p.AntiSpoof {
+				b.WriteString("            anti-spoof;\n")
+			}
+			for _, src := range p.AllowedSources {
+				fmt.Fprintf(&b, "            allowed-source %s;\n", src)
+			}
+			b.WriteString("        }\n")
 		}
 		b.WriteString("    }\n")
 	}
