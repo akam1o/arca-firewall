@@ -162,3 +162,131 @@ func TestNormalizeContextAbbreviationsAndInterfaces(t *testing.T) {
 		t.Fatalf("policy context normalize: %v %v", got, err)
 	}
 }
+
+func TestSharedSchemaCompletionAcrossHierarchies(t *testing.T) {
+	dyn := testDynamic()
+	dyn.Schedules = []string{"work"}
+	dyn.AddressNames = []string{"office"}
+	dyn.AddressSets = []string{"office-set"}
+	dyn.VRFs = []string{"blue"}
+	dyn.NATPools = []string{"p1"}
+	dyn.IPsecProfiles = []string{"site_b"}
+	dyn.ThreatFeeds = []string{"bad"}
+	dyn.BGPNeighbors = []string{"192.0.2.2"}
+	dyn.Users = []string{"alice"}
+	cases := []struct {
+		line string
+		ctx  []string
+		want []string
+	}{
+		{"set system rbac ", nil, []string{"default-role", "enabled", "user"}},
+		{"set system rbac user ", nil, []string{"alice"}},
+		{"set interfaces ", nil, []string{"eth1", "eth2"}},
+		{"set interfaces bond0 lacp mode ", nil, []string{"active", "on", "passive"}},
+		{"set vrf ", nil, []string{"blue"}},
+		{"set vrf blue ", nil, []string{"table"}},
+		{"set telemetry ipfix ", nil, []string{"collector", "interval", "port", "protocol", "source-id"}},
+		{"set telemetry syslog ", nil, []string{"facility", "host", "port", "protocol"}},
+		{"set routing bgp neighbor ", nil, []string{"192.0.2.2"}},
+		{"set routing bgp neighbor 192.0.2.2 ", nil, []string{"description", "remote-as", "route-map-in", "update-source"}},
+		{"set routing ospf interface ", nil, []string{"eth1", "eth2"}},
+		{"set routing bfd ", nil, []string{"enabled", "min-rx", "min-tx", "multiplier", "timers"}},
+		{"set security nat ", nil, []string{"dnat", "hairpin", "pool", "snat", "static", "twice"}},
+		{"set security nat pool ", nil, []string{"p1"}},
+		{"set security ipsec profile ", nil, []string{"site_b"}},
+		{"set security schedules ", nil, []string{"work"}},
+		{"set security threat-feed ", nil, []string{"bad"}},
+		{"set security flow timeout ", nil, []string{"icmp", "tcp-established", "tcp-unreplied", "udp"}},
+		{"set security address-book global ", nil, []string{"address", "address-set"}},
+		{"set security address-book global address ", nil, []string{"office"}},
+		{"edit system ", nil, []string{"hostname", "rbac"}},
+		{"edit interfaces ", nil, []string{"eth1", "eth2"}},
+		{"edit vrf ", nil, []string{"blue"}},
+		{"edit telemetry ipfix ", nil, []string{"collector", "port", "protocol"}},
+		{"edit routing bgp neighbor ", nil, []string{"192.0.2.2"}},
+		{"edit routing ospf interface ", nil, []string{"eth1", "eth2"}},
+		{"edit security nat pool ", nil, []string{"p1"}},
+		{"edit security ipsec profile ", nil, []string{"site_b"}},
+		{"edit security schedules ", nil, []string{"work"}},
+		{"edit security threat-feed ", nil, []string{"bad"}},
+		{"edit security address-book global ", nil, []string{"address", "address-set"}},
+		{"set mode ", []string{"suricata"}, []string{"ids", "ips"}},
+		{"set min-rx ", []string{"routing", "bfd"}, []string{}},
+		{"set remote-as ", []string{"routing", "bgp", "neighbor", "192.0.2.2"}, []string{}},
+		{"set address ", []string{"security", "nat", "pool", "p1"}, []string{}},
+		{"set collector ", []string{"telemetry", "ipfix"}, []string{}},
+		{"set user ", []string{"system", "rbac"}, []string{"alice"}},
+	}
+	for _, tc := range cases {
+		_, cands := Complete(tc.line, tc.ctx, "configure", dyn)
+		for _, want := range tc.want {
+			if !hasCandidate(cands, want) {
+				t.Errorf("Complete(%q, ctx=%v) missing %q; got %v", tc.line, tc.ctx, want, texts(cands))
+			}
+		}
+	}
+}
+
+func TestSharedSchemaNormalizeAndParentAcrossHierarchies(t *testing.T) {
+	cases := []struct {
+		in   []string
+		want string
+	}{
+		{[]string{"sec", "pol", "fr", "trust", "to", "untrust", "pol", "p"}, "security policies from-zone trust to-zone untrust policy p"},
+		{[]string{"sec", "zon", "sec", "tr"}, "security zones security-zone trust"},
+		{[]string{"sys", "rb", "us", "alice"}, "system rbac user alice"},
+	}
+	// Abbreviation resolution across nested hierarchies.
+	got, err := NormalizeContext([]string{"sec", "pol", "fr", "trust", "to", "untrust", "pol", "p"})
+	if err != nil || strings.Join(got, " ") != cases[0].want {
+		t.Fatalf("policy abbreviation normalize: %v %v", got, err)
+	}
+	got, err = NormalizeContext([]string{"sec", "zon", "sec", "trust"})
+	if err != nil || strings.Join(got, " ") != cases[1].want {
+		t.Fatalf("zone abbreviation normalize: %v %v", got, err)
+	}
+	got, err = NormalizeContext([]string{"sys", "rb", "us", "alice"})
+	if err != nil || strings.Join(got, " ") != cases[2].want {
+		t.Fatalf("rbac abbreviation normalize: %v %v", got, err)
+	}
+	if _, err := NormalizeContext([]string{"int", "eth1"}); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("root interfaces/interface abbreviation should be ambiguous, got %v", err)
+	}
+	parents := []struct {
+		in   []string
+		want []string
+	}{
+		{[]string{"routing", "bgp", "neighbor", "192.0.2.2"}, []string{"routing", "bgp"}},
+		{[]string{"routing", "ospf", "interface", "eth1"}, []string{"routing", "ospf"}},
+		{[]string{"security", "nat", "pool", "p1"}, []string{"security", "nat"}},
+		{[]string{"security", "nat", "snat", "r1"}, []string{"security", "nat"}},
+		{[]string{"security", "address-book", "corp"}, []string{"security", "address-book"}},
+		{[]string{"security", "address-book", "global", "address", "office"}, []string{"security", "address-book", "global"}},
+		{[]string{"interfaces", "host-eth1", "vlan", "100"}, []string{"interfaces", "host-eth1"}},
+		{[]string{"system", "rbac", "user", "alice"}, []string{"system", "rbac"}},
+		{[]string{"security", "threat-feed", "bad"}, []string{"security"}},
+		{[]string{"security", "flow", "timeout"}, []string{"security", "flow"}},
+		{[]string{"security", "zones", "security-zone", "trust", "protection"}, []string{"security", "zones", "security-zone", "trust"}},
+	}
+	for _, tc := range parents {
+		got := ParentContext(tc.in)
+		if strings.Join(got, " ") != strings.Join(tc.want, " ") {
+			t.Errorf("ParentContext(%v) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+	for _, path := range [][]string{
+		{"system", "rbac"},
+		{"interfaces", "host-eth1", "vlan", "100"},
+		{"routing", "bgp", "neighbor", "192.0.2.2"},
+		{"security", "nat", "pool", "p1"},
+		{"security", "ipsec", "profile", "site_b"},
+		{"security", "schedules"},
+		{"security", "threat-feed"},
+		{"security", "flow", "timeout"},
+		{"applications", "application-set", "web"},
+	} {
+		if !ValidContext(path) {
+			t.Errorf("ValidContext(%v) = false", path)
+		}
+	}
+}
