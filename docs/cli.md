@@ -268,6 +268,21 @@ prefixed with the current context before being applied. The output of
 `show configuration | display set` can be loaded back and preserves policy
 order, activation state and decisions.
 
+## DHCP and IPv6 services (v0.46)
+
+```
+set system services dhcp server <name> interface <iface> pool <start>-<end> gateway <ip> [dns <ip>] [netmask <ip>] [lease-time <s>] [server-id <ip>]
+set system services dhcp relay <name> interface <iface> server <ip> [address <ip>] [option82 <on|off>]
+set system services dhcp client <name> interface <iface> [hostname <name>] [renew-time <s>]
+set system services dhcpv6-pd client <name> interface <iface> [prefix-length <n>] [renew-time <s>]
+set system services router-advertisement <iface> [pd-client <name>] [prefix-length <n>] [lifetime <s>] [valid-lifetime <s>] [preferred-lifetime <s>] [managed] [other-config]
+delete system services ...
+show system dhcp
+show system router-advertisement
+```
+
+See [dhcp.md](dhcp.md) for roles, renewal behavior and RA prefix derivation.
+
 ## Commit, rollback and locks
 
 The candidate configuration, shared CLI/NETCONF lock, `commit check`, `commit`,

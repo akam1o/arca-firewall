@@ -205,6 +205,23 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## DHCP and IPv6 addressing (v0.46)
+
+- `config.ServicesConfig` stores DHCPv4 servers/relays/clients, DHCPv6-PD
+  clients and router advertisements under `system services`; validation covers
+  pools/subnets, lifetimes, interfaces and `pd-client` references, and rendering
+  round-trips through set/human/JSON/NETCONF XML.
+- `internal/dhcp` implements DHCPv4 packet marshal/parse, a lease server
+  (DISCOVER/OFFER/REQUEST/ACK/NAK/RELEASE/DECLINE with T1 renewal and expiry),
+  relay forwarding (giaddr, hops, option 82), a client state machine, DHCPv6-PD
+  Solicit/Advertise/Request/Reply/Renew with IA_PD/IAPREFIX, a delegating test
+  server, and ICMPv6 Router Advertisement marshal/parse with prefix options
+  derived from delegated prefixes.
+- `dhcp.Runtime` reconciles configured services with the active config,
+  preserves unchanged server/PD state, and is applied from
+  `Engine.syncRuntimeLocked`; daemon methods expose server/relay/PD handling and
+  `show system dhcp` / `show system router-advertisement` report runtime state.
+
 ## Policy regression tests (v0.45)
 
 - `config.PolicyTest` stores named flows under `Config.PolicyTests`, configured

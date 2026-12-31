@@ -160,6 +160,13 @@ Before applying policy changes, `commit check detail` provides a read-only impac
 report covering test-flow decision changes, affected active sessions and
 potential loss of management access; see [cli.md](cli.md).
 
+## DHCP and IPv6 addressing (v0.46)
+
+Configure DHCPv4 roles, DHCPv6-PD and router advertisements under
+`system services`; validate with `commit check` and inspect runtime state with
+`show system dhcp` and `show system router-advertisement`. See
+[dhcp.md](dhcp.md) for syntax, renewal and RA prefix behavior.
+
 ## Policy regression tests (v0.45)
 
 Define expected decisions for critical flows and validate candidate changes

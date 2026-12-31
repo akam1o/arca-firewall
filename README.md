@@ -168,6 +168,25 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### DHCP and IPv6 addressing (v0.46)
+
+- Added `system services` configuration for DHCPv4 servers, relays and clients,
+  DHCPv6-PD clients, and IPv6 router advertisements (`set system services ...`),
+  with validation, set/human/JSON/NETCONF XML rendering and round-trip support.
+- Implemented DHCPv4 allocation and T1 renewal (OFFER/ACK/NAK/RELEASE/DECLINE),
+  relay forwarding with giaddr/option 82 and reply delivery, and a DHCPv6-PD
+  client (Solicit/Advertise/Request/Reply/Renew) with a small delegating server
+  for tests.
+- Router advertisements derive LAN prefix options from delegated DHCPv6-PD
+  prefixes; a renewal that changes the delegated prefix updates the generated RA
+  prefix and lifetimes.
+- Added `show system dhcp` and `show system router-advertisement` status output
+  and tests covering server/relay/client lease allocation and renewal, pool
+  exhaustion, PD delegation/renewal and RA prefix changes; see
+  [docs/dhcp.md](docs/dhcp.md).
+- Updated English/Japanese docs, README and roadmap; version metadata bumped to
+  0.46.0.
+
 ### Policy regression tests (v0.45)
 
 - Added `set security regression-test <name> ... expect permit|deny` to define
@@ -848,7 +867,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.45.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.46.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

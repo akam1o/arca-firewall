@@ -185,6 +185,23 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## DHCP と IPv6 アドレッシング（v0.46）
+
+- `config.ServicesConfig` は DHCPv4 サーバー／リレイ／クライアント、DHCPv6-PD
+  クライアント、ルーター広告を `system services` 配下に保持し、プール／サブネット、
+  ライフタイム、インターフェース、`pd-client` 参照を検証します。set／human／JSON／
+  NETCONF XML で往復します。
+- `internal/dhcp` は DHCPv4 パケットの marshal／parse、リースサーバー
+  （DISCOVER/OFFER/REQUEST/ACK/NAK/RELEASE/DECLINE、T1 更新、期限切れ）、リレイ転送
+  （giaddr、ホップ、オプション 82）、クライアント状態機械、DHCPv6-PD の
+  Solicit/Advertise/Request/Reply/Renew（IA_PD／IAPREFIX）、テスト用委譲サーバー、
+  委譲プレフィックスから導出したプレフィックスオプション付き ICMPv6 ルーター広告の
+  marshal／parse を実装します。
+- `dhcp.Runtime` は有効設定に合わせてサービスを再構成し、未変更のサーバー／PD 状態を
+  保持します。`Engine.syncRuntimeLocked` から適用され、デーモンメソッドが
+  サーバー／リレイ／PD 処理を提供し、`show system dhcp`／`show system
+  router-advertisement` が実行時状態を表示します。
+
 ## ポリシー回帰テスト（v0.45）
 
 - `config.PolicyTest` は `Config.PolicyTests` に名前付きフローを保持し、

@@ -149,6 +149,24 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### DHCP と IPv6 アドレッシング（v0.46）
+
+- `system services` 設定として DHCPv4 サーバー・リレイ・クライアント、DHCPv6-PD
+  クライアント、IPv6 ルーター広告（`set system services ...`）を追加し、検証と
+  set／human／JSON／NETCONF XML の表示・往復に対応しました。
+- DHCPv4 の割り当てと T1 更新（OFFER/ACK/NAK/RELEASE/DECLINE）、リレイ転送
+  （giaddr／オプション 82）と応答配送、DHCPv6-PD クライアント
+  （Solicit/Advertise/Request/Reply/Renew）とテスト用の委譲サーバーを実装しました。
+- ルーター広告は委譲された DHCPv6-PD プレフィックスから LAN プレフィックス
+  オプションを導出します。更新で委譲プレフィックスが変わると生成 RA のプレフィックス
+  とライフタイムも更新されます。
+- `show system dhcp` と `show system router-advertisement` の状態表示、および
+  サーバー／リレイ／クライアントのリース割り当て・更新、プール枯渇、PD 委譲・更新、
+  RA プレフィックス変化を確認するテストを追加しました。[docs/dhcp.ja.md](docs/dhcp.ja.md)
+  を参照してください。
+- 英語・日本語文書、README、ロードマップを更新し、バージョン情報を 0.46.0 に
+  更新しました。
+
 ### ポリシー回帰テスト（v0.45）
 
 - `set security regression-test <name> ... expect permit|deny` を追加し、期待判定を
@@ -785,7 +803,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.45.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.46.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

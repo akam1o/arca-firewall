@@ -123,6 +123,10 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.46 では `system services` の DHCPv4（サーバー／リレイ／クライアント）、
+  DHCPv6-PD、ルーター広告設定と `show system dhcp`／`show system
+  router-advertisement` を追加します。既存の設定構文とコミット動作は互換です。
+  [dhcp.ja.md](dhcp.ja.md) を参照してください。
 - v0.45 では `set security regression-test` によるポリシー回帰テストを追加し、
   `commit check detail` で実行します。既存の設定構文と `commit`／`commit check`
   の動作は互換です。不一致は detail チェックのみを失敗させ、候補設定や稼働状態を

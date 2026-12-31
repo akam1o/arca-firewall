@@ -133,6 +133,10 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.46 adds `system services` DHCPv4 (server/relay/client), DHCPv6-PD and
+  router-advertisement configuration plus `show system dhcp` and `show system
+  router-advertisement`. Existing configuration syntax and commit behavior
+  remain compatible; see [dhcp.md](dhcp.md).
 - v0.45 adds policy regression tests under `set security regression-test` and
   runs them from `commit check detail`. Existing configuration syntax and
   `commit`/`commit check` behavior remain compatible; mismatches fail only the

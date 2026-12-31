@@ -255,6 +255,21 @@ show security policies | match allow | except allow-http\s | count
 `show configuration | display set` の出力は読み戻せ、ポリシー順序・有効状態・判定結果が
 保持されます。
 
+## DHCP と IPv6 サービス（v0.46）
+
+```
+set system services dhcp server <name> interface <iface> pool <start>-<end> gateway <ip> [dns <ip>] [netmask <ip>] [lease-time <s>] [server-id <ip>]
+set system services dhcp relay <name> interface <iface> server <ip> [address <ip>] [option82 <on|off>]
+set system services dhcp client <name> interface <iface> [hostname <name>] [renew-time <s>]
+set system services dhcpv6-pd client <name> interface <iface> [prefix-length <n>] [renew-time <s>]
+set system services router-advertisement <iface> [pd-client <name>] [prefix-length <n>] [lifetime <s>] [valid-lifetime <s>] [preferred-lifetime <s>] [managed] [other-config]
+delete system services ...
+show system dhcp
+show system router-advertisement
+```
+
+役割、更新動作、RA プレフィックス導出は [dhcp.ja.md](dhcp.ja.md) を参照してください。
+
 ## commit・rollback・ロック
 
 候補設定、CLI／NETCONF 共有ロック、`commit check`、`commit`、
