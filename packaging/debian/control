@@ -1,5 +1,5 @@
 Package: arca-firewall
-Version: 0.48.4
+Version: 0.48.5
 Section: net
 Priority: optional
 Architecture: amd64
