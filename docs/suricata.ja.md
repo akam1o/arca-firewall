@@ -1,4 +1,4 @@
-# Suricata EVE JSON 連携（v0.10、v0.22・v0.37 更新）
+# Suricata EVE JSON 連携（v0.10、v0.22・v0.37・v0.44 更新）
 
 [English](suricata.md) | 日本語
 
@@ -37,7 +37,7 @@ arca-fw# commit
 | `failure-policy` | `pass` | `ips`／`inline` モードで検査が利用不可・タイムアウト・失敗した場合の転送方針。`pass`（フェイルオープン）または `drop`（フェイルクローズ） |
 | `inspection-timeout` | `1000` | 同期判定のタイムアウト（ミリ秒、10〜60000） |
 | `verdict-socket` | `/run/arca-firewall/suricata-verdict.sock` | `inline` モードでデーモンがプラグインの判定要求を受け付ける Unix ソケットの絶対パス |
-| `verdict-command` | 空 | 外部の同期判定ヘルパーの絶対パス（任意。標準入力に JSON、標準出力に `allow`/`pass` または `drop`/`deny`） |
+| `verdict-command` | 空 | `inline` モードで必須の外部同期判定ヘルパーの絶対パス（標準入力に JSON、標準出力に `allow`/`pass` または `drop`/`deny`）。`commit check` は未設定／実行不能な評価器を拒否 |
 
 `delete suricata` でセクション全体を既定値に戻し、
 `delete suricata <enabled|eve-log|block-alerts|block-timeout|mode|failure-policy|inspection-timeout|verdict-socket|verdict-command>`
@@ -116,6 +116,30 @@ arca-fw# commit
   failures／timeouts を表示します。
 - `verdict-command` は同期型 Suricata 判定アダプターとの連携点です。arca-firewall は
   引き続き Suricata 本体の同梱や VPP 通信のミラーを行いません。
+
+## 評価器の検証と Suricata 実機での対応範囲（v0.44）
+
+- `commit check` と `commit`／`commit confirmed` は `suricata mode inline` で
+  評価器が利用できない場合を拒否します。`verdict-command` 未設定、存在しないパス、
+  実行権限のないファイルは検証エラーになります。テストで `VerdictEvaluator` を注入
+  した場合はパスの存在確認を省略しますが、設定検証は `verdict-command` 必須のままです。
+- テストでは実際の `verdict-command` をデーモンの Unix 判定ソケット経由で実行し
+  （allow／drop）、コマンドタイムアウト時の `failure-policy drop`／`pass`、評価器
+  失敗カウンタ、状態表示（`Evaluator: command <path>`）を確認します。v0.37 の注入
+  評価器によるタイムアウト／失敗テストも継続します。
+- `scripts/suricata-live-validation.sh` は実機 Suricata の `-T` ルール検証と、
+  `--pcap`／`ARCA_SURICATA_PCAP` 指定時のトラフィック再生および EVE
+  `ARCA LIVE TEST 443` アラート確認を行います。Suricata 未導入時は `SKIP` を表示し、
+  ホスト非依存検証を失敗させません。
+- 対応範囲を分けて記載します:
+  - **転送前の新規フロー判定**（`mode inline`）: arca-firewall の VPP プラグインが
+    トリガーパケットを保持し、デーモンの判定サーバへ問い合わせます。判定は
+    `verdict-command`／注入評価器から取得します。デーモン／設定テストとプラグイン
+    ソースフックテストで確認し、実 VPP 転送は VPP ラボと判定アダプターが必要です。
+  - **パケット・ストリーム検査**: Suricata 本体がミラー／TAP／キャプチャ通信を検査して
+    EVE アラート／drop を出力します。arca-firewall は Suricata を同梱せず VPP 通信も
+    ミラーしません。上記ライブスクリプトと EVE watcher／リアクティブ IPS テストで
+    確認し、本リリースのローカル検証ホストには実機 Suricata がありませんでした。
 
 ## 検査障害時の扱い
 

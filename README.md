@@ -168,6 +168,22 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### IPS evaluator and Suricata integration validation (v0.44)
+
+- `commit check` and `commit`/`commit confirmed` now reject `suricata mode
+  inline` when the IPS evaluator is missing: empty `verdict-command`,
+  nonexistent path or non-executable file fails with a clear evaluator error.
+- Added end-to-end tests using real `verdict-command` helpers through the
+  daemon verdict socket (allow/drop, command timeout with `failure-policy
+  drop`/`pass`, failure counters and status `Evaluator: command <path>`).
+- Added `scripts/suricata-live-validation.sh` to validate a live Suricata
+  installation (`-T` rules and optional pcap EVE alert replay) and documented
+  coverage separately for new-flow verdicts versus packet/stream inspection in
+  [docs/suricata.md](docs/suricata.md); live Suricata was not available on the
+  local validation host.
+- Updated English/Japanese Suricata, architecture, compatibility, README and
+  roadmap docs; version metadata bumped to 0.44.0.
+
 ### Management authorization and rescue configuration (v0.43)
 
 - Added `request system configuration rescue save` (admin, audited) to write the
@@ -818,7 +834,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.43.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.44.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

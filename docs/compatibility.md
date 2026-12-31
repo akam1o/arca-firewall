@@ -133,6 +133,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.44 tightens `suricata mode inline` validation: `commit check` and commit
+  reject an empty, nonexistent or non-executable `verdict-command` (missing IPS
+  evaluator), adds end-to-end command verdict/timeout tests and the
+  `scripts/suricata-live-validation.sh` helper. Existing `ids`/reactive `ips`
+  behavior and configuration schema remain compatible; see
+  [suricata.md](suricata.md).
 - v0.43 adds `request system configuration rescue save` (admin, audited) and
   `rollback rescue` (operator, shared lock; stages candidate) with rescue bundle
   at `--rescue` (default `/var/lib/arca-firewall/rescue.json`). Management

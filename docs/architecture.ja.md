@@ -108,6 +108,17 @@ arca-firewalld
   ルーティング（許可後）で送信元変換を同じセッションエントリで行い、双方向変換を
   提供します。`TraceFlow` もプール／twice／hairpin の変換を予測します。
 
+## IPS 評価器検証と Suricata 対応範囲（v0.44）
+
+- `validateSuricataConfig` は Suricata が `inline` モードで有効な場合に
+  `verdict-command` を必須とし、`Engine.validateInlineEvaluatorLocked` が
+  `commit check`／コミット／confirmed commit でコマンドの存在と実行権限を確認します
+  （テストで `VerdictEvaluator` を注入した場合はパス確認を省略）。
+- `scripts/suricata-live-validation.sh` は実機 Suricata のバイナリ／ルールと任意の
+  pcap EVE アラート再生を検証します。新規フロー判定は VPP プラグイン＋デーモン判定
+  ソケット＋`verdict-command` が担い、パケット／ストリーム検査は Suricata 本体の
+  EVE／アラート経路です（同梱・ミラーなし）。
+
 ## 管理権限と復旧用設定（v0.43）
 
 - `Engine.requestCommandLocked` が `request system configuration rescue save` を

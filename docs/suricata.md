@@ -1,4 +1,4 @@
-# Suricata EVE JSON integration (v0.10, updated v0.22 and v0.37)
+# Suricata EVE JSON integration (v0.10, updated v0.22, v0.37 and v0.44)
 
 English | [日本語](suricata.ja.md)
 
@@ -37,7 +37,7 @@ arca-fw# commit
 | `failure-policy` | `pass` | `pass` (fail open) or `drop` (fail closed) when inspection is unavailable, times out, or fails in `ips`/`inline` mode |
 | `inspection-timeout` | `1000` | Synchronous verdict timeout in milliseconds (10-60000) |
 | `verdict-socket` | `/run/arca-firewall/suricata-verdict.sock` | Absolute Unix socket path where the daemon accepts plugin verdict requests in `inline` mode |
-| `verdict-command` | empty | Optional absolute path to an external synchronous verdict helper (JSON on stdin, `allow`/`pass` or `drop`/`deny` on stdout) |
+| `verdict-command` | empty | Required absolute path to an external synchronous verdict helper in `inline` mode (JSON on stdin, `allow`/`pass` or `drop`/`deny` on stdout); `commit check` rejects a missing/non-executable evaluator |
 
 `delete suricata` resets the whole section to defaults; individual fields can be
 reset with `delete suricata <enabled|eve-log|block-alerts|block-timeout|mode|failure-policy|inspection-timeout|verdict-socket|verdict-command>`.
@@ -122,6 +122,33 @@ arca-fw# commit
 - `verdict-command` is the integration point for a synchronous Suricata
   verdict adapter; arca-firewall still does not embed Suricata or mirror VPP
   traffic.
+
+## Evaluator validation and live Suricata coverage (v0.44)
+
+- `commit check` and `commit`/`commit confirmed` reject `suricata mode inline`
+  when no evaluator is available: an empty `verdict-command`, a nonexistent
+  command path, or a non-executable file fails validation. With an injected
+  `VerdictEvaluator` in tests, the command path check is skipped but config
+  validation still requires `verdict-command` to be set.
+- Tests verify real `verdict-command` execution through the daemon Unix verdict
+  socket (allow/drop), command timeout with `failure-policy drop` and `pass`,
+  evaluator failure counters and status (`Evaluator: command <path>`), in
+  addition to the v0.37 injected-evaluator timeout/failure tests.
+- `scripts/suricata-live-validation.sh` validates a live Suricata installation
+  (`-T` rule test) and, when given `--pcap`/`ARCA_SURICATA_PCAP`, replays traffic
+  and checks for an EVE `ARCA LIVE TEST 443` alert. If Suricata is not installed
+  the script reports `SKIP` without failing host-independent validation.
+- Coverage is intentionally separate:
+  - **New-flow decisions before forwarding** (`mode inline`): arca-firewall's
+    VPP plugin holds the triggering packet and calls the daemon verdict server;
+    the verdict comes from `verdict-command`/injected evaluator. Covered by
+    daemon/config tests and plugin source-hook tests; live VPP forwarding needs
+    the VPP lab and a verdict adapter.
+  - **Packet and stream inspection**: Suricata itself inspects mirrored/TAP or
+    captured traffic and emits EVE alerts/drops; arca-firewall does not embed
+    Suricata or mirror VPP traffic. Covered by the live script above and EVE
+    watcher/reactive IPS tests; live Suricata was not available on the local
+    validation host for this release.
 
 ## Inspection failure handling
 

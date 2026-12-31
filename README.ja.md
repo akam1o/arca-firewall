@@ -149,6 +149,21 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### IPS 評価器と Suricata 連携検証（v0.44）
+
+- `commit check` と `commit`／`commit confirmed` は `suricata mode inline` で
+  IPS 評価器が不足している場合を拒否します。`verdict-command` 未設定、存在しない
+  パス、実行権限のないファイルは明確な評価器エラーになります。
+- 実際の `verdict-command` ヘルパーをデーモン判定ソケット経由で実行するテストを
+  追加し（allow／drop、コマンドタイムアウト時の `failure-policy drop`／`pass`、
+  失敗カウンタ、状態表示 `Evaluator: command <path>`）を確認します。
+- 実機 Suricata の検証用に `scripts/suricata-live-validation.sh` を追加し（`-T`
+  ルール検証と任意の pcap による EVE アラート再生）、新規フロー判定とパケット／
+  ストリーム検査の対応範囲を [docs/suricata.ja.md](docs/suricata.ja.md) に分けて
+  記載しました。ローカル検証ホストには実機 Suricata がありませんでした。
+- 英語・日本語の Suricata、アーキテクチャ、互換性、README、ロードマップ文書を
+  更新し、バージョン情報を 0.44.0 に更新しました。
+
 ### 管理経路の権限統一と復旧用設定（v0.43）
 
 - `request system configuration rescue save`（admin、監査対象）を追加し、確定済み設定を
@@ -758,7 +773,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.43.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.44.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

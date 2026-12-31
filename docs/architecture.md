@@ -122,6 +122,17 @@ touching the data plane.
   same session entry, giving bidirectional translation. `TraceFlow` predicts
   pool/twice/hairpin translations.
 
+## IPS evaluator validation and Suricata coverage (v0.44)
+
+- `validateSuricataConfig` requires `verdict-command` when Suricata is enabled
+  in `inline` mode, and `Engine.validateInlineEvaluatorLocked` checks at
+  `commit check`/commit/confirmed commit that the command exists and is
+  executable (skipped when tests inject a `VerdictEvaluator`).
+- `scripts/suricata-live-validation.sh` validates a live Suricata binary/rules
+  and optional pcap EVE alert replay. New-flow decisions are enforced by the
+  VPP plugin + daemon verdict socket + `verdict-command`; packet/stream
+  inspection remains Suricata's own EVE/alert path (no embedding/mirroring).
+
 ## Management authorization and rescue configuration (v0.43)
 
 - `Engine.requestCommandLocked` implements `request system configuration rescue
