@@ -490,6 +490,17 @@ func build() *Node {
 		alias(leaf("interval", "seconds", "", "refresh interval seconds"), "refresh-interval"),
 	)
 
+	regressionTest := inst("regression-test", "name", "regression-tests", "policy regression test",
+		leaf("from-zone", "zone", "zones", "source zone"),
+		leaf("to-zone", "zone", "zones", "destination zone"),
+		leaf("protocol", "protocol", "", "protocol", "tcp", "udp", "icmp", "icmpv6", "esp", "any"),
+		leaf("source", "ip", "", "source address"),
+		leaf("destination", "ip", "", "destination address"),
+		leaf("destination-port", "port", "", "destination port"),
+		leaf("expect", "action", "", "expected action", "permit", "deny"),
+		trailingLeaf("description", "text", "", "description"),
+	)
+
 	screenNode := kw("screen", "security screens",
 		inst("ids-option", "name", "screens", "screen profile",
 			kw("tcp", "TCP screen",
@@ -524,6 +535,7 @@ func build() *Node {
 	security := kw("security", "security hierarchy",
 		kw("zones", "security zones", securityZone),
 		policies,
+		regressionTest,
 		addressBook,
 		schedules,
 		nat,

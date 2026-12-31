@@ -3300,7 +3300,15 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 				return "", fmt.Errorf("configuration check detail: list sessions: %w", err)
 			}
 			report := config.AnalyzePolicyImpact(committed, candidate, impactSessions(committed, sessions), e.now())
-			return "configuration check succeeds\n" + report.Render(), nil
+			out := "configuration check succeeds\n" + report.Render()
+			tests := candidate.RunPolicyTests(e.now())
+			if len(tests.Results) > 0 {
+				out += tests.Render()
+				if tests.Failed > 0 {
+					return out, fmt.Errorf("policy regression tests failed: %s", tests.FailedSummary())
+				}
+			}
+			return out, nil
 		}
 		return "configuration check succeeds", nil
 	}

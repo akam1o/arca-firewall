@@ -71,6 +71,7 @@ type Config struct {
 	CGNATRules          map[string]*CGNATRule          `json:"cgnat_rules,omitempty"`
 	Suricata            SuricataConfig                 `json:"suricata"`
 	ThreatFeeds         map[string]ThreatFeed          `json:"threat_feeds,omitempty"`
+	PolicyTests         map[string]PolicyTest          `json:"policy_tests,omitempty"`
 	Routing             *RoutingConfig                 `json:"routing,omitempty"`
 	Management          *ManagementConfig              `json:"management,omitempty"`
 	Policies            []Policy                       `json:"policies,omitempty"`
@@ -249,6 +250,7 @@ func NewDefault() Config {
 		ApplicationSets:     map[string]ApplicationSet{},
 		Interfaces:          map[string]string{},
 		Suricata:            DefaultSuricata(),
+		PolicyTests:         map[string]PolicyTest{},
 		Flow:                DefaultFlow(),
 	}
 }
@@ -390,6 +392,9 @@ func (c *Config) EnsureDefaults() {
 	}
 	if c.ThreatFeeds == nil {
 		c.ThreatFeeds = map[string]ThreatFeed{}
+	}
+	if c.PolicyTests == nil {
+		c.PolicyTests = map[string]PolicyTest{}
 	}
 }
 
@@ -538,6 +543,10 @@ func (c Config) Clone() Config {
 	out.ThreatFeeds = make(map[string]ThreatFeed, len(c.ThreatFeeds))
 	for k, v := range c.ThreatFeeds {
 		out.ThreatFeeds[k] = v
+	}
+	out.PolicyTests = make(map[string]PolicyTest, len(c.PolicyTests))
+	for k, v := range c.PolicyTests {
+		out.PolicyTests[k] = v
 	}
 	if c.Routing != nil {
 		r := *c.Routing
@@ -1100,6 +1109,9 @@ func (c Config) Validate() error {
 	if err := validateSuricataConfig(c.Suricata); err != nil {
 		return err
 	}
+	if err := c.validatePolicyTests(); err != nil {
+		return err
+	}
 	if err := c.validateThreatFeeds(); err != nil {
 		return err
 	}
@@ -1362,6 +1374,7 @@ func (c *Config) Normalize() {
 	c.normalizeIKEIPsecHierarchy()
 	normalizeSuricataConfig(&c.Suricata)
 	c.normalizeThreatFeeds()
+	c.normalizePolicyTests()
 	c.normalizeRouting()
 	c.normalizeRoutingSyntax()
 	for name, entries := range c.AddressBooks {
@@ -2918,7 +2931,9 @@ func (c Config) Render() string {
 		b.WriteString("        }\n")
 	}
 	c.renderIPsecHierarchyHuman(&b)
-	b.WriteString("    }\n    suricata {\n")
+	b.WriteString("    }\n")
+	c.renderPolicyTestsHuman(&b)
+	b.WriteString("    suricata {\n")
 	fmt.Fprintf(&b, "        enabled %v;\n        eve-log %s;\n        block-alerts %v;\n        block-timeout %d;\n        mode %s;\n        failure-policy %s;\n        inspection-timeout %d;\n        verdict-socket %s;\n", c.Suricata.Enabled, c.Suricata.EveLog, c.Suricata.BlockAlerts, c.Suricata.BlockTimeout, c.Suricata.Mode, c.Suricata.FailurePolicy, c.Suricata.InspectionTimeout, c.Suricata.VerdictSocket)
 	if c.Suricata.VerdictCommand != "" {
 		fmt.Fprintf(&b, "        verdict-command %s;\n", c.Suricata.VerdictCommand)

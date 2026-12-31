@@ -53,6 +53,7 @@ type XMLConfig struct {
 	Policies            XMLPolicies            `xml:"policies"`
 	Suricata            XMLSuricata            `xml:"suricata"`
 	ThreatFeeds         XMLThreatFeeds         `xml:"threat-feeds"`
+	PolicyTests         XMLPolicyTests         `xml:"policy-tests"`
 	Routing             *XMLRouting            `xml:"routing,omitempty"`
 	Management          *XMLManagement         `xml:"management,omitempty"`
 	Flow                XMLFlow                `xml:"flow"`
@@ -81,6 +82,21 @@ type XMLThreatFeed struct {
 }
 type XMLThreatFeeds struct {
 	Feed []XMLThreatFeed `xml:"feed"`
+}
+
+type XMLPolicyTest struct {
+	Name            string `xml:"name,attr"`
+	FromZone        string `xml:"from-zone,attr"`
+	ToZone          string `xml:"to-zone,attr"`
+	Protocol        string `xml:"protocol,attr,omitempty"`
+	Source          string `xml:"source,attr"`
+	Destination     string `xml:"destination,attr"`
+	DestinationPort int    `xml:"destination-port,attr,omitempty"`
+	Expect          string `xml:"expect,attr"`
+	Description     string `xml:"description,attr,omitempty"`
+}
+type XMLPolicyTests struct {
+	Test []XMLPolicyTest `xml:"test"`
 }
 
 type XMLFRR struct {
@@ -1199,6 +1215,15 @@ func ConfigToXML(c config.Config) XMLConfig {
 		feed := c.ThreatFeeds[name]
 		x.ThreatFeeds.Feed = append(x.ThreatFeeds.Feed, XMLThreatFeed{Name: name, URL: feed.URL, Interval: feed.Interval})
 	}
+	policyTestNames := make([]string, 0, len(c.PolicyTests))
+	for name := range c.PolicyTests {
+		policyTestNames = append(policyTestNames, name)
+	}
+	sort.Strings(policyTestNames)
+	for _, name := range policyTestNames {
+		t := c.PolicyTests[name]
+		x.PolicyTests.Test = append(x.PolicyTests.Test, XMLPolicyTest{Name: name, FromZone: t.FromZone, ToZone: t.ToZone, Protocol: t.Protocol, Source: t.Source, Destination: t.Destination, DestinationPort: t.DestinationPort, Expect: t.Expect, Description: t.Description})
+	}
 	if c.Routing != nil {
 		r := c.Routing
 		xr := &XMLRouting{FRR: XMLFRR{Enabled: r.FRR.Enabled, ConfigFile: r.FRR.ConfigFile, ReloadCommand: r.FRR.ReloadCommand, DisableRouteSync: r.FRR.DisableRouteSync}, RouterID: r.RouterID}
@@ -1573,6 +1598,12 @@ func ConfigFromXML(x XMLConfig) config.Config {
 		c.ThreatFeeds = map[string]config.ThreatFeed{}
 		for _, feed := range x.ThreatFeeds.Feed {
 			c.ThreatFeeds[feed.Name] = config.ThreatFeed{URL: feed.URL, Interval: feed.Interval}
+		}
+	}
+	if len(x.PolicyTests.Test) > 0 {
+		c.PolicyTests = map[string]config.PolicyTest{}
+		for _, t := range x.PolicyTests.Test {
+			c.PolicyTests[t.Name] = config.PolicyTest{FromZone: t.FromZone, ToZone: t.ToZone, Protocol: t.Protocol, Source: t.Source, Destination: t.Destination, DestinationPort: t.DestinationPort, Expect: t.Expect, Description: t.Description}
 		}
 	}
 	if x.Routing != nil {
