@@ -205,6 +205,14 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## End-to-end DHCP responder (v0.48.5)
+
+- `dhcp.UDP4Responder` wraps a `net.PacketConn`, parses DHCPv4 packets, invokes
+  a handler (daemon server or relay) and writes replies back to the sender.
+- Daemon end-to-end tests exercise real UDP client/server exchange, relay
+  forwarding via `giaddr`/option 82, renewal, restart persistence and
+  DHCPv6-PD/RA prefix updates with arca-firewall itself as responder.
+
 ## Junos-style CLI consistency (v0.48.4)
 
 - `rollback load <revision>` is accepted as a candidate-only alias of

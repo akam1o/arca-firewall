@@ -1,4 +1,4 @@
-# DHCP and IPv6 addressing (v0.46, updated v0.48.1)
+# DHCP and IPv6 addressing (v0.46, updated v0.48.1 and v0.48.5)
 
 English | [日本語](dhcp.ja.md)
 
@@ -103,6 +103,20 @@ NETCONF XML round-trips.
 - Tests cover runtime snapshot/restore, lease expiry filtering, renewal after
   restore, PD prefix/RA continuity across daemon restart and persisted
   `show system dhcp` output.
+
+## End-to-end responder tests (v0.48.5)
+
+- `internal/dhcp.UDP4Responder` serves real UDP DHCPv4 messages by invoking a
+  handler and sending replies back to the sender. The daemon end-to-end test
+  starts arca-firewall itself as the responding server and a separate UDP client
+  performs DISCOVER/OFFER/REQUEST/ACK and renewal; a second relay responder
+  forwards the client request to the server UDP socket and delivers the reply
+  through the engine relay (`giaddr`/option 82), then verifies lease persistence
+  across an engine restart and DHCPv6-PD/RA prefix updates.
+- The live namespace script remains available for lab hosts with real
+  `dnsmasq`/`dhclient` tools. NAT connectivity after dynamic WAN address
+  acquisition still requires a VPP lab and is covered by configuration/policy
+  tests rather than a host-independent forwarding test.
 
 ## Test coverage and limitations
 

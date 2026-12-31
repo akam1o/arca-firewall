@@ -168,6 +168,15 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### End-to-end DHCP and IPv6 RA tests (v0.48.5)
+
+- Added `dhcp.UDP4Responder` and daemon end-to-end tests using arca-firewall
+  itself as the DHCPv4 server over real UDP sockets with a separate client,
+  relay forwarding, renewal, lease persistence across engine restart and
+  DHCPv6-PD changes reflected in LAN router advertisements.
+- Updated English/Japanese DHCP, architecture, compatibility, README and roadmap
+  docs; version bumped to 0.48.5.
+
 ### Junos-style CLI consistency (v0.48.4)
 
 - Added `rollback load <N>` as a compatibility alias for candidate-only revision
@@ -962,7 +971,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.4_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.5_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.48.4
+## Status at v0.48.5
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -31,6 +31,7 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - QoS enforcement in VPP renders class/classifier policy into the plugin, marks IPv4/IPv6 DSCP, enforces token-bucket rate/policing limits and reports per-class packets/bytes/drops via `show qos`; see [docs/qos.md](docs/qos.md) (v0.48.2).
 - IPS inspection coverage adds reactive block timing and inline verdict latency metrics, extends the live Suricata script with replay timing/EVE timestamp and verdict-adapter checks, and documents new-flow vs packet/stream inspection coverage; see [docs/suricata.md](docs/suricata.md) (v0.48.3).
 - Junos-style CLI consistency adds `rollback load N` alias, `commit confirmed` default 10 minutes, shared navigation/edit/round-trip/rollback tests, a CLI consistency validation script and documented arca-router behavior differences; see [docs/cli-consistency.md](docs/cli-consistency.md) (v0.48.4).
+- End-to-end DHCP/IPv6 RA tests use arca-firewall itself as a UDP DHCPv4 responder with a separate client, relay forwarding, renewal, restart persistence and DHCPv6-PD/RA updates; see [docs/dhcp.md](docs/dhcp.md) (v0.48.5).
 - Multi-WAN links with health probes and policy-based routing reroute new flows according to link health and ordered policies, update the main default route, retain per-WAN table routes for pinned sessions, and document established-session, return-path and SNAT behavior; see [docs/routing.md](docs/routing.md) (v0.34).
 - A transparent bridge firewall places zone-assigned VPP interfaces in L2 bridge domains without changing host addresses or gateways, enforces zone policies and stateful sessions on bridged IPv4/IPv6 traffic, keeps VLAN subinterfaces isolated per bridge domain, and passes ARP plus IPv6 ND/ICMPv6 errors; see [docs/network.md](docs/network.md) (v0.33).
 - A read-only SNMPv3/USM agent exposes identity, HA, session, drop, NAT and configuration counters matching CLI/Prometheus data; scoped, size-limited PCAP capture and sanitized support bundles (excluding secrets and captures by default) are available; see [docs/telemetry.md](docs/telemetry.md) (v0.32).
@@ -54,13 +55,12 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - The VPP plugin splits sessions, NAT port state, rule/NAT counters and zone/screen protection into 64 lock-protected shards, preserving bidirectional session ownership via a generation-checked global session index and unique SNAT ports via a global NAT-port ownership hash; configuration reloads/CLI acquire all shard locks in order and `show rules` aggregates shard counters; see [docs/performance.md](docs/performance.md) (v0.29).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.48.5
+## Proposed milestones from v0.48.6
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.48.5 | End-to-end DHCP and IPv6 RA tests | Use arca-firewall itself as the responding server. Verify DHCPv4 acquisition and renewal from a separate client, relay operation and lease persistence across restarts. Observe NAT connectivity after WAN address acquisition and LAN advertisements reflecting DHCPv6-PD changes. |
 | v0.48.6 | Live QoS measurements and support boundaries | Send unmarked IPv4/IPv6 traffic. Verify the expected DSCP at the receiver for matching classes and unchanged values for other traffic. Measure throughput, drops and latency under congestion. Report VPP policing and queue-based shaping support separately. |
 | v0.48.7 | Automated release decisions | Use `make release-validation` to aggregate mandatory and optional checks. Report environment, individual results, reasons for omissions and release readiness in JSON, JUnit XML and Markdown. Test that missing or skipped mandatory checks block release. |
 | v0.48.8 | VPP coverage and parallel performance baseline | Map processing ownership, shared locks, synchronous I/O and unsupported features separately for routed and bridged IPv4 and IPv6 traffic. Collect baseline measurements under the conditions below. |

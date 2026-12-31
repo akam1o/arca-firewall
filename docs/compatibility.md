@@ -133,6 +133,8 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.48.5 adds a real-UDP DHCPv4 responder API and end-to-end daemon tests;
+  existing configuration and protocol behavior remain compatible.
 - v0.48.4 adds `rollback load N` candidate-only alias and makes
   `commit confirmed` default to 10 minutes when omitted; `rollback N` remains
   candidate-only in arca-firewall. See [cli-consistency.md](cli-consistency.md).

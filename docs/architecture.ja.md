@@ -185,6 +185,14 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## エンドツーエンド DHCP 応答サーバ（v0.48.5）
+
+- `dhcp.UDP4Responder` は `net.PacketConn` で DHCPv4 パケットを解析し、ハンドラ
+  （デーモンサーバまたはリレイ）を呼び出して応答を送信元へ返します。
+- デーモンのエンドツーエンドテストは、arca-firewall 自身を応答サーバとして実 UDP の
+  クライアント／サーバ交換、`giaddr`／オプション 82 リレイ転送、更新、再起動永続化、
+  DHCPv6-PD／RA プレフィックス更新を確認します。
+
 ## Junos 風 CLI の整合性（v0.48.4）
 
 - `rollback load <revision>` を `rollback <revision>` の候補読み込み専用エイリアス
