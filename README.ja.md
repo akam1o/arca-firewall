@@ -149,6 +149,18 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### IPS 検査範囲とタイミング（v0.48.3）
+
+- 検知後遮断のタイミング指標（EVE 通知タイムスタンプから遮断適用まで）と同期インライン
+  判定の遅延指標を `show security suricata` と Prometheus に追加しました。
+- `scripts/suricata-live-validation.sh` を拡張し、PCAP 再生時間と EVE 通知タイムスタンプ
+  検証、任意の同期判定アダプター実行（`--adapter`／`ARCA_SURICATA_VERDICT_ADAPTER`）に
+  よる判定・遅延確認に対応しました。Suricata／アダプターがない場合は `SKIP` を表示します。
+- 検知後遮断タイミング、インライン判定タイミング、障害方針 drop のデーモンテストを追加し、
+  新規フロー判定とパケット／ストリーム検査の対応範囲を [docs/suricata.ja.md](docs/suricata.ja.md)
+  に分けて記載しました。
+- 英語・日本語文書、README、ロードマップを更新し、バージョンを 0.48.3 に更新しました。
+
 ### VPP データプレーンへの QoS 適用（v0.48.2）
 
 - QoS ポリシーを VPP プラグイン設定（`QOS_LINE`、`QOS_DEFAULT`、`QOS_CLASS`、
@@ -864,7 +876,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.2_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.3_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

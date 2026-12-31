@@ -1,4 +1,4 @@
-# Suricata EVE JSON integration (v0.10, updated v0.22, v0.37 and v0.44)
+# Suricata EVE JSON integration (v0.10, updated v0.22, v0.37, v0.44 and v0.48.3)
 
 English | [日本語](suricata.ja.md)
 
@@ -149,6 +149,37 @@ arca-fw# commit
     Suricata or mirror VPP traffic. Covered by the live script above and EVE
     watcher/reactive IPS tests; live Suricata was not available on the local
     validation host for this release.
+
+## Live inspection coverage and timing (v0.48.3)
+
+- Reactive blocking timing: when an alert is applied in `ips` mode (flow block)
+  or with `block-alerts true` (source block), the daemon records the delay from
+  the EVE alert timestamp to block application. `show security suricata` prints
+  last/max/average/count (`Reactive blocking latency`), and Prometheus exposes
+  `arca_firewall_suricata_block_latency_last_ms`,
+  `..._block_latency_max_ms` and `..._block_latency_count_total`.
+- Synchronous new-flow timing: each inline verdict records evaluation latency
+  (`Inline verdict latency: last/max` and
+  `arca_firewall_suricata_verdict_latency_last_ms`/`..._max_ms`), in addition to
+  allow/drop/failure/timeout counters. Failure/timeout behavior continues to
+  follow `failure-policy pass|drop` and is verified by tests for both policies.
+- `scripts/suricata-live-validation.sh` now:
+  - measures PCAP replay time and verifies the EVE alert timestamp for
+    `ARCA LIVE TEST 443`;
+  - accepts `--adapter` / `ARCA_SURICATA_VERDICT_ADAPTER` to run a live
+    synchronous verdict-command adapter with a JSON flow request, checks the
+    allow/drop/deny output (`ARCA_SURICATA_ADAPTER_EXPECT`) and reports adapter
+    response latency;
+  - reports `SKIP` when Suricata or the adapter is unavailable.
+- Coverage remains deliberately separated:
+  - **New-flow decisions before forwarding** (`mode inline`): VPP plugin holds
+    the triggering packet and calls the daemon verdict server; verdict timing and
+    failure policy are verified by daemon tests and the live adapter check.
+  - **Packet content and stream inspection**: Suricata itself inspects
+    mirrored/TAP/captured traffic and emits EVE alerts/drops; arca-firewall does
+    not embed Suricata or mirror VPP traffic. Verified by the live Suricata
+    replay/timestamp check and EVE watcher/reactive IPS tests. Live Suricata is
+    not installed on the host-independent validation host.
 
 ## Inspection failure handling
 

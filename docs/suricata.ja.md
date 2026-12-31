@@ -1,4 +1,4 @@
-# Suricata EVE JSON 連携（v0.10、v0.22・v0.37・v0.44 更新）
+# Suricata EVE JSON 連携（v0.10、v0.22・v0.37・v0.44 更新）（v0.48.3 更新）
 
 [English](suricata.md) | 日本語
 
@@ -140,6 +140,34 @@ arca-fw# commit
     EVE アラート／drop を出力します。arca-firewall は Suricata を同梱せず VPP 通信も
     ミラーしません。上記ライブスクリプトと EVE watcher／リアクティブ IPS テストで
     確認し、本リリースのローカル検証ホストには実機 Suricata がありませんでした。
+
+## 実検査カバレッジとタイミング（v0.48.3）
+
+- 検知後遮断のタイミング: `ips` モード（フロー遮断）または `block-alerts true`
+  （送信元遮断）で通知を適用した際、EVE 通知タイムスタンプから遮断適用までの遅延を
+  記録します。`show security suricata` は last/max/average/count
+  （`Reactive blocking latency`）を表示し、Prometheus は
+  `arca_firewall_suricata_block_latency_last_ms`、
+  `..._block_latency_max_ms`、`..._block_latency_count_total` を公開します。
+- 同期新規フローのタイミング: 各インライン判定は評価遅延（`Inline verdict latency:
+  last/max` と `arca_firewall_suricata_verdict_latency_last_ms`／`..._max_ms`）を
+  allow／drop／失敗／タイムアウトカウンタとともに記録します。障害／タイムアウト時の
+  動作は引き続き `failure-policy pass|drop` に従い、両ポリシーをテストで確認します。
+- `scripts/suricata-live-validation.sh` は次を実行します:
+  - PCAP 再生時間を計測し、`ARCA LIVE TEST 443` の EVE 通知タイムスタンプを検証
+  - `--adapter`／`ARCA_SURICATA_VERDICT_ADAPTER` でライブ同期判定アダプターに JSON
+    フロー要求を送り、allow／drop／deny 出力（`ARCA_SURICATA_ADAPTER_EXPECT`）と応答
+    遅延を確認
+  - Suricata またはアダプターが利用できない場合は `SKIP` を表示
+- 対応範囲は引き続き分けて記載します:
+  - **転送前の新規フロー判定**（`mode inline`）: VPP プラグインがトリガーパケットを
+    保持し、デーモン判定サーバへ問い合わせます。判定タイミングと障害方針はデーモン
+    テストとライブアダプター確認で検証します。
+  - **パケット内容・ストリーム検査**: Suricata 本体がミラー／TAP／キャプチャ通信を
+    検査して EVE 通知／drop を出力します。arca-firewall は Suricata を同梱せず VPP
+    通信もミラーしません。ライブ Suricata 再生／タイムスタンプ確認と EVE watcher／
+    リアクティブ IPS テストで確認します。ホスト非依存検証ホストには実機 Suricata が
+    ありません。
 
 ## 検査障害時の扱い
 

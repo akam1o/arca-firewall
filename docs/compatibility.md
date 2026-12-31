@@ -133,6 +133,9 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.48.3 adds Suricata reactive-block/inline-verdict latency metrics and
+  extends the live validation script with replay timing/EVE timestamp and
+  optional verdict-adapter checks; existing configuration syntax is compatible.
 - v0.48.2 renders QoS policy into the VPP plugin and enforces DSCP marking and
   token-bucket rate/policing in the plugin, with `show qos` counters; existing
   configuration syntax and Go QoS engine behavior remain compatible.

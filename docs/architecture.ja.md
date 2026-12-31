@@ -185,6 +185,16 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## IPS 検査範囲とタイミング（v0.48.3）
+
+- `HandleSuricataAlert` は EVE 通知タイムスタンプからフロー／送信元遮断適用までの
+  検知後遮断遅延（last/max/avg/count）を記録し、Prometheus ゲージ／カウンタを公開します。
+- `handleInlineVerdict` は allow／drop／失敗／タイムアウトカウンタに加えて同期判定の
+  評価遅延（last/max）を記録します。障害方針の動作は変更せず pass／drop をテストします。
+- `scripts/suricata-live-validation.sh` は PCAP 再生時間、EVE 通知タイムスタンプ、
+  任意の判定コマンドアダプターの allow／drop 出力と遅延を検証し、文書で新規フロー判定と
+  パケット／ストリーム検査を分けて記載します。
+
 ## VPP データプレーンへの QoS 適用（v0.48.2）
 
 - `RenderVPPConfigAt` は `config.QoSConfig` から `QOS_LINE`、`QOS_DEFAULT`、

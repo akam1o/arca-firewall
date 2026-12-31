@@ -168,6 +168,20 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### IPS inspection coverage and timing (v0.48.3)
+
+- Added reactive blocking timing metrics (EVE alert timestamp to block
+  application) and synchronous inline verdict latency metrics in
+  `show security suricata` and Prometheus.
+- Extended `scripts/suricata-live-validation.sh` to measure PCAP replay time
+  and validate EVE alert timestamps, and to run an optional synchronous
+  verdict-command adapter (`--adapter` / `ARCA_SURICATA_VERDICT_ADAPTER`) with
+  verdict and latency checks; reports `SKIP` when Suricata/adapter is absent.
+- Added daemon tests for reactive block timing, inline verdict timing and
+  failure-policy drop behavior; documented new-flow vs packet/stream coverage
+  separately in [docs/suricata.md](docs/suricata.md).
+- Updated English/Japanese docs, README and roadmap; version bumped to 0.48.3.
+
 ### QoS enforcement in VPP (v0.48.2)
 
 - Rendered QoS policy into the VPP plugin configuration (`QOS_LINE`,
@@ -935,7 +949,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.2_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.3_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

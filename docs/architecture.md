@@ -205,6 +205,19 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## IPS inspection coverage and timing (v0.48.3)
+
+- `HandleSuricataAlert` records reactive block latency from the EVE alert
+  timestamp to applied flow/source block (last/max/avg/count) and exports
+  Prometheus gauges/counters.
+- `handleInlineVerdict` records synchronous verdict evaluation latency
+  (last/max) alongside allow/drop/failure/timeout counters; failure policy
+  behavior is unchanged and tested for pass/drop.
+- `scripts/suricata-live-validation.sh` measures PCAP replay time, validates the
+  EVE alert timestamp, and optionally runs a verdict-command adapter checking
+  allow/drop output and latency; docs separate new-flow decisions from
+  packet/stream inspection.
+
 ## QoS enforcement in VPP (v0.48.2)
 
 - `RenderVPPConfigAt` emits `QOS_LINE`, `QOS_DEFAULT`, `QOS_CLASS` and
