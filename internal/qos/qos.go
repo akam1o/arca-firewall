@@ -249,6 +249,7 @@ func (e *Engine) Process(packets []Packet) Report {
 			report.Results[index] = res
 			return
 		}
+		report.Results[index] = res
 		st.queue = append(st.queue, queuedPacket{length: pkt.Length, index: index, arrival: pkt.Arrival, dscp: outDSCP})
 		st.queueBytes += pkt.Length
 		totalQueued++

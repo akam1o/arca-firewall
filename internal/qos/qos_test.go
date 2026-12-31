@@ -150,3 +150,45 @@ func TestQoSPolicingTokenBucketAndClassifierMarking(t *testing.T) {
 		t.Fatalf("default preserve DSCP: %s %d", class, dscp)
 	}
 }
+
+func TestQoSUnmarkedIPv4IPv6MarkingAndPreservation(t *testing.T) {
+	c := qosConfig(t,
+		"set class-of-service line-rate 1000",
+		"set class-of-service default-forwarding-class best-effort",
+		"set class-of-service forwarding-class best-effort queue 0 priority 0",
+		"set class-of-service forwarding-class video queue 2 priority 4 dscp 34",
+		"set class-of-service forwarding-class voice queue 1 priority 7 dscp 46",
+		"set class-of-service classifier video-v6 protocol tcp destination-port 443 destination-address 2001:db8:2::/64 forwarding-class video",
+		"set class-of-service classifier voice-v4 protocol udp destination-port 5060 source-address 192.0.2.0/24 forwarding-class voice",
+	)
+	e, err := New(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	packets := []Packet{
+		// Unmarked IPv4 matched voice -> DSCP 46.
+		{Length: 200, DSCP: 0, Protocol: "udp", SrcIP: "192.0.2.10", DstIP: "198.51.100.10", DstPort: 5060, Arrival: base},
+		// Unmarked IPv6 matched video -> DSCP 34.
+		{Length: 1200, DSCP: 0, Protocol: "tcp", SrcIP: "2001:db8:1::10", DstIP: "2001:db8:2::20", DstPort: 443, Arrival: base},
+		// Unmarked IPv4 unmatched -> preserved 0.
+		{Length: 100, DSCP: 0, Protocol: "tcp", SrcIP: "192.0.2.10", DstIP: "198.51.100.10", DstPort: 22, Arrival: base},
+		// Already marked IPv6 unmatched -> preserved 24.
+		{Length: 100, DSCP: 24, Protocol: "udp", SrcIP: "2001:db8:1::10", DstIP: "2001:db8:2::20", DstPort: 53, Arrival: base},
+	}
+	rep := e.Process(packets)
+	if rep.TotalOut != 4 || rep.TotalDropped != 0 {
+		t.Fatalf("totals: %+v", rep)
+	}
+	if rep.Classes["voice"].DSCPCounts[46] != 1 || rep.Classes["video"].DSCPCounts[34] != 1 {
+		t.Fatalf("matched class DSCP: voice=%v video=%v", rep.Classes["voice"].DSCPCounts, rep.Classes["video"].DSCPCounts)
+	}
+	if rep.Classes["best-effort"].DSCPCounts[0] != 1 || rep.Classes["best-effort"].DSCPCounts[24] != 1 {
+		t.Fatalf("unmatched DSCP preservation: %v", rep.Classes["best-effort"].DSCPCounts)
+	}
+	for i, r := range rep.Results {
+		if r.OutputDSCP != packets[i].DSCP && !(i == 0 && r.OutputDSCP == 46) && !(i == 1 && r.OutputDSCP == 34) {
+			t.Fatalf("packet %d output DSCP %d: %+v", i, r.OutputDSCP, r)
+		}
+	}
+}
