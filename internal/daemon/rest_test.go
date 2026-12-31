@@ -146,3 +146,94 @@ func TestRESTRequiresRBACEnabled(t *testing.T) {
 		t.Fatalf("REST apply without RBAC should fail: %v", err)
 	}
 }
+
+func TestRESTPartialZonePolicyConflictIdempotentAndPreservesUnrelated(t *testing.T) {
+	dp := &fakeDP{}
+	e := setupWebRBACEngine(t, dp)
+	e.Logger = log.New(io.Discard, "", 0)
+	before := e.Committed.Clone()
+	beforeHash := candidateHashLocked(e.Committed)
+	applyCalls := dp.applyCalls
+	rev := e.currentRevisionLocked()
+
+	// Add zone independently; unrelated policies/IPsec/config remain.
+	res, err := e.RESTPartialApply("admin", beforeHash, func(cfg *config.Config) error {
+		cfg.Zones = append(cfg.Zones, "dmz")
+		return nil
+	}, "add zone dmz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Changed || res.Revision != rev+1 || dp.applyCalls != applyCalls+1 || res.Hash == beforeHash {
+		t.Fatalf("zone apply: %+v applyCalls=%d rev=%d", res, dp.applyCalls, res.Revision)
+	}
+	exists, hash, _, err := e.RESTZoneGet("viewer", "dmz")
+	if err != nil || !exists || hash != res.Hash {
+		t.Fatalf("zone get: exists=%v hash=%q err=%v", exists, hash, err)
+	}
+	if len(e.Committed.Policies) != len(before.Policies) || len(e.Committed.IPsecProfiles) != len(before.IPsecProfiles) {
+		t.Fatal("zone update changed unrelated configuration")
+	}
+	// Idempotent reapply of same zone mutation is a no-op.
+	applyCalls = dp.applyCalls
+	res2, err := e.RESTPartialApply("admin", "", func(cfg *config.Config) error {
+		for _, z := range cfg.Zones {
+			if z == "dmz" {
+				return nil
+			}
+		}
+		cfg.Zones = append(cfg.Zones, "dmz")
+		return nil
+	}, "add zone dmz")
+	if err != nil || res2.Changed || dp.applyCalls != applyCalls || res2.Revision != res.Revision {
+		t.Fatalf("idempotent zone apply: %+v err=%v applyCalls=%d", res2, err, dp.applyCalls)
+	}
+	// Add policy independently preserving policy order and unrelated config.
+	beforePolicies := append([]config.Policy(nil), e.Committed.Policies...)
+	res, err = e.RESTPartialApply("admin", "", func(cfg *config.Config) error {
+		cfg.Policies = append(cfg.Policies, config.Policy{Name: "allow-dmz", FromZone: "trust", ToZone: "dmz", Protocol: "tcp", DestinationPort: 443, Action: "permit"})
+		return nil
+	}, "add policy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Changed || len(e.Committed.Policies) != len(beforePolicies)+1 {
+		t.Fatalf("policy apply: %+v policies=%d", res, len(e.Committed.Policies))
+	}
+	for i, p := range beforePolicies {
+		if e.Committed.Policies[i].Key() != p.Key() {
+			t.Fatalf("policy order changed at %d", i)
+		}
+	}
+	p, found, _, _, err := e.RESTPolicyGet("viewer", "trust", "dmz", "allow-dmz")
+	if err != nil || !found || p == nil || p.DestinationPort != 443 {
+		t.Fatalf("policy get: %+v found=%v err=%v", p, found, err)
+	}
+	// Stale expected hash is rejected as conflict without mutation.
+	applyCalls = dp.applyCalls
+	oldHash := beforeHash
+	if _, err := e.RESTPartialApply("admin", oldHash, func(cfg *config.Config) error {
+		cfg.Hostname = "should-not-apply"
+		return nil
+	}, "stale"); err == nil || !strings.Contains(err.Error(), "conflict") {
+		t.Fatalf("stale hash should conflict: %v", err)
+	}
+	if e.Committed.Hostname == "should-not-apply" || dp.applyCalls != applyCalls {
+		t.Fatal("conflict mutated state")
+	}
+	// Invalid partial mutation (undefined zone) leaves committed state untouched.
+	beforeInvalid := e.Committed.Clone()
+	if _, err := e.RESTPartialApply("admin", "", func(cfg *config.Config) error {
+		cfg.Policies = append(cfg.Policies, config.Policy{Name: "bad", FromZone: "trust", ToZone: "missing", Action: "permit"})
+		return nil
+	}, "bad"); err == nil || !strings.Contains(err.Error(), "undefined") {
+		t.Fatalf("invalid partial mutation should fail: %v", err)
+	}
+	if len(e.Committed.Policies) != len(beforeInvalid.Policies) || dp.applyCalls != applyCalls {
+		t.Fatal("invalid partial mutation changed committed state")
+	}
+	// Viewer cannot mutate.
+	if _, err := e.RESTPartialApply("viewer", "", func(cfg *config.Config) error { return nil }, "viewer"); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("viewer partial apply should fail: %v", err)
+	}
+}

@@ -27,6 +27,7 @@ type fakeEngine struct {
 	lastConfig    config.Config
 	lastComment   string
 	lastAuthor    string
+	lastExpected  string
 	lastInclude   bool
 	validateCalls int
 	applyCalls    int
@@ -57,6 +58,47 @@ func (f *fakeEngine) RESTApply(author string, cfg config.Config, comment string)
 	f.lastConfig = cfg
 	f.lastComment = comment
 	return f.applyResp, f.err
+}
+func (f *fakeEngine) RESTPartialApply(author, expectedHash string, mutate func(*config.Config) error, comment string) (ApplyResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.applyCalls++
+	f.lastAuthor = author
+	f.lastComment = comment
+	f.lastExpected = expectedHash
+	if f.err != nil {
+		return ApplyResult{}, f.err
+	}
+	cfg := f.lastConfig.Clone()
+	if mutate != nil {
+		if err := mutate(&cfg); err != nil {
+			return ApplyResult{}, err
+		}
+	}
+	f.lastConfig = cfg
+	return f.applyResp, nil
+}
+func (f *fakeEngine) RESTZoneGet(author, name string) (bool, string, int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, z := range f.lastConfig.Zones {
+		if z == name {
+			return true, f.configResp.Hash, f.configResp.Revision, nil
+		}
+	}
+	return false, f.configResp.Hash, f.configResp.Revision, nil
+}
+func (f *fakeEngine) RESTPolicyGet(author, from, to, name string) (*config.Policy, bool, string, int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := from + "/" + to + "/" + name
+	for _, p := range f.lastConfig.Policies {
+		if p.Key() == key {
+			cp := p
+			return &cp, true, f.configResp.Hash, f.configResp.Revision, nil
+		}
+	}
+	return nil, false, f.configResp.Hash, f.configResp.Revision, nil
 }
 func (f *fakeEngine) WebSnapshot(author string) (webui.Snapshot, error) {
 	f.mu.Lock()
@@ -254,5 +296,98 @@ func TestRESTAPIBearerTokenScopeAndRevocation(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("revoked token status %d", resp.StatusCode)
+	}
+}
+
+func TestRESTIndividualZoneAndPolicyEndpoints(t *testing.T) {
+	base := config.NewDefault()
+	base.Zones = []string{"trust", "untrust"}
+	base.Interfaces = map[string]string{"eth1": "trust", "eth2": "untrust"}
+	base.Policies = []config.Policy{{Name: "allow-web", FromZone: "trust", ToZone: "untrust", Protocol: "tcp", DestinationPort: 80, Action: "permit"}}
+	base.Normalize()
+	eng := &fakeEngine{
+		configResp: ConfigResponse{Hash: "hash-1", Revision: 1},
+		applyResp:  ApplyResult{Changed: true, Hash: "hash-2", Revision: 2, Message: "configuration applied"},
+		lastConfig: base,
+	}
+	srv := NewServer("127.0.0.1:0", "", "", map[string]string{"admin": "pw"}, eng, log.New(io.Discard, "", 0))
+	client, ts := newRESTClient(t, srv)
+	defer ts.Close()
+
+	resp := doReq(t, client, "PUT", ts.URL+"/api/v1/config/zones/dmz", "admin", "pw", `{"comment":"add dmz","expected_hash":"hash-1"}`)
+	var applied ApplyResult
+	_ = json.NewDecoder(resp.Body).Decode(&applied)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !applied.Changed || eng.lastExpected != "hash-1" || eng.lastComment != "add dmz" {
+		t.Fatalf("put zone: %d %+v expected=%q comment=%q", resp.StatusCode, applied, eng.lastExpected, eng.lastComment)
+	}
+	foundZone := false
+	for _, z := range eng.lastConfig.Zones {
+		if z == "dmz" {
+			foundZone = true
+		}
+	}
+	if !foundZone {
+		t.Fatalf("zone not added: %v", eng.lastConfig.Zones)
+	}
+	resp = doReq(t, client, "GET", ts.URL+"/api/v1/config/zones/dmz", "admin", "pw", "")
+	var zr map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&zr)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || zr["exists"] != true {
+		t.Fatalf("get zone: %d %v", resp.StatusCode, zr)
+	}
+	// Policy PUT with fields; action defaults to permit.
+	policyBody := `{"protocol":"tcp","destination_port":443,"source_address":"192.0.2.0/24","action":"permit","inspect":true,"comment":"add policy"}`
+	resp = doReq(t, client, "PUT", ts.URL+"/api/v1/config/policies/trust/dmz/allow-dmz", "admin", "pw", policyBody)
+	_ = json.NewDecoder(resp.Body).Decode(&applied)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !applied.Changed || eng.lastComment != "add policy" {
+		t.Fatalf("put policy: %d %+v", resp.StatusCode, applied)
+	}
+	foundPolicy := false
+	for _, p := range eng.lastConfig.Policies {
+		if p.Key() == "trust/dmz/allow-dmz" && p.DestinationPort == 443 && p.SourceAddress == "192.0.2.0/24" && p.Inspect {
+			foundPolicy = true
+		}
+	}
+	if !foundPolicy {
+		t.Fatalf("policy not added correctly: %+v", eng.lastConfig.Policies)
+	}
+	resp = doReq(t, client, "GET", ts.URL+"/api/v1/config/policies/trust/dmz/allow-dmz", "admin", "pw", "")
+	var pr map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&pr)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || pr["exists"] != true {
+		t.Fatalf("get policy: %d %v", resp.StatusCode, pr)
+	}
+	// Conflict error maps to HTTP 409.
+	eng.err = fmt.Errorf("configuration conflict: expected hash stale, current hash hash-2")
+	resp = doReq(t, client, "PUT", ts.URL+"/api/v1/config/zones/other", "admin", "pw", `{"expected_hash":"stale"}`)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("conflict status = %d, want 409", resp.StatusCode)
+	}
+	eng.err = nil
+	// Delete policy and zone endpoints.
+	resp = doReq(t, client, "DELETE", ts.URL+"/api/v1/config/policies/trust/dmz/allow-dmz", "admin", "pw", `{"comment":"del policy"}`)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("delete policy status %d", resp.StatusCode)
+	}
+	for _, p := range eng.lastConfig.Policies {
+		if p.Key() == "trust/dmz/allow-dmz" {
+			t.Fatalf("policy not deleted: %+v", eng.lastConfig.Policies)
+		}
+	}
+	resp = doReq(t, client, "DELETE", ts.URL+"/api/v1/config/zones/dmz", "admin", "pw", "")
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("delete zone status %d", resp.StatusCode)
+	}
+	for _, z := range eng.lastConfig.Zones {
+		if z == "dmz" {
+			t.Fatalf("zone not deleted: %v", eng.lastConfig.Zones)
+		}
 	}
 }
