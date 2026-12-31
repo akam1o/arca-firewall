@@ -67,7 +67,7 @@ func TestSyncPolicyRoutesReloadsAppliedConfig(t *testing.T) {
 		hasApplied:    true,
 		Runner: func(name string, args ...string) ([]byte, error) {
 			calls = append(calls, name+" "+strings.Join(args, " "))
-			if strings.HasPrefix(name+" "+strings.Join(args, " "), "vppctl arca-fw load") {
+			if strings.HasPrefix(name+" "+strings.Join(args, " "), "vppctl arca-fw update") {
 				return []byte("OK\n"), nil
 			}
 			return []byte(""), nil
@@ -81,7 +81,7 @@ func TestSyncPolicyRoutesReloadsAppliedConfig(t *testing.T) {
 	if err := d.SyncPolicyRoutes(routes); err != nil {
 		t.Fatal(err)
 	}
-	if len(calls) != 1 || !strings.Contains(calls[0], "vppctl arca-fw load "+cfgPath) {
+	if len(calls) != 1 || !strings.Contains(calls[0], "vppctl arca-fw update "+cfgPath) {
 		t.Fatalf("expected plugin reload, calls=%v", calls)
 	}
 	data, err := os.ReadFile(cfgPath)
