@@ -1,0 +1,111 @@
+module arca-firewall {
+  yang-version 1.1;
+  namespace "urn:arca-firewall:config:1.0";
+  prefix arca;
+
+  organization "arca-firewall";
+  description
+    "Configuration model for arca-firewall zone policies, interfaces,
+     address books, applications and supporting security features.";
+
+  revision 2026-12-31 {
+    description "Add zone and policy partial-update model for v0.39.";
+  }
+
+  container config {
+    description "Root configuration container matching the NETCONF XML payload.";
+
+    leaf hostname {
+      type string;
+      description "Firewall hostname.";
+    }
+
+    list zone {
+      key "name";
+      description "Security zones.";
+      leaf name { type string; }
+    }
+
+    list interface {
+      key "name";
+      description "Interface to zone assignment.";
+      leaf name { type string; }
+      leaf zone { type string; }
+    }
+
+    list address-book {
+      key "name";
+      description "Legacy named address book.";
+      leaf name { type string; }
+      leaf-list address { type string; }
+    }
+
+    list application {
+      key "name";
+      description "Reusable application match.";
+      leaf name { type string; }
+      leaf protocol { type string; }
+      leaf destination-port { type uint16; }
+    }
+
+    list policy {
+      key "from-zone to-zone name";
+      description "Ordered first-match zone policy.";
+      leaf name { type string; }
+      leaf from-zone { type string; }
+      leaf to-zone { type string; }
+      leaf protocol { type string; default "any"; }
+      leaf destination-port { type uint16; }
+      leaf application { type string; }
+      leaf source-address { type string; }
+      leaf source-address-book { type string; }
+      leaf destination-address { type string; }
+      leaf destination-address-book { type string; }
+      leaf description { type string; }
+      leaf scheduler-name { type string; }
+      leaf action {
+        type enumeration {
+          enum permit;
+          enum deny;
+        }
+      }
+      leaf inspect { type boolean; default false; }
+      leaf log-session-init { type boolean; default false; }
+      leaf log-session-close { type boolean; default false; }
+      leaf inactive { type boolean; default false; }
+    }
+
+    container suricata {
+      leaf enabled { type boolean; default false; }
+      leaf eve-log { type string; }
+      leaf block-alerts { type boolean; default false; }
+      leaf block-timeout { type uint32; default 300; }
+      leaf mode {
+        type enumeration {
+          enum ids;
+          enum ips;
+          enum inline;
+        }
+        default ids;
+      }
+      leaf failure-policy {
+        type enumeration {
+          enum pass;
+          enum drop;
+        }
+        default pass;
+      }
+      leaf inspection-timeout { type uint32; default 1000; }
+      leaf verdict-socket { type string; }
+      leaf verdict-command { type string; }
+    }
+
+    container flow {
+      leaf session-limit { type uint32; }
+      leaf tcp-established { type uint32; }
+      leaf tcp-unreplied { type uint32; }
+      leaf udp-timeout { type uint32; }
+      leaf icmp-timeout { type uint32; }
+    }
+  }
+}

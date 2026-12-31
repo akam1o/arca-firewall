@@ -47,6 +47,8 @@ func NewProvider() *schema.Provider {
 		},
 		ResourcesMap: map[string]*schema.Resource{
 			"arca_firewall_config": resourceFirewallConfig(),
+			"arca_firewall_zone":   resourceFirewallZone(),
+			"arca_firewall_policy": resourceFirewallPolicy(),
 		},
 		DataSourcesMap: map[string]*schema.Resource{
 			"arca_firewall_config": dataSourceFirewallConfig(),
@@ -253,4 +255,277 @@ func dataSourceFirewallConfig() *schema.Resource {
 			},
 		},
 	}
+}
+
+func resourceFirewallZone() *schema.Resource {
+	return &schema.Resource{
+		Description:   "Manages one security zone via the partial REST API, preserving unrelated configuration.",
+		CreateContext: resourceZoneApply,
+		ReadContext:   resourceZoneRead,
+		UpdateContext: resourceZoneApply,
+		DeleteContext: resourceZoneDelete,
+		Importer: &schema.ResourceImporter{
+			StateContext: schema.ImportStatePassthroughContext,
+		},
+		Schema: map[string]*schema.Schema{
+			"name": {
+				Type:        schema.TypeString,
+				Required:    true,
+				ForceNew:    true,
+				Description: "Zone name.",
+			},
+			"comment": {
+				Type:        schema.TypeString,
+				Optional:    true,
+				Default:     "terraform zone",
+				Description: "Revision comment recorded when the zone changes.",
+			},
+			"expected_hash": {
+				Type:        schema.TypeString,
+				Optional:    true,
+				Description: "Optional optimistic-concurrency hash; mismatch returns a conflict error.",
+			},
+			"hash": {
+				Type:        schema.TypeString,
+				Computed:    true,
+				Description: "Server-side hash of the committed configuration.",
+			},
+			"revision": {
+				Type:        schema.TypeInt,
+				Computed:    true,
+				Description: "Current configuration revision index.",
+			},
+		},
+	}
+}
+
+func resourceZoneApply(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+	client := meta.(*Client)
+	name := d.Get("name").(string)
+	res, err := client.PutZone(name, d.Get("comment").(string), d.Get("expected_hash").(string))
+	if err != nil {
+		return diag.FromErr(err)
+	}
+	d.SetId(name)
+	_ = d.Set("hash", res.Hash)
+	_ = d.Set("revision", res.Revision)
+	return nil
+}
+
+func resourceZoneRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+	client := meta.(*Client)
+	name := d.Get("name").(string)
+	if name == "" {
+		name = d.Id()
+	}
+	res, err := client.GetZone(name)
+	if err != nil {
+		return diag.FromErr(err)
+	}
+	if !res.Exists {
+		d.SetId("")
+		return nil
+	}
+	_ = d.Set("name", res.Name)
+	_ = d.Set("hash", res.Hash)
+	_ = d.Set("revision", res.Revision)
+	d.SetId(name)
+	return nil
+}
+
+func resourceZoneDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+	client := meta.(*Client)
+	name := d.Get("name").(string)
+	if name == "" {
+		name = d.Id()
+	}
+	if _, err := client.DeleteZone(name, d.Get("comment").(string), d.Get("expected_hash").(string)); err != nil {
+		return diag.FromErr(err)
+	}
+	d.SetId("")
+	return nil
+}
+
+func policySchema() map[string]*schema.Schema {
+	return map[string]*schema.Schema{
+		"name":                     {Type: schema.TypeString, Required: true, ForceNew: true, Description: "Policy name."},
+		"from_zone":                {Type: schema.TypeString, Required: true, ForceNew: true, Description: "Source zone."},
+		"to_zone":                  {Type: schema.TypeString, Required: true, ForceNew: true, Description: "Destination zone."},
+		"protocol":                 {Type: schema.TypeString, Optional: true, Default: "any", Description: "Protocol match."},
+		"destination_port":         {Type: schema.TypeInt, Optional: true, Description: "Destination port match."},
+		"application":              {Type: schema.TypeString, Optional: true, Description: "Application or application-set match."},
+		"source_address":           {Type: schema.TypeString, Optional: true, Description: "Source address/CIDR match."},
+		"source_address_book":      {Type: schema.TypeString, Optional: true, Description: "Source address book."},
+		"source_address_refs":      {Type: schema.TypeList, Optional: true, Elem: &schema.Schema{Type: schema.TypeString}, Description: "Source address references."},
+		"destination_address":      {Type: schema.TypeString, Optional: true, Description: "Destination address/CIDR match."},
+		"destination_address_book": {Type: schema.TypeString, Optional: true, Description: "Destination address book."},
+		"destination_address_refs": {Type: schema.TypeList, Optional: true, Elem: &schema.Schema{Type: schema.TypeString}, Description: "Destination address references."},
+		"description":              {Type: schema.TypeString, Optional: true, Description: "Policy description."},
+		"scheduler_name":           {Type: schema.TypeString, Optional: true, Description: "Schedule name."},
+		"log_session_init":         {Type: schema.TypeBool, Optional: true, Default: false, Description: "Log session start."},
+		"log_session_close":        {Type: schema.TypeBool, Optional: true, Default: false, Description: "Log session close."},
+		"action":                   {Type: schema.TypeString, Optional: true, Default: "permit", Description: "permit or deny."},
+		"inspect":                  {Type: schema.TypeBool, Optional: true, Default: false, Description: "Enable synchronous inline inspection."},
+		"inactive":                 {Type: schema.TypeBool, Optional: true, Default: false, Description: "Deactivate the policy."},
+		"comment":                  {Type: schema.TypeString, Optional: true, Default: "terraform policy", Description: "Revision comment."},
+		"expected_hash":            {Type: schema.TypeString, Optional: true, Description: "Optional optimistic-concurrency hash."},
+		"hash":                     {Type: schema.TypeString, Computed: true, Description: "Server-side configuration hash."},
+		"revision":                 {Type: schema.TypeInt, Computed: true, Description: "Current configuration revision index."},
+	}
+}
+
+func resourceFirewallPolicy() *schema.Resource {
+	return &schema.Resource{
+		Description:   "Manages one zone policy via the partial REST API, preserving unrelated configuration and policy order.",
+		CreateContext: resourcePolicyApply,
+		ReadContext:   resourcePolicyRead,
+		UpdateContext: resourcePolicyApply,
+		DeleteContext: resourcePolicyDelete,
+		Importer: &schema.ResourceImporter{
+			StateContext: schema.ImportStatePassthroughContext,
+		},
+		Schema: policySchema(),
+	}
+}
+
+func stringList(v interface{}) []string {
+	raw, _ := v.([]interface{})
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func policyFieldsFromData(d *schema.ResourceData) map[string]any {
+	return map[string]any{
+		"name":                     d.Get("name").(string),
+		"from_zone":                d.Get("from_zone").(string),
+		"to_zone":                  d.Get("to_zone").(string),
+		"protocol":                 d.Get("protocol").(string),
+		"destination_port":         d.Get("destination_port").(int),
+		"application":              d.Get("application").(string),
+		"source_address":           d.Get("source_address").(string),
+		"source_address_book":      d.Get("source_address_book").(string),
+		"source_address_refs":      stringList(d.Get("source_address_refs")),
+		"destination_address":      d.Get("destination_address").(string),
+		"destination_address_book": d.Get("destination_address_book").(string),
+		"destination_address_refs": stringList(d.Get("destination_address_refs")),
+		"description":              d.Get("description").(string),
+		"scheduler_name":           d.Get("scheduler_name").(string),
+		"log_session_init":         d.Get("log_session_init").(bool),
+		"log_session_close":        d.Get("log_session_close").(bool),
+		"action":                   d.Get("action").(string),
+		"inspect":                  d.Get("inspect").(bool),
+		"inactive":                 d.Get("inactive").(bool),
+	}
+}
+
+func resourcePolicyApply(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+	client := meta.(*Client)
+	from, to, name := d.Get("from_zone").(string), d.Get("to_zone").(string), d.Get("name").(string)
+	res, err := client.PutPolicy(from, to, name, policyFieldsFromData(d), d.Get("comment").(string), d.Get("expected_hash").(string))
+	if err != nil {
+		return diag.FromErr(err)
+	}
+	d.SetId(from + "/" + to + "/" + name)
+	_ = d.Set("hash", res.Hash)
+	_ = d.Set("revision", res.Revision)
+	return nil
+}
+
+func policyFieldString(p map[string]any, key string) string {
+	if v, ok := p[key].(string); ok {
+		return v
+	}
+	return ""
+}
+
+func policyFieldBool(p map[string]any, key string) bool {
+	if v, ok := p[key].(bool); ok {
+		return v
+	}
+	return false
+}
+
+func policyFieldInt(p map[string]any, key string) int {
+	if v, ok := p[key].(float64); ok {
+		return int(v)
+	}
+	if v, ok := p[key].(int); ok {
+		return v
+	}
+	return 0
+}
+
+func policyFieldStrings(p map[string]any, key string) []string {
+	raw, ok := p[key].([]any)
+	if !ok {
+		if rawStr, ok := p[key].([]string); ok {
+			return rawStr
+		}
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if s, ok := item.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func resourcePolicyRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+	client := meta.(*Client)
+	from, to, name := d.Get("from_zone").(string), d.Get("to_zone").(string), d.Get("name").(string)
+	if from == "" || to == "" || name == "" {
+		parts := strings.SplitN(d.Id(), "/", 3)
+		if len(parts) == 3 {
+			from, to, name = parts[0], parts[1], parts[2]
+		}
+	}
+	res, err := client.GetPolicy(from, to, name)
+	if err != nil {
+		return diag.FromErr(err)
+	}
+	if !res.Exists || res.Policy == nil {
+		d.SetId("")
+		return nil
+	}
+	p := res.Policy
+	_ = d.Set("name", name)
+	_ = d.Set("from_zone", from)
+	_ = d.Set("to_zone", to)
+	_ = d.Set("protocol", policyFieldString(p, "protocol"))
+	_ = d.Set("destination_port", policyFieldInt(p, "destination_port"))
+	_ = d.Set("application", policyFieldString(p, "application"))
+	_ = d.Set("source_address", policyFieldString(p, "source_address"))
+	_ = d.Set("source_address_book", policyFieldString(p, "source_address_book"))
+	_ = d.Set("source_address_refs", policyFieldStrings(p, "source_address_refs"))
+	_ = d.Set("destination_address", policyFieldString(p, "destination_address"))
+	_ = d.Set("destination_address_book", policyFieldString(p, "destination_address_book"))
+	_ = d.Set("destination_address_refs", policyFieldStrings(p, "destination_address_refs"))
+	_ = d.Set("description", policyFieldString(p, "description"))
+	_ = d.Set("scheduler_name", policyFieldString(p, "scheduler_name"))
+	_ = d.Set("log_session_init", policyFieldBool(p, "log_session_init"))
+	_ = d.Set("log_session_close", policyFieldBool(p, "log_session_close"))
+	_ = d.Set("action", policyFieldString(p, "action"))
+	_ = d.Set("inspect", policyFieldBool(p, "inspect"))
+	_ = d.Set("inactive", policyFieldBool(p, "inactive"))
+	_ = d.Set("hash", res.Hash)
+	_ = d.Set("revision", res.Revision)
+	d.SetId(from + "/" + to + "/" + name)
+	return nil
+}
+
+func resourcePolicyDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+	client := meta.(*Client)
+	from, to, name := d.Get("from_zone").(string), d.Get("to_zone").(string), d.Get("name").(string)
+	if _, err := client.DeletePolicy(from, to, name, d.Get("comment").(string), d.Get("expected_hash").(string)); err != nil {
+		return diag.FromErr(err)
+	}
+	d.SetId("")
+	return nil
 }

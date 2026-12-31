@@ -1286,6 +1286,20 @@ func ConfigToXML(c config.Config) XMLConfig {
 	return x
 }
 
+func configPolicyFromXML(p XMLPolicy) config.Policy {
+	return config.Policy{
+		Name: p.Name, FromZone: p.FromZone, ToZone: p.ToZone,
+		Protocol: p.Protocol, DestinationPort: p.DestinationPort, Application: p.Application,
+		SourceAddress: p.SourceAddress, SourceAddressBook: p.SourceAddressBook,
+		DestinationAddress: p.DestinationAddress, DestinationAddressBook: p.DestinationAddressBook,
+		SourceAddressRefs:      append([]string(nil), p.SourceAddressRefs...),
+		DestinationAddressRefs: append([]string(nil), p.DestinationAddressRefs...),
+		Description:            p.Description, SchedulerName: p.SchedulerName,
+		LogSessionInit: p.LogSessionInit, LogSessionClose: p.LogSessionClose,
+		Action: p.Action, Inspect: p.Inspect, Inactive: p.Inactive,
+	}
+}
+
 // ConfigFromXML converts a NETCONF XML configuration into a Config.
 func ConfigFromXML(x XMLConfig) config.Config {
 	c := config.NewDefault()
@@ -1538,17 +1552,7 @@ func ConfigFromXML(x XMLConfig) config.Config {
 		c.CGNATRules[r.Name] = &config.CGNATRule{Name: r.Name, InsidePrefix: r.InsidePrefix, OutsideStart: r.OutsideStart, OutsideEnd: r.OutsideEnd, BlockSize: r.BlockSize, FromZone: r.FromZone, ToZone: r.ToZone}
 	}
 	for _, p := range x.Policies.Policy {
-		c.Policies = append(c.Policies, config.Policy{
-			Name: p.Name, FromZone: p.FromZone, ToZone: p.ToZone,
-			Protocol: p.Protocol, DestinationPort: p.DestinationPort, Application: p.Application,
-			SourceAddress: p.SourceAddress, SourceAddressBook: p.SourceAddressBook,
-			DestinationAddress: p.DestinationAddress, DestinationAddressBook: p.DestinationAddressBook,
-			SourceAddressRefs:      append([]string(nil), p.SourceAddressRefs...),
-			DestinationAddressRefs: append([]string(nil), p.DestinationAddressRefs...),
-			Description:            p.Description, SchedulerName: p.SchedulerName,
-			LogSessionInit: p.LogSessionInit, LogSessionClose: p.LogSessionClose,
-			Action: p.Action, Inspect: p.Inspect, Inactive: p.Inactive,
-		})
+		c.Policies = append(c.Policies, configPolicyFromXML(p))
 	}
 	ds := config.DefaultSuricata()
 	c.Suricata = config.SuricataConfig{

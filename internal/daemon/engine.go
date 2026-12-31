@@ -736,6 +736,17 @@ func (e *Engine) GetDatastore(name string) (config.Config, error) {
 	}
 }
 
+// GetDatastoreForEdit returns the candidate for a partial edit after checking
+// the shared configuration lock.
+func (e *Engine) GetDatastoreForEdit(owner string) (config.Config, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.checkLockLocked(owner); err != nil {
+		return config.Config{}, err
+	}
+	return e.Candidate.Clone(), nil
+}
+
 // AcquireLock takes the shared configuration lock for owner.
 func (e *Engine) AcquireLock(owner string) error {
 	e.mu.Lock()

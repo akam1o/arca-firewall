@@ -12,6 +12,7 @@ import (
 
 	"github.com/akam1o/arca-firewall/internal/daemon"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
+	"github.com/akam1o/arca-firewall/internal/gnmi"
 	"github.com/akam1o/arca-firewall/internal/grpcapi"
 	"github.com/akam1o/arca-firewall/internal/ha"
 	"github.com/akam1o/arca-firewall/internal/netconf"
@@ -33,6 +34,7 @@ func main() {
 	netconfAuthorizedKeys := flag.String("netconf-authorized-keys", "/etc/arca-firewall/netconf_authorized_keys", "NETCONF SSH authorized keys file")
 	netconfPassword := flag.String("netconf-password", os.Getenv("ARCA_NETCONF_PASSWORD"), "NETCONF SSH password (prefer authorized keys)")
 	grpcAddr := flag.String("grpc-addr", "127.0.0.1:9444", "gRPC API listen address (empty disables)")
+	gnmiAddr := flag.String("gnmi-addr", "127.0.0.1:9339", "gNMI API listen address (empty disables)")
 	webAddr := flag.String("web-addr", "", "Web UI HTTPS listen address (empty disables)")
 	webTLSCert := flag.String("web-tls-cert", "/etc/arca-firewall/web-tls.crt", "Web UI TLS certificate path")
 	webTLSKey := flag.String("web-tls-key", "/etc/arca-firewall/web-tls.key", "Web UI TLS private key path")
@@ -100,6 +102,15 @@ func main() {
 		grpcServer.SetAuthService(engine.AuthService())
 		if err := grpcServer.Start(); err != nil {
 			logger.Fatalf("start gRPC API: %v", err)
+		}
+	}
+
+	var gnmiServer *gnmi.Server
+	if *gnmiAddr != "" {
+		gnmiServer = gnmi.NewServer(*gnmiAddr, engine, logger)
+		gnmiServer.SetAuthService(engine.AuthService())
+		if err := gnmiServer.Start(); err != nil {
+			logger.Fatalf("start gNMI API: %v", err)
 		}
 	}
 
@@ -204,6 +215,9 @@ func main() {
 	}
 	if grpcServer != nil {
 		_ = grpcServer.Close()
+	}
+	if gnmiServer != nil {
+		_ = gnmiServer.Close()
 	}
 	if webServer != nil {
 		_ = webServer.Close()

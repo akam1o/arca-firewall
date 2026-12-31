@@ -27,6 +27,9 @@ type Engine interface {
 	RESTConfig(author string, includeSecrets bool) (ConfigResponse, error)
 	RESTValidate(author string, cfg config.Config) (ValidateResult, error)
 	RESTApply(author string, cfg config.Config, comment string) (ApplyResult, error)
+	RESTPartialApply(author, expectedHash string, mutate func(*config.Config) error, comment string) (ApplyResult, error)
+	RESTZoneGet(author, name string) (bool, string, int, error)
+	RESTPolicyGet(author, from, to, name string) (*config.Policy, bool, string, int, error)
 	WebSnapshot(author string) (webui.Snapshot, error)
 	RecordAudit(author, action, detail string, err error)
 }
@@ -126,6 +129,12 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /api/v1/config", s.auth(s.handleGetConfig))
 	mux.HandleFunc("PUT /api/v1/config", s.auth(s.handlePutConfig))
 	mux.HandleFunc("POST /api/v1/validate", s.auth(s.handleValidate))
+	mux.HandleFunc("GET /api/v1/config/zones/{name}", s.auth(s.handleGetZone))
+	mux.HandleFunc("PUT /api/v1/config/zones/{name}", s.auth(s.handlePutZone))
+	mux.HandleFunc("DELETE /api/v1/config/zones/{name}", s.auth(s.handleDeleteZone))
+	mux.HandleFunc("GET /api/v1/config/policies/{from}/{to}/{name}", s.auth(s.handleGetPolicy))
+	mux.HandleFunc("PUT /api/v1/config/policies/{from}/{to}/{name}", s.auth(s.handlePutPolicy))
+	mux.HandleFunc("DELETE /api/v1/config/policies/{from}/{to}/{name}", s.auth(s.handleDeletePolicy))
 	mux.HandleFunc("GET /api/v1/sessions", s.auth(s.handleSessions))
 	mux.HandleFunc("GET /api/v1/policies", s.auth(s.handlePolicies))
 	mux.HandleFunc("GET /api/v1/nat", s.auth(s.handleNAT))
@@ -239,7 +248,7 @@ func errorStatus(err error) int {
 	switch {
 	case strings.Contains(msg, "permission denied"), strings.Contains(msg, "RBAC"):
 		return http.StatusForbidden
-	case strings.Contains(msg, "candidate changed"):
+	case strings.Contains(msg, "candidate changed"), strings.Contains(msg, "conflict"):
 		return http.StatusConflict
 	case strings.Contains(msg, "apply failed"):
 		return http.StatusInternalServerError
@@ -409,6 +418,191 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request, user st
 		code = http.StatusOK
 	}
 	s.writeJSON(w, code, res)
+}
+
+func expectedHashFromRequest(r *http.Request, body string) string {
+	if body != "" {
+		return strings.TrimSpace(body)
+	}
+	if q := strings.TrimSpace(r.URL.Query().Get("expected_hash")); q != "" {
+		return q
+	}
+	if h := strings.TrimSpace(r.Header.Get("If-Match")); h != "" {
+		return strings.Trim(h, `"`)
+	}
+	return ""
+}
+
+func (s *Server) handleGetZone(w http.ResponseWriter, r *http.Request, user string) {
+	name := r.PathValue("name")
+	exists, hash, revision, err := s.engine.RESTZoneGet(user, name)
+	if err != nil {
+		s.writeError(w, errorStatus(err), err)
+		return
+	}
+	s.writeJSON(w, 200, map[string]any{"name": name, "exists": exists, "hash": hash, "revision": revision})
+}
+
+func (s *Server) handlePutZone(w http.ResponseWriter, r *http.Request, user string) {
+	name := r.PathValue("name")
+	var req struct {
+		Comment      string `json:"comment"`
+		ExpectedHash string `json:"expected_hash"`
+	}
+	body, ok := s.readBody(w, r)
+	if !ok {
+		return
+	}
+	if len(strings.TrimSpace(string(body))) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			s.writeError(w, 400, fmt.Errorf("invalid request: %w", err))
+			return
+		}
+	}
+	expected := expectedHashFromRequest(r, req.ExpectedHash)
+	res, err := s.engine.RESTPartialApply(user, expected, func(cfg *config.Config) error {
+		for _, z := range cfg.Zones {
+			if z == name {
+				return nil
+			}
+		}
+		cfg.Zones = append(cfg.Zones, name)
+		return nil
+	}, req.Comment)
+	if err != nil {
+		s.writeError(w, errorStatus(err), err)
+		return
+	}
+	s.writeJSON(w, 200, res)
+}
+
+func (s *Server) handleDeleteZone(w http.ResponseWriter, r *http.Request, user string) {
+	name := r.PathValue("name")
+	var req struct {
+		Comment      string `json:"comment"`
+		ExpectedHash string `json:"expected_hash"`
+	}
+	body, ok := s.readBody(w, r)
+	if !ok {
+		return
+	}
+	if len(strings.TrimSpace(string(body))) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			s.writeError(w, 400, fmt.Errorf("invalid request: %w", err))
+			return
+		}
+	}
+	expected := expectedHashFromRequest(r, req.ExpectedHash)
+	res, err := s.engine.RESTPartialApply(user, expected, func(cfg *config.Config) error {
+		out := cfg.Zones[:0]
+		for _, z := range cfg.Zones {
+			if z != name {
+				out = append(out, z)
+			}
+		}
+		cfg.Zones = out
+		return nil
+	}, req.Comment)
+	if err != nil {
+		s.writeError(w, errorStatus(err), err)
+		return
+	}
+	s.writeJSON(w, 200, res)
+}
+
+func (s *Server) handleGetPolicy(w http.ResponseWriter, r *http.Request, user string) {
+	from, to, name := r.PathValue("from"), r.PathValue("to"), r.PathValue("name")
+	p, exists, hash, revision, err := s.engine.RESTPolicyGet(user, from, to, name)
+	if err != nil {
+		s.writeError(w, errorStatus(err), err)
+		return
+	}
+	resp := map[string]any{"from_zone": from, "to_zone": to, "name": name, "exists": exists, "hash": hash, "revision": revision}
+	if exists && p != nil {
+		resp["policy"] = p
+	}
+	s.writeJSON(w, 200, resp)
+}
+
+func (s *Server) handlePutPolicy(w http.ResponseWriter, r *http.Request, user string) {
+	from, to, name := r.PathValue("from"), r.PathValue("to"), r.PathValue("name")
+	var req struct {
+		config.Policy
+		Comment      string `json:"comment"`
+		ExpectedHash string `json:"expected_hash"`
+	}
+	body, ok := s.readBody(w, r)
+	if !ok {
+		return
+	}
+	if len(strings.TrimSpace(string(body))) == 0 {
+		s.writeError(w, 400, fmt.Errorf("policy body is required"))
+		return
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		s.writeError(w, 400, fmt.Errorf("invalid policy request: %w", err))
+		return
+	}
+	p := req.Policy
+	p.Name, p.FromZone, p.ToZone = name, from, to
+	if p.Action == "" {
+		p.Action = "permit"
+	}
+	if p.Protocol == "" && p.Application == "" {
+		p.Protocol = "any"
+	}
+	expected := expectedHashFromRequest(r, req.ExpectedHash)
+	res, err := s.engine.RESTPartialApply(user, expected, func(cfg *config.Config) error {
+		key := p.Key()
+		for i, existing := range cfg.Policies {
+			if existing.Key() == key {
+				cfg.Policies[i] = p
+				return nil
+			}
+		}
+		cfg.Policies = append(cfg.Policies, p)
+		return nil
+	}, req.Comment)
+	if err != nil {
+		s.writeError(w, errorStatus(err), err)
+		return
+	}
+	s.writeJSON(w, 200, res)
+}
+
+func (s *Server) handleDeletePolicy(w http.ResponseWriter, r *http.Request, user string) {
+	from, to, name := r.PathValue("from"), r.PathValue("to"), r.PathValue("name")
+	var req struct {
+		Comment      string `json:"comment"`
+		ExpectedHash string `json:"expected_hash"`
+	}
+	body, ok := s.readBody(w, r)
+	if !ok {
+		return
+	}
+	if len(strings.TrimSpace(string(body))) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			s.writeError(w, 400, fmt.Errorf("invalid request: %w", err))
+			return
+		}
+	}
+	key := from + "/" + to + "/" + name
+	expected := expectedHashFromRequest(r, req.ExpectedHash)
+	res, err := s.engine.RESTPartialApply(user, expected, func(cfg *config.Config) error {
+		out := cfg.Policies[:0]
+		for _, p := range cfg.Policies {
+			if p.Key() != key {
+				out = append(out, p)
+			}
+		}
+		cfg.Policies = out
+		return nil
+	}, req.Comment)
+	if err != nil {
+		s.writeError(w, errorStatus(err), err)
+		return
+	}
+	s.writeJSON(w, 200, res)
 }
 
 func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request, user string) {

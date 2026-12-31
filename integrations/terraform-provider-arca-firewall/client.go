@@ -165,3 +165,95 @@ func (c *Client) ValidateConfig(format, configuration string) (ValidateResult, e
 	_, err := c.do(http.MethodPost, "/api/v1/validate", body, &out)
 	return out, err
 }
+
+type ZoneResponse struct {
+	Name     string `json:"name"`
+	Exists   bool   `json:"exists"`
+	Hash     string `json:"hash"`
+	Revision int    `json:"revision"`
+}
+
+type PolicyResponse struct {
+	FromZone string         `json:"from_zone"`
+	ToZone   string         `json:"to_zone"`
+	Name     string         `json:"name"`
+	Exists   bool           `json:"exists"`
+	Hash     string         `json:"hash"`
+	Revision int            `json:"revision"`
+	Policy   map[string]any `json:"policy,omitempty"`
+}
+
+func (c *Client) GetZone(name string) (ZoneResponse, error) {
+	var out ZoneResponse
+	_, err := c.do(http.MethodGet, "/api/v1/config/zones/"+urlPathEscape(name), nil, &out)
+	return out, err
+}
+
+func (c *Client) PutZone(name, comment, expectedHash string) (ApplyResult, error) {
+	body := map[string]any{}
+	if comment != "" {
+		body["comment"] = comment
+	}
+	if expectedHash != "" {
+		body["expected_hash"] = expectedHash
+	}
+	var out ApplyResult
+	_, err := c.do(http.MethodPut, "/api/v1/config/zones/"+urlPathEscape(name), body, &out)
+	return out, err
+}
+
+func (c *Client) DeleteZone(name, comment, expectedHash string) (ApplyResult, error) {
+	body := map[string]any{}
+	if comment != "" {
+		body["comment"] = comment
+	}
+	if expectedHash != "" {
+		body["expected_hash"] = expectedHash
+	}
+	var out ApplyResult
+	_, err := c.do(http.MethodDelete, "/api/v1/config/zones/"+urlPathEscape(name), body, &out)
+	return out, err
+}
+
+func (c *Client) GetPolicy(from, to, name string) (PolicyResponse, error) {
+	var out PolicyResponse
+	path := "/api/v1/config/policies/" + urlPathEscape(from) + "/" + urlPathEscape(to) + "/" + urlPathEscape(name)
+	_, err := c.do(http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+func (c *Client) PutPolicy(from, to, name string, fields map[string]any, comment, expectedHash string) (ApplyResult, error) {
+	body := map[string]any{}
+	for k, v := range fields {
+		body[k] = v
+	}
+	if comment != "" {
+		body["comment"] = comment
+	}
+	if expectedHash != "" {
+		body["expected_hash"] = expectedHash
+	}
+	var out ApplyResult
+	path := "/api/v1/config/policies/" + urlPathEscape(from) + "/" + urlPathEscape(to) + "/" + urlPathEscape(name)
+	_, err := c.do(http.MethodPut, path, body, &out)
+	return out, err
+}
+
+func (c *Client) DeletePolicy(from, to, name, comment, expectedHash string) (ApplyResult, error) {
+	body := map[string]any{}
+	if comment != "" {
+		body["comment"] = comment
+	}
+	if expectedHash != "" {
+		body["expected_hash"] = expectedHash
+	}
+	var out ApplyResult
+	path := "/api/v1/config/policies/" + urlPathEscape(from) + "/" + urlPathEscape(to) + "/" + urlPathEscape(name)
+	_, err := c.do(http.MethodDelete, path, body, &out)
+	return out, err
+}
+
+func urlPathEscape(s string) string {
+	// Path segments are identifiers; escape characters that could alter routing.
+	return strings.ReplaceAll(strings.ReplaceAll(s, "%", "%25"), "/", "%2F")
+}

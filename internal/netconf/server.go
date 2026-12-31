@@ -22,6 +22,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/akam1o/arca-firewall/internal/config"
+	"github.com/akam1o/arca-firewall/internal/yang"
 )
 
 const BaseNamespace = "urn:ietf:params:xml:ns:netconf:base:1.0"
@@ -29,6 +30,7 @@ const BaseNamespace = "urn:ietf:params:xml:ns:netconf:base:1.0"
 // Engine is the daemon interface used by the NETCONF server.
 type Engine interface {
 	GetDatastore(name string) (config.Config, error)
+	GetDatastoreForEdit(owner string) (config.Config, error)
 	SetCandidate(owner string, cfg config.Config) error
 	ValidateCandidate() error
 	Commit(owner string) error
@@ -256,7 +258,7 @@ func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request, user st
 	}
 }
 
-const serverHello = `<?xml version="1.0" encoding="UTF-8"?>
+var serverHelloPrefix = `<?xml version="1.0" encoding="UTF-8"?>
 <hello xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
   <capabilities>
     <capability>urn:ietf:params:netconf:base:1.0</capability>
@@ -264,7 +266,7 @@ const serverHello = `<?xml version="1.0" encoding="UTF-8"?>
     <capability>urn:ietf:params:netconf:capability:candidate:1.0</capability>
     <capability>urn:ietf:params:netconf:capability:confirmed-commit:1.0</capability>
     <capability>urn:ietf:params:netconf:capability:validate:1.1</capability>
-    <capability>urn:arca-firewall:config:1.0</capability>
+    <capability>` + yang.Capability() + `</capability>
   </capabilities>
 </hello>`
 
@@ -275,7 +277,7 @@ func (s *Server) serveNETCONF(ch ssh.Channel, user string) {
 	sid := s.sessions.Add(1)
 	owner := fmt.Sprintf("netconf-%d", sid)
 	defer func() { _ = s.engine.ReleaseLock(owner) }()
-	hello := strings.Replace(serverHello, "</capabilities>", fmt.Sprintf("</capabilities>\n  <session-id>%d</session-id>", sid), 1)
+	hello := strings.Replace(serverHelloPrefix, "</capabilities>", fmt.Sprintf("</capabilities>\n  <session-id>%d</session-id>", sid), 1)
 	if err := writeMessage(writer, hello); err != nil {
 		return
 	}
@@ -390,9 +392,44 @@ type rpcGetConfig struct {
 	Source rpcDatastore `xml:"source"`
 }
 
+type rpcConfig struct {
+	XMLName xml.Name
+	Attrs   []xml.Attr
+	Inner   string
+}
+
+func (c *rpcConfig) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	c.XMLName = start.Name
+	c.Attrs = append([]xml.Attr(nil), start.Attr...)
+	var inner struct {
+		Inner string `xml:",innerxml"`
+	}
+	if err := d.DecodeElement(&inner, &start); err != nil {
+		return err
+	}
+	c.Inner = inner.Inner
+	return nil
+}
+
+func (c *rpcConfig) rawXML() string {
+	var b strings.Builder
+	b.WriteString("<config")
+	for _, a := range c.Attrs {
+		b.WriteString(" ")
+		b.WriteString(a.Name.Local)
+		b.WriteString(`="`)
+		_ = xml.EscapeText(&b, []byte(a.Value))
+		b.WriteString(`"`)
+	}
+	b.WriteString(">")
+	b.WriteString(c.Inner)
+	b.WriteString("</config>")
+	return b.String()
+}
+
 type rpcEditConfig struct {
 	Target           rpcDatastore `xml:"target"`
-	Config           *XMLConfig   `xml:"config"`
+	Config           *rpcConfig   `xml:"config"`
 	DefaultOperation string       `xml:"default-operation"`
 }
 
@@ -528,7 +565,37 @@ func (s *Server) handleRPC(owner, user, msg string) (string, bool) {
 		if req.EditConfig.Config == nil {
 			return rpcError(id, "protocol", "missing-element", "edit-config requires config element"), false
 		}
-		cfg := ConfigFromXML(*req.EditConfig.Config)
+		raw := req.EditConfig.Config.rawXML()
+		defaultOp := strings.ToLower(strings.TrimSpace(req.EditConfig.DefaultOperation))
+		if defaultOp != "" && defaultOp != "merge" && defaultOp != "replace" && defaultOp != "none" {
+			return rpcError(id, "protocol", "bad-element", "unsupported default-operation "+req.EditConfig.DefaultOperation), false
+		}
+		var cfg config.Config
+		partial := HasPartialOperations(raw) || (defaultOp != "" && defaultOp != "replace")
+		if partial {
+			base, err := s.engine.GetDatastoreForEdit(owner)
+			if err != nil {
+				return rpcOpError(id, err), false
+			}
+			cfg, err = ApplyPartialEdit(base, []byte(raw), defaultOp)
+			if err != nil {
+				s.engine.RecordAudit(user, "set", "netconf edit-config", err)
+				if strings.Contains(err.Error(), "locked by") {
+					return rpcError(id, "protocol", "lock-denied", err.Error()), false
+				}
+				if strings.Contains(err.Error(), "conflict") {
+					return rpcError(id, "application", "data-exists", err.Error()), false
+				}
+				return rpcError(id, "application", "invalid-value", err.Error()), false
+			}
+		} else {
+			var xcfg XMLConfig
+			if err := xml.Unmarshal([]byte(raw), &xcfg); err != nil {
+				s.engine.RecordAudit(user, "set", "netconf edit-config", err)
+				return rpcError(id, "application", "invalid-value", err.Error()), false
+			}
+			cfg = ConfigFromXML(xcfg)
+		}
 		if err := s.engine.SetCandidate(owner, cfg); err != nil {
 			s.engine.RecordAudit(user, "set", "netconf edit-config", err)
 			if strings.Contains(err.Error(), "locked by") {

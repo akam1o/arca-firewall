@@ -154,3 +154,108 @@ func (e *Engine) RESTApply(author string, cfg config.Config, comment string) (re
 		Message: "configuration applied", Diff: diff,
 	}, nil
 }
+
+// RESTZoneGet returns whether a zone exists and the current config hash.
+func (e *Engine) RESTZoneGet(author, name string) (bool, string, int, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	exists := false
+	for _, z := range e.Committed.Zones {
+		if z == name {
+			exists = true
+			break
+		}
+	}
+	return exists, candidateHashLocked(e.Committed), e.currentRevisionLocked(), nil
+}
+
+// RESTPolicyGet returns a policy by key and the current config hash.
+func (e *Engine) RESTPolicyGet(author, from, to, name string) (*config.Policy, bool, string, int, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	key := from + "/" + to + "/" + name
+	for _, p := range e.Committed.Policies {
+		if p.Key() == key {
+			cp := p
+			return &cp, true, candidateHashLocked(e.Committed), e.currentRevisionLocked(), nil
+		}
+	}
+	return nil, false, candidateHashLocked(e.Committed), e.currentRevisionLocked(), nil
+}
+
+// RESTPartialApply applies a validated mutation to the committed configuration
+// atomically. expectedHash enables optimistic concurrency conflict rejection;
+// identical resulting configuration is an idempotent no-op.
+func (e *Engine) RESTPartialApply(author, expectedHash string, mutate func(*config.Config) error, comment string) (restapi.ApplyResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.restRBACRequiredLocked(); err != nil {
+		e.appendAuditLocked(author, "commit", "error", err.Error())
+		return restapi.ApplyResult{}, err
+	}
+	if err := e.authorizeLocked(author, "commit"); err != nil {
+		e.appendAuditLocked(author, "commit", "error", err.Error())
+		return restapi.ApplyResult{}, err
+	}
+	currentHash := candidateHashLocked(e.Committed)
+	if expectedHash != "" && expectedHash != currentHash {
+		err := fmt.Errorf("configuration conflict: expected hash %s, current hash %s", expectedHash, currentHash)
+		e.appendAuditLocked(author, "commit", "error", err.Error())
+		return restapi.ApplyResult{}, err
+	}
+	next := e.Committed.Clone()
+	if mutate != nil {
+		if err := mutate(&next); err != nil {
+			e.appendAuditLocked(author, "commit", "error", "REST partial apply: "+err.Error())
+			return restapi.ApplyResult{}, err
+		}
+	}
+	next.EnsureDefaults()
+	next.Normalize()
+	if err := next.Validate(); err != nil {
+		msg := fmt.Sprintf("configuration check failed: %v", err)
+		e.appendAuditLocked(author, "commit", "error", "REST partial apply: "+msg)
+		return restapi.ApplyResult{}, fmt.Errorf("%s", msg)
+	}
+	if sameConfig(e.Committed, next) && e.Pending == nil {
+		e.appendAuditLocked(author, "commit", "ok", "REST partial apply no changes")
+		if err := e.persistLocked(); err != nil {
+			e.Logger.Printf("persist REST audit: %v", err)
+		}
+		return restapi.ApplyResult{
+			Changed: false, Hash: currentHash, Revision: e.currentRevisionLocked(),
+			Message: "no changes",
+		}, nil
+	}
+	diff := redactSecrets(config.Diff(e.Committed, next))
+	previousActive := e.activeConfigLocked()
+	if err := e.applyWithRestore(next, previousActive); err != nil {
+		e.appendAuditLocked(author, "commit", "error", "REST partial apply: "+err.Error())
+		return restapi.ApplyResult{}, err
+	}
+	e.Committed = next.Clone()
+	e.externalIdentities = map[string]externalIdentity{}
+	e.Candidate = next.Clone()
+	if e.timer != nil {
+		e.timer.Stop()
+		e.timer = nil
+	}
+	e.Pending = nil
+	e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
+	e.configureTelemetryLocked()
+	e.syncRuntimeLocked()
+	if strings.TrimSpace(comment) == "" {
+		comment = "REST API apply"
+	}
+	e.appendRevisionLocked(author, comment)
+	if err := e.persistLocked(); err != nil {
+		e.appendAuditLocked(author, "commit", "error", "REST partial apply persist: "+err.Error())
+		return restapi.ApplyResult{}, err
+	}
+	hash := candidateHashLocked(e.Committed)
+	e.appendAuditLocked(author, "commit", "ok", "REST partial apply: "+comment)
+	return restapi.ApplyResult{
+		Changed: true, Hash: hash, Revision: e.currentRevisionLocked(),
+		Message: "configuration applied", Diff: diff,
+	}, nil
+}
