@@ -268,6 +268,18 @@ prefixed with the current context before being applied. The output of
 `show configuration | display set` can be loaded back and preserves policy
 order, activation state and decisions.
 
+## PKI and certificate management (v0.48)
+
+```
+set security pki ca <name> certificate <file> [crl <file>] [warn-days <n>]
+set security pki local <name> certificate <file> private-key <file> [ca <name>] [crl <file>] [warn-days <n>] [service <web|rest|vpn|management|auth>]
+delete security pki ca|local <name>
+show security pki
+```
+
+See [pki.md](pki.md) for chain/CRL validation, expiration alerts and renewal
+handling for management services and VPNs.
+
 ## QoS and traffic control (v0.47)
 
 ```

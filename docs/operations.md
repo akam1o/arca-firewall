@@ -160,6 +160,14 @@ Before applying policy changes, `commit check detail` provides a read-only impac
 report covering test-flow decision changes, affected active sessions and
 potential loss of management access; see [cli.md](cli.md).
 
+## PKI and certificate management (v0.48)
+
+Configure trusted CA/CRL and local certificates with `set security pki ...`,
+validate with `commit check`, and inspect expiration alerts/renewal state with
+`show security pki`. Renewed management certificates reload Web UI/REST TLS for
+new connections and renewed VPN certificates reconnect IPsec/VPN profiles. See
+[pki.md](pki.md).
+
 ## QoS and traffic control (v0.47)
 
 Configure class-of-service classification, DSCP marking, policing and shaping,

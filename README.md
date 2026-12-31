@@ -168,6 +168,27 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### PKI and certificate management (v0.48)
+
+- Added `security pki` configuration for trusted CA bundles/CRLs and local
+  certificate/key pairs (`set security pki ca|local ...`), with validation,
+  set/human/JSON/NETCONF XML rendering and round-trip support.
+- Added `internal/pki` chain/CRL validation: CA/intermediate chain verification,
+  expiry checks, CRL signature/validity checks, revoked serial rejection,
+  key-pair matching and expiration/renewal status.
+- `commit check`/`commit` validate configured PKI files and reject missing,
+  expired, revoked, mismatched or broken-chain certificates/CRLs; mTLS client
+  authentication now uses the same CRL validation.
+- Added expiration alerts and renewal detection with `show security pki`;
+  renewed management certificates reload Web UI/REST TLS for new connections
+  (`ReloadTLS`), and renewed VPN certificates reconnect IPsec/VPN profiles
+  (`VPPDataPlane.ReconnectVPN`).
+- Added tests for chain/expiry/revocation/CRL validation, expiration alerts,
+  commit-check rejection, management TLS reload, VPN reconnect and config/NETCONF
+  round-trip; see [docs/pki.md](docs/pki.md).
+- Updated English/Japanese docs, README and roadmap; version metadata bumped to
+  0.48.0.
+
 ### QoS and traffic control (v0.47)
 
 - Added `class-of-service` configuration for packet classification, forwarding
@@ -887,7 +908,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.47.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

@@ -255,6 +255,18 @@ show security policies | match allow | except allow-http\s | count
 `show configuration | display set` の出力は読み戻せ、ポリシー順序・有効状態・判定結果が
 保持されます。
 
+## PKI と証明書管理（v0.48）
+
+```
+set security pki ca <name> certificate <file> [crl <file>] [warn-days <n>]
+set security pki local <name> certificate <file> private-key <file> [ca <name>] [crl <file>] [warn-days <n>] [service <web|rest|vpn|management|auth>]
+delete security pki ca|local <name>
+show security pki
+```
+
+チェーン／CRL 検証、期限通知、管理サービスと VPN の更新処理は [pki.ja.md](pki.ja.md) を
+参照してください。
+
 ## QoS とトラフィック制御（v0.47）
 
 ```

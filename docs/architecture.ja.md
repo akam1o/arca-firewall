@@ -185,6 +185,21 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## PKI と証明書管理（v0.48）
+
+- `config.PKIConfig` は信頼する CA バンドル／CRL とローカル証明書／秘密鍵ペアを
+  warn-days とサービス紐付け付きで `security pki` 配下に保持し、検証と
+  set／human／JSON／NETCONF XML 往復に対応します。
+- `internal/pki` は PEM／DER 証明書と CRL を解析し、中間 CA を含むチェーン検証、
+  CRL 署名と `thisUpdate`／`nextUpdate` 検証、失効シリアルと期限切れ／未到達証明書の
+  拒否、鍵ペア一致、期限通知、ファイル内容による更新検出を行います。
+- `Engine.validatePKILocked` は `commit check`／コミット時に無効／期限切れ／失効 PKI を
+  拒否し、`PollPKI` は通知と更新イベントをログに記録して登録済み管理 TLS 再読み込み
+  （`webui`／`restapi` の `ReloadTLS`）と IPsec／VPN 再接続
+  （`VPPDataPlane.ReconnectVPN`）を実行します。`show security pki` は CA／証明書状態、
+  通知、再読み込みカウンタを表示します。mTLS クライアント認証も同じ pki チェーン／CRL
+  検証を使用します。
+
 ## QoS とトラフィック制御（v0.47）
 
 - `config.QoSConfig` は line-rate、既定転送クラス、転送クラス（キュー、優先度、

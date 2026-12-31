@@ -149,6 +149,24 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### PKI と証明書管理（v0.48）
+
+- `security pki` 設定として信頼する CA バンドル／CRL とローカル証明書／秘密鍵ペア
+  （`set security pki ca|local ...`）を追加し、検証と set／human／JSON／NETCONF XML
+  の表示・往復に対応しました。
+- `internal/pki` のチェーン／CRL 検証（CA／中間 CA チェーン、期限、CRL 署名／有効性、
+  失効シリアル拒否、鍵ペア一致、期限／更新状態）を追加しました。
+- `commit check`／`commit` は設定された PKI ファイルを検証し、不足、期限切れ、失効、
+  鍵不一致、壊れたチェーンの証明書／CRL を拒否します。mTLS クライアント認証も同じ
+  CRL 検証を使用します。
+- 期限通知と更新検出、`show security pki` を追加し、管理証明書更新時は新しい接続向けに
+  Web UI／REST TLS を再読み込み（`ReloadTLS`）、VPN 証明書更新時は IPsec／VPN
+  プロファイルを再接続（`VPPDataPlane.ReconnectVPN`）します。
+- チェーン／期限／失効／CRL 検証、期限通知、コミットチェック拒否、管理 TLS 再読み込み、
+  VPN 再接続、設定／NETCONF 往復のテストを追加しました。[docs/pki.ja.md](docs/pki.ja.md)
+  を参照してください。
+- 英語・日本語文書、README、ロードマップを更新し、バージョン情報を 0.48.0 に更新しました。
+
 ### QoS とトラフィック制御（v0.47）
 
 - `class-of-service` 設定としてパケット分類、転送クラス、DSCP マーキング、
@@ -820,7 +838,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.47.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

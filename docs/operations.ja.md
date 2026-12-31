@@ -155,6 +155,14 @@ VPP を再起動し、サービス／status を待って `/etc/arca-firewall/con
 影響を受けるアクティブセッション、管理アクセス喪失の可能性を含む読み取り専用の
 影響レポートを確認できます。[cli.ja.md](cli.ja.md) を参照してください。
 
+## PKI と証明書管理（v0.48）
+
+`set security pki ...` で信頼する CA／CRL とローカル証明書を設定し、
+`commit check` で検証、`show security pki` で期限通知と更新状態を確認します。
+管理証明書更新時は新しい接続向けに Web UI／REST TLS を再読み込みし、VPN 証明書
+更新時は IPsec／VPN プロファイルを再接続します。[pki.ja.md](pki.ja.md) を参照して
+ください。
+
 ## QoS とトラフィック制御（v0.47）
 
 class-of-service の分類、DSCP マーキング、ポリシング、シェーピングを設定し、

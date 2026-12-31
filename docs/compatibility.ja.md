@@ -123,6 +123,10 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.48 では `security pki` の CA／ローカル証明書設定、チェーン／CRL 検証、期限通知、
+  更新後の管理 TLS 再読み込みと VPN 再接続、`show security pki` を追加します。mTLS
+  クライアント認証は CRL 署名／期限検証を強化します。既存の設定構文は互換です。
+  [pki.ja.md](pki.ja.md) を参照してください。
 - v0.47 ではトップレベルの `class-of-service` 設定として分類、DSCP マーキング、
   ポリシング、シェーピングと `show class-of-service`／`show security qos` を追加します。
   既存の設定構文とコミット動作は互換です。[qos.ja.md](qos.ja.md) を参照してください。

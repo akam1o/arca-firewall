@@ -205,6 +205,22 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## PKI and certificate management (v0.48)
+
+- `config.PKIConfig` stores trusted CA bundles/CRLs and local certificate/key
+  pairs with warn-days and service bindings under `security pki`; validation,
+  set/human/JSON/NETCONF XML round-trips are supported.
+- `internal/pki` parses PEM/DER certificates and CRLs, verifies CA chains with
+  intermediates, validates CRL signatures and `thisUpdate`/`nextUpdate`, rejects
+  revoked serials and expired/not-yet-valid certificates, checks key-pair
+  matching, computes expiration alerts and detects file-content renewals.
+- `Engine.validatePKILocked` rejects invalid/expired/revoked PKI during
+  `commit check`/commit; `PollPKI` logs alerts and renewal events, invokes
+  registered management TLS reloaders (`webui`/`restapi` `ReloadTLS`) and
+  reconnects IPsec/VPN profiles (`VPPDataPlane.ReconnectVPN`). `show security
+  pki` reports CA/certificate status, alerts and reload counters. mTLS client
+  authentication uses the same pki chain/CRL verification.
+
 ## QoS and traffic control (v0.47)
 
 - `config.QoSConfig` stores line rate, default forwarding class, forwarding

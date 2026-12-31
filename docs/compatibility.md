@@ -133,6 +133,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.48 adds `security pki` CA/local certificate configuration, chain/CRL
+  validation, expiration alerts, management TLS reload and VPN reconnect after
+  renewal, plus `show security pki`. mTLS client authentication now enforces CRL
+  signature/expiry validation; existing configuration syntax remains compatible.
+  See [pki.md](pki.md).
 - v0.47 adds top-level `class-of-service` configuration for classification,
   DSCP marking, policing and shaping plus `show class-of-service` /
   `show security qos`. Existing configuration syntax and commit behavior remain
