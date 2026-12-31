@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.41.0
+## Status at v0.42.0
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -20,6 +20,7 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - An embedded YANG model, partial NETCONF `edit-config` updates for zones/policies/interfaces/hostname with conflict rejection, a gNMI API, and individual REST/Terraform zone and policy resources are implemented with idempotent reapplication and CLI-consistent validation; see [docs/netconf.md](docs/netconf.md), [docs/gnmi.md](docs/gnmi.md) and [docs/rest-api.md](docs/rest-api.md) (v0.39).
 - The Web UI provides structured candidate editors for policy order, address entries and NAT rules, shows candidate diff and v0.38 policy impact analysis before commit, and traces flows against committed/candidate decisions with matching sessions, session events, Suricata alerts and audit entries; see [docs/web-ui.md](docs/web-ui.md) (v0.40).
 - Release candidate validation adds `scripts/release-validation.sh` and `scripts/operational-baseline.sh candidate`, publishes automated security/compatibility results, performance baseline, HA continuity matrix and operations/upgrade/recovery procedures in [docs/release-candidate.md](docs/release-candidate.md) (v0.41).
+- Incremental VPP plugin `update` reloads preserve unaffected sessions, NAT mappings/port claims and unchanged rule/NAT counters; `VPPDataPlane.Apply`/`SyncPolicyRoutes` use incremental updates, and `show rules`/`show sessions`/`export sessions` snapshot per-shard state without holding all shard locks; see [docs/performance.md](docs/performance.md) (v0.42).
 - Multi-WAN links with health probes and policy-based routing reroute new flows according to link health and ordered policies, update the main default route, retain per-WAN table routes for pinned sessions, and document established-session, return-path and SNAT behavior; see [docs/routing.md](docs/routing.md) (v0.34).
 - A transparent bridge firewall places zone-assigned VPP interfaces in L2 bridge domains without changing host addresses or gateways, enforces zone policies and stateful sessions on bridged IPv4/IPv6 traffic, keeps VLAN subinterfaces isolated per bridge domain, and passes ARP plus IPv6 ND/ICMPv6 errors; see [docs/network.md](docs/network.md) (v0.33).
 - A read-only SNMPv3/USM agent exposes identity, HA, session, drop, NAT and configuration counters matching CLI/Prometheus data; scoped, size-limited PCAP capture and sanitized support bundles (excluding secrets and captures by default) are available; see [docs/telemetry.md](docs/telemetry.md) (v0.32).
@@ -43,13 +44,12 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - The VPP plugin splits sessions, NAT port state, rule/NAT counters and zone/screen protection into 64 lock-protected shards, preserving bidirectional session ownership via a generation-checked global session index and unique SNAT ports via a global NAT-port ownership hash; configuration reloads/CLI acquire all shard locks in order and `show rules` aggregates shard counters; see [docs/performance.md](docs/performance.md) (v0.29).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.42
+## Proposed milestones from v0.43
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.42 | Incremental data plane updates and statistics collection | Preserve unaffected sessions and NAT mappings. Reduce lock contention during statistics collection and compare loss and p99 latency during commits and session listings against v0.41. |
 | v0.43 | Management authorization and rescue configuration | Verify permissions, shared locks and secret redaction across CLI, Web UI and APIs. Save a known-good configuration with `request system configuration rescue save`, stage it with `rollback rescue` and restore management access. |
 | v0.44 | IPS evaluator and Suricata integration validation | Detect missing evaluators at `commit check` and verify alerts and forwarding behavior on failure and timeout. Test with a live Suricata instance and document coverage separately for new-flow decisions and packet and stream inspection. |
 | v0.45 | Policy regression tests | Define flows and expected permit or deny decisions. Run them against the candidate with `commit check detail`. Report the test name, expected and actual decisions and matching rule on mismatch without changing running state. |

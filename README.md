@@ -168,6 +168,21 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Incremental data plane updates and statistics collection (v0.42)
+
+- The VPP plugin now supports incremental `vppctl arca-fw update <file>` reloads:
+  unaffected sessions and NAT mappings/port claims are preserved, rule/NAT
+  counters are migrated for unchanged entries, and only sessions whose rule or
+  NAT definition was removed/changed are pruned. `VPPDataPlane.Apply` uses
+  incremental updates after the first apply and `SyncPolicyRoutes` uses them too.
+- Statistics collection (`show rules`, `show sessions`, `export sessions`) now
+  snapshots per-shard state one shard at a time and releases shard locks before
+  formatting/output instead of holding all 64 shard locks, reducing packet-path
+  lock contention during monitoring/HA sync.
+- Added plugin/dataplane tests and documented the v0.42 vs v0.41 loss/p99
+  comparison procedure in [docs/performance.md](docs/performance.md); version
+  metadata bumped to 0.42.0.
+
 ### Release candidate validation (v0.41)
 
 - Added `scripts/release-validation.sh` for host-independent release candidate
@@ -785,7 +800,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.41.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.42.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

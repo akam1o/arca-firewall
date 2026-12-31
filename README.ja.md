@@ -149,6 +149,20 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### データプレーンの差分適用と統計取得（v0.42）
+
+- VPP プラグインが差分リロード `vppctl arca-fw update <file>` に対応しました。
+  影響のないセッションと NAT 変換／ポート所有を保持し、変更のないルール／NAT の
+  カウンタを引き継ぎ、削除または定義が変更されたルール／NAT のセッションだけを
+  削除します。`VPPDataPlane.Apply` は初回以降の適用に差分更新を使用し、
+  `SyncPolicyRoutes` も差分更新を使用します。
+- 統計取得（`show rules`、`show sessions`、`export sessions`）は 64 シャードの
+  全ロックを保持せず、シャードごとにスナップショットし、整形・出力前にシャード
+  ロックを解放します。監視／HA 同期中のパケット経路のロック競合を減らします。
+- プラグイン／データプレーンのテストを追加し、v0.42 と v0.41 の損失／p99 比較手順を
+  [docs/performance.ja.md](docs/performance.ja.md) に記載しました。バージョン情報を
+  0.42.0 に更新しました。
+
 ### リリース候補検証（v0.41）
 
 - ホスト非依存のリリース候補検査（Go テスト／vet／整形、Linux amd64 クロスビルド、
@@ -729,7 +743,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.41.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.42.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

@@ -74,6 +74,33 @@ Use the same v0.12 traffic procedure below to compare worker counts before and
 after the change. The v0.12 measurements remain the recorded baseline; new lab
 numbers should be recorded on the same reference VM before claiming a speedup.
 
+## Incremental data plane updates and statistics collection (v0.42)
+
+- The VPP plugin now supports `vppctl arca-fw update <file>` in addition to
+  `load`. Both preserve unaffected sessions and NAT port claims; `update`
+  additionally migrates rule/NAT counters for unchanged rules and prunes only
+  sessions whose rule or NAT rule was removed or changed. Changed/removed NAT
+  sessions release their port claims.
+- `VPPDataPlane.Apply` uses the initial `load` for the first apply and
+  incremental `update` for subsequent applies; `SyncPolicyRoutes` also uses
+  incremental update.
+- Statistics collection (`show rules`, `show sessions`, `export sessions`) no
+  longer takes all 64 shard locks at once. `show rules` snapshots per-shard
+  counters one shard at a time; session listing/export copies each shard's
+  sessions under its own short lock and formats/outputs after unlocking.
+  Configuration reload/statistics snapshots use the plugin config lock plus
+  per-shard locks in a consistent order.
+- Comparison procedure against v0.41 on the Debian 12/13 lab hosts:
+  1. Apply the v0.41 and v0.42 candidate packages on identical firewall VMs
+     with the same VPP worker count and traffic mix.
+  2. Run the v0.12/v0.29 traffic procedure while issuing periodic policy/NAT
+     commits and repeated `arcafwctl show security flow session` queries.
+  3. Record packet loss, session-listing p99 latency and commit/reload p99
+     latency (with `operational-baseline.sh load` and `ARCA_BASELINE_TRAFFIC_CMD`
+     for the traffic window). Compare v0.42 against the v0.41 baseline under
+     the same conditions; new host numbers are not claimed from the local
+     development host.
+
 ## Lab measurements
 
 Measured on Debian 13 amd64 with the v0.12.0 package and VPP 26.10:

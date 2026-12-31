@@ -123,6 +123,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.42 では VPP プラグインの差分リロードコマンド `update <file>` と、
+  `show rules`／`show sessions`／`export sessions` のシャード別統計スナップショット
+  を追加します。`VPPDataPlane.Apply` と `SyncPolicyRoutes` は初回ロード後に `update`
+  を使用します。設定スキーマと管理 API の変更はなく、既存の `load`、セッション、
+  HA 同期形式は互換です。[performance.ja.md](performance.ja.md) を参照してください。
 - v0.41 はリリース候補検証です。`scripts/release-validation.sh`、
   `scripts/operational-baseline.sh` の `candidate` モード、検証レポート
   [release-candidate.ja.md](release-candidate.ja.md) を追加します。設定スキーマ、

@@ -133,6 +133,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.42 adds the VPP plugin `update <file>` incremental reload command and
+  per-shard statistics snapshotting in `show rules`/`show sessions`/`export
+  sessions`; `VPPDataPlane.Apply` and `SyncPolicyRoutes` use `update` after the
+  initial load. Configuration schema and management APIs are unchanged; existing
+  `load`, sessions and HA sync formats remain compatible. See
+  [performance.md](performance.md).
 - v0.41 is a release-candidate validation pass: it adds
   `scripts/release-validation.sh`, the `candidate` mode of
   `scripts/operational-baseline.sh`, and the published validation report

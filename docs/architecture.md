@@ -122,6 +122,22 @@ touching the data plane.
   same session entry, giving bidirectional translation. `TraceFlow` predicts
   pool/twice/hairpin translations.
 
+## Incremental data plane updates and statistics collection (v0.42)
+
+- The `arca_fw` plugin distinguishes full `load` from incremental `update`.
+  Reload snapshots old rule/NAT tables, copies unchanged counters on `update`,
+  and prunes only sessions whose rule key/NAT name was removed or whose rule/NAT
+  definition changed (releasing NAT port claims). Unaffected sessions, NAT
+  mappings and counters remain intact.
+- `VPPDataPlane.Apply` sends `update` after the initial applied configuration
+  and `load` for the first apply/fail-closed/recovery; `SyncPolicyRoutes` uses
+  incremental update.
+- `show rules`, `show sessions` and `export sessions` avoid all-shard locks:
+  rule/NAT counters are aggregated per shard under short per-shard locks, and
+  sessions are copied per shard then formatted/output after unlocking.
+  Configuration reload and counter snapshots use the plugin config lock and
+  shard locks in a consistent order.
+
 ## Web UI editors and traffic analysis (v0.40)
 
 - `internal/webui` adds structured candidate editor endpoints
