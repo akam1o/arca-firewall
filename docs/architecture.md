@@ -205,6 +205,23 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## QoS and traffic control (v0.47)
+
+- `config.QoSConfig` stores line rate, default forwarding class, forwarding
+  classes (queue, priority, DSCP marking, shaper, policer, queue limit) and
+  classifiers (protocol, destination port, CIDR addresses, DSCP, target class)
+  under `class-of-service`; validation and set/human/JSON/NETCONF XML
+  round-trips are supported.
+- `internal/qos.Engine` snapshots the config, classifies packets in sorted
+  classifier order, applies egress DSCP marking/preservation, enforces
+  per-class token-bucket policing, bounds per-class queues, shapes by per-class
+  rate capped by line rate, and schedules ready classes by priority. `Process`
+  returns per-packet results and per-class throughput/latency/drop/DSCP reports.
+- Daemon `show class-of-service` (`show security qos` alias) prints configured
+  classes/classifiers and `Engine.RunQoSSimulation` evaluates packets against
+  the active config without changing state. VPP dataplane QoS offload is not
+  implemented; the Go engine is the enforcement/reporting model.
+
 ## DHCP and IPv6 addressing (v0.46)
 
 - `config.ServicesConfig` stores DHCPv4 servers/relays/clients, DHCPv6-PD

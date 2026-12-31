@@ -133,6 +133,10 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.47 adds top-level `class-of-service` configuration for classification,
+  DSCP marking, policing and shaping plus `show class-of-service` /
+  `show security qos`. Existing configuration syntax and commit behavior remain
+  compatible; see [qos.md](qos.md).
 - v0.46 adds `system services` DHCPv4 (server/relay/client), DHCPv6-PD and
   router-advertisement configuration plus `show system dhcp` and `show system
   router-advertisement`. Existing configuration syntax and commit behavior

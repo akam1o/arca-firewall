@@ -1,0 +1,87 @@
+# QoS and traffic control (v0.47)
+
+English | [日本語](qos.ja.md)
+
+arca-firewall configures class-of-service classification, DSCP marking,
+policing and shaping. The Go QoS engine evaluates the configuration against
+packet streams, classifies and remarks packets, enforces token-bucket policing
+and per-class shaping, and schedules classes by priority to report per-class
+throughput, latency, drops and egress DSCP values under congestion.
+
+## Configuration
+
+```
+set class-of-service line-rate 1000
+set class-of-service default-forwarding-class best-effort
+set class-of-service forwarding-class best-effort queue 0 priority 0 dscp 10 rate 200 burst 8000 queue-limit 6000
+set class-of-service forwarding-class voice queue 1 priority 7 dscp 46
+set class-of-service classifier bulk-tcp protocol tcp destination-port 443 forwarding-class best-effort
+set class-of-service classifier voice-udp protocol udp destination-port 5060 forwarding-class voice
+```
+
+- `line-rate <kbps>` is the shared egress serialization rate (default
+  `1000000` kbps).
+- `default-forwarding-class <name>` selects the class for unmatched packets
+  (default implicit `best-effort` with queue 0, priority 0, no marking or
+  limits).
+- `forwarding-class <name>`:
+  - `queue <0-7>` and `priority <0-7>` select the queue and scheduling
+    priority (higher priority wins when classes are ready together).
+  - `dscp <0-63>` marks egress packets in the class; if omitted the incoming
+    DSCP is preserved.
+  - `rate <kbps> [burst <bytes>]` enables per-class shaping; `queue-limit
+    <bytes>` bounds queued bytes (default `65536`).
+  - `police-rate <kbps> [police-burst <bytes>]` enables ingress token-bucket
+    policing; excess packets are dropped with reason `police`.
+- `classifier <name>` matches in sorted-name order using optional `protocol
+  <any|tcp|udp|icmp|icmpv6>`, `destination-port <port>`, `source-address
+  <cidr>`, `destination-address <cidr>`, `dscp <0-63>` and assigns
+  `forwarding-class <name>`.
+
+Use `delete class-of-service ...` to remove classifiers, forwarding classes or
+reset line rate/default class. `commit check`/`commit` validate names,
+ranges, CIDR addresses, protocol/port combinations and forwarding-class
+references. Configuration round-trips through set/human rendering, JSON and
+NETCONF XML.
+
+## Behavior
+
+- **Classification and marking**: first matching classifier wins; the class
+  DSCP marking is applied to the egress packet (or incoming DSCP is preserved).
+- **Policing**: per-class token bucket with capacity `police-burst` bytes,
+  refilled at `police-rate` kbps; packets without enough tokens are dropped.
+- **Shaping**: per-class queue drained at `rate` kbps (capped by line rate);
+  packets exceeding `queue-limit` are tail-dropped with reason `queue`.
+- **Scheduling**: when multiple classes are ready, the higher priority class is
+  transmitted first; lower-priority traffic queues and its latency increases.
+- **Reports**: `qos.Engine.Process` returns per-packet results (class, input
+  and output DSCP, drop reason, departure and latency) and per-class reports
+  (packets in/out, policer/queue drops, bytes, average/max latency,
+  throughput and DSCP counts).
+
+## Status
+
+```
+arca-fw> show class-of-service
+arca-fw> show security qos
+```
+
+Both commands print the configured line rate, default class, forwarding
+classes (queue, priority, marking, shaper, policer, queue limit) and
+classifiers. `Engine.RunQoSSimulation` runs packets against the active
+configuration without changing runtime state.
+
+## Test coverage and limitations
+
+- `internal/qos` tests verify under congestion: bulk shaping near the configured
+  rate, queue tail drops, priority scheduling keeping voice latency low,
+  token-bucket policing and refill after time, classifier matching and egress
+  DSCP marking/preservation.
+- `internal/config`, `internal/daemon` and `internal/netconf` tests verify
+  parsing, validation, rendering/round-trip, NETCONF XML, status commands and
+  daemon simulation results.
+- QoS classification/policing/shaping/scheduling is implemented in the Go
+  control-plane QoS engine. VPP dataplane QoS offload (hardware/plugin queueing
+  and policing) is not implemented in this release; host-independent validation
+  verifies the engine's per-class throughput, latency, drops and egress DSCP
+  values rather than on-wire VPP queues.

@@ -160,6 +160,13 @@ Before applying policy changes, `commit check detail` provides a read-only impac
 report covering test-flow decision changes, affected active sessions and
 potential loss of management access; see [cli.md](cli.md).
 
+## QoS and traffic control (v0.47)
+
+Configure class-of-service classification, DSCP marking, policing and shaping,
+validate with `commit check`, and inspect with `show class-of-service`. Use
+`Engine.RunQoSSimulation` in tests/tooling to evaluate per-class throughput,
+latency, drops and egress DSCP under congestion. See [qos.md](qos.md).
+
 ## DHCP and IPv6 addressing (v0.46)
 
 Configure DHCPv4 roles, DHCPv6-PD and router advertisements under

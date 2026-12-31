@@ -149,6 +149,23 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### QoS とトラフィック制御（v0.47）
+
+- `class-of-service` 設定としてパケット分類、転送クラス、DSCP マーキング、
+  トークンバケットポリシング、クラス別シェーピング（`set class-of-service ...`）を
+  追加し、検証と set／human／JSON／NETCONF XML の表示・往復に対応しました。
+- `internal/qos` エンジンを追加し、分類と DSCP 書き換え、受信ポリシング、キュー上限付き
+  クラス別シェーピング、優先度スケジューリングを実行して、混雑時のクラス別
+  スループット、遅延、破棄、送出 DSCP 値をレポートします。
+- `show class-of-service`（と `show security qos` エイリアス）および稼働設定に対する
+  読み取り専用パケット評価の `Engine.RunQoSSimulation` を追加しました。
+- 設定速度付近のシェーピング、キューのテール破棄、優先度スケジューリング／遅延、
+  トークンバケットポリシング／補充、クラシファイア一致、DSCP マーキング／保持、
+  設定・NETCONF 往復、デーモン状態表示のテストを追加しました。[docs/qos.ja.md](docs/qos.ja.md)
+  を参照してください。
+- 英語・日本語文書、README、ロードマップを更新し、バージョン情報を 0.47.0 に
+  更新しました。
+
 ### DHCP と IPv6 アドレッシング（v0.46）
 
 - `system services` 設定として DHCPv4 サーバー・リレイ・クライアント、DHCPv6-PD
@@ -803,7 +820,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.46.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.47.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

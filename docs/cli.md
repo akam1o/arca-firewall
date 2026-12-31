@@ -268,6 +268,20 @@ prefixed with the current context before being applied. The output of
 `show configuration | display set` can be loaded back and preserves policy
 order, activation state and decisions.
 
+## QoS and traffic control (v0.47)
+
+```
+set class-of-service line-rate <kbps>
+set class-of-service default-forwarding-class <name>
+set class-of-service forwarding-class <name> [queue <0-7>] [priority <0-7>] [dscp <0-63>] [rate <kbps>] [burst <bytes>] [police-rate <kbps>] [police-burst <bytes>] [queue-limit <bytes>]
+set class-of-service classifier <name> [protocol <any|tcp|udp|icmp|icmpv6>] [destination-port <port>] [source-address <cidr>] [destination-address <cidr>] [dscp <0-63>] forwarding-class <name>
+delete class-of-service ...
+show class-of-service
+show security qos
+```
+
+See [qos.md](qos.md) for marking, policing, shaping and scheduling behavior.
+
 ## DHCP and IPv6 services (v0.46)
 
 ```

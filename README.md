@@ -168,6 +168,26 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### QoS and traffic control (v0.47)
+
+- Added `class-of-service` configuration for packet classification, forwarding
+  classes, DSCP marking, token-bucket policing and per-class shaping
+  (`set class-of-service ...`), with validation, set/human/JSON/NETCONF XML
+  rendering and round-trip support.
+- Added the `internal/qos` engine that classifies and remarks packets, enforces
+  ingress policing and per-class shaping with queue limits, schedules classes by
+  priority, and reports per-class throughput, latency, drops and egress DSCP
+  values under congestion.
+- Added `show class-of-service` (and `show security qos` alias) plus
+  `Engine.RunQoSSimulation` for read-only packet evaluation against the active
+  configuration.
+- Added tests covering shaping near the configured rate, queue tail drops,
+  priority scheduling/latency, token-bucket policing/refill, classifier
+  matching, DSCP marking/preservation, config/NETCONF round-trip and daemon
+  status; see [docs/qos.md](docs/qos.md).
+- Updated English/Japanese docs, README and roadmap; version metadata bumped to
+  0.47.0.
+
 ### DHCP and IPv6 addressing (v0.46)
 
 - Added `system services` configuration for DHCPv4 servers, relays and clients,
@@ -867,7 +887,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.46.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.47.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

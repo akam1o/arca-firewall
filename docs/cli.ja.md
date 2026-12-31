@@ -255,6 +255,21 @@ show security policies | match allow | except allow-http\s | count
 `show configuration | display set` の出力は読み戻せ、ポリシー順序・有効状態・判定結果が
 保持されます。
 
+## QoS とトラフィック制御（v0.47）
+
+```
+set class-of-service line-rate <kbps>
+set class-of-service default-forwarding-class <name>
+set class-of-service forwarding-class <name> [queue <0-7>] [priority <0-7>] [dscp <0-63>] [rate <kbps>] [burst <bytes>] [police-rate <kbps>] [police-burst <bytes>] [queue-limit <bytes>]
+set class-of-service classifier <name> [protocol <any|tcp|udp|icmp|icmpv6>] [destination-port <port>] [source-address <cidr>] [destination-address <cidr>] [dscp <0-63>] forwarding-class <name>
+delete class-of-service ...
+show class-of-service
+show security qos
+```
+
+マーキング、ポリシング、シェーピング、スケジューリング動作は [qos.ja.md](qos.ja.md) を
+参照してください。
+
 ## DHCP と IPv6 サービス（v0.46）
 
 ```

@@ -185,6 +185,21 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## QoS とトラフィック制御（v0.47）
+
+- `config.QoSConfig` は line-rate、既定転送クラス、転送クラス（キュー、優先度、
+  DSCP マーキング、シェーパ、ポリサー、キュー上限）、クラシファイア（プロトコル、
+  宛先ポート、CIDR、DSCP、対象クラス）を `class-of-service` 配下に保持し、検証と
+  set／human／JSON／NETCONF XML の往復に対応します。
+- `internal/qos.Engine` は設定をスナップショットし、クラシファイアを名前順に評価して
+  分類し、送出 DSCP マーキング／保持、クラス別トークンバケットポリシング、キュー上限、
+  line-rate 上限付きクラス別シェーピング、優先度スケジューリングを実行します。
+  `Process` はパケット別結果とクラス別スループット／遅延／破棄／DSCP レポートを返します。
+- デーモンの `show class-of-service`（`show security qos` エイリアス）は設定済み
+  クラス／クラシファイアを表示し、`Engine.RunQoSSimulation` は稼働設定に対して
+  状態を変更せずパケットを評価します。VPP データプレーンの QoS オフロードは未実装で、
+  Go エンジンを強制・レポートモデルとして使用します。
+
 ## DHCP と IPv6 アドレッシング（v0.46）
 
 - `config.ServicesConfig` は DHCPv4 サーバー／リレイ／クライアント、DHCPv6-PD

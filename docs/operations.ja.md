@@ -155,6 +155,13 @@ VPP を再起動し、サービス／status を待って `/etc/arca-firewall/con
 影響を受けるアクティブセッション、管理アクセス喪失の可能性を含む読み取り専用の
 影響レポートを確認できます。[cli.ja.md](cli.ja.md) を参照してください。
 
+## QoS とトラフィック制御（v0.47）
+
+class-of-service の分類、DSCP マーキング、ポリシング、シェーピングを設定し、
+`commit check` で検証、`show class-of-service` で確認します。混雑時のクラス別
+スループット、遅延、破棄、送出 DSCP はテスト／ツールから
+`Engine.RunQoSSimulation` で評価できます。[qos.ja.md](qos.ja.md) を参照してください。
+
 ## DHCP と IPv6 アドレッシング（v0.46）
 
 `system services` 配下で DHCPv4 の各ロール、DHCPv6-PD、ルーター広告を設定し、
