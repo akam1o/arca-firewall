@@ -24,12 +24,12 @@ type ServerConfig struct {
 
 // Lease is one active DHCPv4 lease.
 type Lease struct {
-	ClientID    string
-	IP          net.IP
-	Hostname    string
-	AllocatedAt time.Time
-	ExpiresAt   time.Time
-	Renewals    int
+	ClientID    string    `json:"client_id"`
+	IP          net.IP    `json:"ip"`
+	Hostname    string    `json:"hostname,omitempty"`
+	AllocatedAt time.Time `json:"allocated_at"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	Renewals    int       `json:"renewals,omitempty"`
 }
 
 // Server implements a deterministic DHCPv4 address pool with allocation and
@@ -313,3 +313,27 @@ func (s *Server) Stats() (allocations, renewals, acks, naks, discovers, releases
 
 // Config returns the server configuration.
 func (s *Server) Config() ServerConfig { return s.cfg }
+
+// RestoreLeases loads persisted leases into a fresh server, skipping expired or
+// out-of-pool entries and duplicate addresses.
+func (s *Server) RestoreLeases(leases []Lease) {
+	now := s.now()
+	s.purge(now)
+	for _, lease := range leases {
+		if lease.ClientID == "" || lease.IP == nil || lease.IP.To4() == nil {
+			continue
+		}
+		if !now.Before(lease.ExpiresAt) || !s.inPool(lease.IP) {
+			continue
+		}
+		ip := append(net.IP(nil), lease.IP.To4()...)
+		if _, used := s.byIP[ip.String()]; used {
+			continue
+		}
+		cp := lease
+		cp.IP = ip
+		s.leases[cp.ClientID] = &cp
+		s.byIP[ip.String()] = cp.ClientID
+		s.allocations++
+	}
+}

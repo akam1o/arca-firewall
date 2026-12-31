@@ -48,6 +48,7 @@ type persistentState struct {
 	AuditLog    []AuditEntry                `json:"audit_log,omitempty"`
 	AuditSeq    uint64                      `json:"audit_seq,omitempty"`
 	ThreatFeeds map[string]*ThreatFeedState `json:"threat_feeds,omitempty"`
+	DHCP        *dhcp.Snapshot              `json:"dhcp,omitempty"`
 }
 
 // Engine owns all configuration state.
@@ -115,6 +116,7 @@ type Engine struct {
 	RouteChangesTotal          uint64
 	WANMonitor                 *routing.WANMonitor
 	DHCPRuntime                *dhcp.Runtime
+	dhcpRestore                *dhcp.Snapshot
 	PKIManager                 *pki.Manager
 	LastPKIReport              pki.Report
 	pkiReloaders               []pkiReloader
@@ -432,6 +434,9 @@ func (e *Engine) load() error {
 		if st.ThreatFeeds != nil {
 			e.ThreatFeeds = st.ThreatFeeds
 		}
+		if st.DHCP != nil {
+			e.dhcpRestore = st.DHCP
+		}
 		return nil
 	}
 	if !os.IsNotExist(err) {
@@ -463,7 +468,14 @@ func (e *Engine) persistLocked() error {
 		cp.Entries = append([]string(nil), v.Entries...)
 		feedCopy[k] = &cp
 	}
-	st := persistentState{Committed: e.Committed, Candidate: e.Candidate, Pending: e.Pending, Revisions: e.Revisions, AuditLog: e.AuditLog, AuditSeq: e.auditSeq, ThreatFeeds: feedCopy}
+	var dhcpSnap *dhcp.Snapshot
+	if e.DHCPRuntime != nil {
+		snap := e.DHCPRuntime.Snapshot()
+		if len(snap.ServerLeases) > 0 || len(snap.PDPrefixes) > 0 {
+			dhcpSnap = &snap
+		}
+	}
+	st := persistentState{Committed: e.Committed, Candidate: e.Candidate, Pending: e.Pending, Revisions: e.Revisions, AuditLog: e.AuditLog, AuditSeq: e.auditSeq, ThreatFeeds: feedCopy, DHCP: dhcpSnap}
 	if err := os.MkdirAll(filepath.Dir(e.StatePath), 0755); err != nil {
 		return err
 	}

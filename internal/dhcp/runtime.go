@@ -327,3 +327,53 @@ func (r *Runtime) Services() *config.ServicesConfig {
 	}
 	return cloneServices(r.services)
 }
+
+// Snapshot is the persistent runtime state for DHCPv4 leases and DHCPv6-PD
+// delegated prefixes.
+type Snapshot struct {
+	ServerLeases map[string][]Lease  `json:"server_leases,omitempty"`
+	PDPrefixes   map[string][]Prefix `json:"pd_prefixes,omitempty"`
+}
+
+// Snapshot captures active leases and delegated prefixes.
+func (r *Runtime) Snapshot() Snapshot {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	snap := Snapshot{}
+	for name, srv := range r.servers {
+		leases := srv.Leases()
+		if len(leases) > 0 {
+			if snap.ServerLeases == nil {
+				snap.ServerLeases = map[string][]Lease{}
+			}
+			snap.ServerLeases[name] = leases
+		}
+	}
+	for name, c := range r.pdClients {
+		prefixes := c.DelegatedPrefixes()
+		if len(prefixes) > 0 {
+			if snap.PDPrefixes == nil {
+				snap.PDPrefixes = map[string][]Prefix{}
+			}
+			snap.PDPrefixes[name] = prefixes
+		}
+	}
+	return snap
+}
+
+// Restore loads persisted leases and delegated prefixes into the configured
+// runtime after Apply. Expired leases are ignored.
+func (r *Runtime) Restore(snap Snapshot) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name, leases := range snap.ServerLeases {
+		if srv := r.servers[name]; srv != nil {
+			srv.RestoreLeases(leases)
+		}
+	}
+	for name, prefixes := range snap.PDPrefixes {
+		if c := r.pdClients[name]; c != nil {
+			c.RestorePrefixes(prefixes)
+		}
+	}
+}

@@ -41,10 +41,10 @@ type DHCPv6Message struct {
 
 // Prefix is a delegated IPv6 prefix with lifetimes in seconds.
 type Prefix struct {
-	Prefix    net.IP
-	PrefixLen int
-	Preferred uint32
-	Valid     uint32
+	Prefix    net.IP `json:"prefix"`
+	PrefixLen int    `json:"prefix_len"`
+	Preferred uint32 `json:"preferred,omitempty"`
+	Valid     uint32 `json:"valid,omitempty"`
 }
 
 // Marshal serializes a DHCPv6 message.
@@ -327,6 +327,30 @@ func clonePrefixes(in []Prefix) []Prefix {
 
 // DelegatedPrefixes returns the currently delegated prefixes.
 func (c *PDClient) DelegatedPrefixes() []Prefix { return clonePrefixes(c.prefixes) }
+
+// RestorePrefixes restores persisted delegated prefixes after a restart and
+// schedules the next renewal from the configured renew-time or prefix lifetime.
+func (c *PDClient) RestorePrefixes(prefixes []Prefix) {
+	if len(prefixes) == 0 {
+		return
+	}
+	c.prefixes = clonePrefixes(prefixes)
+	valid := uint32(0)
+	for _, p := range c.prefixes {
+		if p.Valid > valid {
+			valid = p.Valid
+		}
+	}
+	if valid == 0 {
+		valid = 3600
+	}
+	c.t1 = time.Duration(valid) * time.Second / 2
+	if c.cfg.RenewTime > 0 {
+		c.t1 = c.cfg.RenewTime
+	}
+	c.lastUpdate = c.now()
+	c.renewAt = c.lastUpdate.Add(c.t1)
+}
 
 // DueForRenewal reports whether the delegation renewal time was reached.
 func (c *PDClient) DueForRenewal() bool {

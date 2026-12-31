@@ -14,13 +14,27 @@ func (e *Engine) syncDHCPRuntimeLocked() {
 	}
 	e.DHCPRuntime.SetClock(e.now)
 	e.DHCPRuntime.Apply(e.activeConfigLocked())
+	if e.dhcpRestore != nil {
+		e.DHCPRuntime.Restore(*e.dhcpRestore)
+		e.dhcpRestore = nil
+	}
+}
+
+func (e *Engine) persistDHCPLocked() {
+	if err := e.persistLocked(); err != nil {
+		e.Logger.Printf("persist DHCP state: %v", err)
+	}
 }
 
 // HandleDHCPv4Server processes one DHCPv4 request against a configured server.
 func (e *Engine) HandleDHCPv4Server(name string, msg dhcp.Message) (*dhcp.Message, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.DHCPRuntime.HandleServer(name, msg)
+	reply, err := e.DHCPRuntime.HandleServer(name, msg)
+	if err == nil {
+		e.persistDHCPLocked()
+	}
+	return reply, err
 }
 
 // ForwardDHCPv4Relay forwards a client message through a configured relay.
@@ -55,7 +69,11 @@ func (e *Engine) RenewDHCPv6PD(name string) (dhcp.DHCPv6Message, error) {
 func (e *Engine) HandleDHCPv6PD(name string, msg dhcp.DHCPv6Message) (*dhcp.DHCPv6Message, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.DHCPRuntime.HandlePDClient(name, msg)
+	next, err := e.DHCPRuntime.HandlePDClient(name, msg)
+	if err == nil {
+		e.persistDHCPLocked()
+	}
+	return next, err
 }
 
 // RouterAdvertisement returns the current router advertisement for an interface.
