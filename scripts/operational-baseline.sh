@@ -7,12 +7,15 @@
 #   sudo scripts/operational-baseline.sh recovery
 #   sudo scripts/operational-baseline.sh upgrade /path/to/arca-firewall_X.deb
 #   sudo scripts/operational-baseline.sh downgrade /path/to/arca-firewall_Y.deb
+#   sudo scripts/operational-baseline.sh candidate [upgrade.deb [downgrade.deb]]
 #
 # Environment:
 #   ARCA_BASELINE_DURATION   load duration in seconds (default 10)
 #   ARCA_BASELINE_WORKERS    concurrent CLI workers for load (default 4)
 #   ARCA_BASELINE_TRAFFIC_CMD optional shell command run during load to generate traffic
 #   ARCA_BASELINE_SKIP_VPP   set to 1 to skip VPP restart in recovery
+#   ARCA_BASELINE_CANDIDATE_UPGRADE   optional .deb used by candidate mode
+#   ARCA_BASELINE_CANDIDATE_DOWNGRADE optional .deb used by candidate mode
 #   ARCA_BASELINE_OUTPUT     append results to this file
 #   ARCA_METRICS_URL         Prometheus endpoint (default http://127.0.0.1:9101/metrics)
 set -euo pipefail
@@ -237,14 +240,31 @@ run_package_change() {
   say "${action}: PASS"
 }
 
+run_candidate() {
+  local upgrade_deb="${1:-${ARCA_BASELINE_CANDIDATE_UPGRADE:-}}"
+  local downgrade_deb="${2:-${ARCA_BASELINE_CANDIDATE_DOWNGRADE:-}}"
+  say "candidate: starting v0.26 operational baseline sequence"
+  check_health
+  run_load
+  run_recovery
+  if [ -n "$upgrade_deb" ]; then
+    run_package_change upgrade "$upgrade_deb"
+    if [ -n "$downgrade_deb" ]; then
+      run_package_change downgrade "$downgrade_deb"
+    fi
+  fi
+  say "candidate: PASS"
+}
+
 case "$MODE" in
   check) check_health ;;
   load) run_load ;;
   recovery) run_recovery ;;
   upgrade) run_package_change upgrade "$ARG" ;;
   downgrade) run_package_change downgrade "$ARG" ;;
+  candidate) run_candidate "${2:-}" "${3:-}" ;;
   *)
-    echo "usage: $0 check|load|recovery|upgrade <deb>|downgrade <deb>" >&2
+    echo "usage: $0 check|load|recovery|upgrade <deb>|downgrade <deb>|candidate [upgrade.deb [downgrade.deb]]" >&2
     exit 2
     ;;
 esac
