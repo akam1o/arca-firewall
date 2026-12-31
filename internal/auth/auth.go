@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/akam1o/arca-firewall/internal/config"
+	"github.com/akam1o/arca-firewall/internal/pki"
 )
 
 // Identity is an authenticated caller mapped to an RBAC role and optional
@@ -307,30 +308,19 @@ func loadCertPool(path string) (*x509.CertPool, error) {
 }
 
 func verifyClientCert(cfg config.Config, cert *x509.Certificate) error {
-	pool, err := loadCertPool(cfg.Auth.MTLS.CAFile)
+	roots, err := pki.LoadCertificatesFile(cfg.Auth.MTLS.CAFile)
 	if err != nil {
 		return err
 	}
-	opts := x509.VerifyOptions{
-		Roots:         pool,
-		Intermediates: x509.NewCertPool(),
-		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-	}
-	if _, err := cert.Verify(opts); err != nil {
-		return fmt.Errorf("client certificate verification failed: %w", err)
-	}
+	var crls []*x509.RevocationList
 	if cfg.Auth.MTLS.CRLFile != "" {
-		data, err := os.ReadFile(cfg.Auth.MTLS.CRLFile)
-		if err != nil {
-			return fmt.Errorf("read CRL file: %w", err)
-		}
-		revoked, err := parseRevocationList(data)
+		crls, err = pki.LoadCRLsFile(cfg.Auth.MTLS.CRLFile)
 		if err != nil {
 			return err
 		}
-		if revoked(cert.SerialNumber) {
-			return fmt.Errorf("client certificate serial %s is revoked", cert.SerialNumber.Text(16))
-		}
+	}
+	if err := pki.VerifyCertificate(cert, roots, nil, crls, x509.ExtKeyUsageClientAuth, time.Now()); err != nil {
+		return fmt.Errorf("client certificate verification failed: %w", err)
 	}
 	return nil
 }

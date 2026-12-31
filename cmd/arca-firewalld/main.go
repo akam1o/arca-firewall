@@ -152,6 +152,19 @@ func main() {
 		}
 	}
 
+	engine.AddPKIReloader("web", func() error {
+		if webServer == nil {
+			return nil
+		}
+		return webServer.ReloadTLS()
+	})
+	engine.AddPKIReloader("rest", func() error {
+		if restServer == nil {
+			return nil
+		}
+		return restServer.ReloadTLS()
+	})
+
 	var metricsServer *http.Server
 	if *metricsAddr != "" {
 		mux := http.NewServeMux()
@@ -198,6 +211,7 @@ func main() {
 				if ticks%5 == 0 {
 					engine.RefreshDynamic()
 					engine.RecoverInterfaces()
+					engine.PollPKI()
 				}
 			case <-stopMonitor:
 				return

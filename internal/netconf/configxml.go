@@ -56,6 +56,7 @@ type XMLConfig struct {
 	PolicyTests         XMLPolicyTests         `xml:"policy-tests"`
 	Services            *XMLServices           `xml:"services,omitempty"`
 	QoS                 *XMLQoS                `xml:"class-of-service,omitempty"`
+	PKI                 *XMLPKI                `xml:"pki,omitempty"`
 	Routing             *XMLRouting            `xml:"routing,omitempty"`
 	Management          *XMLManagement         `xml:"management,omitempty"`
 	Flow                XMLFlow                `xml:"flow"`
@@ -138,6 +139,26 @@ type XMLQoS struct {
 	DefaultForwardingClass string                  `xml:"default-forwarding-class,attr,omitempty"`
 	ForwardingClasses      []XMLQoSForwardingClass `xml:"forwarding-class,omitempty"`
 	Classifiers            []XMLQoSClassifier      `xml:"classifier,omitempty"`
+}
+
+type XMLPKICA struct {
+	Name            string `xml:"name,attr"`
+	CertificateFile string `xml:"certificate-file,attr"`
+	CRLFile         string `xml:"crl-file,attr,omitempty"`
+	WarnDays        int    `xml:"warn-days,attr,omitempty"`
+}
+type XMLPKICertificate struct {
+	Name            string   `xml:"name,attr"`
+	CertificateFile string   `xml:"certificate-file,attr"`
+	PrivateKeyFile  string   `xml:"private-key-file,attr"`
+	CA              string   `xml:"ca,attr,omitempty"`
+	CRLFile         string   `xml:"crl-file,attr,omitempty"`
+	WarnDays        int      `xml:"warn-days,attr,omitempty"`
+	Services        []string `xml:"service,omitempty"`
+}
+type XMLPKI struct {
+	CAs          []XMLPKICA          `xml:"ca,omitempty"`
+	Certificates []XMLPKICertificate `xml:"local,omitempty"`
 }
 
 type XMLSuricata struct {
@@ -1351,6 +1372,22 @@ func ConfigToXML(c config.Config) XMLConfig {
 		}
 		x.QoS = xq
 	}
+	if c.PKI != nil && !c.PKI.Empty() {
+		xp := &XMLPKI{}
+		for _, name := range sortedMapKeysGeneric(c.PKI.CAs) {
+			ca := c.PKI.CAs[name]
+			if ca != nil {
+				xp.CAs = append(xp.CAs, XMLPKICA{Name: name, CertificateFile: ca.CertificateFile, CRLFile: ca.CRLFile, WarnDays: ca.WarnDays})
+			}
+		}
+		for _, name := range sortedMapKeysGeneric(c.PKI.Certificates) {
+			cert := c.PKI.Certificates[name]
+			if cert != nil {
+				xp.Certificates = append(xp.Certificates, XMLPKICertificate{Name: name, CertificateFile: cert.CertificateFile, PrivateKeyFile: cert.PrivateKeyFile, CA: cert.CA, CRLFile: cert.CRLFile, WarnDays: cert.WarnDays, Services: append([]string(nil), cert.Services...)})
+			}
+		}
+		x.PKI = xp
+	}
 	if c.Routing != nil {
 		r := c.Routing
 		xr := &XMLRouting{FRR: XMLFRR{Enabled: r.FRR.Enabled, ConfigFile: r.FRR.ConfigFile, ReloadCommand: r.FRR.ReloadCommand, DisableRouteSync: r.FRR.DisableRouteSync}, RouterID: r.RouterID}
@@ -1742,6 +1779,22 @@ func ConfigFromXML(x XMLConfig) config.Config {
 			}
 		}
 		c.QoS = q
+	}
+	if x.PKI != nil {
+		pk := &config.PKIConfig{}
+		if len(x.PKI.CAs) > 0 {
+			pk.CAs = map[string]*config.PKICA{}
+			for _, ca := range x.PKI.CAs {
+				pk.CAs[ca.Name] = &config.PKICA{CertificateFile: ca.CertificateFile, CRLFile: ca.CRLFile, WarnDays: ca.WarnDays}
+			}
+		}
+		if len(x.PKI.Certificates) > 0 {
+			pk.Certificates = map[string]*config.PKICertificate{}
+			for _, cert := range x.PKI.Certificates {
+				pk.Certificates[cert.Name] = &config.PKICertificate{CertificateFile: cert.CertificateFile, PrivateKeyFile: cert.PrivateKeyFile, CA: cert.CA, CRLFile: cert.CRLFile, WarnDays: cert.WarnDays, Services: append([]string(nil), cert.Services...)}
+			}
+		}
+		c.PKI = pk
 	}
 	if len(x.PolicyTests.Test) > 0 {
 		c.PolicyTests = map[string]config.PolicyTest{}

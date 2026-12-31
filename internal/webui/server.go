@@ -100,6 +100,8 @@ type Server struct {
 	httpSrv  *http.Server
 	listener net.Listener
 	authSvc  *auth.Service
+	tlsMu    sync.Mutex
+	tlsCfg   *tls.Config
 
 	mu       sync.Mutex
 	sessions map[string]*webSession
@@ -137,6 +139,40 @@ func (s *Server) Handler() http.Handler { return s.mux }
 // SetAuthService enables external authentication, API tokens and mTLS.
 func (s *Server) SetAuthService(svc *auth.Service) { s.authSvc = svc }
 
+func (s *Server) loadTLSConfig() (*tls.Config, error) {
+	cert, err := tls.LoadX509KeyPair(s.cfg.CertFile, s.cfg.KeyFile)
+	if err != nil {
+		return nil, err
+	}
+	tlsCfg := &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS12,
+	}
+	if s.authSvc != nil {
+		pool, ok, err := s.authSvc.MTLSClientCAs()
+		if err != nil {
+			return nil, fmt.Errorf("load mTLS CA: %w", err)
+		}
+		if ok {
+			tlsCfg = auth.TLSClientAuthConfig(tlsCfg, pool)
+		}
+	}
+	return tlsCfg, nil
+}
+
+// ReloadTLS reloads the server certificate and mTLS client CA/CRL settings for
+// new connections without restarting the listener.
+func (s *Server) ReloadTLS() error {
+	cfg, err := s.loadTLSConfig()
+	if err != nil {
+		return err
+	}
+	s.tlsMu.Lock()
+	s.tlsCfg = cfg
+	s.tlsMu.Unlock()
+	return nil
+}
+
 // Start validates TLS/auth configuration, listens and serves HTTPS.
 func (s *Server) Start() error {
 	if strings.TrimSpace(s.cfg.Addr) == "" {
@@ -148,28 +184,30 @@ func (s *Server) Start() error {
 	if len(s.cfg.Users) == 0 && (s.authSvc == nil || !s.authSvc.Configured()) {
 		return fmt.Errorf("web authentication users are required")
 	}
-	cert, err := tls.LoadX509KeyPair(s.cfg.CertFile, s.cfg.KeyFile)
+	tlsCfg, err := s.loadTLSConfig()
 	if err != nil {
 		return fmt.Errorf("load web TLS certificate: %w", err)
 	}
-	tlsCfg := &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS12,
-	}
-	if s.authSvc != nil {
-		pool, ok, err := s.authSvc.MTLSClientCAs()
-		if err != nil {
-			return fmt.Errorf("load mTLS CA: %w", err)
+	s.tlsMu.Lock()
+	s.tlsCfg = tlsCfg
+	s.tlsMu.Unlock()
+	listenerCfg := tlsCfg.Clone()
+	listenerCfg.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		s.tlsMu.Lock()
+		base := s.tlsCfg
+		s.tlsMu.Unlock()
+		if base == nil {
+			return nil, nil
 		}
-		if ok {
-			tlsCfg = auth.TLSClientAuthConfig(tlsCfg, pool)
-		}
+		cp := base.Clone()
+		cp.GetConfigForClient = nil
+		return cp, nil
 	}
 	ln, err := net.Listen("tcp", s.cfg.Addr)
 	if err != nil {
 		return err
 	}
-	tlsLn := tls.NewListener(ln, tlsCfg)
+	tlsLn := tls.NewListener(ln, listenerCfg)
 	s.listener = tlsLn
 	s.httpSrv = &http.Server{
 		Handler:           s.mux,

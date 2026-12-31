@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	securityTargets     = []string{"zones", "policies", "regression-test", "address-book", "nat", "ike", "ipsec", "wireguard", "nat64", "nptv6", "cgnat", "flow", "schedules", "threat-feed", "screen"}
+	securityTargets     = []string{"zones", "policies", "regression-test", "address-book", "nat", "ike", "ipsec", "wireguard", "nat64", "nptv6", "cgnat", "flow", "schedules", "threat-feed", "screen", "pki"}
 	securityZoneTargets = []string{"security-zone"}
 	interfaceKeywords   = []string{"interfaces", "interface"}
 	matchKeywords       = []string{
@@ -70,6 +70,8 @@ func (c *Config) setSecurity(args []string) error {
 		return c.setPolicySRX(args[1:])
 	case "regression-test":
 		return c.setSecurityPolicyTest(args)
+	case "pki":
+		return c.setSecurityPKI(args[1:])
 	case "address-book":
 		if len(args) >= 3 && args[1] == "global" {
 			return c.setAddressBookGlobal(args[2:])
@@ -241,6 +243,8 @@ func (c *Config) deleteSecurity(args []string) error {
 		return c.deletePolicySRX(args[1:])
 	case "regression-test":
 		return c.deleteSecurityPolicyTest(args)
+	case "pki":
+		return c.deleteSecurityPKI(args[1:])
 	case "address-book":
 		if len(args) >= 3 && args[1] == "global" {
 			return c.deleteAddressBookGlobal(args[2:])
@@ -1230,6 +1234,7 @@ func (c Config) RenderSet() string {
 	b.WriteString(c.RenderWireGuardSet())
 	b.WriteString(c.RenderTransitionSet())
 	b.WriteString(c.RenderPolicyTestsSet())
+	b.WriteString(c.RenderPKISet())
 	scheduleNames := make([]string, 0, len(c.Schedules))
 	for name := range c.Schedules {
 		scheduleNames = append(scheduleNames, name)

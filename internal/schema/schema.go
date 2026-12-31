@@ -532,6 +532,22 @@ func build() *Node {
 		),
 	)
 
+	pki := kw("pki", "PKI certificates and CRLs",
+		inst("ca", "name", "", "trusted CA bundle",
+			leaf("certificate", "file", "", "CA certificate PEM file"),
+			leaf("crl", "file", "", "CRL file"),
+			leaf("warn-days", "days", "", "expiration warning days"),
+		),
+		inst("local", "name", "", "local certificate",
+			leaf("certificate", "file", "", "certificate PEM file"),
+			leaf("private-key", "file", "", "private key PEM file"),
+			leaf("ca", "name", "", "trusted CA bundle"),
+			leaf("crl", "file", "", "CRL file"),
+			leaf("warn-days", "days", "", "expiration warning days"),
+			leaf("service", "service", "", "bound service", "web", "rest", "vpn", "management", "auth"),
+		),
+	)
+
 	security := kw("security", "security hierarchy",
 		kw("zones", "security zones", securityZone),
 		policies,
@@ -548,6 +564,7 @@ func build() *Node {
 		flow,
 		threatFeed,
 		screenNode,
+		pki,
 	)
 
 	application := inst("application", "name", "applications", "application definition",

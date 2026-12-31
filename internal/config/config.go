@@ -74,6 +74,7 @@ type Config struct {
 	PolicyTests         map[string]PolicyTest          `json:"policy_tests,omitempty"`
 	Services            *ServicesConfig                `json:"services,omitempty"`
 	QoS                 *QoSConfig                     `json:"qos,omitempty"`
+	PKI                 *PKIConfig                     `json:"pki,omitempty"`
 	Routing             *RoutingConfig                 `json:"routing,omitempty"`
 	Management          *ManagementConfig              `json:"management,omitempty"`
 	Policies            []Policy                       `json:"policies,omitempty"`
@@ -404,6 +405,9 @@ func (c *Config) EnsureDefaults() {
 	if c.QoS != nil {
 		c.ensureQoS()
 	}
+	if c.PKI != nil {
+		c.ensurePKI()
+	}
 }
 
 // Clone returns a deep copy of the configuration.
@@ -623,6 +627,23 @@ func (c Config) Clone() Config {
 			}
 		}
 		out.QoS = q
+	}
+	if c.PKI != nil {
+		p := &PKIConfig{CAs: make(map[string]*PKICA, len(c.PKI.CAs)), Certificates: make(map[string]*PKICertificate, len(c.PKI.Certificates))}
+		for k, v := range c.PKI.CAs {
+			if v != nil {
+				cp := *v
+				p.CAs[k] = &cp
+			}
+		}
+		for k, v := range c.PKI.Certificates {
+			if v != nil {
+				cp := *v
+				cp.Services = append([]string(nil), v.Services...)
+				p.Certificates[k] = &cp
+			}
+		}
+		out.PKI = p
 	}
 	if c.Routing != nil {
 		r := *c.Routing
@@ -1194,6 +1215,9 @@ func (c Config) Validate() error {
 	if err := c.validateQoS(); err != nil {
 		return err
 	}
+	if err := c.validatePKI(); err != nil {
+		return err
+	}
 	if err := c.validateThreatFeeds(); err != nil {
 		return err
 	}
@@ -1459,6 +1483,7 @@ func (c *Config) Normalize() {
 	c.normalizePolicyTests()
 	c.normalizeServices()
 	c.normalizeQoS()
+	c.normalizePKI()
 	c.normalizeRouting()
 	c.normalizeRoutingSyntax()
 	for name, entries := range c.AddressBooks {
@@ -3143,7 +3168,9 @@ func (c Config) Render() string {
 	fmt.Fprintf(&b, "            tcp-unreplied %d;\n", c.Flow.TCPUnreplied)
 	fmt.Fprintf(&b, "            udp %d;\n", c.Flow.UDPTimeout)
 	fmt.Fprintf(&b, "            icmp %d;\n", c.Flow.ICMPTimeout)
-	b.WriteString("        }\n    }\n}\n")
+	b.WriteString("        }\n    }\n")
+	c.renderPKIHuman(&b)
+	b.WriteString("}\n")
 	return b.String()
 }
 

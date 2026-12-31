@@ -522,6 +522,13 @@ func (d *VPPDataPlane) configureIPsecProfile(p config.IPsecProfile) error {
 	return nil
 }
 
+// ReconnectVPN reapplies IPsec profile configuration after certificate renewal
+// so profiles using updated certificates are re-established.
+func (d *VPPDataPlane) ReconnectVPN(cfg config.Config) error {
+	d.ipsecDirty = true
+	return d.reconcileIPsec(cfg, config.NewDefault())
+}
+
 // reconcileIPsec applies IPsec profile/tunnel/route differences before the
 // VPP plugin configuration is loaded (the plugin config may reference the
 // deterministic ipsec-<profile> tunnel interfaces).

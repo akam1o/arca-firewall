@@ -25,6 +25,7 @@ import (
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
 	"github.com/akam1o/arca-firewall/internal/dhcp"
+	"github.com/akam1o/arca-firewall/internal/pki"
 	"github.com/akam1o/arca-firewall/internal/routing"
 	"github.com/akam1o/arca-firewall/internal/snmp"
 	"github.com/akam1o/arca-firewall/internal/suricata"
@@ -114,6 +115,14 @@ type Engine struct {
 	RouteChangesTotal          uint64
 	WANMonitor                 *routing.WANMonitor
 	DHCPRuntime                *dhcp.Runtime
+	PKIManager                 *pki.Manager
+	LastPKIReport              pki.Report
+	pkiReloaders               []pkiReloader
+	PKIReloads                 uint64
+	PKIReloadError             string
+	PKIVPNReconnects           uint64
+	PKIVPNError                string
+	PKIVPNReconnect            func(config.Config) error
 	WANProber                  func(config.WANLink) error
 	WANError                   string
 	lastWANSignature           string
@@ -144,6 +153,7 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 		RouteTable:           routing.NewRouteTable(),
 		WANMonitor:           routing.NewWANMonitor(),
 		DHCPRuntime:          dhcp.NewRuntime(),
+		PKIManager:           pki.NewManager(),
 	}
 	if e.RescuePath == "" {
 		e.RescuePath = filepath.Join(filepath.Dir(statePath), "rescue.json")
@@ -1979,7 +1989,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		tokens[1] = kw
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
-		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "nat64", "nptv6", "cgnat", "ike", "ipsec", "wireguard", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace", "qos")
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "nat64", "nptv6", "cgnat", "ike", "ipsec", "wireguard", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace", "qos", "pki")
 		if err != nil {
 			return "", fmt.Errorf("unknown show security command: %v", err)
 		}
@@ -2024,6 +2034,9 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	}
 	if len(tokens) == 3 && tokens[1] == "security" && tokens[2] == "qos" {
 		return e.showQoSLocked()
+	}
+	if len(tokens) == 3 && tokens[1] == "security" && tokens[2] == "pki" {
+		return e.showPKILocked()
 	}
 	if len(tokens) == 1 || (len(tokens) == 2 && tokens[1] == "configuration") {
 		if mode == "configure" {
@@ -3302,6 +3315,9 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		if err := e.validateInlineEvaluatorLocked(e.Candidate); err != nil {
 			return "", fmt.Errorf("configuration check failed: %w", err)
 		}
+		if err := e.validatePKILocked(e.Candidate); err != nil {
+			return "", fmt.Errorf("configuration check failed: %w", err)
+		}
 		if len(tokens) == 3 && tokens[2] == "detail" {
 			committed := e.Committed.Clone()
 			committed.EnsureDefaults()
@@ -3341,6 +3357,9 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		if err := e.validateInlineEvaluatorLocked(e.Candidate); err != nil {
 			return "", fmt.Errorf("configuration check failed: %w", err)
 		}
+		if err := e.validatePKILocked(e.Candidate); err != nil {
+			return "", fmt.Errorf("configuration check failed: %w", err)
+		}
 		previousActive := e.activeConfigLocked()
 		next := e.Candidate.Clone()
 		e.resolveConfigDNS(&next, previousActive.DNSResolved)
@@ -3373,6 +3392,9 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		return "", fmt.Errorf("configuration check failed: %w", err)
 	}
 	if err := e.validateInlineEvaluatorLocked(e.Candidate); err != nil {
+		return "", fmt.Errorf("configuration check failed: %w", err)
+	}
+	if err := e.validatePKILocked(e.Candidate); err != nil {
 		return "", fmt.Errorf("configuration check failed: %w", err)
 	}
 	previousActive := e.activeConfigLocked()
@@ -3529,6 +3551,8 @@ const helpText = `Commands:
   set class-of-service line-rate <kbps> | default-forwarding-class <name>
   set class-of-service forwarding-class <name> [queue <0-7>] [priority <0-7>] [dscp <0-63>] [rate <kbps>] [burst <bytes>] [police-rate <kbps>] [police-burst <bytes>] [queue-limit <bytes>]
   set class-of-service classifier <name> [protocol <proto>] [destination-port <port>] [source-address <cidr>] [destination-address <cidr>] [dscp <0-63>] forwarding-class <name>
+  set security pki ca <name> certificate <file> [crl <file>] [warn-days <n>]
+  set security pki local <name> certificate <file> private-key <file> [ca <name>] [crl <file>] [warn-days <n>] [service <web|rest|vpn|management|auth>]
   save <file>                       save configuration as set commands (CLI command)
   backup                            export committed configuration as JSON backup
   capture interface|zone ... file <name>  export a scoped, size-limited PCAP to the capture directory
@@ -3554,6 +3578,7 @@ const helpText = `Commands:
   show system router-advertisement  IPv6 router advertisements and delegated prefixes
   show class-of-service            QoS classes, classifiers, DSCP marking, shaping and policing
   show security qos                 alias for show class-of-service
+  show security pki                 PKI certificate/CRL validity, expiration alerts and renewal state
   show security nat                 NAT rules, translation attempts and failures
   show security ike                 IKE proposals, policies and gateways
   show security ipsec               IPsec profiles and IKEv2 SA status
