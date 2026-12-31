@@ -149,6 +149,29 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### YANG・NETCONF 部分更新・gNMI・Terraform 個別リソース（v0.39）
+
+- 組み込み YANG モデル（`yang` パッケージ、モジュール `arca-firewall`、リビジョン
+  `2026-12-31`）を追加し、NETCONF hello のケイパビリティで広告します。
+- NETCONF `edit-config` が `default-operation`（`merge`／`replace`／`none`）と
+  要素の `operation` 属性（`merge`／`replace`／`create`／`delete`／`remove`／`none`）
+  による部分更新に対応しました。`hostname`、`zones`、`interfaces`、`policies` を
+  対象とし、無関係な設定を保持します。操作は CLI と同じ検証・正規化を使用し、
+  競合する `create`／`delete` は NETCONF エラーを返します。操作未指定時は従来どおり
+  全体置換です。
+- gNMI サーバ（`--gnmi-addr`、既定 `127.0.0.1:9339`）を追加し、`Capabilities`、
+  `Get`、`Set`、ONCE／POLL `Subscribe` を `/config`、`/zones`、`/interfaces`、
+  `/policies` パスで提供します。適用は原子的かつ冪等です。
+- REST に個別リソース `GET/PUT/DELETE /api/v1/config/zones/{name}` と
+  `/api/v1/config/policies/{from}/{to}/{name}` を追加しました。`expected_hash`／
+  `If-Match` による楽観的競合拒否と冪等な再適用に対応します。
+- Terraform に `arca_firewall_zone` と `arca_firewall_policy` リソースを追加し、
+  無関係な設定とポリシー順序を保持します。
+- 英語・日本語の NETCONF、gNMI、REST／Terraform、アーキテクチャ、互換性、運用、
+  README、ロードマップ文書を更新し、バージョン情報を 0.39.0 に更新しました。
+  [docs/netconf.ja.md](docs/netconf.ja.md)、[docs/gnmi.ja.md](docs/gnmi.ja.md)、
+  [docs/rest-api.ja.md](docs/rest-api.ja.md) を参照してください。
+
 ### ポリシー変更の影響分析（v0.38）
 
 - `commit check detail` を追加し、候補設定を検証したうえで、確定済み設定と候補設定の
@@ -675,7 +698,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.38.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.39.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -976,11 +999,13 @@ arca-fw# show security nat
   （[docs/history-rbac.ja.md](docs/history-rbac.ja.md)、
   [docs/web-ui.ja.md](docs/web-ui.ja.md)、
   [docs/rest-api.ja.md](docs/rest-api.ja.md) 参照）。
-- NETCONF は独自 XML スキーマ（`urn:arca-firewall:config:1.0`）を使用し、
-  `edit-config` は候補設定全体の置換のみです。startup データストア、
-  `<copy-config>`、kill-session、サブツリーフィルタは未対応です。候補の
-  `<lock>`／`<unlock>` は CLI と共有され切断時に解放されます
-  （[docs/netconf.ja.md](docs/netconf.ja.md) 参照）。
+- NETCONF は `urn:arca-firewall:config:1.0` の YANG／XML モデルを使用し、v0.39 で
+  組み込み YANG モジュールと `hostname`、`zones`、`interfaces`、`policies` の部分
+  `edit-config` 操作を追加しました（操作未指定時は従来どおり全体置換）。startup
+  データストア、`<copy-config>`、kill-session、サブツリーフィルタは引き続き未対応です。
+  候補の `<lock>`／`<unlock>` は CLI と共有され切断時に解放されます。gNMI（v0.39）は
+  Capabilities／Get／Set と ONCE／POLL Subscribe に対応し、ストリーミング購読は未対応
+  です（[docs/netconf.ja.md](docs/netconf.ja.md) 参照）。
 - 管理プレーン（`to-zone local`）は Linux の nftables と conntrack で適用し、転送・
   NAT 通信は Linux を経由しません。管理送信元許可リストは新規接続に適用され、設定
   ロックはデーモンごとのメモリ上で HA 同期されません
@@ -991,9 +1016,11 @@ arca-fw# show security nat
 - ポリシー／設定変更は VPP プラグイン設定全体を原子的に再読み込みします（差分適用では
   ありません）。
 - Terraform プロバイダーと Ansible モジュールは REST API と RBAC admin 認証情報が
-  必要です。Terraform の `destroy` は state のみ削除しファイアウォール設定を保持し、
-  ライブ `ansible-playbook` によるコレクションテストは同梱していません
-  （[docs/rest-api.ja.md](docs/rest-api.ja.md) 参照）。
+  必要です。v0.39 で部分 REST エンドポイントを使う個別リソース
+  `arca_firewall_zone`／`arca_firewall_policy` を追加しました。完全設定リソースの
+  `destroy` は state のみ削除してファイアウォール設定を保持し、個別リソースは対象
+  オブジェクトのみ削除します。ライブ `ansible-playbook` によるコレクションテストは
+  同梱していません（[docs/rest-api.ja.md](docs/rest-api.ja.md) 参照）。
 - SNMPv3 は読み取り専用の Get/GetNext/GetBulk（SHA/SHA-256 + AES-128-CFB）のみで、
   SNMPv1/v2c、SET、トラップは未実装です。パケットキャプチャはホストの `tcpdump` を
   使用し、`/var/lib/arca-firewall/captures/` にファイルを書き込みます。サポート

@@ -168,6 +168,31 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### YANG, partial NETCONF, gNMI and individual Terraform resources (v0.39)
+
+- Added an embedded YANG model (`yang` package, module `arca-firewall`,
+  revision `2026-12-31`) advertised in the NETCONF hello capability.
+- NETCONF `edit-config` now supports partial updates with `default-operation`
+  (`merge`/`replace`/`none`) and element `operation` attributes
+  (`merge`/`replace`/`create`/`delete`/`remove`/`none`) for `hostname`, `zones`,
+  `interfaces` and `policies`. Unrelated configuration is preserved, operations
+  use the same validation/normalization as the CLI, and conflicting
+  `create`/`delete` requests return NETCONF errors; legacy full replacement
+  remains the default when no operation is requested.
+- Added a gNMI server (`--gnmi-addr`, default `127.0.0.1:9339`) supporting
+  `Capabilities`, `Get`, `Set` and ONCE/POLL `Subscribe` for `/config`,
+  `/zones`, `/interfaces` and `/policies` paths with idempotent atomic applies.
+- Added individual REST resources `GET/PUT/DELETE /api/v1/config/zones/{name}`
+  and `/api/v1/config/policies/{from}/{to}/{name}` with optimistic concurrency
+  (`expected_hash` / `If-Match`) conflict rejection and idempotent reapply.
+- Added Terraform resources `arca_firewall_zone` and `arca_firewall_policy`
+  backed by those endpoints, preserving unrelated configuration and policy
+  order.
+- Updated English/Japanese NETCONF, gNMI, REST/Terraform, architecture,
+  compatibility, operations, README and roadmap docs; version metadata bumped to
+  0.39.0. See [docs/netconf.md](docs/netconf.md), [docs/gnmi.md](docs/gnmi.md)
+  and [docs/rest-api.md](docs/rest-api.md).
+
 ### Policy change impact analysis (v0.38)
 
 - Added `commit check detail` to validate the candidate and compare committed
@@ -728,7 +753,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.38.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.39.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -1037,10 +1062,13 @@ arca-fw# show security nat
   yet (planned for v0.40), and REST is a full-configuration declarative API. See
   [docs/history-rbac.md](docs/history-rbac.md), [docs/web-ui.md](docs/web-ui.md)
   and [docs/rest-api.md](docs/rest-api.md).
-- NETCONF uses a custom XML schema (`urn:arca-firewall:config:1.0`), full
-  candidate replacement for `edit-config`, and does not implement startup
-  datastore, `<copy-config>`, kill-session or subtree filtering; candidate
-  `<lock>`/`<unlock>` is shared with the CLI and released on disconnect. See
+- NETCONF uses the `urn:arca-firewall:config:1.0` YANG/XML model (v0.39 adds
+  the embedded YANG module and partial `edit-config` operations for hostname,
+  zones, interfaces and policies; legacy full replacement remains the default).
+  It still does not implement startup datastore, `<copy-config>`, kill-session
+  or subtree filtering; candidate `<lock>`/`<unlock>` is shared with the CLI
+  and released on disconnect. gNMI (v0.39) supports Capabilities/Get/Set and
+  ONCE/POLL Subscribe; streaming subscriptions are not implemented. See
   [docs/netconf.md](docs/netconf.md).
 - Management plane policies (`to-zone local`) are enforced on Linux with
   nftables and conntrack; transit/NAT traffic bypasses Linux. Management source
@@ -1052,9 +1080,12 @@ arca-fw# show security nat
 - Policy/configuration changes reload the complete VPP plugin configuration
   atomically rather than incrementally updating rules.
 - Terraform provider and Ansible modules require the REST API and an RBAC admin
-  credential; Terraform `destroy` only removes state (retains firewall
-  configuration), and live `ansible-playbook` collection tests are not bundled.
-  See [docs/rest-api.md](docs/rest-api.md).
+  credential; v0.39 adds individual `arca_firewall_zone` and
+  `arca_firewall_policy` Terraform resources backed by partial REST endpoints.
+  Terraform `destroy` only removes state for the full-config resource (retains
+  firewall configuration), while individual resources delete only their object;
+  live `ansible-playbook` collection tests are not bundled. See
+  [docs/rest-api.md](docs/rest-api.md).
 - SNMPv3 is read-only Get/GetNext/GetBulk (SHA/SHA-256 + AES-128-CFB); SNMPv1/v2c,
   SET and traps are not implemented. Packet capture uses host `tcpdump` and
   writes files on the daemon host under `/var/lib/arca-firewall/captures/`.

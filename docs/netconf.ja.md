@@ -1,10 +1,12 @@
-# NETCONF over SSH（v0.9）
+# NETCONF over SSH（v0.9、v0.39 更新）
 
 [English](netconf.md) | 日本語
 
 v0.9 では、`arca-firewalld` に NETCONF over SSH サーバ（RFC 6241/6242、SSH
 サブシステム `netconf`）を追加しました。`arcafwctl` と同じ検証・適用・ロールバック
-エンジンを使って候補／確定済み設定のワークフローを提供します。
+エンジンを使って候補／確定済み設定のワークフローを提供します。v0.39 では組み込み
+YANG モデルと、ゾーン・ポリシー・インターフェース・ホスト名の部分 `edit-config`
+更新を追加しました。
 
 ## 導入
 
@@ -51,7 +53,7 @@ SSH サブシステム `netconf` 開始後、サーバとクライアントは R
 - `urn:ietf:params:netconf:capability:candidate:1.0`
 - `urn:ietf:params:netconf:capability:confirmed-commit:1.0`
 - `urn:ietf:params:netconf:capability:validate:1.1`
-- `urn:arca-firewall:config:1.0`
+- `urn:arca-firewall:config:1.0`（モジュール `arca-firewall`、リビジョン `2026-12-31`。`urn:arca-firewall:config:1.0?module=arca-firewall&revision=2026-12-31` としても広告）
 
 ### 対応 RPC
 
@@ -59,7 +61,7 @@ SSH サブシステム `netconf` 開始後、サーバとクライアントは R
 | --- | --- |
 | `<get>` | 確定済み（running）設定を返す |
 | `<get-config>` | running または candidate 設定を返す |
-| `<edit-config>` | `<config>` で候補設定を全体置換（target は `candidate` 必須）。受け入れ前に検証 |
+| `<edit-config>` | `<config>` で候補設定を全体置換（従来の既定）または `default-operation`／`operation` 属性で部分更新（v0.39）。受け入れ前に検証 |
 | `<validate>` | candidate（または running）設定を検証 |
 | `<commit>` | 通常の適用・コミット経路で候補を確定 |
 | `<commit><confirmed/><confirm-timeout>N</confirm-timeout></commit>` | ロールバック期限付き確定コミット（既定 5 分） |
@@ -73,8 +75,27 @@ SSH サブシステム `netconf` 開始後、サーバとクライアントは R
 `invalid-value` または `operation-failed` と検証メッセージを返します。ロック競合は
 `lock-denied` を返します。
 
-`edit-config` は候補設定全体を置換します。部分的なサブツリーマージは未実装です。
-`<startup>`、サブツリーフィルタ、`<copy-config>` は未対応です。
+### 部分 `edit-config`（v0.39）
+
+`default-operation` が `merge`／`none`、またはいずれかの要素に `operation` 属性が
+ある場合、`edit-config` は候補全体を置換せず現在の候補へ部分更新を適用します。
+対象要素は `hostname`、`zones`、`interfaces`、`policies` で、無関係な設定は保持
+されます。操作は `merge`（既定）、`replace`、`create`、`delete`、`remove`（存在
+しなくても no-op）、`none` です。コンテナ操作は子要素へ継承され、子要素で上書き
+できます。`zones`／`interfaces`／`policies` の `replace` はそのセクションのみを
+置換します。CLI と同じ正規化・検証を使うため、同等の NETCONF 部分編集と
+`set`／`delete` コマンドは同じ候補を生成します。同じ `merge` の再適用は冪等です。
+
+競合拒否: 既存のゾーン／インターフェース／ポリシーへの `create` は競合メッセージ
+付きの `data-exists`、存在しないオブジェクトへの `delete` は `invalid-value` を返し、
+検証エラー時は候補を変更しません。ロック競合は `lock-denied` のままです。`operation`
+属性がなく `default-operation` が未指定または `replace` の場合、従来の候補全体置換を
+維持します。
+
+YANG モデルは `internal/yang/arca-firewall.yang`（モジュール `arca-firewall`、名前
+空間 `urn:arca-firewall:config:1.0`、リビジョン `2026-12-31`）から組み込まれ、hello
+ケイパビリティで広告されます。`<startup>`、サブツリーフィルタ、`<copy-config>` は
+引き続き未対応です。
 
 ### 共有設定ロック（v0.11）
 
@@ -159,9 +180,12 @@ Debian 13 amd64、v0.9.0 パッケージ、VPP 26.10、OpenSSH／Paramiko クラ
 
 ## 既知の制約
 
-- NETCONF は `urn:arca-firewall:config:1.0` の独自 XML スキーマを使用します。
-  完全な YANG モジュールや標準 YANG データストアの意味論は提供しません。
-- `edit-config` は候補設定全体を置換します。サブツリーのマージ／削除操作は未対応です。
+- NETCONF は `urn:arca-firewall:config:1.0` の XML／YANG モデルを使用します。
+  組み込み YANG モジュールはゾーン、インターフェース、ポリシー、アドレス帳、
+  アプリケーション、Suricata、フロー設定を記述しますが、標準 YANG データストアの
+  完全な意味論や任意のサブツリー編集は未実装です。
+- 部分 `edit-config` はホスト名、ゾーン、インターフェース、ポリシーのみ対応します。
+  その他のセクションは従来の全体置換で更新する必要があります。
 - startup データストア、copy-config、kill-session、サブツリーフィルタは未対応です。
   ロックはデーモンごとのメモリ上のみで HA 同期されません。
 - 認証は SSH 公開鍵および／または設定された単一の共有パスワードです。ユーザー単位の

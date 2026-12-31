@@ -1,4 +1,4 @@
-# REST API, Terraform and Ansible (v0.24)
+# REST API, Terraform and Ansible (v0.24, updated v0.39)
 
 English | [日本語](rest-api.ja.md)
 
@@ -43,6 +43,8 @@ arca-firewalld --rest-addr 127.0.0.1:9445 \
 | GET | `/api/v1/config` | Committed config: `hash`, `revision`, redacted `set`; add `?include_secrets=true` as admin for full `config`/`set` |
 | PUT | `/api/v1/config` | Idempotently validate and apply a complete configuration |
 | POST | `/api/v1/validate` | Validate a proposed configuration without changing anything |
+| GET/PUT/DELETE | `/api/v1/config/zones/{name}` | Read/add/delete one zone via partial apply (v0.39) |
+| GET/PUT/DELETE | `/api/v1/config/policies/{from}/{to}/{name}` | Read/upsert/delete one policy via partial apply (v0.39) |
 | GET | `/api/v1/sessions` | Active/recently ended sessions (optional `source`, `protocol`, `limit` query) |
 | GET | `/api/v1/policies` | Running policies with hits/diagnostics |
 | GET | `/api/v1/nat` | Running NAT rules with attempts |
@@ -97,13 +99,27 @@ raw JSON config:
 - Actions and failures are recorded in the audit log (`commit`/`validate`
   actions with author, time and outcome).
 
+### Individual resources (v0.39)
+
+`GET/PUT/DELETE /api/v1/config/zones/{name}` and
+`GET/PUT/DELETE /api/v1/config/policies/{from}/{to}/{name}` mutate one object
+through the same validation/apply path while preserving unrelated
+configuration and policy order. PUT accepts a policy JSON body plus optional
+`comment` and `expected_hash`; DELETE accepts optional `comment` and
+`expected_hash` (also accepted as `If-Match` header or `?expected_hash=`
+query). PUT of an already-identical object is an idempotent `changed:false`
+no-op. If `expected_hash`/`If-Match` does not match the current committed
+configuration hash, the request fails with HTTP 409 conflict and does not
+mutate state. GET returns `{exists, hash, revision, ...}` (with the `policy`
+object for policies); a missing object returns `exists:false` rather than 404.
+
 ### Status codes
 
 - `200`: success (including `changed:false` and validation results)
 - `400`: malformed JSON/config, unsupported format, or invalid configuration
 - `401`: missing/invalid HTTP Basic credentials
 - `403`: RBAC disabled for writes/validation, or insufficient role
-- `409`: reserved for stale-candidate conflicts
+- `409`: stale `expected_hash`/`If-Match` or other configuration conflict
 - `500`: data-plane apply/persist failure
 
 ## Examples
@@ -130,6 +146,12 @@ Source: `integrations/terraform-provider-arca-firewall/` (standalone Go module).
 
 - Resource `arca_firewall_config` with `configuration` (JSON string or
   `format = "set"` commands), `comment`, computed `hash`/`revision`/`diff`.
+- Individual resources `arca_firewall_zone` (name) and `arca_firewall_policy`
+  (name/from_zone/to_zone plus match/action/log/inspect fields) use the partial
+  REST endpoints and preserve unrelated configuration and policy order. They
+  support optional `expected_hash` for optimistic conflict rejection and expose
+  computed `hash`/`revision`; deleting an individual resource deletes only that
+  object.
 - Create/Update calls `PUT /api/v1/config`; identical configuration is a
   no-op (`changed:false`). Invalid updates fail and do not change state or the
   server. JSON semantic equality is suppressed in plans.
@@ -164,14 +186,16 @@ See `integrations/ansible/README.md` and `playbooks/example.yml`.
   and diff, apply-failure restore, and RBAC-disabled denial.
 - Terraform provider tests cover semantic JSON/set diff suppression, resource
   Create/Read/Update error safety, Delete no-op and data source read against a
-  TLS REST test server.
+  TLS REST test server, plus individual zone/policy CRUD, idempotent reapply
+  and `expected_hash` conflict rejection.
 - Ansible module Python files are syntax-checked (`py_compile`).
 
 ## Limitations
 
-- REST API is full-configuration declarative (`PUT /api/v1/config`), not a
-  per-object CRUD API; candidate lock/edit/commit-confirmed workflows remain in
-  CLI/NETCONF/Web UI/gRPC.
+- REST API supports full-configuration declarative `PUT /api/v1/config` plus
+  individual zone and policy resources (v0.39); other object types and
+  candidate lock/edit/commit-confirmed workflows remain in CLI/NETCONF/Web UI/
+  gRPC.
 - REST API uses HTTPS with local/external Basic auth, Bearer API tokens/OIDC and
   optional mTLS; interactive OAuth login and server-side sessions are not
   implemented. Token scope/role and CRL revocation are enforced per request.

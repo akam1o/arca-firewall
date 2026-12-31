@@ -123,6 +123,14 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.39 では組み込み YANG モジュール（`arca-firewall`、リビジョン 2026-12-31）と
+  hello ケイパビリティ、ホスト名／ゾーン／インターフェース／ポリシーの NETCONF
+  部分 `edit-config` 操作（従来の全体置換は既定として維持）、gNMI サーバ
+  （`--gnmi-addr`）、個別 REST ゾーン／ポリシーエンドポイント、Terraform
+  `arca_firewall_zone`／`arca_firewall_policy` リソースを追加します。設定 JSON
+  スキーマの変更はなく、既存の NETCONF／REST／Terraform ワークフローは互換です。
+  [netconf.ja.md](netconf.ja.md)、[gnmi.ja.md](gnmi.ja.md)、
+  [rest-api.ja.md](rest-api.ja.md) を参照してください。
 - v0.38 では読み取り専用の `commit check detail` コマンドと影響分析レポート
   （ポリシー変更、代表的なテストフロー、影響を受けるアクティブセッション、管理
   アクセス喪失の可能性）を追加します。設定スキーマ、永続化、データプレーン形式の
@@ -276,10 +284,13 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   します。通過 ESP はゾーンポリシー（`protocol esp`）で評価され、ローカル IPsec 端点
   ペアは IPv4/IPv6 の ESP と ESP-in-UDP をバイパスします
   （[ipsec.ja.md](ipsec.ja.md)、[management.ja.md](management.ja.md) 参照）。
-- NETCONF は独自 XML スキーマ（`urn:arca-firewall:config:1.0`）、`edit-config` は
-  候補全体の置換で、startup データストア・サブツリーフィルタは未対応です。候補の
-  `<lock>`/`<unlock>` は CLI と共有され、切断時に解放されます（v0.11、
-  [netconf.ja.md](netconf.ja.md) 参照）。
+- NETCONF は `urn:arca-firewall:config:1.0` の XML／YANG モデルを使用し、v0.39 で
+  組み込み YANG モジュールとホスト名／ゾーン／インターフェース／ポリシーの部分
+  `edit-config` を追加しました（従来の全体置換は既定として維持）。startup
+  データストア、`<copy-config>`、kill-session、サブツリーフィルタは未対応です。
+  候補の `<lock>`/`<unlock>` は CLI と共有され切断時に解放されます（v0.11）。
+  gNMI（v0.39）は Capabilities／Get／Set／ONCE・POLL Subscribe のみ対応します
+  （[netconf.ja.md](netconf.ja.md)、[gnmi.ja.md](gnmi.ja.md) 参照）。
 - 管理許可リスト（`management.allowed_sources`）は nftables と NETCONF サーバで
   新規管理接続に適用されます。設定ロックはデーモンごとのメモリ上で HA 同期されません
   （[management.ja.md](management.ja.md) 参照）。

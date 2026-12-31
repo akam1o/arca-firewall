@@ -189,11 +189,13 @@ This list consolidates limitations from the feature guides:
   inline policy/order editor yet (planned for v0.40); REST is a full-configuration
   declarative API (see [history-rbac.md](history-rbac.md), [web-ui.md](web-ui.md),
   [rest-api.md](rest-api.md)).
-- NETCONF uses a custom XML schema (`urn:arca-firewall:config:1.0`), replaces
-  the whole candidate in `edit-config`, and does not implement startup
-  datastore, `<copy-config>`, kill-session or subtree filtering; candidate
-  `<lock>`/`<unlock>` is shared with the CLI and released on disconnect (see
-  [netconf.md](netconf.md)).
+- NETCONF uses the `urn:arca-firewall:config:1.0` YANG/XML model; v0.39 adds
+  the embedded YANG module and partial `edit-config` operations for hostname,
+  zones, interfaces and policies (legacy full replacement remains default). It
+  does not implement startup datastore, `<copy-config>`, kill-session or
+  subtree filtering; candidate `<lock>`/`<unlock>` is shared with the CLI and
+  released on disconnect. gNMI (v0.39) supports Capabilities/Get/Set and
+  ONCE/POLL Subscribe only (see [netconf.md](netconf.md), [gnmi.md](gnmi.md)).
 - Management plane (`to-zone local`) filtering uses Linux nftables/conntrack;
   transit/NAT traffic bypasses Linux. Management source allowlists apply to new
   connections; configuration locks are per-daemon and not HA-synchronized (see

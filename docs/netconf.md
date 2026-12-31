@@ -1,10 +1,12 @@
-# NETCONF over SSH (v0.9)
+# NETCONF over SSH (v0.9, updated v0.39)
 
 English | [日本語](netconf.ja.md)
 
 v0.9 adds a NETCONF over SSH server (RFC 6241/6242, SSH subsystem `netconf`)
 to `arca-firewalld`. It exposes the candidate/running configuration workflow
-using the same validation, apply and rollback engine as `arcafwctl`.
+using the same validation, apply and rollback engine as `arcafwctl`. v0.39
+adds an embedded YANG model and partial `edit-config` updates for zones,
+policies, interfaces and hostname.
 
 ## Deployment
 
@@ -51,7 +53,7 @@ Advertised capabilities include:
 - `urn:ietf:params:netconf:capability:candidate:1.0`
 - `urn:ietf:params:netconf:capability:confirmed-commit:1.0`
 - `urn:ietf:params:netconf:capability:validate:1.1`
-- `urn:arca-firewall:config:1.0`
+- `urn:arca-firewall:config:1.0` (module `arca-firewall`, revision `2026-12-31`; also advertised as `urn:arca-firewall:config:1.0?module=arca-firewall&revision=2026-12-31`)
 
 ### Supported RPCs
 
@@ -59,7 +61,7 @@ Advertised capabilities include:
 | --- | --- |
 | `<get>` | Returns the running configuration |
 | `<get-config>` | Returns running or candidate configuration |
-| `<edit-config>` | Replaces the candidate configuration from `<config>` (target `candidate` required); validates before accepting |
+| `<edit-config>` | Replaces the candidate configuration from `<config>` (legacy default) or applies partial updates with `default-operation`/`operation` attributes (v0.39); validates before accepting |
 | `<validate>` | Validates the candidate (or running) configuration |
 | `<commit>` | Commits the candidate through the normal apply/commit path |
 | `<commit><confirmed/><confirm-timeout>N</confirm-timeout></commit>` | Confirmed commit with rollback timeout (default 5 minutes) |
@@ -74,9 +76,30 @@ Unsupported operations return an `<rpc-error>` with
 `operation-failed` with the validation message. Lock conflicts return
 `lock-denied`.
 
-`edit-config` replaces the whole candidate configuration; partial subtree merge
-is not implemented. `<startup>`, subtree filtering and `<copy-config>` are not
-implemented.
+### Partial `edit-config` (v0.39)
+
+When `default-operation` is `merge` or `none`, or any element carries an
+`operation` attribute, `edit-config` applies a partial update to the current
+candidate instead of replacing it. Supported elements are `hostname`, `zones`,
+`interfaces` and `policies`; unrelated configuration is preserved. Operations
+are `merge` (default), `replace`, `create`, `delete`, `remove` (missing is a
+no-op) and `none`. A container operation applies to its children unless a child
+overrides it; `replace` on `zones`, `interfaces` or `policies` replaces only
+that section. The same configuration normalization and validation as the CLI
+are used, so equivalent NETCONF partial edits and `set`/`delete` commands
+produce the same candidate. Reapplying the same `merge` is idempotent.
+
+Conflict rejection: `create` on an existing zone/interface/policy returns
+`data-exists` with a conflict message; `delete` on a missing object returns
+`invalid-value`; validation errors leave the candidate unchanged. Lock
+conflicts remain `lock-denied`. When no `operation` attribute is present and
+`default-operation` is absent or `replace`, the legacy full-candidate
+replacement behavior is preserved.
+
+The YANG model is embedded from `internal/yang/arca-firewall.yang` (module
+`arca-firewall`, namespace `urn:arca-firewall:config:1.0`, revision
+`2026-12-31`) and advertised in the hello capability. `<startup>`, subtree
+filtering and `<copy-config>` are still not implemented.
 
 ### Shared configuration lock (v0.11)
 
@@ -163,10 +186,12 @@ Paramiko clients:
 
 ## Known limitations
 
-- NETCONF uses a custom XML schema in `urn:arca-firewall:config:1.0`; a full
-  YANG module and standard YANG datastore semantics are not provided.
-- `edit-config` replaces the complete candidate; merge/delete subtree operations
-  are not implemented.
+- NETCONF uses the `urn:arca-firewall:config:1.0` XML/YANG model; the embedded
+  YANG module describes zones, interfaces, policies, address books,
+  applications, Suricata and flow settings, but full standard YANG datastore
+  semantics and arbitrary subtree edits are not implemented.
+- Partial `edit-config` supports hostname, zones, interfaces and policies only;
+  other sections must still be updated with a legacy full replacement.
 - No startup datastore, copy-config, kill-session or subtree filtering. Locks
   are in-memory per daemon and not synchronized across HA nodes.
 - Authentication is SSH public key and/or a single shared password from

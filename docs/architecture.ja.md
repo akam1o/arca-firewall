@@ -108,6 +108,29 @@ arca-firewalld
   ルーティング（許可後）で送信元変換を同じセッションエントリで行い、双方向変換を
   提供します。`TraceFlow` もプール／twice／hairpin の変換を予測します。
 
+## YANG・NETCONF 部分更新・gNMI・個別リソース（v0.39）
+
+- `internal/yang` は `arca-firewall.yang`（モジュール `arca-firewall`、名前空間
+  `urn:arca-firewall:config:1.0`、リビジョン `2026-12-31`）を組み込み、NETCONF
+  ケイパビリティを公開します。NETCONF hello で広告します。
+- `internal/netconf/partial.go` は生の `<config>` XML をノード木へ解析し、
+  `hostname`、`zones`、`interfaces`、`policies` に部分 `edit-config` 操作
+  （`merge`、`replace`、`create`、`delete`、`remove`、`none`）を適用します。CLI
+  編集と同じ `config` 正規化・検証を使い、無関係な設定を保持し、競合する
+  create/delete を拒否し、merge は冪等です。操作／default-operation 未指定時は
+  従来の全体置換を維持します。
+- `internal/gnmi` は `github.com/openconfig/gnmi` を使い gRPC 上で gNMI の
+  `Capabilities`、`Get`、`Set`、ONCE／POLL `Subscribe` を実装します。パスは
+  `/config`、`/zones`、`/interfaces`、`/policies` に対応し、`Set` は
+  `Engine.GNMIApply` に委譲して CLI と同等の検証で原子的に適用し、同一内容の
+  再適用は no-op です。
+- REST 個別エンドポイント（`/api/v1/config/zones/{name}` と
+  `/api/v1/config/policies/{from}/{to}/{name}`）は `Engine.RESTPartialApply` を
+  呼び、`expected_hash`／`If-Match` による楽観的競合拒否（HTTP 409）、無関係な
+  設定／順序の保持、共通の検証・適用・ロールバック・リビジョン経路を使用します。
+  Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
+  `arca_firewall_policy` リソースを追加します。
+
 ## ポリシー変更の影響分析（v0.38）
 
 - `config.AnalyzePolicyImpact` は `Config.MatchFlow` を使い、ポリシーから導出した

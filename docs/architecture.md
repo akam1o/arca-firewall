@@ -122,6 +122,31 @@ touching the data plane.
   same session entry, giving bidirectional translation. `TraceFlow` predicts
   pool/twice/hairpin translations.
 
+## YANG, partial NETCONF, gNMI and individual resources (v0.39)
+
+- `internal/yang` embeds `arca-firewall.yang` (module `arca-firewall`, namespace
+  `urn:arca-firewall:config:1.0`, revision `2026-12-31`) and exposes its NETCONF
+  capability; the NETCONF hello advertises it.
+- `internal/netconf/partial.go` parses raw `<config>` XML into a node tree and
+  applies partial `edit-config` operations (`merge`, `replace`, `create`,
+  `delete`, `remove`, `none`) to `hostname`, `zones`, `interfaces` and
+  `policies`. It uses the same `config` normalization/validation as CLI edits,
+  preserves unrelated configuration, rejects conflicting create/delete
+  operations and is idempotent for merge. Legacy full replacement remains when
+  no operation/default-operation is present.
+- `internal/gnmi` implements gNMI `Capabilities`, `Get`, `Set` and ONCE/POLL
+  `Subscribe` over gRPC using `github.com/openconfig/gnmi`. Paths cover
+  `/config`, `/zones`, `/interfaces` and `/policies`; `Set` delegates to
+  `Engine.GNMIApply`, which applies atomically with CLI-equivalent validation and
+  idempotent no-op behavior.
+- REST individual endpoints (`/api/v1/config/zones/{name}` and
+  `/api/v1/config/policies/{from}/{to}/{name}`) call `Engine.RESTPartialApply`,
+  which supports optimistic concurrency (`expected_hash`/`If-Match`) conflict
+  rejection (HTTP 409), preserves unrelated config/order, and reuses the same
+  validate/apply/rollback/revision path. The Terraform provider adds
+  `arca_firewall_zone` and `arca_firewall_policy` resources over these
+  endpoints.
+
 ## Policy change impact analysis (v0.38)
 
 - `config.AnalyzePolicyImpact` compares committed and candidate policy decisions

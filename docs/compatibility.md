@@ -133,6 +133,14 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.39 adds the embedded YANG module (`arca-firewall`, revision 2026-12-31)
+  and hello capability, partial NETCONF `edit-config` operations for hostname,
+  zones, interfaces and policies (legacy full replacement remains default),
+  the gNMI server (`--gnmi-addr`), individual REST zone/policy endpoints and
+  Terraform `arca_firewall_zone`/`arca_firewall_policy` resources. No
+  configuration JSON schema changes are introduced; existing NETCONF/REST/
+  Terraform workflows remain compatible. See [netconf.md](netconf.md),
+  [gnmi.md](gnmi.md) and [rest-api.md](rest-api.md).
 - v0.38 adds the read-only `commit check detail` command and its impact report
   (policy changes, representative test flows, affected active sessions and
   management-access risk). No configuration schema, persistence or data-plane
@@ -294,10 +302,13 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   filtered by zone policy (`protocol esp`); local IPsec endpoint pairs bypass
   transit policy for IPv4/IPv6 ESP and ESP-in-UDP. See [ipsec.md](ipsec.md) and
   [management.md](management.md).
-- NETCONF uses a custom XML schema (`urn:arca-firewall:config:1.0`), full
-  candidate replacement in `edit-config`, and does not implement startup
-  datastore or subtree filtering. Candidate `<lock>`/`<unlock>` is shared with
-  the CLI and released on disconnect (v0.11). See [netconf.md](netconf.md).
+- NETCONF uses the `urn:arca-firewall:config:1.0` XML/YANG model (v0.39 adds the
+  embedded YANG module and partial `edit-config` for hostname/zones/interfaces/
+  policies; legacy full replacement remains the default), and does not
+  implement startup datastore or subtree filtering. Candidate `<lock>`/
+  `<unlock>` is shared with the CLI and released on disconnect (v0.11). gNMI
+  (v0.39) supports Capabilities/Get/Set and ONCE/POLL Subscribe only. See
+  [netconf.md](netconf.md) and [gnmi.md](gnmi.md).
 - Management source allowlists (`management.allowed_sources`) apply to new
   management connections in nftables and the NETCONF server; configuration locks
   are in-memory per daemon and not HA-synchronized. See

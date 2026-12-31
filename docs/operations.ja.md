@@ -184,10 +184,13 @@ VPP を再起動し、サービス／status を待って `/etc/arca-firewall/con
   にはポリシー順序などのインライン編集機能はまだありません（v0.40 予定）。REST は
   完全設定の宣言的 API です（[history-rbac.ja.md](history-rbac.ja.md)、
   [web-ui.ja.md](web-ui.ja.md)、[rest-api.ja.md](rest-api.ja.md) 参照）。
-- NETCONF は独自 XML スキーマ（`urn:arca-firewall:config:1.0`）、`edit-config` は
-  候補全体の置換で、startup データストア、`<copy-config>`、kill-session、サブツリー
-  フィルタは未対応です。候補の `<lock>`／`<unlock>` は CLI と共有され切断時に解放
-  されます（[netconf.ja.md](netconf.ja.md) 参照）。
+- NETCONF は `urn:arca-firewall:config:1.0` の YANG／XML モデルを使用し、v0.39 で
+  組み込み YANG モジュールとホスト名／ゾーン／インターフェース／ポリシーの部分
+  `edit-config` を追加しました（従来の全体置換は既定として維持）。startup
+  データストア、`<copy-config>`、kill-session、サブツリーフィルタは未対応です。
+  候補の `<lock>`／`<unlock>` は CLI と共有され切断時に解放されます。gNMI（v0.39）は
+  Capabilities／Get／Set／ONCE・POLL Subscribe のみ対応します
+  （[netconf.ja.md](netconf.ja.md)、[gnmi.ja.md](gnmi.ja.md) 参照）。
 - 管理プレーン（`to-zone local`）は Linux の nftables／conntrack で適用し、転送・NAT
   通信は Linux を経由しません。管理送信元許可リストは新規接続に適用され、設定ロックは
   デーモンごとのメモリ上で HA 同期されません（[management.ja.md](management.ja.md)
