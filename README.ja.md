@@ -149,6 +149,24 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### Web UI 設定エディターと通信分析（v0.40）
+
+- Web UI に候補設定の構造化エディターを追加しました。ゾーン内のポリシー順序
+  （up／down 移動）、アドレス帳／グローバル名前付きアドレス、NAT ルール
+  （`snat`／`dnat`／`static`／`twice`／`hairpin`）を編集でき、共有ロック、
+  RBAC／CSRF 検査、CLI と同等のコマンド生成、任意の `expected_hash` による古い
+  候補の拒否を使用します。
+- 設定レビューで、秘密情報を伏せた差分に加えて v0.38 の候補影響分析（ポリシー
+  変更、テストフロー判定、影響セッション、管理アクセス警告）を Commit／
+  Commit Confirmed 前に確認できます。
+- 通信トレース（`/trace` と `POST /api/trace`）を追加し、確定済み設定と候補設定の
+  ポリシー／NAT 判定を比較しつつ、一致セッション、セッションイベント、Suricata
+  アラート、監査ログを関連付けます。セッション詳細から事前入力済みトレースへ移動
+  できます。
+- 英語・日本語の Web UI、アーキテクチャ、互換性、運用、README、ロードマップ文書を
+  更新し、バージョン情報を 0.40.0 に更新しました。
+  [docs/web-ui.ja.md](docs/web-ui.ja.md) を参照してください。
+
 ### YANG・NETCONF 部分更新・gNMI・Terraform 個別リソース（v0.39）
 
 - 組み込み YANG モデル（`yang` パッケージ、モジュール `arca-firewall`、リビジョン
@@ -698,7 +716,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.39.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.40.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -994,8 +1012,10 @@ arca-fw# show security nat
 - Web UI／REST API は既定で無効で、HTTPS と認証（ローカル Basic ユーザー、外部
   RADIUS／TACACS+ Basic、Bearer API トークン／OIDC、任意の mTLS クライアント証明書）
   が必要、変更には RBAC 有効が必要です（Web UI は CSRF トークンと共有設定ロックも
-  使用）。OIDC の対話的ブラウザログインは未実装で、Web UI にはポリシー順序などの
-  インライン編集機能はまだありません（v0.40 予定）。REST は完全設定の宣言的 API です
+  使用）。OIDC の対話的ブラウザログインは未実装です。v0.40 ではポリシー順序、
+  アドレス、NAT の構造化エディター、候補影響レビュー、通信トレースを追加しました。
+  その他の設定セクションは引き続き生の `set`／`delete` コマンドで編集します。REST は
+  完全設定の宣言的 API と個別ゾーン／ポリシーリソースです
   （[docs/history-rbac.ja.md](docs/history-rbac.ja.md)、
   [docs/web-ui.ja.md](docs/web-ui.ja.md)、
   [docs/rest-api.ja.md](docs/rest-api.ja.md) 参照）。

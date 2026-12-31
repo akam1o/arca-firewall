@@ -122,6 +122,23 @@ touching the data plane.
   same session entry, giving bidirectional translation. `TraceFlow` predicts
   pool/twice/hairpin translations.
 
+## Web UI editors and traffic analysis (v0.40)
+
+- `internal/webui` adds structured candidate editor endpoints
+  (`/configuration/policy-move`, `/configuration/address`, `/configuration/nat`
+  and `/api/configuration/*`) that validate RBAC/CSRF/optional `expected_hash`,
+  generate CLI-equivalent `insert`/`set`/`delete` commands from the candidate
+  snapshot, and call `Engine.WebApply` so lock, audit and candidate semantics
+  match the CLI/NETCONF path.
+- `Engine.WebSnapshot` now includes address books, global named addresses,
+  candidate policies/NAT rules and the rendered v0.38
+  `config.AnalyzePolicyImpact` report (diff + impact review before commit).
+- `Engine.WebTrace` (`/trace`, `POST /api/trace`) evaluates the flow with
+  `Config.TraceFlow` against committed and candidate configs, then correlates
+  matching active/ended sessions, recent session events, Suricata alerts and
+  relevant audit entries. The session detail view links to a pre-populated
+  trace.
+
 ## YANG, partial NETCONF, gNMI and individual resources (v0.39)
 
 - `internal/yang` embeds `arca-firewall.yang` (module `arca-firewall`, namespace

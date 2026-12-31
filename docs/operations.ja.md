@@ -180,10 +180,12 @@ VPP を再起動し、サービス／status を待って `/etc/arca-firewall/con
   （[suricata.ja.md](suricata.ja.md)、[threat-feeds.ja.md](threat-feeds.ja.md) 参照）。
 - Web UI／REST API は既定で無効で、HTTPS と認証（ローカル／外部 Basic、Bearer API
   トークン／OIDC、任意の mTLS）および変更時の RBAC 有効化が必要です（Web UI は CSRF
-  トークンと共有設定ロックも使用）。OIDC の対話的ブラウザログインは未実装で、Web UI
-  にはポリシー順序などのインライン編集機能はまだありません（v0.40 予定）。REST は
-  完全設定の宣言的 API です（[history-rbac.ja.md](history-rbac.ja.md)、
-  [web-ui.ja.md](web-ui.ja.md)、[rest-api.ja.md](rest-api.ja.md) 参照）。
+  トークンと共有設定ロックも使用）。OIDC の対話的ブラウザログインは未実装です。
+  v0.40 の Web UI はポリシー順序、アドレス、NAT の構造化エディター、影響レビュー、
+  通信トレースを提供し、その他のセクションは生の `set`／`delete` で編集します。REST は
+  完全設定の宣言的 API と個別ゾーン／ポリシーリソースです
+  （[history-rbac.ja.md](history-rbac.ja.md)、[web-ui.ja.md](web-ui.ja.md)、
+  [rest-api.ja.md](rest-api.ja.md) 参照）。
 - NETCONF は `urn:arca-firewall:config:1.0` の YANG／XML モデルを使用し、v0.39 で
   組み込み YANG モジュールとホスト名／ゾーン／インターフェース／ポリシーの部分
   `edit-config` を追加しました（従来の全体置換は既定として維持）。startup

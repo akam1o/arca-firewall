@@ -185,9 +185,11 @@ This list consolidates limitations from the feature guides:
 - Web UI and REST API are disabled by default, require HTTPS and authentication
   (local/external Basic, Bearer API tokens/OIDC and optional mTLS), and require
   RBAC enabled for changes (Web UI also uses CSRF tokens and shared configuration
-  locks). Interactive OIDC browser login is not implemented; the Web UI has no
-  inline policy/order editor yet (planned for v0.40); REST is a full-configuration
-  declarative API (see [history-rbac.md](history-rbac.md), [web-ui.md](web-ui.md),
+  locks). Interactive OIDC browser login is not implemented; Web UI v0.40
+  provides structured policy-order/address/NAT editors, impact review and flow
+  tracing, while other sections use raw `set`/`delete` commands; REST is a
+  full-configuration declarative API plus individual zone/policy resources (see
+  [history-rbac.md](history-rbac.md), [web-ui.md](web-ui.md),
   [rest-api.md](rest-api.md)).
 - NETCONF uses the `urn:arca-firewall:config:1.0` YANG/XML model; v0.39 adds
   the embedded YANG module and partial `edit-config` operations for hostname,

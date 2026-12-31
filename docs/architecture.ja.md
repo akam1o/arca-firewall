@@ -108,6 +108,22 @@ arca-firewalld
   ルーティング（許可後）で送信元変換を同じセッションエントリで行い、双方向変換を
   提供します。`TraceFlow` もプール／twice／hairpin の変換を予測します。
 
+## Web UI エディターと通信分析（v0.40）
+
+- `internal/webui` に構造化候補エディターのエンドポイント
+  （`/configuration/policy-move`、`/configuration/address`、`/configuration/nat`
+  と `/api/configuration/*`）を追加しました。RBAC／CSRF／任意の `expected_hash` を
+  検証し、候補スナップショットから CLI 同等の `insert`／`set`／`delete` コマンドを
+  生成して `Engine.WebApply` を呼ぶため、ロック・監査・候補の意味論が CLI／NETCONF
+  経路と一致します。
+- `Engine.WebSnapshot` はアドレス帳、グローバル名前付きアドレス、候補ポリシー／NAT
+  ルール、v0.38 の `config.AnalyzePolicyImpact` レポート（コミット前の差分＋影響
+  レビュー）を含みます。
+- `Engine.WebTrace`（`/trace`、`POST /api/trace`）は `Config.TraceFlow` で確定済み／
+  候補設定の判定を評価し、一致するアクティブ／終了済みセッション、直近のセッション
+  イベント、Suricata アラート、関連する監査ログを関連付けます。セッション詳細から
+  事前入力済みトレースへ移動できます。
+
 ## YANG・NETCONF 部分更新・gNMI・個別リソース（v0.39）
 
 - `internal/yang` は `arca-firewall.yang`（モジュール `arca-firewall`、名前空間

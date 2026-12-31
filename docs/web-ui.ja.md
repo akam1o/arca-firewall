@@ -1,8 +1,8 @@
-# Web UI 画面案（v0.23.0）
+# Web UI 画面案（v0.23.0、v0.40.0 更新）
 
 [English](web-ui.md) · [ロードマップ](../ROADMAP.ja.md)
 
-v0.23.0 でこの Web UI を実装しました。通信の調査と候補設定の編集・比較・検証・確定を CLI／NETCONF と同じ設定エンジンで扱います。画面案の数値とアドレスは架空の例です。
+v0.23.0 でこの Web UI を実装しました。通信の調査と候補設定の編集・比較・検証・確定を CLI／NETCONF と同じ設定エンジンで扱います。v0.40 では構造化設定エディター、候補設定の影響分析、関連イベント付きの通信トレースを追加しました。画面案の数値とアドレスは架空の例です。
 
 ## Web UI の起動
 
@@ -59,6 +59,44 @@ arca-firewalld --web-addr 127.0.0.1:9443 \
 ```text
 確定待ち  残り 04:32  ·  14:35 UTC に自動復旧    [差分を確認] [Commit]
 ```
+
+## 構造化エディターと影響分析（v0.40）
+
+**Configuration** ページは生の `set`/`delete` コマンドに加えて構造化エディターを提供します。
+各エディターは共有ロック、RBAC の `operator`／`admin`、CSRF トークン、任意の
+`expected_hash` 楽観的検査を適用し、CLI と同等のコマンドを共有候補設定へ反映します:
+
+- **ポリシー順序**: ポリシーを選び、同じ from-zone／to-zone 内で `up`／`down` に
+  移動します。サーバーは候補のポリシー順序から
+  `insert security policies ... policy <name> before|after policy <neighbor>` を生成し、
+  先頭より上／末尾より下への移動は拒否します。
+- **アドレス**: アドレス帳エントリの追加／削除（`set/delete security address-book
+  <name> address <cidr>`）と、グローバル名前付きアドレスの追加／削除
+  （`set/delete security address-book global address <name> address <cidr>`、フォームで
+  `dns:` を付けた場合は `dns-name <fqdn>`）に対応します。
+- **NAT**: `snat`、`dnat`、`static`、`twice`、`hairpin` ルールを
+  `set/delete security nat ...` で保存／削除します。既存ルールの更新は削除＋設定で
+  置換するため、省略したフィールドが残りません。候補の既存ルールも表示します。
+- **差分と影響**: Compare は秘密情報を伏せた候補差分を表示し、Configuration ページと
+  `GET /api/configuration` は v0.38 のポリシー影響分析
+  （`config.AnalyzePolicyImpact`）の `impact` を表示します。ポリシー変更、代表的な
+  テストフローの判定変化、影響を受けるアクティブセッション、管理アクセス警告を含みます。
+  Commit／Commit Confirmed は確認済み候補ハッシュを要求し、古いハッシュは HTTP
+  409／400 で拒否されます。
+- 構造化エディター API: `POST /api/configuration/policy-move`、
+  `POST /api/configuration/address`、`POST /api/configuration/nat` は HTML フォームと
+  同じフィールドを JSON またはフォームで受け付け、更新後のスナップショットを返します。
+
+## 通信トレースと関連イベント（v0.40）
+
+- **Trace**（`/trace` と `POST /api/trace`）は from-zone、to-zone、プロトコル、
+  送信元／宛先アドレス、任意の送信元／宛先ポートを受け付けます。
+- 確定済み設定と候補設定のポリシー／NAT 判定（アクション、適用ルール、理由、NAT
+  ルール種別、変換後端点）を並べて表示し、一致するアクティブ／終了済みセッションと
+  関連イベント（セッション開始／終了イベント、フローに一致する Suricata アラート、
+  適用ルール／NAT／端点を含む直近の監査ログ）を表示します。
+- セッション詳細の **Trace this flow** リンクから選択セッションの値でトレースを開け、
+  トレース画面の一致セッションからセッション表示へ戻れます。
 
 ## 権限と受け入れ試験
 

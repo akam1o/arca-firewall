@@ -133,6 +133,14 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.40 adds structured Web UI candidate editors (policy order, address
+  book/global named addresses, NAT rules), candidate impact review using the
+  v0.38 analysis, and `/trace` + `POST /api/trace` traffic tracing with related
+  sessions/events/alerts/audit entries. Web API/snapshot JSON gains additive
+  fields (`address_books`, `named_addresses`, `candidate_policies`,
+  `candidate_nat_rules`, `impact`, trace result). No configuration JSON schema
+  changes are introduced; existing Web UI/CLI/NETCONF/API workflows remain
+  compatible. See [web-ui.md](web-ui.md).
 - v0.39 adds the embedded YANG module (`arca-firewall`, revision 2026-12-31)
   and hello capability, partial NETCONF `edit-config` operations for hostname,
   zones, interfaces and policies (legacy full replacement remains default),

@@ -168,6 +168,24 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Web UI configuration editors and traffic analysis (v0.40)
+
+- Added structured Web UI candidate editors for policy order (move up/down
+  within a zone pair), address books/global named addresses, and NAT rules
+  (`snat`/`dnat`/`static`/`twice`/`hairpin`), backed by the shared lock,
+  RBAC/CSRF checks, generated CLI-equivalent commands and optional
+  `expected_hash` stale-candidate rejection.
+- Configuration review now includes candidate impact analysis from v0.38
+  (policy changes, test-flow decisions, affected sessions, management-access
+  warnings) alongside the redacted diff before Commit/Commit Confirmed.
+- Added traffic tracing (`/trace` and `POST /api/trace`) comparing committed vs
+  candidate policy/NAT decisions and correlating matching sessions, session
+  events, Suricata alerts and audit entries; session detail links to a
+  pre-populated trace.
+- Updated English/Japanese Web UI, architecture, compatibility, operations,
+  README and roadmap docs; version metadata bumped to 0.40.0. See
+  [docs/web-ui.md](docs/web-ui.md).
+
 ### YANG, partial NETCONF, gNMI and individual Terraform resources (v0.39)
 
 - Added an embedded YANG model (`yang` package, module `arca-firewall`,
@@ -753,7 +771,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.39.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.40.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -1058,10 +1076,12 @@ arca-fw# show security nat
   (local Basic users, external RADIUS/TACACS+ Basic, Bearer API tokens/OIDC and
   optional mTLS client certificates), and require RBAC enabled for changes (Web
   UI also uses CSRF tokens and shared configuration locks). Interactive OIDC
-  browser login is not implemented, the Web UI has no inline policy/order editor
-  yet (planned for v0.40), and REST is a full-configuration declarative API. See
-  [docs/history-rbac.md](docs/history-rbac.md), [docs/web-ui.md](docs/web-ui.md)
-  and [docs/rest-api.md](docs/rest-api.md).
+  browser login is not implemented, and REST remains a declarative
+  full-configuration API plus individual zone/policy resources. Web UI v0.40
+  provides structured policy-order/address/NAT editors, candidate impact review
+  and flow tracing; editing other configuration sections still uses raw
+  `set`/`delete` commands. See [docs/history-rbac.md](docs/history-rbac.md),
+  [docs/web-ui.md](docs/web-ui.md) and [docs/rest-api.md](docs/rest-api.md).
 - NETCONF uses the `urn:arca-firewall:config:1.0` YANG/XML model (v0.39 adds
   the embedded YANG module and partial `edit-config` operations for hostname,
   zones, interfaces and policies; legacy full replacement remains the default).

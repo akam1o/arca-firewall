@@ -1,8 +1,8 @@
-# Web UI mockups (v0.23.0)
+# Web UI mockups (v0.23.0, updated v0.40.0)
 
 [日本語](web-ui.ja.md) · [Roadmap](../ROADMAP.md)
 
-v0.23.0 implements this Web UI: traffic investigation, candidate editing, comparison, validation and commits share the same configuration engine as the CLI and NETCONF. Addresses and measurements in the mockup are illustrative.
+v0.23.0 implements this Web UI: traffic investigation, candidate editing, comparison, validation and commits share the same configuration engine as the CLI and NETCONF. v0.40 adds structured configuration editors, candidate impact review and flow tracing with related events. Addresses and measurements in the mockup are illustrative.
 
 ## Running the Web UI
 
@@ -61,6 +61,50 @@ Acquire the shared lock in **Configuration** and apply SRX-style `set` / `delete
 ```text
 Pending confirmation  04:32 left  ·  Automatic rollback at 14:35 UTC    [Compare] [Commit]
 ```
+
+## Structured editors and impact review (v0.40)
+
+The **Configuration** page provides structured editors in addition to raw
+`set`/`delete` commands; every editor applies generated CLI-equivalent commands
+to the shared candidate (requiring the shared lock, RBAC `operator`/`admin`,
+CSRF token and optional `expected_hash` optimistic check):
+
+- **Policy order**: select a policy and move it `up` or `down` within its
+  from-zone/to-zone pair. The server generates
+  `insert security policies ... policy <name> before|after policy <neighbor>`
+  using the candidate policy order; moving past the first/last policy is
+  rejected.
+- **Addresses**: add/delete entries in an address book
+  (`set/delete security address-book <name> address <cidr>`) or global named
+  addresses (`set/delete security address-book global address <name>
+  address <cidr>` or `dns-name <fqdn>` using a `dns:` prefix in the form).
+- **NAT**: save/delete `snat`, `dnat`, `static`, `twice` or `hairpin` rules via
+  `set/delete security nat ...`; updating an existing rule replaces it
+  (delete + set) so removed fields do not persist. Existing candidate rules
+  are listed for reference.
+- **Diff and impact**: Compare shows the redacted candidate diff; the
+  Configuration page and `GET /api/configuration` include `impact` from the
+  v0.38 policy impact analysis (`config.AnalyzePolicyImpact`) covering policy
+  changes, representative test-flow decision changes, affected active sessions
+  and management-access warnings. Commit/Commit Confirmed still require the
+  reviewed candidate hash; stale hashes are rejected with HTTP 409/400.
+- Structured editor JSON endpoints: `POST /api/configuration/policy-move`,
+  `POST /api/configuration/address`, `POST /api/configuration/nat` accept the
+  same fields as the HTML forms (JSON or form encoded) and return the updated
+  snapshot.
+
+## Traffic trace and related events (v0.40)
+
+- **Trace** (`/trace` and `POST /api/trace`) accepts from-zone, to-zone,
+  protocol, source/destination addresses and optional source/destination ports.
+- It shows the committed and candidate policy/NAT decision side by side
+  (`action`, winning rule, reason, NAT rule/kind and translated endpoints),
+  matching active/recently ended sessions, and related events: session
+  start/close events, Suricata alerts matching the flow, and recent audit
+  entries referencing the matched rule/NAT or endpoints.
+- Session detail includes a **Trace this flow** link pre-populated from the
+  selected session; the trace page links matching sessions back to the session
+  view.
 
 ## Permissions and acceptance tests
 

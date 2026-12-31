@@ -123,6 +123,14 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.40 では Web UI の構造化候補エディター（ポリシー順序、アドレス帳／
+  グローバル名前付きアドレス、NAT ルール）、v0.38 の影響分析を使う候補影響
+  レビュー、`/trace` と `POST /api/trace` の通信トレース（関連セッション／イベント／
+  アラート／監査ログ）を追加します。Web API／スナップショット JSON には追加フィールド
+  （`address_books`、`named_addresses`、`candidate_policies`、`candidate_nat_rules`、
+  `impact`、トレース結果）が加わります。設定 JSON スキーマの変更はなく、既存の
+  Web UI／CLI／NETCONF／API ワークフローは互換です。
+  [web-ui.ja.md](web-ui.ja.md) を参照してください。
 - v0.39 では組み込み YANG モジュール（`arca-firewall`、リビジョン 2026-12-31）と
   hello ケイパビリティ、ホスト名／ゾーン／インターフェース／ポリシーの NETCONF
   部分 `edit-config` 操作（従来の全体置換は既定として維持）、gNMI サーバ
