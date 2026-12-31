@@ -205,6 +205,16 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## DHCP/IPv6 persistence and live validation (v0.48.1)
+
+- `dhcp.Runtime.Snapshot`/`Restore` capture and restore active DHCPv4 leases
+  and DHCPv6-PD delegated prefixes; `Server.RestoreLeases` filters expired and
+  out-of-pool entries and `PDClient.RestorePrefixes` resumes renewal timers.
+- Daemon state stores `dhcp.server_leases`/`dhcp.pd_prefixes`, restores them on
+  startup after applying configuration and persists on DHCP/PD message handling.
+- `scripts/dhcp-ipv6-live-validation.sh` runs an optional network-namespace
+  smoke test with real `dnsmasq`/`dhclient` tools and skips when unavailable.
+
 ## PKI and certificate management (v0.48)
 
 - `config.PKIConfig` stores trusted CA bundles/CRLs and local certificate/key

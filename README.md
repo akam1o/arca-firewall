@@ -168,6 +168,20 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### DHCP/IPv6 live-network validation and lease persistence (v0.48.1)
+
+- Persisted DHCPv4 leases and DHCPv6-PD delegated prefixes in daemon state and
+  restored them across restarts; expired leases are ignored and restored leases
+  remain renewable, with restored PD prefixes continuing to drive LAN router
+  advertisements.
+- Added `scripts/dhcp-ipv6-live-validation.sh` for a root network-namespace
+  smoke test with `ip`, `dnsmasq` and `dhclient` (DHCPv4 acquisition/renewal
+  and IPv6 RA prefix observation); it reports `SKIP` when lab prerequisites are
+  absent.
+- Added runtime snapshot/restore and daemon restart-persistence tests; see
+  [docs/dhcp.md](docs/dhcp.md).
+- Updated English/Japanese docs, README and roadmap; version bumped to 0.48.1.
+
 ### PKI and certificate management (v0.48)
 
 - Added `security pki` configuration for trusted CA bundles/CRLs and local
@@ -908,7 +922,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.1_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

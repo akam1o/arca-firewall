@@ -1,4 +1,4 @@
-# DHCP and IPv6 addressing (v0.46)
+# DHCP and IPv6 addressing (v0.46, updated v0.48.1)
 
 English | [日本語](dhcp.ja.md)
 
@@ -87,6 +87,22 @@ arca-fw> show system router-advertisement
 
 The configuration is also preserved through set/human rendering, JSON and
 NETCONF XML round-trips.
+
+## Live-network validation and lease persistence (v0.48.1)
+
+- DHCPv4 leases and DHCPv6-PD delegated prefixes are persisted in the daemon
+  state file (`dhcp.server_leases` / `dhcp.pd_prefixes`) and restored on
+  startup for unchanged server/PD configurations. Expired leases are ignored;
+  restored leases can be renewed and restored PD prefixes continue to drive LAN
+  router advertisements after restart.
+- `scripts/dhcp-ipv6-live-validation.sh` performs a self-contained Linux
+  network-namespace smoke test when root, `ip`, `dnsmasq` and `dhclient` are
+  available: it acquires and renews a DHCPv4 lease and observes the IPv6 LAN
+  prefix advertised by router advertisements. It prints `SKIP` when the lab
+  prerequisites are missing, so host-independent validation is unaffected.
+- Tests cover runtime snapshot/restore, lease expiry filtering, renewal after
+  restore, PD prefix/RA continuity across daemon restart and persisted
+  `show system dhcp` output.
 
 ## Test coverage and limitations
 

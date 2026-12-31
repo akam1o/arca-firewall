@@ -1,4 +1,4 @@
-# DHCP と IPv6 アドレッシング（v0.46）
+# DHCP と IPv6 アドレッシング（v0.46、v0.48.1 更新）
 
 [English](dhcp.md) | 日本語
 
@@ -85,6 +85,20 @@ arca-fw> show system router-advertisement
   フラグ／ライフタイム、現在導出されるプレフィックスオプションを表示します。
 
 設定は set／human 表示、JSON、NETCONF XML の往復でも保持されます。
+
+## 実通信検証とリース永続化（v0.48.1）
+
+- DHCPv4 リースと DHCPv6-PD 委譲プレフィックスはデーモンの状態ファイル
+  （`dhcp.server_leases`／`dhcp.pd_prefixes`）に保存され、変更のないサーバー／PD
+  設定では起動時に復元されます。期限切れリースは無視され、復元リースは更新可能で、
+  復元された PD プレフィックスは再起動後も LAN ルーター広告に反映されます。
+- `scripts/dhcp-ipv6-live-validation.sh` は root、`ip`、`dnsmasq`、`dhclient` が
+  利用可能な場合に自己完結した Linux ネットワーク名前空間スモークテストを実行し、
+  DHCPv4 の取得・更新とルーター広告の IPv6 LAN プレフィックスを確認します。ラボの
+  前提条件がない場合は `SKIP` を表示し、ホスト非依存検証に影響しません。
+- テストはランタイムのスナップショット／復元、期限切れリース除外、復元後の更新、
+  デーモン再起動をまたぐ PD プレフィックス／RA 継続、`show system dhcp` の保存結果を
+  確認します。
 
 ## テスト範囲と制限
 

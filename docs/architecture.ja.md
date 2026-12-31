@@ -185,6 +185,16 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## DHCP・IPv6 永続化と実通信検証（v0.48.1）
+
+- `dhcp.Runtime.Snapshot`／`Restore` は有効な DHCPv4 リースと DHCPv6-PD 委譲
+  プレフィックスを保存・復元し、`Server.RestoreLeases` は期限切れ・プール外を除外、
+  `PDClient.RestorePrefixes` は更新タイマーを再開します。
+- デーモン状態に `dhcp.server_leases`／`dhcp.pd_prefixes` を保存し、起動時に設定適用後
+  復元し、DHCP／PD メッセージ処理時に永続化します。
+- `scripts/dhcp-ipv6-live-validation.sh` は実 `dnsmasq`／`dhclient` を使った任意の
+  ネットワーク名前空間スモークテストを実行し、利用不可時はスキップします。
+
 ## PKI と証明書管理（v0.48）
 
 - `config.PKIConfig` は信頼する CA バンドル／CRL とローカル証明書／秘密鍵ペアを

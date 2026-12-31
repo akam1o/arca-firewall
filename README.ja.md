@@ -149,6 +149,18 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### DHCP・IPv6 実通信検証とリース永続化（v0.48.1）
+
+- DHCPv4 リースと DHCPv6-PD 委譲プレフィックスをデーモン状態に保存し、再起動後に
+  復元するようにしました。期限切れリースは無視され、復元リースは更新可能、復元された
+  PD プレフィックスは LAN ルーター広告に引き続き反映されます。
+- root と `ip`、`dnsmasq`、`dhclient` が利用可能な環境向けに
+  `scripts/dhcp-ipv6-live-validation.sh` を追加しました（DHCPv4 取得／更新と IPv6 RA
+  プレフィックス観測）。ラボ前提条件がない場合は `SKIP` を表示します。
+- ランタイムのスナップショット／復元とデーモン再起動永続化テストを追加しました。
+  [docs/dhcp.ja.md](docs/dhcp.ja.md) を参照してください。
+- 英語・日本語文書、README、ロードマップを更新し、バージョンを 0.48.1 に更新しました。
+
 ### PKI と証明書管理（v0.48）
 
 - `security pki` 設定として信頼する CA バンドル／CRL とローカル証明書／秘密鍵ペア
@@ -838,7 +850,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.1_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

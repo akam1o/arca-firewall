@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.48.0
+## Status at v0.48.1
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -27,6 +27,7 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - DHCP and IPv6 addressing provide DHCPv4 server/relay/client roles with lease allocation and renewal, DHCPv6-PD clients, and LAN router advertisements that reflect updated delegated prefixes; `show system dhcp` and `show system router-advertisement` expose runtime state; see [docs/dhcp.md](docs/dhcp.md) (v0.46).
 - QoS and traffic control configure class-of-service classification, DSCP marking, token-bucket policing and per-class shaping; the QoS engine verifies per-class throughput, latency, drops and egress DSCP under congestion, and `show class-of-service` exposes configured classes and classifiers; see [docs/qos.md](docs/qos.md) (v0.47).
 - PKI and certificate management validate CA chains, CRLs, expiry and revocation, emit expiration alerts, reload management TLS services and reconnect VPNs after renewal, and expose status via `show security pki`; see [docs/pki.md](docs/pki.md) (v0.48).
+- DHCP/IPv6 live-network validation adds lease and delegated-prefix persistence across daemon restarts, a live namespace validation script for real DHCPv4 clients and IPv6 RA observation, and restart/restore tests; see [docs/dhcp.md](docs/dhcp.md) (v0.48.1).
 - Multi-WAN links with health probes and policy-based routing reroute new flows according to link health and ordered policies, update the main default route, retain per-WAN table routes for pinned sessions, and document established-session, return-path and SNAT behavior; see [docs/routing.md](docs/routing.md) (v0.34).
 - A transparent bridge firewall places zone-assigned VPP interfaces in L2 bridge domains without changing host addresses or gateways, enforces zone policies and stateful sessions on bridged IPv4/IPv6 traffic, keeps VLAN subinterfaces isolated per bridge domain, and passes ARP plus IPv6 ND/ICMPv6 errors; see [docs/network.md](docs/network.md) (v0.33).
 - A read-only SNMPv3/USM agent exposes identity, HA, session, drop, NAT and configuration counters matching CLI/Prometheus data; scoped, size-limited PCAP capture and sanitized support bundles (excluding secrets and captures by default) are available; see [docs/telemetry.md](docs/telemetry.md) (v0.32).
@@ -50,15 +51,20 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - The VPP plugin splits sessions, NAT port state, rule/NAT counters and zone/screen protection into 64 lock-protected shards, preserving bidirectional session ownership via a generation-checked global session index and unique SNAT ports via a global NAT-port ownership hash; configuration reloads/CLI acquire all shard locks in order and `show rules` aggregates shard counters; see [docs/performance.md](docs/performance.md) (v0.29).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.49
+## Proposed milestones from v0.48.2
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.49 | Automated builds, distribution and documentation | Run tests, build Debian 12/13 packages and test installation in CI. Verify signatures and checksums. Prepare the SBOM, release notes and installation, operations, upgrade and recovery guides for publication. |
-| v0.50 | Release candidate feature freeze and final validation | Repeat the v0.41 measurements under the same conditions and publish performance, HA, security and compatibility results. Verify upgrades, downgrades and backup restoration with the candidate packages. |
-| v1.0 | Stable release | Meet the release criteria below and publish tested packages with supported scope, known limitations and compatibility policies. |
+| v0.48.2 | QoS enforcement in VPP | Apply policing, shaping and DSCP marking to live traffic. Measure per-class throughput, latency and drops under congestion and check DSCP values at the receiver. |
+| v0.48.3 | IPS inspection coverage | Connect to a live Suricata instance. Verify blocking timing and failure behavior for reactive blocking and synchronous new-flow decisions. Document packet content and stream inspection coverage separately. |
+| v0.48.4 | Junos-style CLI consistency | Run the shared arca-router tests below. Record behavior and product differences for navigation, candidate editing, configuration round trips and rollback. |
+| v0.49.0 | Automated builds and distribution | Build and install Debian 12/13 packages in CI. Review licensing terms including dependencies and verify the GitHub Releases workflow with signatures, checksums and an SBOM. |
+| v0.49.1 | English and Japanese documentation | Organize guides by installation, configuration, operations and recovery, automation and reference. Publish CLI comparisons, deployment examples and a feature and limitations matrix. |
+| v0.49.2 | Debian 12/13 and VPP integration tests | Exercise HA, VPN, route failover, DHCP, QoS, Web UI, Terraform and Ansible on both platforms. Record environments, procedures and outcomes. Exclude skipped and unexecuted checks from pass counts in validation scripts. |
+| v0.50.0 | Release candidate feature freeze and final validation | Measure performance and recovery times under v0.41 test conditions. Publish results alongside HA, security and compatibility findings. Verify upgrades from v0.48.0, downgrades and backup restoration with candidate packages. |
+| v1.0.0 | Stable release | Meet the release criteria below and publish tested packages with supported scope, known limitations and compatibility policies. |
 
 ### CLI alignment tests with arca-router
 
@@ -103,6 +109,11 @@ Use separate short tests to target 10 Gbps forwarding, 100,000 new connections/s
 
 Define the supported scope of the stable release. Individual features above may ship later, provided the supported scope meets these criteria:
 
+- Require `PASS` for every mandatory test. Distinguish `FAIL`, `ERROR`, `SKIP` and `NOT RUN`; any of these outcomes on a mandatory check blocks release.
+- Verify VPP plugin builds and startup and clean DEB installation on Debian 12/13 amd64. Use live traffic to verify IPv4/IPv6 forwarding, NAT translation and exhaustion, and continuity of unaffected sessions during policy changes.
+- Verify RBAC on each management interface, `commit confirmed` timeout and management access recovery using `rollback rescue`.
+- Publish `LICENSE`, `SECURITY.md`, English and Japanese installation and operations guides, release notes, signed artifacts and verification instructions.
+
 - Pass acceptance tests covering denied traffic, prevention of cleartext VPN leaks, automatic configuration recovery and HA failover.
 - Set performance and recovery thresholds in advance for each hardware and workload profile. Publish reproducible procedures and measurements.
 - Publish compatibility policies for the CLI, configuration and APIs. Document and verify upgrades, downgrades and backup restoration on supported platforms.
@@ -116,12 +127,15 @@ Define the supported scope of the stable release. Individual features above may 
 | v1.1 | Virtual firewalls (logical systems) with per-tenant configuration, session, permission and resource isolation |
 | v1.2 | Layer 7 application identification and policy integration |
 | v1.3 | arca-dns integration, DNS proxy, DNS security and URL filtering |
-| v1.4 | Kubernetes and OpenStack integration and policies referencing arca-lb VIPs |
+| v1.4 | Kubernetes and OpenStack integration, dynamic address groups based on labels or tags and policies referencing arca-lb VIPs |
 | v1.5 | Centralized multi-device management, shared objects and staged configuration rollout |
 | v1.6 | EVPN/VXLAN security gateway with VNI-to-VRF and zone mappings and inter-tenant traffic inspection |
 | v1.7 | Remote access VPN enhancements: IPv6 for WireGuard, dynamic IKEv2 clients and roaming |
 | v1.8 | Multi-WAN and SD-WAN: path selection by latency and loss, and session handling during failover |
 | v1.9 | arca-lake integration for long-term retention and policy-based searches across session, NAT, threat and audit logs |
+| v1.10 | Identity-based traffic policies: map VPN and directory users and groups to traffic sources and remove expired mappings |
+| v1.11 | Policy lifecycle management: persistent UUIDs, authors, last hits, review deadlines and automatic expiration of temporary permits |
+| v1.12 | Configuration groups and external archives: `apply-groups` inheritance, `display inheritance`, automatic backups on commit and failure notifications |
 | v2.0 | Integrate application control, threat prevention and analytics in a next-generation firewall (NGFW) with arca-router FlowSpec integration |
 
 ## Original milestones and acceptance criteria through v0.10
