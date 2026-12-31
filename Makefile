@@ -1,9 +1,9 @@
 GO ?= go
 BIN_DIR ?= bin
 VPP_BUILD_DIR ?= build/vpp-plugin
-VERSION ?= 0.48.6
+VERSION ?= 0.48.7
 
-.PHONY: build vpp-plugin deb test fmt vet clean
+.PHONY: build vpp-plugin deb test fmt vet clean release-validation release-validation-selftest
 
 build:
 	mkdir -p $(BIN_DIR)
@@ -26,6 +26,13 @@ fmt:
 
 vet:
 	$(GO) vet ./...
+
+REPORT_DIR ?= build/validation-report
+release-validation:
+	./scripts/release-validation.sh --version $(VERSION) --report-dir $(REPORT_DIR)
+
+release-validation-selftest:
+	./scripts/release-validation-selftest.sh
 
 clean:
 	rm -rf $(BIN_DIR) $(VPP_BUILD_DIR) dist build/deb
