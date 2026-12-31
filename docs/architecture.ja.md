@@ -185,6 +185,18 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## QoS 実測と対応範囲（v0.48.6）
+
+- `internal/qos` のパケット別結果はキューに入ったパケットでもクラス／入力・出力 DSCP
+  メタデータを保持し、テストは未マーキング IPv4／IPv6 の一致クラスマーキングと未一致
+  DSCP 保持を確認します。
+- VPP `arca_fw` はルーティング IPv4／IPv6 の DSCP マーキングとトークンバケットの
+  ポリシング／レート制限を適用します。キュー型シェーピング／優先度スケジューリングと
+  ブリッジ QoS は VPP では未実装です（`docs/qos.ja.md` に記載）。Go エンジンはキュー
+  処理／シェーピング／優先度／遅延をモデル化します。
+- `scripts/qos-live-validation.sh` は任意の iperf3 スループット、受信側 DSCP 取得、
+  DSCP マーキングプローブを追加します。
+
 ## エンドツーエンド DHCP 応答サーバ（v0.48.5）
 
 - `dhcp.UDP4Responder` は `net.PacketConn` で DHCPv4 パケットを解析し、ハンドラ

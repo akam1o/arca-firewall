@@ -205,6 +205,18 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Live QoS measurements and support boundaries (v0.48.6)
+
+- `internal/qos` per-packet results retain class/input/output DSCP metadata for
+  queued packets, and tests verify unmarked IPv4/IPv6 matched-class marking and
+  unmatched DSCP preservation.
+- VPP `arca_fw` enforces routed IPv4/IPv6 DSCP marking and token-bucket
+  policing/rate limits; queue-based shaping/priority scheduling and bridged QoS
+  are not implemented in VPP (documented in `docs/qos.md`). The Go engine models
+  queueing/shaping/priority/latency.
+- `scripts/qos-live-validation.sh` adds optional iperf3 throughput, receiver
+  DSCP capture and DSCP-marked probes.
+
 ## End-to-end DHCP responder (v0.48.5)
 
 - `dhcp.UDP4Responder` wraps a `net.PacketConn`, parses DHCPv4 packets, invokes

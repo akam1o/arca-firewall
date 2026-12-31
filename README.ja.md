@@ -149,6 +149,20 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### QoS 実測と対応範囲（v0.48.6）
+
+- VPP と Go の QoS 対応範囲を文書化しました。ルーティング IPv4/IPv6 の DSCP マーキングと
+  トークンバケットのポリシング／レート制限は VPP で適用し、VPP のキュー型シェーピング／
+  優先度スケジューリングとブリッジ QoS は未実装、Go エンジンはキュー処理／シェーピング／
+  遅延をモデル化します。
+- 未マーキングの IPv4／IPv6 通信テストを追加し、一致クラスが設定 DSCP を受け取り、
+  未一致通信が元の DSCP を保持することを確認しました。
+- `scripts/qos-live-validation.sh` に任意の `iperf3` スループット測定、受信側 DSCP 取得、
+  DSCP マーキングプローブを追加しました（VPP／ラボツールがない場合は `SKIP`）。
+- キューに入ったパケットの QoS 結果メタデータを修正しました。
+- 英語・日本語の QoS、アーキテクチャ、互換性、README、ロードマップ文書を更新し、
+  バージョンを 0.48.6 に更新しました。
+
 ### DHCP・IPv6 RA のエンドツーエンド試験（v0.48.5）
 
 - `dhcp.UDP4Responder` と、arca-firewall 自身を実 UDP の DHCPv4 サーバとして起動し
@@ -896,7 +910,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.5_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.6_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

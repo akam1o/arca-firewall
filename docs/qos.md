@@ -1,4 +1,4 @@
-# QoS and traffic control (v0.47, updated v0.48.2)
+# QoS and traffic control (v0.47, updated v0.48.2 and v0.48.6)
 
 English | [日本語](qos.ja.md)
 
@@ -70,6 +70,30 @@ Both commands print the configured line rate, default class, forwarding
 classes (queue, priority, marking, shaper, policer, queue limit) and
 classifiers. `Engine.RunQoSSimulation` runs packets against the active
 configuration without changing runtime state.
+
+## Live QoS measurements and support boundaries (v0.48.6)
+
+### VPP vs Go engine support
+
+| Capability | VPP `arca_fw` plugin | Go QoS engine |
+| --- | --- | --- |
+| IPv4/IPv6 routed classification | Yes (prerouting hooks) | Yes |
+| DSCP marking on matched classes | Yes (IPv4 TOS/IPv6 traffic class, IPv4 checksum updated) | Yes |
+| Unmatched traffic DSCP preservation | Yes (default class has no marking) | Yes |
+| Policing (`police-rate`/`police-burst`) | Yes (token bucket drop) | Yes |
+| Rate limiting (`rate`/`burst`) | Yes (token bucket drop; not queue-based shaping) | Yes (queue + shaper) |
+| Queue-based shaping/priority scheduling | **No** (drops above rate; no VPP queue scheduling) | Yes (queue-limit tail drop, priority, latency) |
+| Bridged/L2 QoS | **No** (QoS hooks are routed IPv4/IPv6 prerouting only) | N/A |
+| Per-class packets/bytes/drops | `vppctl arca-fw show qos` | `qos.Report.Classes` |
+
+- `scripts/qos-live-validation.sh` optionally runs `iperf3` against
+  `ARCA_QOS_IPERF_SERVER` and reports throughput, captures receiver DSCP with
+  `tcpdump` on `ARCA_QOS_IFACE`, and sends DSCP-marked ping probes when
+  `ARCA_QOS_PING_TARGET` is set; missing VPP/lab tools report `SKIP`.
+- Tests verify unmarked IPv4 and IPv6 traffic: matched classes receive the
+  configured DSCP (including IPv4/IPv6 CIDR classifiers) and unmatched traffic
+  preserves its original DSCP (0 or pre-marked). Existing congestion tests
+  measure per-class throughput, drops and latency for the Go queue model.
 
 ## Test coverage and limitations
 
