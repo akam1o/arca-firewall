@@ -57,9 +57,17 @@ func (e *Engine) policyInspectsLocked(cfg config.Config, ruleKey string) bool {
 	return false
 }
 
-func (e *Engine) recordInlineVerdict(verdict suricata.Verdict, failed, timedOut bool) {
+func (e *Engine) recordInlineVerdict(verdict suricata.Verdict, failed, timedOut bool, latency time.Duration) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if latency < 0 {
+		latency = 0
+	}
+	ms := float64(latency) / float64(time.Millisecond)
+	e.SuricataVerdictLatencyLastMs = ms
+	if ms > e.SuricataVerdictLatencyMaxMs {
+		e.SuricataVerdictLatencyMaxMs = ms
+	}
 	e.SuricataVerdictRequests++
 	if failed {
 		e.SuricataVerdictFailures++
@@ -99,8 +107,9 @@ func (e *Engine) handleInlineVerdict(ctx context.Context, req suricata.VerdictRe
 	if failureDrop {
 		failureVerdict = suricata.VerdictDrop
 	}
+	start := time.Now()
 	if evaluator == nil {
-		e.recordInlineVerdict(suricata.VerdictAllow, false, false)
+		e.recordInlineVerdict(suricata.VerdictAllow, false, false, time.Since(start))
 		return suricata.VerdictAllow
 	}
 	evalCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -108,17 +117,17 @@ func (e *Engine) handleInlineVerdict(ctx context.Context, req suricata.VerdictRe
 	verdict, err := evaluator.Evaluate(evalCtx, req)
 	if err != nil {
 		timedOut := errors.Is(err, context.DeadlineExceeded) || errors.Is(evalCtx.Err(), context.DeadlineExceeded)
-		e.recordInlineVerdict(failureVerdict, true, timedOut)
+		e.recordInlineVerdict(failureVerdict, true, timedOut, time.Since(start))
 		e.Logger.Printf("suricata inline verdict %s %s:%d -> %s:%d rule=%s failed: %v (policy=%s)",
 			req.Proto, req.Src, req.SrcPort, req.Dst, req.DstPort, req.Rule, err, failureVerdict)
 		return failureVerdict
 	}
 	if verdict != suricata.VerdictAllow && verdict != suricata.VerdictDrop {
-		e.recordInlineVerdict(failureVerdict, true, false)
+		e.recordInlineVerdict(failureVerdict, true, false, time.Since(start))
 		e.Logger.Printf("suricata inline verdict %s %s:%d -> %s:%d rule=%s returned invalid verdict %q (policy=%s)",
 			req.Proto, req.Src, req.SrcPort, req.Dst, req.DstPort, req.Rule, verdict, failureVerdict)
 		return failureVerdict
 	}
-	e.recordInlineVerdict(verdict, false, false)
+	e.recordInlineVerdict(verdict, false, false, time.Since(start))
 	return verdict
 }

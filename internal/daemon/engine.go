@@ -90,44 +90,50 @@ type Engine struct {
 	AuditLog        []AuditEntry
 	auditSeq        uint64
 
-	SuricataAlerts             []suricata.Alert
-	SuricataAlertCounts        map[string]uint64
-	SuricataBlocked            map[string]time.Time
-	SuricataBlocksTotal        uint64
-	SuricataFlowBlocks         map[string]SuricataFlowBlock
-	SuricataFlowBlocksTotal    uint64
-	SuricataInspectionOK       bool
-	SuricataInspectionReason   string
-	SuricataInspectionFailures uint64
-	SuricataVerdictServer      *suricata.VerdictServer
-	verdictServerSig           string
-	SuricataVerdictRequests    uint64
-	SuricataVerdictAllows      uint64
-	SuricataVerdictDrops       uint64
-	SuricataVerdictFailures    uint64
-	SuricataVerdictTimeouts    uint64
-	VerdictEvaluator           suricata.VerdictEvaluator
-	suricataPolicyDrop         bool
-	suricataPolicySet          bool
-	ThreatFeeds                map[string]*ThreatFeedState
-	FeedFetch                  func(url string) ([]byte, error)
-	RouteTable                 *routing.RouteTable
-	RoutingError               string
-	RouteChangesTotal          uint64
-	WANMonitor                 *routing.WANMonitor
-	DHCPRuntime                *dhcp.Runtime
-	dhcpRestore                *dhcp.Snapshot
-	PKIManager                 *pki.Manager
-	LastPKIReport              pki.Report
-	pkiReloaders               []pkiReloader
-	PKIReloads                 uint64
-	PKIReloadError             string
-	PKIVPNReconnects           uint64
-	PKIVPNError                string
-	PKIVPNReconnect            func(config.Config) error
-	WANProber                  func(config.WANLink) error
-	WANError                   string
-	lastWANSignature           string
+	SuricataAlerts               []suricata.Alert
+	SuricataAlertCounts          map[string]uint64
+	SuricataBlocked              map[string]time.Time
+	SuricataBlocksTotal          uint64
+	SuricataFlowBlocks           map[string]SuricataFlowBlock
+	SuricataFlowBlocksTotal      uint64
+	SuricataInspectionOK         bool
+	SuricataInspectionReason     string
+	SuricataInspectionFailures   uint64
+	SuricataVerdictServer        *suricata.VerdictServer
+	verdictServerSig             string
+	SuricataVerdictRequests      uint64
+	SuricataVerdictAllows        uint64
+	SuricataVerdictDrops         uint64
+	SuricataVerdictFailures      uint64
+	SuricataVerdictTimeouts      uint64
+	SuricataVerdictLatencyLastMs float64
+	SuricataVerdictLatencyMaxMs  float64
+	SuricataBlockLatencyLastMs   float64
+	SuricataBlockLatencyMaxMs    float64
+	SuricataBlockLatencyCount    uint64
+	SuricataBlockLatencySumMs    float64
+	VerdictEvaluator             suricata.VerdictEvaluator
+	suricataPolicyDrop           bool
+	suricataPolicySet            bool
+	ThreatFeeds                  map[string]*ThreatFeedState
+	FeedFetch                    func(url string) ([]byte, error)
+	RouteTable                   *routing.RouteTable
+	RoutingError                 string
+	RouteChangesTotal            uint64
+	WANMonitor                   *routing.WANMonitor
+	DHCPRuntime                  *dhcp.Runtime
+	dhcpRestore                  *dhcp.Snapshot
+	PKIManager                   *pki.Manager
+	LastPKIReport                pki.Report
+	pkiReloaders                 []pkiReloader
+	PKIReloads                   uint64
+	PKIReloadError               string
+	PKIVPNReconnects             uint64
+	PKIVPNError                  string
+	PKIVPNReconnect              func(config.Config) error
+	WANProber                    func(config.WANLink) error
+	WANError                     string
+	lastWANSignature             string
 
 	lockOwner string
 	lockSince time.Time
@@ -1017,6 +1023,21 @@ func (e *Engine) HandleSuricataAlert(alert suricata.Alert) error {
 			return err
 		}
 	}
+	if flowChanged || sourceChanged {
+		if ts, err := time.Parse(time.RFC3339Nano, alert.Timestamp); err == nil {
+			latency := now.Sub(ts)
+			if latency < 0 {
+				latency = 0
+			}
+			ms := float64(latency) / float64(time.Millisecond)
+			e.SuricataBlockLatencyLastMs = ms
+			if ms > e.SuricataBlockLatencyMaxMs {
+				e.SuricataBlockLatencyMaxMs = ms
+			}
+			e.SuricataBlockLatencyCount++
+			e.SuricataBlockLatencySumMs += ms
+		}
+	}
 	return nil
 }
 
@@ -1343,6 +1364,16 @@ func (e *Engine) Metrics() (string, error) {
 	fmt.Fprintf(&b, "arca_firewall_suricata_verdict_failures_total %d\n", e.SuricataVerdictFailures)
 	b.WriteString("# TYPE arca_firewall_suricata_verdict_timeouts_total counter\n")
 	fmt.Fprintf(&b, "arca_firewall_suricata_verdict_timeouts_total %d\n", e.SuricataVerdictTimeouts)
+	b.WriteString("# TYPE arca_firewall_suricata_verdict_latency_last_ms gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_verdict_latency_last_ms %.3f\n", e.SuricataVerdictLatencyLastMs)
+	b.WriteString("# TYPE arca_firewall_suricata_verdict_latency_max_ms gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_verdict_latency_max_ms %.3f\n", e.SuricataVerdictLatencyMaxMs)
+	b.WriteString("# TYPE arca_firewall_suricata_block_latency_last_ms gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_block_latency_last_ms %.3f\n", e.SuricataBlockLatencyLastMs)
+	b.WriteString("# TYPE arca_firewall_suricata_block_latency_max_ms gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_block_latency_max_ms %.3f\n", e.SuricataBlockLatencyMaxMs)
+	b.WriteString("# TYPE arca_firewall_suricata_block_latency_count_total counter\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_block_latency_count_total %d\n", e.SuricataBlockLatencyCount)
 	serverUp := 0
 	if e.SuricataVerdictServer != nil {
 		serverUp = 1
@@ -2689,6 +2720,11 @@ func (e *Engine) showSuricataLocked() (string, error) {
 	fmt.Fprintf(&b, "Block alerts: %v (timeout %ds)\n", cfg.Suricata.BlockAlerts, cfg.Suricata.BlockTimeout)
 	fmt.Fprintf(&b, "Blocked sources: %d\n", len(e.SuricataBlocked))
 	fmt.Fprintf(&b, "Blocked flows: %d\n", len(e.SuricataFlowBlocks))
+	if e.SuricataBlockLatencyCount > 0 {
+		avg := e.SuricataBlockLatencySumMs / float64(e.SuricataBlockLatencyCount)
+		fmt.Fprintf(&b, "Reactive blocking latency: last=%.3fms max=%.3fms avg=%.3fms count=%d\n",
+			e.SuricataBlockLatencyLastMs, e.SuricataBlockLatencyMaxMs, avg, e.SuricataBlockLatencyCount)
+	}
 	if cfg.Suricata.Mode == config.SuricataModeInline {
 		state := "stopped"
 		if e.SuricataVerdictServer != nil {
@@ -2716,6 +2752,8 @@ func (e *Engine) showSuricataLocked() (string, error) {
 		fmt.Fprintf(&b, "Inline verdicts: requests=%d allow=%d drop=%d failures=%d timeouts=%d\n",
 			e.SuricataVerdictRequests, e.SuricataVerdictAllows, e.SuricataVerdictDrops,
 			e.SuricataVerdictFailures, e.SuricataVerdictTimeouts)
+		fmt.Fprintf(&b, "Inline verdict latency: last=%.3fms max=%.3fms\n",
+			e.SuricataVerdictLatencyLastMs, e.SuricataVerdictLatencyMaxMs)
 	}
 	if len(e.SuricataAlerts) > 0 {
 		w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
