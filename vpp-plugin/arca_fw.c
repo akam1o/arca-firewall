@@ -9,8 +9,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdint.h>
 #include <time.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <arpa/inet.h>
 
 #include <vlib/vlib.h>
@@ -104,6 +111,7 @@ typedef struct {
   u16 dport; /* 0 any */
   arca_cidr_set_t src;
   arca_cidr_set_t dst;
+  u8 inspect;
   u64 hits;
 } arca_rule_t;
 
@@ -306,6 +314,14 @@ typedef struct {
   arca_block_t blocks[ARCA_MAX_BLOCKS];
   arca_flow_block_t flow_blocks[ARCA_MAX_FLOW_BLOCKS];
   u8 inspection_drop;
+  char inline_socket[256];
+  u32 inline_timeout_ms;
+  u8 inline_failure_drop;
+  u64 inline_checks;
+  u64 inline_allows;
+  u64 inline_drops;
+  u64 inline_failures;
+  u64 inline_timeouts;
 
   arca_ipsec_local_t ipsec_local[ARCA_MAX_IPSEC_LOCAL];
   int n_ipsec_local;
@@ -1226,6 +1242,203 @@ find_permit_rule (const char *key)
   return -1;
 }
 
+static void
+inline_counter_add (u64 *counter)
+{
+  __atomic_add_fetch (counter, 1, __ATOMIC_RELAXED);
+}
+
+static int
+inline_write_all (int fd, const char *buf, size_t len, int timeout_ms)
+{
+  size_t off = 0;
+  while (off < len) {
+    struct pollfd pfd = { .fd = fd, .events = POLLOUT };
+    int pr = poll (&pfd, 1, timeout_ms);
+    if (pr <= 0)
+      return pr == 0 ? -2 : -1;
+    ssize_t n = send (fd, buf + off, len - off, MSG_NOSIGNAL);
+    if (n < 0) {
+      if (errno == EINTR)
+        continue;
+      if (errno == EAGAIN || errno == EWOULDBLOCK)
+        continue;
+      return -1;
+    }
+    off += (size_t) n;
+  }
+  return 0;
+}
+
+/* Ask the daemon's synchronous verdict server about a new inspected flow.
+   Returns 1 to allow and 0 to drop. Socket failure/timeout follows the
+   configured failure policy. */
+static int
+inline_verdict_allow (u8 family, u8 proto, const u8 *src, const u8 *dst,
+                      u16 sport, u16 dport, u8 from_zone, u8 to_zone,
+                      const char *rule_key)
+{
+  u32 timeout = fw_main.inline_timeout_ms ? fw_main.inline_timeout_ms : 1000;
+  inline_counter_add (&fw_main.inline_checks);
+  if (!fw_main.inline_socket[0]) {
+    inline_counter_add (&fw_main.inline_failures);
+    if (fw_main.inline_failure_drop) {
+      inline_counter_add (&fw_main.inline_drops);
+      return 0;
+    }
+    inline_counter_add (&fw_main.inline_allows);
+    return 1;
+  }
+  char src_s[INET6_ADDRSTRLEN] = {0}, dst_s[INET6_ADDRSTRLEN] = {0};
+  if (family == 6) {
+    inet_ntop (AF_INET6, src, src_s, sizeof (src_s));
+    inet_ntop (AF_INET6, dst, dst_s, sizeof (dst_s));
+  } else {
+    inet_ntop (AF_INET, src, src_s, sizeof (src_s));
+    inet_ntop (AF_INET, dst, dst_s, sizeof (dst_s));
+  }
+  const char *fz = (from_zone > 0 && from_zone <= ARCA_MAX_ZONES && fw_main.zone_names[from_zone - 1][0])
+                       ? fw_main.zone_names[from_zone - 1] : "any";
+  const char *tz = (to_zone > 0 && to_zone <= ARCA_MAX_ZONES && fw_main.zone_names[to_zone - 1][0])
+                       ? fw_main.zone_names[to_zone - 1] : "any";
+  char req[1024];
+  int rlen = snprintf (req, sizeof (req), "CHECK %u %s %s %u %s %u %s %s %s\n",
+                       family, proto_name (proto), src_s, sport, dst_s, dport, fz, tz, rule_key);
+  if (rlen <= 0 || (size_t) rlen >= sizeof (req)) {
+    inline_counter_add (&fw_main.inline_failures);
+    if (fw_main.inline_failure_drop) {
+      inline_counter_add (&fw_main.inline_drops);
+      return 0;
+    }
+    inline_counter_add (&fw_main.inline_allows);
+    return 1;
+  }
+  int fd = socket (AF_UNIX, SOCK_STREAM, 0);
+  if (fd < 0) {
+    inline_counter_add (&fw_main.inline_failures);
+    if (fw_main.inline_failure_drop) {
+      inline_counter_add (&fw_main.inline_drops);
+      return 0;
+    }
+    inline_counter_add (&fw_main.inline_allows);
+    return 1;
+  }
+  int flags = fcntl (fd, F_GETFL, 0);
+  if (flags >= 0)
+    fcntl (fd, F_SETFL, flags | O_NONBLOCK);
+  struct sockaddr_un addr;
+  memset (&addr, 0, sizeof (addr));
+  addr.sun_family = AF_UNIX;
+  snprintf (addr.sun_path, sizeof (addr.sun_path), "%s", fw_main.inline_socket);
+  int rc = connect (fd, (struct sockaddr *) &addr, sizeof (addr));
+  if (rc < 0 && errno == EINPROGRESS) {
+    struct pollfd pfd = { .fd = fd, .events = POLLOUT };
+    int pr = poll (&pfd, 1, (int) timeout);
+    if (pr == 0) {
+      close (fd);
+      inline_counter_add (&fw_main.inline_failures);
+      inline_counter_add (&fw_main.inline_timeouts);
+      if (fw_main.inline_failure_drop) {
+        inline_counter_add (&fw_main.inline_drops);
+        return 0;
+      }
+      inline_counter_add (&fw_main.inline_allows);
+      return 1;
+    }
+    if (pr < 0) {
+      close (fd);
+      inline_counter_add (&fw_main.inline_failures);
+      if (fw_main.inline_failure_drop) {
+        inline_counter_add (&fw_main.inline_drops);
+        return 0;
+      }
+      inline_counter_add (&fw_main.inline_allows);
+      return 1;
+    }
+    int soerr = 0;
+    socklen_t slen = sizeof (soerr);
+    if (getsockopt (fd, SOL_SOCKET, SO_ERROR, &soerr, &slen) != 0 || soerr != 0)
+      rc = -1;
+    else
+      rc = 0;
+  }
+  if (rc < 0) {
+    close (fd);
+    inline_counter_add (&fw_main.inline_failures);
+    if (fw_main.inline_failure_drop) {
+      inline_counter_add (&fw_main.inline_drops);
+      return 0;
+    }
+    inline_counter_add (&fw_main.inline_allows);
+    return 1;
+  }
+  int wr = inline_write_all (fd, req, (size_t) rlen, (int) timeout);
+  if (wr != 0) {
+    close (fd);
+    inline_counter_add (&fw_main.inline_failures);
+    if (wr == -2)
+      inline_counter_add (&fw_main.inline_timeouts);
+    if (fw_main.inline_failure_drop) {
+      inline_counter_add (&fw_main.inline_drops);
+      return 0;
+    }
+    inline_counter_add (&fw_main.inline_allows);
+    return 1;
+  }
+  char resp[64] = {0};
+  size_t got = 0;
+  int timed_out = 0;
+  while (got + 1 < sizeof (resp)) {
+    struct pollfd pfd = { .fd = fd, .events = POLLIN };
+    int pr = poll (&pfd, 1, (int) timeout);
+    if (pr == 0) {
+      timed_out = 1;
+      break;
+    }
+    if (pr < 0) {
+      if (errno == EINTR)
+        continue;
+      break;
+    }
+    ssize_t n = recv (fd, resp + got, sizeof (resp) - 1 - got, 0);
+    if (n <= 0)
+      break;
+    got += (size_t) n;
+    resp[got] = 0;
+    if (strchr (resp, '\n'))
+      break;
+  }
+  close (fd);
+  if (timed_out) {
+    inline_counter_add (&fw_main.inline_failures);
+    inline_counter_add (&fw_main.inline_timeouts);
+    if (fw_main.inline_failure_drop) {
+      inline_counter_add (&fw_main.inline_drops);
+      return 0;
+    }
+    inline_counter_add (&fw_main.inline_allows);
+    return 1;
+  }
+  char *rp = resp;
+  while (*rp == ' ' || *rp == '\t')
+    rp++;
+  if (strncasecmp (rp, "ALLOW", 5) == 0 || strncasecmp (rp, "PASS", 4) == 0) {
+    inline_counter_add (&fw_main.inline_allows);
+    return 1;
+  }
+  if (strncasecmp (rp, "DROP", 4) == 0 || strncasecmp (rp, "DENY", 4) == 0) {
+    inline_counter_add (&fw_main.inline_drops);
+    return 0;
+  }
+  inline_counter_add (&fw_main.inline_failures);
+  if (fw_main.inline_failure_drop) {
+    inline_counter_add (&fw_main.inline_drops);
+    return 0;
+  }
+  inline_counter_add (&fw_main.inline_allows);
+  return 1;
+}
+
 static int
 find_nat_by_name (const char *name)
 {
@@ -1313,6 +1526,39 @@ load_config_file (const char *path, char *err, int err_len)
       next->timeout_tcp_unreplied = (u32) strtoul (toks[3], NULL, 10);
       next->timeout_udp = (u32) strtoul (toks[4], NULL, 10);
       next->timeout_icmp = (u32) strtoul (toks[5], NULL, 10);
+    } else if (strcmp (toks[0], "INLINE_SOCKET") == 0 && nt == 2) {
+      if (toks[1][0] != '/') {
+        snprintf (err, err_len, "line %d: invalid inline socket path", lineno);
+        rc = -1;
+        break;
+      }
+      snprintf (next->inline_socket, sizeof (next->inline_socket), "%s", toks[1]);
+    } else if (strcmp (toks[0], "INLINE_TIMEOUT_MS") == 0 && nt == 2) {
+      next->inline_timeout_ms = (u32) strtoul (toks[1], NULL, 10);
+    } else if (strcmp (toks[0], "INLINE_FAILURE") == 0 && nt == 2) {
+      if (strcmp (toks[1], "drop") == 0)
+        next->inline_failure_drop = 1;
+      else if (strcmp (toks[1], "pass") == 0)
+        next->inline_failure_drop = 0;
+      else {
+        snprintf (err, err_len, "line %d: invalid inline failure policy", lineno);
+        rc = -1;
+        break;
+      }
+    } else if (strcmp (toks[0], "INSPECT_RULE") == 0 && nt == 2) {
+      int found = 0;
+      for (int ri = 0; ri < next->n_rules; ri++) {
+        if (strcmp (next->rules[ri].key, toks[1]) == 0) {
+          next->rules[ri].inspect = 1;
+          found = 1;
+          break;
+        }
+      }
+      if (!found) {
+        snprintf (err, err_len, "line %d: inspect rule not found", lineno);
+        rc = -1;
+        break;
+      }
     } else if (strcmp (toks[0], "IPSEC_LOCAL") == 0 && nt == 3) {
       if (next->n_ipsec_local >= ARCA_MAX_IPSEC_LOCAL) {
         snprintf (err, err_len, "line %d: too many ipsec local pairs", lineno);
@@ -1732,6 +1978,9 @@ load_config_file (const char *path, char *err, int err_len)
   fw_main.n_pbr = next->n_pbr;
   memcpy (fw_main.cgnat, next->cgnat, sizeof (fw_main.cgnat));
   fw_main.n_cgnat = next->n_cgnat;
+  memcpy (fw_main.inline_socket, next->inline_socket, sizeof (fw_main.inline_socket));
+  fw_main.inline_timeout_ms = next->inline_timeout_ms;
+  fw_main.inline_failure_drop = next->inline_failure_drop;
   fw_main.session_limit = next->session_limit;
   fw_main.timeout_tcp_established = next->timeout_tcp_established;
   fw_main.timeout_tcp_unreplied = next->timeout_tcp_unreplied;
@@ -2168,6 +2417,12 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     if (!rule->action) {
       if (s)
         fw_session_free (shard, sidx);
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    if (!s && rule->inspect &&
+        !inline_verdict_allow (6, proto, src, dst, sport, dport, from_zone, to_zone, rule->key)) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
@@ -2947,6 +3202,14 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
+    if ((!s || s->pending) && rule->inspect &&
+        !inline_verdict_allow (4, proto, p_src_b, p_dst_b, p_sport, p_dport, from_zone, to_zone, rule->key)) {
+      if (s)
+        fw_session_free (shard, sidx);
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
     if (!s && ARCA_SESSION_LIMIT_REACHED ()) {
       fw_sessions_cleanup (shard, now);
       if (ARCA_SESSION_LIMIT_REACHED ()) {
@@ -3271,6 +3534,12 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
+    if (!s && rule->inspect &&
+        !inline_verdict_allow (4, proto, src_b, dst_b, sport, dport, from_zone, to_zone, rule->key)) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
     if (ARCA_SESSION_LIMIT_REACHED ()) {
       fw_sessions_cleanup (shard, now);
       if (ARCA_SESSION_LIMIT_REACHED ()) {
@@ -3444,6 +3713,12 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
     arca_rule_t *rule = &fw_main.rules[matched];
     sh->rule_hits[matched]++;
     if (!rule->action) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
+    if (!s && rule->inspect &&
+        !inline_verdict_allow (6, proto, src, dst, sport, dport, from_zone, to_zone, rule->key)) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
@@ -4141,6 +4416,18 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     vlib_cli_output (vm, "INSPECTION %s", drop ? "drop" : "pass");
     return 0;
   }
+  if (unformat (input, "show inline")) {
+    vlib_cli_output (vm, "INLINE socket=%s timeout_ms=%u failure=%s checks=%llu allows=%llu drops=%llu failures=%llu timeouts=%llu",
+                     fw_main.inline_socket[0] ? fw_main.inline_socket : "-",
+                     fw_main.inline_timeout_ms ? fw_main.inline_timeout_ms : 1000,
+                     fw_main.inline_failure_drop ? "drop" : "pass",
+                     (unsigned long long) fw_main.inline_checks,
+                     (unsigned long long) fw_main.inline_allows,
+                     (unsigned long long) fw_main.inline_drops,
+                     (unsigned long long) fw_main.inline_failures,
+                     (unsigned long long) fw_main.inline_timeouts);
+    return 0;
+  }
   if (unformat (input, "clear flow-blocks")) {
     flow_block_clear ();
     vlib_cli_output (vm, "OK");
@@ -4177,7 +4464,7 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     vlib_cli_output (vm, "PONG");
     return 0;
   }
-  return clib_error_return (0, "usage: arca-fw load <file> | show rules | show sessions | clear sessions | lease off|<secs> | export sessions | import sessions <file> | block <ip-or-cidr> | unblock <ip-or-cidr> | clear blocks | show blocks | block-flow <proto> <src> <sport> <dst> <dport> | clear flow-blocks | show flow-blocks | inspection drop|pass | show inspection | ping");
+  return clib_error_return (0, "usage: arca-fw load <file> | show rules | show sessions | clear sessions | lease off|<secs> | export sessions | import sessions <file> | block <ip-or-cidr> | unblock <ip-or-cidr> | clear blocks | show blocks | block-flow <proto> <src> <sport> <dst> <dport> | clear flow-blocks | show flow-blocks | inspection drop|pass | show inspection | show inline | ping");
 }
 
 VLIB_CLI_COMMAND (arca_fw_cli_command, static) = {

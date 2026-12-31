@@ -149,6 +149,7 @@ func build() *Node {
 		kw("then", "policy action",
 			flag("permit", "permit matching traffic"),
 			flag("deny", "deny matching traffic"),
+			flag("inspect", "synchronous inline inspection"),
 			kw("log", "session logging",
 				flag("session-init", "log session start"),
 				flag("session-close", "log session close"),
@@ -794,8 +795,11 @@ func build() *Node {
 		leaf("eve-log", "path", "", "EVE JSON log path"),
 		boolLeaf("block-alerts", "block alerts"),
 		leaf("block-timeout", "seconds", "", "block timeout"),
-		leaf("mode", "mode", "", "ids or ips", "ids", "ips"),
+		leaf("mode", "mode", "", "ids, ips or inline", "ids", "ips", "inline"),
 		alias(leaf("failure-policy", "policy", "", "pass or drop", "pass", "drop"), "fail-policy"),
+		leaf("inspection-timeout", "ms", "", "synchronous verdict timeout"),
+		leaf("verdict-socket", "path", "", "synchronous verdict socket path"),
+		leaf("verdict-command", "path", "", "external synchronous verdict command"),
 	)
 
 	management := kw("management", "management access settings",

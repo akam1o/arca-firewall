@@ -74,8 +74,13 @@ func (e *Engine) syncSNMPLocked() {
 func (e *Engine) Close() {
 	e.mu.Lock()
 	agent := e.snmpAgent
+	verdictServer := e.SuricataVerdictServer
+	e.SuricataVerdictServer = nil
 	e.mu.Unlock()
 	if agent != nil {
 		agent.Close()
+	}
+	if verdictServer != nil {
+		_ = verdictServer.Close()
 	}
 }

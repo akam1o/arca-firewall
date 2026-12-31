@@ -275,6 +275,22 @@ func renderVPPConfigAt(cfg config.Config, now time.Time, pbrRoutes []routing.Pol
 	fmt.Fprintf(&b, "FLOW %d %d %d %d %d\n",
 		cfg.Flow.SessionLimit, cfg.Flow.TCPEstablished, cfg.Flow.TCPUnreplied,
 		cfg.Flow.UDPTimeout, cfg.Flow.ICMPTimeout)
+	inlineIPS := cfg.Suricata.Enabled && cfg.Suricata.Mode == config.SuricataModeInline
+	if inlineIPS {
+		sock := cfg.Suricata.VerdictSocket
+		if sock == "" {
+			sock = config.DefaultSuricata().VerdictSocket
+		}
+		timeout := cfg.Suricata.InspectionTimeout
+		if timeout <= 0 {
+			timeout = config.DefaultSuricata().InspectionTimeout
+		}
+		failure := cfg.Suricata.FailurePolicy
+		if failure == "" {
+			failure = config.SuricataFailurePass
+		}
+		fmt.Fprintf(&b, "INLINE_SOCKET %s\nINLINE_TIMEOUT_MS %d\nINLINE_FAILURE %s\n", sock, timeout, failure)
+	}
 
 	protectZones := make([]string, 0, len(cfg.ZoneProtections))
 	for z := range cfg.ZoneProtections {
@@ -470,6 +486,9 @@ func renderVPPConfigAt(cfg config.Config, now time.Time, pbrRoutes []routing.Pol
 			}
 			fmt.Fprintf(&b, "RULE %s %s %s %s %s %d %s %s\n",
 				p.FromZone, p.ToZone, p.CommentKey(), p.Action, proto, app.DestinationPort, src, dst)
+		}
+		if inlineIPS && p.Inspect && p.Action == "permit" {
+			fmt.Fprintf(&b, "INSPECT_RULE %s\n", p.CommentKey())
 		}
 	}
 

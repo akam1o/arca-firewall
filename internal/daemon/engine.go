@@ -95,6 +95,14 @@ type Engine struct {
 	SuricataInspectionOK       bool
 	SuricataInspectionReason   string
 	SuricataInspectionFailures uint64
+	SuricataVerdictServer      *suricata.VerdictServer
+	verdictServerSig           string
+	SuricataVerdictRequests    uint64
+	SuricataVerdictAllows      uint64
+	SuricataVerdictDrops       uint64
+	SuricataVerdictFailures    uint64
+	SuricataVerdictTimeouts    uint64
+	VerdictEvaluator           suricata.VerdictEvaluator
 	suricataPolicyDrop         bool
 	suricataPolicySet          bool
 	ThreatFeeds                map[string]*ThreatFeedState
@@ -1278,13 +1286,29 @@ func (e *Engine) Metrics() (string, error) {
 	b.WriteString("# TYPE arca_firewall_suricata_inspection_failures_total counter\n")
 	fmt.Fprintf(&b, "arca_firewall_suricata_inspection_failures_total %d\n", e.SuricataInspectionFailures)
 	b.WriteString("# TYPE arca_firewall_suricata_mode gauge\n")
-	for _, mode := range []string{config.SuricataModeIDS, config.SuricataModeIPS} {
+	for _, mode := range []string{config.SuricataModeIDS, config.SuricataModeIPS, config.SuricataModeInline} {
 		v := 0
 		if cfg.Suricata.Mode == mode {
 			v = 1
 		}
 		fmt.Fprintf(&b, "arca_firewall_suricata_mode{mode=\"%s\"} %d\n", mode, v)
 	}
+	b.WriteString("# TYPE arca_firewall_suricata_verdict_requests_total counter\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_verdict_requests_total %d\n", e.SuricataVerdictRequests)
+	b.WriteString("# TYPE arca_firewall_suricata_verdict_allows_total counter\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_verdict_allows_total %d\n", e.SuricataVerdictAllows)
+	b.WriteString("# TYPE arca_firewall_suricata_verdict_drops_total counter\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_verdict_drops_total %d\n", e.SuricataVerdictDrops)
+	b.WriteString("# TYPE arca_firewall_suricata_verdict_failures_total counter\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_verdict_failures_total %d\n", e.SuricataVerdictFailures)
+	b.WriteString("# TYPE arca_firewall_suricata_verdict_timeouts_total counter\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_verdict_timeouts_total %d\n", e.SuricataVerdictTimeouts)
+	serverUp := 0
+	if e.SuricataVerdictServer != nil {
+		serverUp = 1
+	}
+	b.WriteString("# TYPE arca_firewall_suricata_verdict_server_up gauge\n")
+	fmt.Fprintf(&b, "arca_firewall_suricata_verdict_server_up %d\n", serverUp)
 	b.WriteString("# TYPE arca_firewall_threat_feed_entries gauge\n")
 	feedNames := make([]string, 0, len(cfg.ThreatFeeds))
 	for name := range cfg.ThreatFeeds {
@@ -2608,6 +2632,27 @@ func (e *Engine) showSuricataLocked() (string, error) {
 	fmt.Fprintf(&b, "Block alerts: %v (timeout %ds)\n", cfg.Suricata.BlockAlerts, cfg.Suricata.BlockTimeout)
 	fmt.Fprintf(&b, "Blocked sources: %d\n", len(e.SuricataBlocked))
 	fmt.Fprintf(&b, "Blocked flows: %d\n", len(e.SuricataFlowBlocks))
+	if cfg.Suricata.Mode == config.SuricataModeInline {
+		state := "stopped"
+		if e.SuricataVerdictServer != nil {
+			state = "listening"
+		}
+		fmt.Fprintf(&b, "Inline verdict socket: %s (%s)\n", cfg.Suricata.VerdictSocket, state)
+		fmt.Fprintf(&b, "Inspection timeout: %dms\n", cfg.Suricata.InspectionTimeout)
+		if cfg.Suricata.VerdictCommand != "" {
+			fmt.Fprintf(&b, "Verdict command: %s\n", cfg.Suricata.VerdictCommand)
+		}
+		inspected := 0
+		for _, p := range cfg.Policies {
+			if p.Inspect && p.Action == "permit" && !p.Inactive {
+				inspected++
+			}
+		}
+		fmt.Fprintf(&b, "Inspected policies: %d\n", inspected)
+		fmt.Fprintf(&b, "Inline verdicts: requests=%d allow=%d drop=%d failures=%d timeouts=%d\n",
+			e.SuricataVerdictRequests, e.SuricataVerdictAllows, e.SuricataVerdictDrops,
+			e.SuricataVerdictFailures, e.SuricataVerdictTimeouts)
+	}
 	if len(e.SuricataAlerts) > 0 {
 		w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
 		fmt.Fprintln(w, "TIME\tSIGNATURE\tSID\tSEVERITY\tCATEGORY\tSOURCE\tDESTINATION\tACTION")
@@ -3321,7 +3366,8 @@ const helpText = `Commands:
   set security nat <snat|dnat|static> <name> ...
   delete security nat <snat|dnat|static> <name>
   set suricata enabled <true|false> | eve-log <path> | block-alerts <true|false>
-      | block-timeout <seconds> | mode <ids|ips> | failure-policy <pass|drop>
+      | block-timeout <seconds> | mode <ids|ips|inline> | failure-policy <pass|drop>
+      | inspection-timeout <ms> | verdict-socket <path> | verdict-command <path>
   set security threat-feed <name> url <url> [interval <seconds>] / delete security threat-feed <name>
   set routing frr enabled <true|false> | config-file <path> | reload-command <path> | sync-routes <true|false>
   set routing bgp local-as <asn> | router-id <ip> | neighbor <ip> remote-as <asn> [description <text>] [password <pw>] [update-source <iface>] [bfd] [route-map-in <name>] [route-map-out <name>] | network <cidr> [route-map <name>]
@@ -3401,7 +3447,7 @@ const helpText = `Commands:
   show security nat64               NAT64 prefix, pools, interfaces and static BIB entries
   show security nptv6               NPTv6 interface prefix bindings
   show security cgnat               CGNAT rules, port-block size and capacity
-  show security suricata            Suricata IDS/IPS status, alerts, blocked sources and flows
+  show security suricata            Suricata IDS/IPS/inline status, verdicts, alerts and blocks
   show security threat-feed         threat intelligence feed status and entries
   show security routing             FRR/BGP/OSPF/BFD status and learned routes
   show security wan                 multi-WAN link health, effective PBR rules and defaults

@@ -19,6 +19,7 @@ const (
 	DefaultThreatFeedInterval = 3600
 	SuricataModeIDS           = "ids"
 	SuricataModeIPS           = "ips"
+	SuricataModeInline        = "inline"
 	SuricataFailurePass       = "pass"
 	SuricataFailureDrop       = "drop"
 )
@@ -157,8 +158,10 @@ func normalizeSuricataConfig(s *SuricataConfig) {
 	switch s.Mode {
 	case "", "ids", "detect", "alert":
 		s.Mode = SuricataModeIDS
-	case "ips", "inline", "prevent":
+	case "ips", "prevent", "reactive":
 		s.Mode = SuricataModeIPS
+	case "inline", "sync", "synchronous", "inline-ips":
+		s.Mode = SuricataModeInline
 	}
 	s.FailurePolicy = strings.ToLower(strings.TrimSpace(s.FailurePolicy))
 	switch s.FailurePolicy {
@@ -180,9 +183,18 @@ func validateSuricataConfig(s SuricataConfig) error {
 		return fmt.Errorf("suricata block-timeout must be 1..86400 seconds")
 	}
 	switch s.Mode {
-	case "", SuricataModeIDS, SuricataModeIPS:
+	case "", SuricataModeIDS, SuricataModeIPS, SuricataModeInline:
 	default:
-		return fmt.Errorf("suricata mode must be ids or ips")
+		return fmt.Errorf("suricata mode must be ids, ips or inline")
+	}
+	if s.InspectionTimeout != 0 && (s.InspectionTimeout < 10 || s.InspectionTimeout > 60000) {
+		return fmt.Errorf("suricata inspection-timeout must be 10..60000 milliseconds")
+	}
+	if s.VerdictSocket != "" && !filepath.IsAbs(s.VerdictSocket) {
+		return fmt.Errorf("suricata verdict-socket must be an absolute path")
+	}
+	if s.VerdictCommand != "" && !filepath.IsAbs(s.VerdictCommand) {
+		return fmt.Errorf("suricata verdict-command must be an absolute path")
 	}
 	switch s.FailurePolicy {
 	case "", SuricataFailurePass, SuricataFailureDrop:

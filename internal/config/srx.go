@@ -371,12 +371,20 @@ func (c *Config) setPolicySRX(args []string) error {
 			return err
 		}
 	case "then":
-		if len(rest) == 2 {
+		if len(rest) == 2 && rest[1] == "inspect" {
+			p.Inspect = true
+		} else if len(rest) == 2 {
 			action, err := resolveKeyword(rest[1], policyActions...)
 			if err != nil {
 				return fmt.Errorf("policy action: %v", err)
 			}
 			p.Action = action
+			if action == "deny" {
+				p.Inspect = false
+			}
+		} else if len(rest) == 3 && (rest[1] == "permit" || rest[1] == "deny") && rest[2] == "inspect" {
+			p.Action = rest[1]
+			p.Inspect = rest[1] == "permit"
 		} else if len(rest) >= 3 && rest[1] == "log" {
 			for _, item := range rest[2:] {
 				what, err := resolveKeyword(item, "session-init", "session-close")
@@ -391,7 +399,7 @@ func (c *Config) setPolicySRX(args []string) error {
 				}
 			}
 		} else {
-			return fmt.Errorf("usage: set security policies ... policy <name> then <permit|deny> | then log <session-init|session-close>")
+			return fmt.Errorf("usage: set security policies ... policy <name> then <permit|deny> [inspect] | then inspect | then log <session-init|session-close>")
 		}
 	case "description":
 		if len(rest) < 2 {
@@ -621,8 +629,13 @@ func (c *Config) deletePolicySRX(args []string) error {
 	case "then":
 		if len(rest) == 1 {
 			p.Action = ""
+			p.Inspect = false
 			p.LogSessionInit = false
 			p.LogSessionClose = false
+			return nil
+		}
+		if len(rest) == 2 && rest[1] == "inspect" {
+			p.Inspect = false
 			return nil
 		}
 		if len(rest) >= 2 && rest[1] == "log" {
@@ -645,7 +658,7 @@ func (c *Config) deletePolicySRX(args []string) error {
 			}
 			return nil
 		}
-		return fmt.Errorf("usage: delete security policies ... policy <name> then [log [session-init|session-close]]")
+		return fmt.Errorf("usage: delete security policies ... policy <name> then [inspect | log [session-init|session-close]]")
 	case "description":
 		if len(rest) != 1 {
 			return fmt.Errorf("usage: delete security policies ... policy <name> description")
@@ -1229,6 +1242,11 @@ func (c Config) RenderSet() string {
 	fmt.Fprintf(&b, "set suricata block-timeout %d\n", c.Suricata.BlockTimeout)
 	fmt.Fprintf(&b, "set suricata mode %s\n", c.Suricata.Mode)
 	fmt.Fprintf(&b, "set suricata failure-policy %s\n", c.Suricata.FailurePolicy)
+	fmt.Fprintf(&b, "set suricata inspection-timeout %d\n", c.Suricata.InspectionTimeout)
+	fmt.Fprintf(&b, "set suricata verdict-socket %s\n", c.Suricata.VerdictSocket)
+	if c.Suricata.VerdictCommand != "" {
+		fmt.Fprintf(&b, "set suricata verdict-command %s\n", c.Suricata.VerdictCommand)
+	}
 	b.WriteString(c.RenderThreatFeedsSet())
 	if c.Management != nil {
 		for _, src := range c.Management.AllowedSources {
@@ -1294,6 +1312,9 @@ func (c Config) RenderSet() string {
 		}
 		if p.Action != "" {
 			fmt.Fprintf(&b, "set security policies from-zone %s to-zone %s policy %s then %s\n", p.FromZone, p.ToZone, p.Name, p.Action)
+		}
+		if p.Inspect {
+			fmt.Fprintf(&b, "set security policies from-zone %s to-zone %s policy %s then inspect\n", p.FromZone, p.ToZone, p.Name)
 		}
 		if p.LogSessionInit {
 			fmt.Fprintf(&b, "set security policies from-zone %s to-zone %s policy %s then log session-init\n", p.FromZone, p.ToZone, p.Name)

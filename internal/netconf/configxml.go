@@ -63,12 +63,15 @@ type XMLManagement struct {
 }
 
 type XMLSuricata struct {
-	Enabled       bool   `xml:"enabled,attr"`
-	EveLog        string `xml:"eve-log,attr"`
-	BlockAlerts   bool   `xml:"block-alerts,attr"`
-	BlockTimeout  int    `xml:"block-timeout,attr"`
-	Mode          string `xml:"mode,attr,omitempty"`
-	FailurePolicy string `xml:"failure-policy,attr,omitempty"`
+	Enabled           bool   `xml:"enabled,attr"`
+	EveLog            string `xml:"eve-log,attr"`
+	BlockAlerts       bool   `xml:"block-alerts,attr"`
+	BlockTimeout      int    `xml:"block-timeout,attr"`
+	Mode              string `xml:"mode,attr,omitempty"`
+	FailurePolicy     string `xml:"failure-policy,attr,omitempty"`
+	InspectionTimeout int    `xml:"inspection-timeout,attr,omitempty"`
+	VerdictSocket     string `xml:"verdict-socket,attr,omitempty"`
+	VerdictCommand    string `xml:"verdict-command,attr,omitempty"`
 }
 
 type XMLThreatFeed struct {
@@ -744,6 +747,7 @@ type XMLPolicy struct {
 	LogSessionInit         bool     `xml:"log-session-init,attr,omitempty"`
 	LogSessionClose        bool     `xml:"log-session-close,attr,omitempty"`
 	Action                 string   `xml:"action,attr"`
+	Inspect                bool     `xml:"inspect,attr,omitempty"`
 	Inactive               bool     `xml:"inactive,attr,omitempty"`
 }
 type XMLPolicies struct {
@@ -766,6 +770,9 @@ func ConfigToXML(c config.Config) XMLConfig {
 			Enabled: c.Suricata.Enabled, EveLog: c.Suricata.EveLog,
 			BlockAlerts: c.Suricata.BlockAlerts, BlockTimeout: c.Suricata.BlockTimeout,
 			Mode: c.Suricata.Mode, FailurePolicy: c.Suricata.FailurePolicy,
+			InspectionTimeout: c.Suricata.InspectionTimeout,
+			VerdictSocket:     c.Suricata.VerdictSocket,
+			VerdictCommand:    c.Suricata.VerdictCommand,
 		},
 		Flow: XMLFlow{
 			SessionLimit:   c.Flow.SessionLimit,
@@ -1273,7 +1280,7 @@ func ConfigToXML(c config.Config) XMLConfig {
 			DestinationAddressRefs: append([]string(nil), p.DestinationAddressRefs...),
 			Description:            p.Description, SchedulerName: p.SchedulerName,
 			LogSessionInit: p.LogSessionInit, LogSessionClose: p.LogSessionClose,
-			Action: p.Action, Inactive: p.Inactive,
+			Action: p.Action, Inspect: p.Inspect, Inactive: p.Inactive,
 		})
 	}
 	return x
@@ -1540,13 +1547,23 @@ func ConfigFromXML(x XMLConfig) config.Config {
 			DestinationAddressRefs: append([]string(nil), p.DestinationAddressRefs...),
 			Description:            p.Description, SchedulerName: p.SchedulerName,
 			LogSessionInit: p.LogSessionInit, LogSessionClose: p.LogSessionClose,
-			Action: p.Action, Inactive: p.Inactive,
+			Action: p.Action, Inspect: p.Inspect, Inactive: p.Inactive,
 		})
 	}
+	ds := config.DefaultSuricata()
 	c.Suricata = config.SuricataConfig{
 		Enabled: x.Suricata.Enabled, EveLog: x.Suricata.EveLog,
 		BlockAlerts: x.Suricata.BlockAlerts, BlockTimeout: x.Suricata.BlockTimeout,
 		Mode: x.Suricata.Mode, FailurePolicy: x.Suricata.FailurePolicy,
+		InspectionTimeout: x.Suricata.InspectionTimeout,
+		VerdictSocket:     x.Suricata.VerdictSocket,
+		VerdictCommand:    x.Suricata.VerdictCommand,
+	}
+	if c.Suricata.InspectionTimeout == 0 {
+		c.Suricata.InspectionTimeout = ds.InspectionTimeout
+	}
+	if c.Suricata.VerdictSocket == "" {
+		c.Suricata.VerdictSocket = ds.VerdictSocket
 	}
 	if len(x.ThreatFeeds.Feed) > 0 {
 		c.ThreatFeeds = map[string]config.ThreatFeed{}

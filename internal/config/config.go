@@ -146,12 +146,15 @@ func (p IPsecProfile) TunnelInterface() string {
 // SuricataConfig configures Suricata EVE JSON alert ingestion and optional
 // automatic source blocking.
 type SuricataConfig struct {
-	Enabled       bool   `json:"enabled"`
-	EveLog        string `json:"eve_log"`
-	BlockAlerts   bool   `json:"block_alerts"`
-	BlockTimeout  int    `json:"block_timeout"`
-	Mode          string `json:"mode,omitempty"`
-	FailurePolicy string `json:"failure_policy,omitempty"`
+	Enabled           bool   `json:"enabled"`
+	EveLog            string `json:"eve_log"`
+	BlockAlerts       bool   `json:"block_alerts"`
+	BlockTimeout      int    `json:"block_timeout"`
+	Mode              string `json:"mode,omitempty"`
+	FailurePolicy     string `json:"failure_policy,omitempty"`
+	InspectionTimeout int    `json:"inspection_timeout,omitempty"`
+	VerdictSocket     string `json:"verdict_socket,omitempty"`
+	VerdictCommand    string `json:"verdict_command,omitempty"`
 }
 
 // DefaultSuricata returns the default Suricata integration settings.
@@ -159,6 +162,8 @@ func DefaultSuricata() SuricataConfig {
 	return SuricataConfig{
 		EveLog: "/var/log/suricata/eve.json", BlockTimeout: 300,
 		Mode: SuricataModeIDS, FailurePolicy: SuricataFailurePass,
+		InspectionTimeout: 1000,
+		VerdictSocket:     "/run/arca-firewall/suricata-verdict.sock",
 	}
 }
 
@@ -206,6 +211,7 @@ type Policy struct {
 	LogSessionInit         bool     `json:"log_session_init,omitempty"`
 	LogSessionClose        bool     `json:"log_session_close,omitempty"`
 	Action                 string   `json:"action"` // permit, deny
+	Inspect                bool     `json:"inspect,omitempty"`
 	Inactive               bool     `json:"inactive,omitempty"`
 }
 
@@ -375,6 +381,12 @@ func (c *Config) EnsureDefaults() {
 	}
 	if c.Suricata.FailurePolicy == "" {
 		c.Suricata.FailurePolicy = ds.FailurePolicy
+	}
+	if c.Suricata.InspectionTimeout <= 0 {
+		c.Suricata.InspectionTimeout = ds.InspectionTimeout
+	}
+	if c.Suricata.VerdictSocket == "" {
+		c.Suricata.VerdictSocket = ds.VerdictSocket
 	}
 	if c.ThreatFeeds == nil {
 		c.ThreatFeeds = map[string]ThreatFeed{}
@@ -1067,6 +1079,9 @@ func (c Config) Validate() error {
 		if p.Action != "permit" && p.Action != "deny" {
 			return fmt.Errorf("%s: unsupported action %q (want permit or deny)", where, p.Action)
 		}
+		if p.Inspect && p.Action != "permit" {
+			return fmt.Errorf("%s: inspect is only valid on permit policies", where)
+		}
 		if p.Action == "permit" {
 			m := p.Mark()
 			if other, ok := seenMarks[m]; ok {
@@ -1726,7 +1741,7 @@ func parseOnOff(s string) (bool, error) {
 
 func (c *Config) setSuricata(args []string) error {
 	if len(args) != 2 {
-		return fmt.Errorf("usage: set suricata <enabled|eve-log|block-alerts|block-timeout|mode|failure-policy> <value>")
+		return fmt.Errorf("usage: set suricata <enabled|eve-log|block-alerts|block-timeout|mode|failure-policy|inspection-timeout|verdict-socket|verdict-command> <value>")
 	}
 	switch args[0] {
 	case "enabled":
@@ -1754,11 +1769,23 @@ func (c *Config) setSuricata(args []string) error {
 		switch m {
 		case "ids", "detect", "alert":
 			c.Suricata.Mode = SuricataModeIDS
-		case "ips", "inline", "prevent":
+		case "ips", "prevent", "reactive":
 			c.Suricata.Mode = SuricataModeIPS
+		case "inline", "sync", "synchronous", "inline-ips":
+			c.Suricata.Mode = SuricataModeInline
 		default:
-			return fmt.Errorf("suricata mode must be ids or ips")
+			return fmt.Errorf("suricata mode must be ids, ips or inline")
 		}
+	case "inspection-timeout":
+		n, err := strconv.Atoi(args[1])
+		if err != nil {
+			return fmt.Errorf("inspection-timeout must be an integer")
+		}
+		c.Suricata.InspectionTimeout = n
+	case "verdict-socket":
+		c.Suricata.VerdictSocket = args[1]
+	case "verdict-command":
+		c.Suricata.VerdictCommand = args[1]
 	case "failure-policy", "fail-policy":
 		p := strings.ToLower(strings.TrimSpace(args[1]))
 		switch p {
@@ -2380,7 +2407,7 @@ func (c *Config) Delete(args []string) error {
 			return nil
 		}
 		if len(args) != 2 {
-			return fmt.Errorf("usage: delete suricata [enabled|eve-log|block-alerts|block-timeout|mode|failure-policy]")
+			return fmt.Errorf("usage: delete suricata [enabled|eve-log|block-alerts|block-timeout|mode|failure-policy|inspection-timeout|verdict-socket|verdict-command]")
 		}
 		d := DefaultSuricata()
 		switch args[1] {
@@ -2396,6 +2423,12 @@ func (c *Config) Delete(args []string) error {
 			c.Suricata.Mode = d.Mode
 		case "failure-policy":
 			c.Suricata.FailurePolicy = d.FailurePolicy
+		case "inspection-timeout":
+			c.Suricata.InspectionTimeout = d.InspectionTimeout
+		case "verdict-socket":
+			c.Suricata.VerdictSocket = d.VerdictSocket
+		case "verdict-command":
+			c.Suricata.VerdictCommand = d.VerdictCommand
 		default:
 			return fmt.Errorf("unknown suricata keyword %q", args[1])
 		}
@@ -2886,7 +2919,10 @@ func (c Config) Render() string {
 	}
 	c.renderIPsecHierarchyHuman(&b)
 	b.WriteString("    }\n    suricata {\n")
-	fmt.Fprintf(&b, "        enabled %v;\n        eve-log %s;\n        block-alerts %v;\n        block-timeout %d;\n        mode %s;\n        failure-policy %s;\n", c.Suricata.Enabled, c.Suricata.EveLog, c.Suricata.BlockAlerts, c.Suricata.BlockTimeout, c.Suricata.Mode, c.Suricata.FailurePolicy)
+	fmt.Fprintf(&b, "        enabled %v;\n        eve-log %s;\n        block-alerts %v;\n        block-timeout %d;\n        mode %s;\n        failure-policy %s;\n        inspection-timeout %d;\n        verdict-socket %s;\n", c.Suricata.Enabled, c.Suricata.EveLog, c.Suricata.BlockAlerts, c.Suricata.BlockTimeout, c.Suricata.Mode, c.Suricata.FailurePolicy, c.Suricata.InspectionTimeout, c.Suricata.VerdictSocket)
+	if c.Suricata.VerdictCommand != "" {
+		fmt.Fprintf(&b, "        verdict-command %s;\n", c.Suricata.VerdictCommand)
+	}
 	b.WriteString("    }\n")
 	if len(c.ThreatFeeds) > 0 {
 		b.WriteString("    threat-feeds {\n")
@@ -2977,6 +3013,9 @@ func (c Config) Render() string {
 				b.WriteString("                inactive;\n")
 			}
 			fmt.Fprintf(&b, "                then %s;\n", p.Action)
+			if p.Inspect {
+				b.WriteString("                then inspect;\n")
+			}
 			if p.LogSessionInit {
 				b.WriteString("                then log session-init;\n")
 			}

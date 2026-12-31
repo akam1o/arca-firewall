@@ -123,7 +123,8 @@ func (e *Engine) syncFlowBlocksLocked() error {
 
 func (e *Engine) syncInspectionPolicyLocked() {
 	cfg := e.activeConfigLocked()
-	drop := cfg.Suricata.Enabled && cfg.Suricata.Mode == config.SuricataModeIPS &&
+	inlineOrIPS := cfg.Suricata.Mode == config.SuricataModeIPS || cfg.Suricata.Mode == config.SuricataModeInline
+	drop := cfg.Suricata.Enabled && inlineOrIPS &&
 		cfg.Suricata.FailurePolicy == config.SuricataFailureDrop && !e.SuricataInspectionOK
 	if e.suricataPolicySet && drop == e.suricataPolicyDrop {
 		return
@@ -138,6 +139,7 @@ func (e *Engine) syncInspectionPolicyLocked() {
 
 func (e *Engine) syncRuntimeLocked() {
 	e.syncInspectionPolicyLocked()
+	e.syncVerdictServerLocked()
 	if err := e.syncBlockedSourcesLocked(); err != nil {
 		e.Logger.Printf("suricata/threat-feed sync blocklist: %v", err)
 	}
