@@ -123,6 +123,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.45 では `set security regression-test` によるポリシー回帰テストを追加し、
+  `commit check detail` で実行します。既存の設定構文と `commit`／`commit check`
+  の動作は互換です。不一致は detail チェックのみを失敗させ、候補設定や稼働状態を
+  変更しません。[cli.ja.md](cli.ja.md) と [operations.ja.md](operations.ja.md) を
+  参照してください。
 - v0.44 では `suricata mode inline` の検証を強化し、`commit check` とコミットで
   未設定・存在しない・実行不能な `verdict-command`（IPS 評価器不足）を拒否します。
   実コマンドの判定／タイムアウトテストと `scripts/suricata-live-validation.sh` を

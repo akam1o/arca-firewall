@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.44.0
+## Status at v0.45.0
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -23,6 +23,7 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - Incremental VPP plugin `update` reloads preserve unaffected sessions, NAT mappings/port claims and unchanged rule/NAT counters; `VPPDataPlane.Apply`/`SyncPolicyRoutes` use incremental updates, and `show rules`/`show sessions`/`export sessions` snapshot per-shard state without holding all shard locks; see [docs/performance.md](docs/performance.md) (v0.42).
 - Management authorization and rescue configuration add admin-only audited `request system configuration rescue save`, lock-respecting `rollback rescue` candidate staging and admin commit recovery, admin-only backup, and secret redaction across CLI/gNMI/NETCONF read output; see [docs/management.md](docs/management.md) and [docs/history-rbac.md](docs/history-rbac.md) (v0.43).
 - IPS evaluator validation rejects missing/nonexistent/non-executable `verdict-command` at `commit check`/commit, verifies real command allow/drop and timeout/failure policy behavior through the verdict socket, and adds a live Suricata validation script plus separate new-flow vs packet/stream coverage documentation; see [docs/suricata.md](docs/suricata.md) (v0.44).
+- Policy regression tests define named flows with expected permit/deny decisions via `set security regression-test`, evaluate them against the candidate in `commit check detail`, and report test name, expected/actual decision and matching rule on mismatch without changing candidate or running state; see [docs/cli.md](docs/cli.md) and [docs/operations.md](docs/operations.md) (v0.45).
 - Multi-WAN links with health probes and policy-based routing reroute new flows according to link health and ordered policies, update the main default route, retain per-WAN table routes for pinned sessions, and document established-session, return-path and SNAT behavior; see [docs/routing.md](docs/routing.md) (v0.34).
 - A transparent bridge firewall places zone-assigned VPP interfaces in L2 bridge domains without changing host addresses or gateways, enforces zone policies and stateful sessions on bridged IPv4/IPv6 traffic, keeps VLAN subinterfaces isolated per bridge domain, and passes ARP plus IPv6 ND/ICMPv6 errors; see [docs/network.md](docs/network.md) (v0.33).
 - A read-only SNMPv3/USM agent exposes identity, HA, session, drop, NAT and configuration counters matching CLI/Prometheus data; scoped, size-limited PCAP capture and sanitized support bundles (excluding secrets and captures by default) are available; see [docs/telemetry.md](docs/telemetry.md) (v0.32).
@@ -46,13 +47,12 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - The VPP plugin splits sessions, NAT port state, rule/NAT counters and zone/screen protection into 64 lock-protected shards, preserving bidirectional session ownership via a generation-checked global session index and unique SNAT ports via a global NAT-port ownership hash; configuration reloads/CLI acquire all shard locks in order and `show rules` aggregates shard counters; see [docs/performance.md](docs/performance.md) (v0.29).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.45
+## Proposed milestones from v0.46
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.45 | Policy regression tests | Define flows and expected permit or deny decisions. Run them against the candidate with `commit check detail`. Report the test name, expected and actual decisions and matching rule on mismatch without changing running state. |
 | v0.46 | DHCP and IPv6 addressing | Verify DHCPv4 lease allocation and renewal across server, relay and client roles. Confirm that LAN router advertisements reflect changes to prefixes delegated via DHCPv6-PD. |
 | v0.47 | QoS and traffic control | Configure policing, shaping and DSCP marking. Verify per-class throughput, latency, drops and on-wire DSCP values under congestion. |
 | v0.48 | PKI and certificate management | Validate CA chains and CRLs and reject revoked or expired certificates. Test expiration alerts and reconnection to management services and VPNs after renewal. |

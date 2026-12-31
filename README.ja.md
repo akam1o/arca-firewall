@@ -149,6 +149,18 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### ポリシー回帰テスト（v0.45）
+
+- `set security regression-test <name> ... expect permit|deny` を追加し、期待判定を
+  持つ名前付きポリシー試験フローを定義できるようにしました。テストは設定に保存され、
+  CLI の set／human、JSON、NETCONF XML の各経路で表示・往復します。
+- `commit check detail` は候補設定に対して全ポリシー回帰テストを評価し、テスト名、
+  期待判定、実際の判定、一致ルールを表示します。不一致時はフローと説明を表示して
+  detail チェックを失敗させますが、候補設定・確定済み設定・稼働状態は変更しません。
+  通常の `commit check` と `commit` は変更しません。
+- テスト、英語・日本語の CLI、運用、アーキテクチャ、互換性、README、ロードマップ
+  文書を更新し、バージョン情報を 0.45.0 に更新しました。
+
 ### IPS 評価器と Suricata 連携検証（v0.44）
 
 - `commit check` と `commit`／`commit confirmed` は `suricata mode inline` で
@@ -773,7 +785,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.44.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.45.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

@@ -168,6 +168,20 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Policy regression tests (v0.45)
+
+- Added `set security regression-test <name> ... expect permit|deny` to define
+  named policy test flows with expected decisions; tests are stored in the
+  configuration and rendered/round-tripped through CLI set/human, JSON and
+  NETCONF XML paths.
+- `commit check detail` now evaluates all policy regression tests against the
+  candidate and reports each test name, expected and actual decision and
+  matching rule. On mismatch it reports the flow and description and fails the
+  detail check without modifying the candidate, committed configuration or
+  running state; plain `commit check` and `commit` are unchanged.
+- Updated tests, English/Japanese CLI, operations, architecture, compatibility,
+  README and roadmap docs; version metadata bumped to 0.45.0.
+
 ### IPS evaluator and Suricata integration validation (v0.44)
 
 - `commit check` and `commit`/`commit confirmed` now reject `suricata mode
@@ -834,7 +848,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.44.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.45.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

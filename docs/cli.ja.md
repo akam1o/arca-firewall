@@ -271,7 +271,21 @@ show security policies | match allow | except allow-http\s | count
   `management allowed-source` 変更。管理アクセス喪失の可能性がある場合は
   `Management access: WARNING potential loss of management access` と表示
 
-`commit check detail` はコミット・候補変更・コミット抑止を行いません。通常の
+ポリシー回帰テスト（v0.45）は、期待する判定を付けた名前付きフローとして設定し、
+`commit check detail` で候補設定に対して実行します:
+
+```
+arca-fw# set security regression-test https-ok from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443 expect permit description allow web
+arca-fw# set security regression-test http-denied from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 80 expect deny
+arca-fw# commit check detail
+```
+
+レポートには各テスト名、期待判定・実際の判定・一致したルールを表示します。不一致時は
+試験フローと説明も表示し、`commit check detail` は失敗しますが、候補設定・確定済み
+設定・稼働状態は変更しません。通常の `commit` と `commit check` は回帰テストを
+実行しません。
+
+`commit check detail` はコミット・候補変更・通常コミットの抑止を行いません。通常の
 `commit check` の出力と動作は変更しません。
 
 `commit and-quit` はコミットが成功した場合だけ設定モードを終了し、失敗時は

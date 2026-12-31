@@ -205,6 +205,18 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Policy regression tests (v0.45)
+
+- `config.PolicyTest` stores named flows under `Config.PolicyTests`, configured
+  with `set security regression-test <name> ... expect <permit|deny>` and
+  rendered/round-tripped through set/human/JSON/NETCONF configuration paths.
+  Validation checks zones, protocol, addresses, ports and expected action.
+- `Config.RunPolicyTests` evaluates every test with `Config.MatchFlow` against
+  the candidate without touching runtime state and returns each test name,
+  expected/actual decision, matching rule and flow. `commit check detail` appends
+  the report to the impact analysis and returns an error listing mismatches.
+  Plain `commit check` and normal `commit` remain validation/apply only.
+
 ## Policy change impact analysis (v0.38)
 
 - `config.AnalyzePolicyImpact` compares committed and candidate policy decisions

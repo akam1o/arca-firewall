@@ -160,6 +160,25 @@ Before applying policy changes, `commit check detail` provides a read-only impac
 report covering test-flow decision changes, affected active sessions and
 potential loss of management access; see [cli.md](cli.md).
 
+## Policy regression tests (v0.45)
+
+Define expected decisions for critical flows and validate candidate changes
+before commit:
+
+```
+arca-fw# configure
+arca-fw# set security regression-test https-ok from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443 expect permit
+arca-fw# set security regression-test http-denied from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 80 expect deny
+arca-fw# commit
+```
+
+After changing policies, run `commit check detail`. It evaluates every
+regression test against the candidate and reports each name with expected and
+actual decisions and the matching rule. On mismatch it prints the tested flow
+and description and returns an error, while leaving the candidate, committed
+configuration and running data plane unchanged. Plain `commit check` and normal
+`commit` do not run the tests.
+
 ## Rescue configuration and management-access recovery (v0.43)
 
 Before a risky management change, save a known-good committed configuration

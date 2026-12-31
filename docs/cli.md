@@ -286,8 +286,23 @@ analysis before apply:
   policies and candidate `management allowed-source` changes, with a clear
   `Management access: WARNING potential loss of management access` flag.
 
-`commit check detail` does not commit, modify the candidate or block a commit.
-The plain `commit check` output and behavior are unchanged.
+Policy regression tests (v0.45) are configured as named flows with an expected
+decision and run against the candidate by `commit check detail`:
+
+```
+arca-fw# set security regression-test https-ok from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443 expect permit description allow web
+arca-fw# set security regression-test http-denied from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 80 expect deny
+arca-fw# commit check detail
+```
+
+The report lists each test name, expected and actual decisions and matching
+rule; mismatches also show the tested flow and description and make
+`commit check detail` fail without changing the candidate, committed
+configuration or running state. Normal `commit` and plain `commit check` do not
+run the regression tests.
+
+`commit check detail` does not commit or modify the candidate or block a normal
+commit. The plain `commit check` output and behavior are unchanged.
 
 `commit and-quit` commits and
 leaves configuration mode only when the commit succeeds; a failed commit keeps

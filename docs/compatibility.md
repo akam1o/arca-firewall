@@ -133,6 +133,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.45 adds policy regression tests under `set security regression-test` and
+  runs them from `commit check detail`. Existing configuration syntax and
+  `commit`/`commit check` behavior remain compatible; mismatches fail only the
+  detail check and never change candidate or running state. See
+  [cli.md](cli.md) and [operations.md](operations.md).
 - v0.44 tightens `suricata mode inline` validation: `commit check` and commit
   reject an empty, nonexistent or non-executable `verdict-command` (missing IPS
   evaluator), adds end-to-end command verdict/timeout tests and the

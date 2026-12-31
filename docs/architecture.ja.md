@@ -185,6 +185,17 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## ポリシー回帰テスト（v0.45）
+
+- `config.PolicyTest` は `Config.PolicyTests` に名前付きフローを保持し、
+  `set security regression-test <name> ... expect <permit|deny>` で設定します。
+  set／human／JSON／NETCONF の設定経路で保存・往復でき、ゾーン、プロトコル、
+  アドレス、ポート、期待判定を検証します。
+- `Config.RunPolicyTests` は候補設定に対して `Config.MatchFlow` で全テストを評価し、
+  稼働状態を変更せずにテスト名・期待判定・実際の判定・一致ルール・フローを返します。
+  `commit check detail` は影響分析にレポートを追加し、不一致時は一覧をエラーとして
+  返します。通常の `commit check` と `commit` は検証／適用のみを維持します。
+
 ## ポリシー変更の影響分析（v0.38）
 
 - `config.AnalyzePolicyImpact` は `Config.MatchFlow` を使い、ポリシーから導出した

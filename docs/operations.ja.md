@@ -155,6 +155,22 @@ VPP を再起動し、サービス／status を待って `/etc/arca-firewall/con
 影響を受けるアクティブセッション、管理アクセス喪失の可能性を含む読み取り専用の
 影響レポートを確認できます。[cli.ja.md](cli.ja.md) を参照してください。
 
+## ポリシー回帰テスト（v0.45）
+
+重要な通信の期待判定を定義し、コミット前に候補設定の変更を検証します:
+
+```
+arca-fw# configure
+arca-fw# set security regression-test https-ok from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443 expect permit
+arca-fw# set security regression-test http-denied from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 80 expect deny
+arca-fw# commit
+```
+
+ポリシー変更後に `commit check detail` を実行すると、候補設定に対して全回帰テストを
+評価し、各テスト名・期待判定・実際の判定・一致したルールを表示します。不一致時は
+試験フローと説明を表示してエラーを返しますが、候補設定・確定済み設定・稼働中の
+データプレーンは変更しません。通常の `commit check` と `commit` はテストを実行しません。
+
 ## 復旧用設定と管理アクセス復旧（v0.43）
 
 危険な管理変更の前に、正常な確定済み設定を保存します（admin RBAC、監査対象）:
