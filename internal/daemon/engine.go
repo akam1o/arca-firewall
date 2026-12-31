@@ -3334,7 +3334,7 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 	if len(tokens) >= 2 {
 		sub, err := resolveToken(tokens[1], "check", "confirmed", "and-quit", "comment")
 		if err != nil {
-			return "", fmt.Errorf("usage: commit | commit check | commit confirmed <minutes> | commit and-quit | commit comment <text>")
+			return "", fmt.Errorf("usage: commit | commit check | commit confirmed [minutes] | commit and-quit | commit comment <text>")
 		}
 		tokens = append([]string(nil), tokens...)
 		tokens[1] = sub
@@ -3394,12 +3394,16 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		return "configuration check succeeds", nil
 	}
 	if len(tokens) >= 2 && tokens[1] == "confirmed" {
-		if len(tokens) != 3 {
-			return "", fmt.Errorf("usage: commit confirmed <minutes>")
+		if len(tokens) > 3 {
+			return "", fmt.Errorf("usage: commit confirmed [minutes]")
 		}
-		minutes, err := strconv.Atoi(tokens[2])
-		if err != nil || minutes <= 0 {
-			return "", fmt.Errorf("commit confirmed minutes must be a positive integer")
+		minutes := 10
+		if len(tokens) == 3 {
+			var err error
+			minutes, err = strconv.Atoi(tokens[2])
+			if err != nil || minutes <= 0 {
+				return "", fmt.Errorf("commit confirmed minutes must be a positive integer")
+			}
 		}
 		if err := e.Candidate.Validate(); err != nil {
 			return "", fmt.Errorf("configuration check failed: %w", err)
@@ -3436,7 +3440,7 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		return fmt.Sprintf("commit confirmed applied; will roll back in %d minute(s) unless confirmed", minutes), nil
 	}
 	if len(tokens) != 1 {
-		return "", fmt.Errorf("usage: commit | commit check | commit confirmed <minutes>")
+		return "", fmt.Errorf("usage: commit | commit check | commit confirmed [minutes]")
 	}
 	if err := e.Candidate.Validate(); err != nil {
 		return "", fmt.Errorf("configuration check failed: %w", err)
@@ -3481,10 +3485,29 @@ func (e *Engine) rollbackCommandLocked(tokens []string) (string, error) {
 	if len(tokens) == 2 && strings.EqualFold(tokens[1], "rescue") {
 		return e.rescueRollbackLocked()
 	}
+	if len(tokens) >= 2 && strings.EqualFold(tokens[1], "load") {
+		if len(tokens) != 3 {
+			return "", fmt.Errorf("usage: rollback load <revision>")
+		}
+		n, err := strconv.Atoi(tokens[2])
+		if err != nil || n < 0 {
+			return "", fmt.Errorf("usage: rollback load <revision>")
+		}
+		if n == 0 {
+			e.Candidate = e.Committed.Clone()
+			return "candidate reset to committed configuration", nil
+		}
+		target, err := e.revisionConfigLocked(n)
+		if err != nil {
+			return "", err
+		}
+		e.Candidate = target.Clone()
+		return fmt.Sprintf("candidate loaded from rollback %d", n), nil
+	}
 	if len(tokens) >= 2 {
 		n, err := strconv.Atoi(tokens[1])
 		if err != nil || n < 0 {
-			return "", fmt.Errorf("usage: rollback [revision]")
+			return "", fmt.Errorf("usage: rollback [revision] | rollback load <revision>")
 		}
 		if n == 0 {
 			e.Candidate = e.Committed.Clone()
@@ -3584,10 +3607,10 @@ const helpText = `Commands:
   commit check                      validate candidate without applying
   commit check detail               validate and analyze policy/session/management impact
   commit                            apply candidate and make it the committed configuration
-  commit confirmed <minutes>        apply candidate, roll back unless confirmed in time
+  commit confirmed [minutes]        apply candidate, roll back unless confirmed in time (default 10)
   commit and-quit                   apply candidate and leave configuration mode on success
   commit comment <text>             commit with a history comment
-  rollback [0|N|rescue]             discard candidate changes or load revision N/rescue as candidate
+  rollback [0|N|rescue] | rollback load N  discard candidate changes or load revision N/rescue as candidate
   request system configuration rescue save  save committed configuration as rescue
   show | compare rollback <N>       diff candidate against revision N (0=committed, 1=previous)
   show system commit                list configuration revisions

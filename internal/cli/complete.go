@@ -277,7 +277,7 @@ func completeTokens(tokens []string, mode string, dyn Dynamic) []Candidate {
 			return list(c("check", "validate candidate"), c("confirmed", "confirmed commit"), c("and-quit", "commit and exit"), c("comment", "commit comment"))
 		}
 		if len(tokens) == 2 && tokens[1] == "confirmed" {
-			return list(c("1", "minutes"), c("5", "minutes"))
+			return list(c("10", "minutes (default)"), c("1", "minutes"), c("5", "minutes"))
 		}
 		return nil
 	case "show":
@@ -306,7 +306,10 @@ func completeTokens(tokens []string, mode string, dyn Dynamic) []Candidate {
 		return nil
 	case "rollback":
 		if len(tokens) == 1 {
-			return list(c("rescue", "load rescue configuration as candidate"))
+			return list(c("rescue", "load rescue configuration as candidate"), c("load", "load revision into candidate without applying"))
+		}
+		if len(tokens) == 2 && tokens[1] == "load" {
+			return list(c("1", "previous revision"), c("2", "older revision"))
 		}
 		return nil
 	case "backup", "restore", "save", "help", "exit", "quit", "up", "top", "configure":
