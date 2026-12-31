@@ -263,6 +263,77 @@ func constraintCSV(entries []string, constrained bool) string {
 	return strings.Join(entries, ",")
 }
 
+func renderQoSLines(b *strings.Builder, cfg config.Config) {
+	if cfg.QoS == nil || cfg.QoS.Empty() {
+		return
+	}
+	q := cfg.QoS
+	lineRate := q.LineRate
+	if lineRate <= 0 {
+		lineRate = config.DefaultQoSLineRate
+	}
+	fmt.Fprintf(b, "QOS_LINE %d\n", lineRate)
+	defaultClass := q.DefaultForwardingClass
+	if defaultClass == "" {
+		defaultClass = "best-effort"
+	}
+	fmt.Fprintf(b, "QOS_DEFAULT %s\n", defaultClass)
+	classNames := make([]string, 0, len(q.ForwardingClasses))
+	for name := range q.ForwardingClasses {
+		classNames = append(classNames, name)
+	}
+	sort.Strings(classNames)
+	hasDefault := false
+	for _, name := range classNames {
+		if name == defaultClass {
+			hasDefault = true
+		}
+		fc := q.ForwardingClasses[name]
+		if fc == nil {
+			continue
+		}
+		dscp := -1
+		if fc.DSCP != nil {
+			dscp = *fc.DSCP
+		}
+		fmt.Fprintf(b, "QOS_CLASS %s %d %d %d %d %d %d %d %d\n",
+			name, fc.Queue, fc.Priority, dscp, fc.Rate, fc.Burst,
+			fc.PoliceRate, fc.PoliceBurst, fc.QueueLimit)
+	}
+	if !hasDefault {
+		fmt.Fprintf(b, "QOS_CLASS %s 0 0 -1 0 0 0 0 %d\n", defaultClass, config.DefaultQoSQueueLimit)
+	}
+	clNames := make([]string, 0, len(q.Classifiers))
+	for name := range q.Classifiers {
+		clNames = append(clNames, name)
+	}
+	sort.Strings(clNames)
+	for _, name := range clNames {
+		cl := q.Classifiers[name]
+		if cl == nil {
+			continue
+		}
+		proto := cl.Protocol
+		if proto == "" {
+			proto = "any"
+		}
+		src := cl.SourceAddress
+		if src == "" {
+			src = "any"
+		}
+		dst := cl.DestinationAddress
+		if dst == "" {
+			dst = "any"
+		}
+		dscp := -1
+		if cl.DSCP != nil {
+			dscp = *cl.DSCP
+		}
+		fmt.Fprintf(b, "QOS_CLASSIFIER %s %s %d %s %s %d %s\n",
+			name, proto, cl.DestinationPort, src, dst, dscp, cl.ForwardingClass)
+	}
+}
+
 // RenderVPPConfig renders the configuration consumed by the VPP arca-fw plugin
 // using the current time for schedules.
 func RenderVPPConfig(cfg config.Config) string {
@@ -302,6 +373,8 @@ func renderVPPConfigAt(cfg config.Config, now time.Time, pbrRoutes []routing.Pol
 		}
 		fmt.Fprintf(&b, "INLINE_SOCKET %s\nINLINE_TIMEOUT_MS %d\nINLINE_FAILURE %s\n", sock, timeout, failure)
 	}
+
+	renderQoSLines(&b, cfg)
 
 	protectZones := make([]string, 0, len(cfg.ZoneProtections))
 	for z := range cfg.ZoneProtections {

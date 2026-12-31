@@ -191,6 +191,8 @@ typedef struct {
 #define ARCA_MAX_IPSEC_LOCAL 64
 #define ARCA_MAX_PBR 256
 #define ARCA_MAX_CGNAT 128
+#define ARCA_MAX_QOS_CLASSES 32
+#define ARCA_MAX_QOS_CLASSIFIERS 128
 
 typedef struct {
   u8 used;
@@ -214,6 +216,37 @@ typedef struct {
   u8 local[16];
   u8 remote[16];
 } arca_ipsec_local_t;
+
+typedef struct {
+  char name[32];
+  u8 queue;
+  u8 priority;
+  u8 has_dscp;
+  u8 dscp;
+  u32 rate_kbps;
+  u32 burst_bytes;
+  u32 police_rate_kbps;
+  u32 police_burst_bytes;
+  u32 queue_limit;
+  u64 tokens;
+  u64 police_tokens;
+  u32 last_us;
+  u64 packets;
+  u64 bytes;
+  u64 drops;
+} arca_qos_class_t;
+
+typedef struct {
+  char name[32];
+  u8 proto;
+  u16 dport;
+  arca_cidr_set_t src;
+  arca_cidr_set_t dst;
+  u8 has_dscp;
+  u8 dscp;
+  char class_name[32];
+  int class_idx;
+} arca_qos_classifier_t;
 
 typedef struct {
   u8 from_zone; /* 0 = any */
@@ -326,12 +359,21 @@ typedef struct {
   arca_ipsec_local_t ipsec_local[ARCA_MAX_IPSEC_LOCAL];
   int n_ipsec_local;
 
+  arca_qos_class_t qos_classes[ARCA_MAX_QOS_CLASSES];
+  int n_qos_classes;
+  arca_qos_classifier_t qos_classifiers[ARCA_MAX_QOS_CLASSIFIERS];
+  int n_qos_classifiers;
+  u32 qos_line_rate;
+  char qos_default_name[32];
+  int qos_default_idx;
+
   arca_shard_t *shards;
   clib_spinlock_t hash_lock;
   clib_spinlock_t nat_port_lock;
   clib_bihash_40_8_t nat_port_hash;
   int nat_port_inited;
   clib_spinlock_t event_lock;
+  clib_spinlock_t qos_lock;
   clib_spinlock_t lock;
 } arca_fw_main_t;
 
@@ -856,6 +898,122 @@ proto_name (u8 proto)
   case 50: return "esp";
   default: return "any";
   }
+}
+
+static int
+qos_class_index (const arca_fw_main_t *cfg, const char *name)
+{
+  for (int i = 0; i < cfg->n_qos_classes; i++)
+    if (strcmp (cfg->qos_classes[i].name, name) == 0)
+      return i;
+  return -1;
+}
+
+static int
+qos_resolve (arca_fw_main_t *cfg, char *err, int err_len)
+{
+  cfg->qos_default_idx = -1;
+  if (cfg->qos_default_name[0])
+    cfg->qos_default_idx = qos_class_index (cfg, cfg->qos_default_name);
+  for (int i = 0; i < cfg->n_qos_classifiers; i++) {
+    arca_qos_classifier_t *cl = &cfg->qos_classifiers[i];
+    cl->class_idx = qos_class_index (cfg, cl->class_name);
+    if (cl->class_idx < 0) {
+      snprintf (err, err_len, "qos classifier %s references unknown class %s", cl->name, cl->class_name);
+      return -1;
+    }
+  }
+  return 0;
+}
+
+static void
+qos_refill (u64 *tokens, u32 *last, u32 rate_kbps, u32 burst_bytes, u32 now)
+{
+  if (burst_bytes == 0)
+    burst_bytes = 1500;
+  if (*last == 0) {
+    *tokens = burst_bytes;
+    *last = now;
+    return;
+  }
+  u32 delta = now > *last ? now - *last : 0;
+  if (delta > 0 && rate_kbps > 0) {
+    u64 add = ((u64) rate_kbps * 1000 / 8) * delta;
+    *tokens += add;
+    if (*tokens > burst_bytes)
+      *tokens = burst_bytes;
+    *last = now;
+  }
+}
+
+static int
+qos_apply (vlib_main_t *vm, vlib_buffer_t *b, int family, ip4_header_t *ip4,
+           ip6_header_t *ip6, u8 proto, u16 dport, const u8 *src, const u8 *dst, u32 now)
+{
+  clib_spinlock_lock (&fw_main.qos_lock);
+  int idx = fw_main.qos_default_idx;
+  for (int i = 0; i < fw_main.n_qos_classifiers; i++) {
+    arca_qos_classifier_t *cl = &fw_main.qos_classifiers[i];
+    if (cl->proto != 0 && cl->proto != proto)
+      continue;
+    if (cl->dport != 0 && cl->dport != dport)
+      continue;
+    if (cl->has_dscp) {
+      u8 cur_dscp = 0;
+      if (family == 4 && ip4)
+        cur_dscp = ip4->type_of_service >> 2;
+      else if (family == 6 && ip6) {
+        u32 w = ntohl (*(u32 *) ip6);
+        cur_dscp = (u8) ((w >> 22) & 0x3f);
+      }
+      if (cur_dscp != cl->dscp)
+        continue;
+    }
+    if (!cidr_set_contains (&cl->src, (u8) family, src))
+      continue;
+    if (!cidr_set_contains (&cl->dst, (u8) family, dst))
+      continue;
+    idx = cl->class_idx;
+    break;
+  }
+  if (idx < 0 || idx >= fw_main.n_qos_classes) {
+    clib_spinlock_unlock (&fw_main.qos_lock);
+    return 1;
+  }
+  arca_qos_class_t *qc = &fw_main.qos_classes[idx];
+  if (qc->has_dscp) {
+    if (family == 4 && ip4) {
+      ip4->type_of_service = (u8) ((ip4->type_of_service & 0x03) | (qc->dscp << 2));
+      ip4->checksum = ip4_header_checksum (ip4);
+    } else if (family == 6 && ip6) {
+      u32 w = ntohl (*(u32 *) ip6);
+      w = (w & ~0x0ff00000u) | ((u32) qc->dscp << 22);
+      *(u32 *) ip6 = htonl (w);
+    }
+  }
+  u32 len = vlib_buffer_length_in_chain (vm, b);
+  if (qc->police_rate_kbps > 0) {
+    qos_refill (&qc->police_tokens, &qc->last_us, qc->police_rate_kbps, qc->police_burst_bytes, now);
+    if (qc->police_tokens < len) {
+      qc->drops++;
+      clib_spinlock_unlock (&fw_main.qos_lock);
+      return 0;
+    }
+    qc->police_tokens -= len;
+  }
+  if (qc->rate_kbps > 0) {
+    qos_refill (&qc->tokens, &qc->last_us, qc->rate_kbps, qc->burst_bytes, now);
+    if (qc->tokens < len) {
+      qc->drops++;
+      clib_spinlock_unlock (&fw_main.qos_lock);
+      return 0;
+    }
+    qc->tokens -= len;
+  }
+  qc->packets++;
+  qc->bytes += len;
+  clib_spinlock_unlock (&fw_main.qos_lock);
+  return 1;
 }
 
 static int
@@ -1801,6 +1959,59 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
       u32 bs = (u32) strtoul (toks[8], NULL, 10);
       if (bs < 1 || bs > 64512) { snprintf (err, err_len, "line %d: invalid cgnat block-size", lineno); rc = -1; break; }
       cg->block_size = (u16) bs;
+    } else if (strcmp (toks[0], "QOS_LINE") == 0 && nt == 2) {
+      next->qos_line_rate = (u32) strtoul (toks[1], NULL, 10);
+    } else if (strcmp (toks[0], "QOS_DEFAULT") == 0 && nt == 2) {
+      snprintf (next->qos_default_name, sizeof (next->qos_default_name), "%s", toks[1]);
+    } else if (strcmp (toks[0], "QOS_CLASS") == 0 && nt == 10) {
+      if (next->n_qos_classes >= ARCA_MAX_QOS_CLASSES) {
+        snprintf (err, err_len, "line %d: too many qos classes", lineno);
+        rc = -1;
+        break;
+      }
+      arca_qos_class_t *qc = &next->qos_classes[next->n_qos_classes++];
+      memset (qc, 0, sizeof (*qc));
+      snprintf (qc->name, sizeof (qc->name), "%s", toks[1]);
+      qc->queue = (u8) atoi (toks[2]);
+      qc->priority = (u8) atoi (toks[3]);
+      int dscp = atoi (toks[4]);
+      if (dscp >= 0) {
+        qc->has_dscp = 1;
+        qc->dscp = (u8) dscp;
+      }
+      qc->rate_kbps = (u32) strtoul (toks[5], NULL, 10);
+      qc->burst_bytes = (u32) strtoul (toks[6], NULL, 10);
+      qc->police_rate_kbps = (u32) strtoul (toks[7], NULL, 10);
+      qc->police_burst_bytes = (u32) strtoul (toks[8], NULL, 10);
+      qc->queue_limit = (u32) strtoul (toks[9], NULL, 10);
+    } else if (strcmp (toks[0], "QOS_CLASSIFIER") == 0 && nt == 8) {
+      if (next->n_qos_classifiers >= ARCA_MAX_QOS_CLASSIFIERS) {
+        snprintf (err, err_len, "line %d: too many qos classifiers", lineno);
+        rc = -1;
+        break;
+      }
+      arca_qos_classifier_t *cl = &next->qos_classifiers[next->n_qos_classifiers++];
+      memset (cl, 0, sizeof (*cl));
+      snprintf (cl->name, sizeof (cl->name), "%s", toks[1]);
+      int proto = parse_proto (toks[2]);
+      if (proto < 0) {
+        snprintf (err, err_len, "line %d: invalid qos protocol", lineno);
+        rc = -1;
+        break;
+      }
+      cl->proto = (u8) proto;
+      cl->dport = (u16) strtoul (toks[3], NULL, 10);
+      if (parse_cidr_csv (toks[4], &cl->src) != 0 || parse_cidr_csv (toks[5], &cl->dst) != 0) {
+        snprintf (err, err_len, "line %d: invalid qos cidr", lineno);
+        rc = -1;
+        break;
+      }
+      int dscp = atoi (toks[6]);
+      if (dscp >= 0) {
+        cl->has_dscp = 1;
+        cl->dscp = (u8) dscp;
+      }
+      snprintf (cl->class_name, sizeof (cl->class_name), "%s", toks[7]);
     } else if (strcmp (toks[0], "RULE") == 0 && nt == 9) {
       if (next->n_rules >= ARCA_MAX_RULES) {
         snprintf (err, err_len, "line %d: too many rules", lineno);
@@ -2010,6 +2221,8 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
     }
   }
   fclose (f);
+  if (rc == 0)
+    rc = qos_resolve (next, err, err_len);
   if (rc != 0) {
     clib_mem_free (next);
     return -1;
@@ -2057,6 +2270,21 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
   fw_main.timeout_icmp = next->timeout_icmp;
   memcpy (fw_main.ipsec_local, next->ipsec_local, sizeof (fw_main.ipsec_local));
   fw_main.n_ipsec_local = next->n_ipsec_local;
+  memcpy (fw_main.qos_classes, next->qos_classes, sizeof (fw_main.qos_classes));
+  fw_main.n_qos_classes = next->n_qos_classes;
+  memcpy (fw_main.qos_classifiers, next->qos_classifiers, sizeof (fw_main.qos_classifiers));
+  fw_main.n_qos_classifiers = next->n_qos_classifiers;
+  fw_main.qos_line_rate = next->qos_line_rate;
+  memcpy (fw_main.qos_default_name, next->qos_default_name, sizeof (fw_main.qos_default_name));
+  fw_main.qos_default_idx = next->qos_default_idx;
+  for (int qi = 0; qi < fw_main.n_qos_classes; qi++) {
+    fw_main.qos_classes[qi].tokens = fw_main.qos_classes[qi].burst_bytes;
+    fw_main.qos_classes[qi].police_tokens = fw_main.qos_classes[qi].police_burst_bytes;
+    fw_main.qos_classes[qi].last_us = 0;
+    fw_main.qos_classes[qi].packets = 0;
+    fw_main.qos_classes[qi].bytes = 0;
+    fw_main.qos_classes[qi].drops = 0;
+  }
   clib_mem_free (next);
   memset (fw_main.zone_active_sessions, 0, sizeof (fw_main.zone_active_sessions));
   __atomic_store_n (&fw_main.active_sessions, 0, __ATOMIC_RELAXED);
@@ -2327,6 +2555,10 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
     u8 icmp_type, tcp_flags;
     if (parse_packet6 (b, 0, &ip6, &proto, src, dst, &sport, &dport, &has_ports, &icmp_type, &tcp_flags) != 0)
       continue;
+    if (!qos_apply (vm, b, 6, NULL, ip6, proto, dport, src, dst, now)) {
+      nexts[i] = 0;
+      continue;
+    }
     int shard = (int) shard_for_packet (6, proto, src, dst, sport, dport);
     arca_shard_t *sh = &fw_main.shards[shard];
     clib_spinlock_lock (&sh->lock);
@@ -3028,6 +3260,10 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
     u8 src_b[4], dst_b[4];
     u32_to_bytes (src, src_b);
     u32_to_bytes (dst, dst_b);
+    if (!qos_apply (vm, b, 4, ip4, NULL, proto, dport, src_b, dst_b, now)) {
+      nexts[i] = 0;
+      continue;
+    }
     int shard = (int) shard_for_packet (4, proto, src_b, dst_b, sport, dport);
     arca_shard_t *sh = &fw_main.shards[shard];
     clib_spinlock_lock (&sh->lock);
@@ -3936,6 +4172,24 @@ VNET_FEATURE_INIT (arca_fw_l2_ip6_feature, static) = {
 /* ---------------- CLI ---------------- */
 
 static void
+show_qos (vlib_main_t *vm)
+{
+  clib_spinlock_lock (&fw_main.qos_lock);
+  vlib_cli_output (vm, "QOS_LINE %u", fw_main.qos_line_rate);
+  if (fw_main.qos_default_name[0])
+    vlib_cli_output (vm, "QOS_DEFAULT %s", fw_main.qos_default_name);
+  for (int i = 0; i < fw_main.n_qos_classes; i++) {
+    arca_qos_class_t *qc = &fw_main.qos_classes[i];
+    vlib_cli_output (vm, "QOS %s %llu %llu %llu", qc->name,
+                     (unsigned long long) qc->packets,
+                     (unsigned long long) qc->bytes,
+                     (unsigned long long) qc->drops);
+  }
+  clib_spinlock_unlock (&fw_main.qos_lock);
+  vlib_cli_output (vm, "END");
+}
+
+static void
 show_rules (vlib_main_t *vm)
 {
   /* Snapshot per-shard counters one shard at a time so packet processing on
@@ -4497,6 +4751,10 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     show_sessions (vm);
     return 0;
   }
+  if (unformat (input, "show qos")) {
+    show_qos (vm);
+    return 0;
+  }
   if (unformat (input, "lease off")) {
     lock_all_shards ();
     fw_main.lease_active = 0;
@@ -4623,7 +4881,7 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     vlib_cli_output (vm, "PONG");
     return 0;
   }
-  return clib_error_return (0, "usage: arca-fw load <file> | update <file> | show rules | show sessions | clear sessions | lease off|<secs> | export sessions | import sessions <file> | block <ip-or-cidr> | unblock <ip-or-cidr> | clear blocks | show blocks | block-flow <proto> <src> <sport> <dst> <dport> | clear flow-blocks | show flow-blocks | inspection drop|pass | show inspection | show inline | ping");
+  return clib_error_return (0, "usage: arca-fw load <file> | update <file> | show rules | show sessions | show qos | clear sessions | lease off|<secs> | export sessions | import sessions <file> | block <ip-or-cidr> | unblock <ip-or-cidr> | clear blocks | show blocks | block-flow <proto> <src> <sport> <dst> <dport> | clear flow-blocks | show flow-blocks | inspection drop|pass | show inspection | show inline | ping");
 }
 
 VLIB_CLI_COMMAND (arca_fw_cli_command, static) = {
@@ -4640,6 +4898,7 @@ arca_fw_init (vlib_main_t *vm)
   clib_spinlock_init (&fw_main.hash_lock);
   clib_spinlock_init (&fw_main.nat_port_lock);
   clib_spinlock_init (&fw_main.event_lock);
+  clib_spinlock_init (&fw_main.qos_lock);
   fw_main.vm = vm;
   fw_main.session_limit = 100000;
   fw_main.timeout_tcp_established = 3600;
