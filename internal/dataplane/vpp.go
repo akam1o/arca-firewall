@@ -64,19 +64,30 @@ func (d *VPPDataPlane) run(name string, args ...string) ([]byte, error) {
 }
 
 func (d *VPPDataPlane) loadVPPConfig(path, text string) error {
+	return d.loadVPPConfigMode(path, text, false)
+}
+
+// loadVPPConfigMode writes the plugin configuration and loads it with either
+// the full `load` command or the incremental `update` command. Incremental
+// updates preserve unaffected sessions, NAT port claims and rule/NAT counters.
+func (d *VPPDataPlane) loadVPPConfigMode(path, text string, incremental bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
 	if err := os.WriteFile(path, []byte(text), 0644); err != nil {
 		return err
 	}
-	out, err := d.run(d.VppctlPath, "arca-fw", "load", path)
+	action := "load"
+	if incremental {
+		action = "update"
+	}
+	out, err := d.run(d.VppctlPath, "arca-fw", action, path)
 	if err != nil {
 		return err
 	}
 	trimmed := strings.TrimSpace(string(out))
 	if trimmed != "OK" {
-		return fmt.Errorf("vpp arca-fw load failed: %s", trimmed)
+		return fmt.Errorf("vpp arca-fw %s failed: %s", action, trimmed)
 	}
 	return nil
 }
@@ -136,7 +147,7 @@ func (d *VPPDataPlane) Apply(cfg, previous config.Config) error {
 		d.ipsecDirty = true
 		return err
 	}
-	if err := d.loadVPPConfig(d.ConfigPath, RenderVPPConfig(cfg)); err != nil {
+	if err := d.loadVPPConfigMode(d.ConfigPath, RenderVPPConfig(cfg), d.hasApplied); err != nil {
 		d.ipsecDirty = true
 		return err
 	}
@@ -162,7 +173,7 @@ func (d *VPPDataPlane) SyncPolicyRoutes(routes []routing.PolicyRoute) error {
 	if path == "" {
 		path = "/run/arca-firewall/vpp.conf"
 	}
-	return d.loadVPPConfig(path, RenderVPPConfigWithPolicyRoutes(d.appliedConfig, d.policyRoutes))
+	return d.loadVPPConfigMode(path, RenderVPPConfigWithPolicyRoutes(d.appliedConfig, d.policyRoutes), true)
 }
 
 // InstallFailClosed clears all VPP forwarding policy so transit traffic is

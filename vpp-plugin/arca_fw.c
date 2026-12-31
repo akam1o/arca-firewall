@@ -1232,16 +1232,6 @@ pbr_lookup (u8 family, u8 from_zone, u8 proto, u16 dport, const u8 *src, const u
   return 0;
 }
 
-static int
-find_permit_rule (const char *key)
-{
-  for (int i = 0; i < fw_main.n_rules; i++) {
-    if (fw_main.rules[i].action && strcmp (fw_main.rules[i].key, key) == 0)
-      return i;
-  }
-  return -1;
-}
-
 static void
 inline_counter_add (u64 *counter)
 {
@@ -1440,16 +1430,67 @@ inline_verdict_allow (u8 family, u8 proto, const u8 *src, const u8 *dst,
 }
 
 static int
-find_nat_by_name (const char *name)
+cidr_set_equal (const arca_cidr_set_t *a, const arca_cidr_set_t *b)
 {
-  for (int i = 0; i < fw_main.n_nat; i++)
-    if (strcmp (fw_main.nat[i].name, name) == 0)
+  if (a->any != b->any || a->none != b->none || a->count != b->count)
+    return 0;
+  for (int i = 0; i < a->count && i < ARCA_MAX_CIDRS; i++) {
+    if (a->list[i].family != b->list[i].family ||
+        a->list[i].prefix != b->list[i].prefix ||
+        memcmp (a->list[i].addr, b->list[i].addr, 16) != 0)
+      return 0;
+  }
+  return 1;
+}
+
+static int
+rule_cfg_equal (const arca_rule_t *a, const arca_rule_t *b)
+{
+  return a->from_zone == b->from_zone && a->to_zone == b->to_zone &&
+         a->action == b->action && a->proto == b->proto && a->dport == b->dport &&
+         a->inspect == b->inspect && strcmp (a->key, b->key) == 0 &&
+         cidr_set_equal (&a->src, &b->src) && cidr_set_equal (&a->dst, &b->dst);
+}
+
+static int
+nat_cfg_equal (const arca_nat_t *a, const arca_nat_t *b)
+{
+  if (a->kind != b->kind || a->from_zone != b->from_zone || a->to_zone != b->to_zone ||
+      a->proto != b->proto || a->dport != b->dport ||
+      a->translate_ip != b->translate_ip || a->translate_ip2 != b->translate_ip2 ||
+      a->pool_count != b->pool_count || a->port_start != b->port_start ||
+      a->port_end != b->port_end || a->translate_port != b->translate_port ||
+      a->internal_ip != b->internal_ip || a->external_ip != b->external_ip ||
+      a->internal_zone != b->internal_zone || a->external_zone != b->external_zone ||
+      strcmp (a->name, b->name) != 0)
+    return 0;
+  for (int i = 0; i < a->pool_count && i < 16; i++)
+    if (a->pool_ips[i] != b->pool_ips[i])
+      return 0;
+  return cidr_set_equal (&a->src, &b->src) && cidr_set_equal (&a->dst, &b->dst);
+}
+
+static int
+find_rule_by_key_in (const arca_rule_t *rules, int n_rules, const char *key)
+{
+  for (int i = 0; i < n_rules; i++)
+    if (strcmp (rules[i].key, key) == 0)
+      return i;
+  return -1;
+}
+
+static int
+find_nat_by_name_in (const arca_nat_t *nat, int n_nat, const char *name)
+{
+  for (int i = 0; i < n_nat; i++)
+    if (strcmp (nat[i].name, name) == 0)
       return i;
   return -1;
 }
 
 static void
-prune_sessions_for_config (void)
+prune_sessions_for_config (const arca_rule_t *old_rules, int old_n_rules,
+                           const arca_nat_t *old_nat, int old_n_nat)
 {
   for (int sh = 0; sh < ARCA_NUM_SHARDS; sh++) {
     arca_shard_t *shd = &fw_main.shards[sh];
@@ -1457,12 +1498,26 @@ prune_sessions_for_config (void)
       arca_session_t *s = &shd->sessions[i];
       if (!s->used)
         continue;
-      if (find_permit_rule (s->rule_key) < 0) {
+      int new_idx = find_rule_by_key_in (fw_main.rules, fw_main.n_rules, s->rule_key);
+      if (new_idx < 0) {
         fw_session_free_reason (sh, i, "rule-removed");
         continue;
       }
-      if (s->nat_name[0] && find_nat_by_name (s->nat_name) < 0)
-        fw_session_free_reason (sh, i, "config-reload");
+      int old_idx = find_rule_by_key_in (old_rules, old_n_rules, s->rule_key);
+      if (old_idx >= 0 && !rule_cfg_equal (&old_rules[old_idx], &fw_main.rules[new_idx])) {
+        fw_session_free_reason (sh, i, "rule-changed");
+        continue;
+      }
+      if (s->nat_name[0]) {
+        int new_nat = find_nat_by_name_in (fw_main.nat, fw_main.n_nat, s->nat_name);
+        if (new_nat < 0) {
+          fw_session_free_reason (sh, i, "nat-removed");
+          continue;
+        }
+        int old_nat_idx = find_nat_by_name_in (old_nat, old_n_nat, s->nat_name);
+        if (old_nat_idx >= 0 && !nat_cfg_equal (&old_nat[old_nat_idx], &fw_main.nat[new_nat]))
+          fw_session_free_reason (sh, i, "nat-changed");
+      }
     }
   }
 }
@@ -1481,7 +1536,7 @@ clear_all_sessions (void)
 }
 
 static int
-load_config_file (const char *path, char *err, int err_len)
+load_config_file (const char *path, char *err, int err_len, int incremental)
 {
   FILE *f = fopen (path, "r");
   if (!f) {
@@ -1960,9 +2015,23 @@ load_config_file (const char *path, char *err, int err_len)
     return -1;
   }
 
-  /* Preserve unrelated sessions across reload. Config arrays are protected by
-     all shard locks so packet paths holding a single shard lock never observe
-     a partial reload. */
+  /* Preserve unaffected sessions/NAT mappings across reload and migrate
+     counters for unchanged rules/NAT on incremental update. Config arrays are
+     protected by the config lock and all shard locks so packet paths holding
+     a single shard lock never observe a partial reload. */
+  clib_spinlock_lock (&fw_main.lock);
+  int old_n_rules = fw_main.n_rules;
+  int old_n_nat = fw_main.n_nat;
+  arca_rule_t *old_rules = NULL;
+  arca_nat_t *old_nat = NULL;
+  if (old_n_rules > 0) {
+    old_rules = clib_mem_alloc (sizeof (arca_rule_t) * old_n_rules);
+    memcpy (old_rules, fw_main.rules, sizeof (arca_rule_t) * old_n_rules);
+  }
+  if (old_n_nat > 0) {
+    old_nat = clib_mem_alloc (sizeof (arca_nat_t) * old_n_nat);
+    memcpy (old_nat, fw_main.nat, sizeof (arca_nat_t) * old_n_nat);
+  }
   lock_all_shards ();
   fw_main.n_zones = next->n_zones;
   memcpy (fw_main.zone_names, next->zone_names, sizeof (fw_main.zone_names));
@@ -1997,8 +2066,6 @@ load_config_file (const char *path, char *err, int err_len)
       arca_shard_t *shd = &fw_main.shards[sh];
       memcpy (shd->zone_protect, fw_main.zone_protect, sizeof (shd->zone_protect));
       memcpy (shd->screen, fw_main.screen, sizeof (shd->screen));
-      memset (shd->rule_hits, 0, sizeof (shd->rule_hits));
-      memset (shd->nat_attempts, 0, sizeof (shd->nat_attempts));
       for (int z = 1; z <= ARCA_MAX_ZONES; z++) {
         arca_zone_protect_t *zp = &shd->zone_protect[z];
         zp->session_tokens = zp->session_burst;
@@ -2023,8 +2090,53 @@ load_config_file (const char *path, char *err, int err_len)
       }
     }
   }
-  prune_sessions_for_config ();
+  {
+    u64 *new_hits = NULL, *new_attempts = NULL;
+    if (fw_main.n_rules > 0)
+      new_hits = clib_mem_alloc (sizeof (u64) * fw_main.n_rules);
+    if (fw_main.n_nat > 0)
+      new_attempts = clib_mem_alloc (sizeof (u64) * fw_main.n_nat);
+    for (int sh = 0; sh < ARCA_NUM_SHARDS; sh++) {
+      arca_shard_t *shd = &fw_main.shards[sh];
+      if (new_hits) {
+        memset (new_hits, 0, sizeof (u64) * fw_main.n_rules);
+        if (incremental) {
+          for (int i = 0; i < old_n_rules; i++) {
+            int ni = find_rule_by_key_in (fw_main.rules, fw_main.n_rules, old_rules[i].key);
+            if (ni >= 0 && rule_cfg_equal (&old_rules[i], &fw_main.rules[ni]))
+              new_hits[ni] += shd->rule_hits[i];
+          }
+        }
+      }
+      if (new_attempts) {
+        memset (new_attempts, 0, sizeof (u64) * fw_main.n_nat);
+        if (incremental) {
+          for (int i = 0; i < old_n_nat; i++) {
+            int ni = find_nat_by_name_in (fw_main.nat, fw_main.n_nat, old_nat[i].name);
+            if (ni >= 0 && nat_cfg_equal (&old_nat[i], &fw_main.nat[ni]))
+              new_attempts[ni] += shd->nat_attempts[i];
+          }
+        }
+      }
+      memset (shd->rule_hits, 0, sizeof (shd->rule_hits));
+      memset (shd->nat_attempts, 0, sizeof (shd->nat_attempts));
+      if (new_hits)
+        memcpy (shd->rule_hits, new_hits, sizeof (u64) * fw_main.n_rules);
+      if (new_attempts)
+        memcpy (shd->nat_attempts, new_attempts, sizeof (u64) * fw_main.n_nat);
+    }
+    if (new_hits)
+      clib_mem_free (new_hits);
+    if (new_attempts)
+      clib_mem_free (new_attempts);
+  }
+  prune_sessions_for_config (old_rules, old_n_rules, old_nat, old_n_nat);
   unlock_all_shards ();
+  clib_spinlock_unlock (&fw_main.lock);
+  if (old_rules)
+    clib_mem_free (old_rules);
+  if (old_nat)
+    clib_mem_free (old_nat);
 
   /* Enable feature arcs on all current interfaces (including unassigned ones,
      so traffic from unassigned interfaces is denied). */
@@ -3826,59 +3938,86 @@ VNET_FEATURE_INIT (arca_fw_l2_ip6_feature, static) = {
 static void
 show_rules (vlib_main_t *vm)
 {
-  lock_all_shards ();
-  for (int i = 0; i < fw_main.n_rules; i++) {
-    u64 hits = 0;
-    for (int sh = 0; sh < ARCA_NUM_SHARDS; sh++)
-      hits += fw_main.shards[sh].rule_hits[i];
-    vlib_cli_output (vm, "RULE %s %llu", fw_main.rules[i].key, hits);
-  }
-  for (int i = 0; i < fw_main.n_nat; i++) {
-    u64 attempts = 0;
-    for (int sh = 0; sh < ARCA_NUM_SHARDS; sh++)
-      attempts += fw_main.shards[sh].nat_attempts[i];
-    vlib_cli_output (vm, "NAT %s %llu", fw_main.nat[i].name, attempts);
-  }
-  for (int z = 1; z <= fw_main.n_zones; z++) {
-    u64 session_limit_drops = 0, rate_drops = 0, packet_drops = 0, spoof_drops = 0, screen_drops = 0;
-    for (int sh = 0; sh < ARCA_NUM_SHARDS; sh++) {
-      arca_zone_protect_t *zp = &fw_main.shards[sh].zone_protect[z];
-      session_limit_drops += zp->session_limit_drops;
-      rate_drops += zp->rate_drops;
-      packet_drops += zp->packet_drops;
-      spoof_drops += zp->spoof_drops;
-      screen_drops += fw_main.shards[sh].screen[z].drops;
-    }
-    vlib_cli_output (vm, "ZONE %s %llu %llu %llu %llu %u", fw_main.zone_names[z - 1],
-                     session_limit_drops, rate_drops, packet_drops, spoof_drops,
-                     __atomic_load_n (&fw_main.zone_active_sessions[z], __ATOMIC_RELAXED));
-    vlib_cli_output (vm, "SCREEN %s %llu", fw_main.zone_names[z - 1], screen_drops);
-  }
+  /* Snapshot per-shard counters one shard at a time so packet processing on
+     other shards continues while statistics are collected. */
+  clib_spinlock_lock (&fw_main.lock);
+  int nr = fw_main.n_rules;
+  int nn = fw_main.n_nat;
+  int nz = fw_main.n_zones;
+  u64 *rule_hits = nr > 0 ? clib_mem_alloc (sizeof (u64) * nr) : NULL;
+  u64 *nat_attempts = nn > 0 ? clib_mem_alloc (sizeof (u64) * nn) : NULL;
+  u64 z_session_limit[ARCA_MAX_ZONES + 1] = {0};
+  u64 z_rate[ARCA_MAX_ZONES + 1] = {0};
+  u64 z_packet[ARCA_MAX_ZONES + 1] = {0};
+  u64 z_spoof[ARCA_MAX_ZONES + 1] = {0};
+  u64 z_screen[ARCA_MAX_ZONES + 1] = {0};
+  if (rule_hits)
+    memset (rule_hits, 0, sizeof (u64) * nr);
+  if (nat_attempts)
+    memset (nat_attempts, 0, sizeof (u64) * nn);
   u64 default_drops = 0, session_limit_drops = 0, nat_failures = 0;
   for (int sh = 0; sh < ARCA_NUM_SHARDS; sh++) {
-    default_drops += fw_main.shards[sh].default_drops;
-    session_limit_drops += fw_main.shards[sh].session_limit_drops;
-    nat_failures += fw_main.shards[sh].nat_failures;
+    arca_shard_t *shd = &fw_main.shards[sh];
+    clib_spinlock_lock (&shd->lock);
+    for (int i = 0; i < nr; i++)
+      rule_hits[i] += shd->rule_hits[i];
+    for (int i = 0; i < nn; i++)
+      nat_attempts[i] += shd->nat_attempts[i];
+    for (int z = 1; z <= nz && z <= ARCA_MAX_ZONES; z++) {
+      arca_zone_protect_t *zp = &shd->zone_protect[z];
+      z_session_limit[z] += zp->session_limit_drops;
+      z_rate[z] += zp->rate_drops;
+      z_packet[z] += zp->packet_drops;
+      z_spoof[z] += zp->spoof_drops;
+      z_screen[z] += shd->screen[z].drops;
+    }
+    default_drops += shd->default_drops;
+    session_limit_drops += shd->session_limit_drops;
+    nat_failures += shd->nat_failures;
+    clib_spinlock_unlock (&shd->lock);
   }
-  vlib_cli_output (vm, "STATS %llu %llu %llu %d %u", default_drops,
-                   session_limit_drops, nat_failures,
+  for (int i = 0; i < nr; i++)
+    vlib_cli_output (vm, "RULE %s %llu", fw_main.rules[i].key, (unsigned long long) rule_hits[i]);
+  for (int i = 0; i < nn; i++)
+    vlib_cli_output (vm, "NAT %s %llu", fw_main.nat[i].name, (unsigned long long) nat_attempts[i]);
+  for (int z = 1; z <= nz; z++) {
+    vlib_cli_output (vm, "ZONE %s %llu %llu %llu %llu %u", fw_main.zone_names[z - 1],
+                     (unsigned long long) z_session_limit[z], (unsigned long long) z_rate[z],
+                     (unsigned long long) z_packet[z], (unsigned long long) z_spoof[z],
+                     __atomic_load_n (&fw_main.zone_active_sessions[z], __ATOMIC_RELAXED));
+    vlib_cli_output (vm, "SCREEN %s %llu", fw_main.zone_names[z - 1], (unsigned long long) z_screen[z]);
+  }
+  vlib_cli_output (vm, "STATS %llu %llu %llu %d %u", (unsigned long long) default_drops,
+                   (unsigned long long) session_limit_drops, (unsigned long long) nat_failures,
                    __atomic_load_n (&fw_main.active_sessions, __ATOMIC_RELAXED),
                    fw_main.session_limit);
   vlib_cli_output (vm, "SHARDS %d", ARCA_NUM_SHARDS);
-  unlock_all_shards ();
+  if (rule_hits)
+    clib_mem_free (rule_hits);
+  if (nat_attempts)
+    clib_mem_free (nat_attempts);
+  clib_spinlock_unlock (&fw_main.lock);
 }
 
 static void
 show_sessions (vlib_main_t *vm)
 {
-  lock_all_shards ();
   u32 now = arca_now ();
+  int max_sessions = fw_main.shards[0].max_sessions;
+  arca_session_t *tmp = clib_mem_alloc (sizeof (arca_session_t) * max_sessions);
   for (int sh = 0; sh < ARCA_NUM_SHARDS; sh++) {
     arca_shard_t *shd = &fw_main.shards[sh];
+    int count = 0;
+    clib_spinlock_lock (&shd->lock);
     for (int i = 0; i < shd->max_sessions; i++) {
       arca_session_t *s = &shd->sessions[i];
       if (!s->used)
         continue;
+      tmp[count++] = *s;
+    }
+    clib_spinlock_unlock (&shd->lock);
+    for (int i = 0; i < count; i++) {
+      arca_session_t *s = &tmp[i];
       if (fw_session_expired (s, now))
         continue;
       u32 rem = s->timeout - (u32) (now - s->last_seen);
@@ -3903,23 +4042,34 @@ show_sessions (vlib_main_t *vm)
         snprintf (tdp, sizeof (tdp), "%u", s->t_dport);
       }
       vlib_cli_output (vm, "SESSION %s %s %s %s %s %s %s %s %s %s %u %llu %llu", proto_name (s->proto),
-                       os, osp, od, odp, ts, tsp, td, tdp, s->rule_key, rem, s->packets, s->bytes);
+                       os, osp, od, odp, ts, tsp, td, tdp, s->rule_key, rem,
+                       (unsigned long long) s->packets, (unsigned long long) s->bytes);
     }
   }
-  unlock_all_shards ();
+  clib_mem_free (tmp);
   vlib_cli_output (vm, "END");
 }
 
 static void
 export_sessions (vlib_main_t *vm)
 {
-  lock_all_shards ();
   u32 now = arca_now ();
+  int max_sessions = fw_main.shards[0].max_sessions;
+  arca_session_t *tmp = clib_mem_alloc (sizeof (arca_session_t) * max_sessions);
   for (int sh = 0; sh < ARCA_NUM_SHARDS; sh++) {
     arca_shard_t *shd = &fw_main.shards[sh];
+    int count = 0;
+    clib_spinlock_lock (&shd->lock);
     for (int i = 0; i < shd->max_sessions; i++) {
       arca_session_t *s = &shd->sessions[i];
-      if (!s->used || fw_session_expired (s, now))
+      if (!s->used)
+        continue;
+      tmp[count++] = *s;
+    }
+    clib_spinlock_unlock (&shd->lock);
+    for (int i = 0; i < count; i++) {
+      arca_session_t *s = &tmp[i];
+      if (fw_session_expired (s, now))
         continue;
       u32 rem = s->timeout - (u32) (now - s->last_seen);
       char os[INET6_ADDRSTRLEN], od[INET6_ADDRSTRLEN], ts[INET6_ADDRSTRLEN], td[INET6_ADDRSTRLEN];
@@ -3947,7 +4097,7 @@ export_sessions (vlib_main_t *vm)
                        s->rule_key, rem, s->seen_reply, s->from_vrf, s->to_vrf, s->pbr_table);
     }
   }
-  unlock_all_shards ();
+  clib_mem_free (tmp);
   vlib_cli_output (vm, "END");
 }
 
@@ -4323,7 +4473,16 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   u32 sport = 0, dport = 0;
   if (unformat (input, "load %s", &path)) {
     char err[256] = {0};
-    if (load_config_file (path, err, sizeof (err)) != 0) {
+    if (load_config_file (path, err, sizeof (err), 0) != 0) {
+      vlib_cli_output (vm, "ERR %s", err);
+    } else {
+      vlib_cli_output (vm, "OK");
+    }
+    return 0;
+  }
+  if (unformat (input, "update %s", &path)) {
+    char err[256] = {0};
+    if (load_config_file (path, err, sizeof (err), 1) != 0) {
       vlib_cli_output (vm, "ERR %s", err);
     } else {
       vlib_cli_output (vm, "OK");
@@ -4464,7 +4623,7 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     vlib_cli_output (vm, "PONG");
     return 0;
   }
-  return clib_error_return (0, "usage: arca-fw load <file> | show rules | show sessions | clear sessions | lease off|<secs> | export sessions | import sessions <file> | block <ip-or-cidr> | unblock <ip-or-cidr> | clear blocks | show blocks | block-flow <proto> <src> <sport> <dst> <dport> | clear flow-blocks | show flow-blocks | inspection drop|pass | show inspection | show inline | ping");
+  return clib_error_return (0, "usage: arca-fw load <file> | update <file> | show rules | show sessions | clear sessions | lease off|<secs> | export sessions | import sessions <file> | block <ip-or-cidr> | unblock <ip-or-cidr> | clear blocks | show blocks | block-flow <proto> <src> <sport> <dst> <dport> | clear flow-blocks | show flow-blocks | inspection drop|pass | show inspection | show inline | ping");
 }
 
 VLIB_CLI_COMMAND (arca_fw_cli_command, static) = {
