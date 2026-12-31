@@ -133,6 +133,13 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.43 adds `request system configuration rescue save` (admin, audited) and
+  `rollback rescue` (operator, shared lock; stages candidate) with rescue bundle
+  at `--rescue` (default `/var/lib/arca-firewall/rescue.json`). Management
+  authorization is hardened: `backup` now requires admin (`restore` scope), and
+  CLI/gNMI/NETCONF read output redacts secret fields (REST/Web/gRPC already
+  did). Configuration schema and rescue bundle format are additive/compatible.
+  See [management.md](management.md) and [history-rbac.md](history-rbac.md).
 - v0.42 adds the VPP plugin `update <file>` incremental reload command and
   per-shard statistics snapshotting in `show rules`/`show sessions`/`export
   sessions`; `VPPDataPlane.Apply` and `SyncPolicyRoutes` use `update` after the

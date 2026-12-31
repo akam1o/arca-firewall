@@ -149,6 +149,21 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### 管理経路の権限統一と復旧用設定（v0.43）
+
+- `request system configuration rescue save`（admin、監査対象）を追加し、確定済み設定を
+  チェックサム付き・モード 0600 の復旧用バンドルとして `--rescue`（既定
+  `/var/lib/arca-firewall/rescue.json`）へ保存します。
+- `rollback rescue`（operator、共有設定ロック）を追加し、復旧用バンドルを検証して
+  適用せず候補へ読み込みます。`commit`（admin）で管理アクセスを復旧します。復旧
+  ファイルが存在しない／破損／不正な場合は候補を変更しません。
+- 管理権限と秘密情報の伏せ字を強化しました。`backup` は復元用の秘密情報を含むため
+  admin 限定にし、CLI の `show configuration`、`| display set/json/xml`、compare、
+  gNMI Get、NETCONF get/get-config で秘密情報を伏せます（REST／Web／gRPC は既に対応）。
+  NETCONF edit-config は設定入力として秘密情報を引き続き受け付けます。
+- 英語・日本語の管理、履歴／RBAC、CLI、NETCONF、gNMI、アーキテクチャ、互換性、運用、
+  README、ロードマップ文書を更新し、バージョン情報を 0.43.0 に更新しました。
+
 ### データプレーンの差分適用と統計取得（v0.42）
 
 - VPP プラグインが差分リロード `vppctl arca-fw update <file>` に対応しました。
@@ -743,7 +758,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.42.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.43.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

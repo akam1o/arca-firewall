@@ -122,6 +122,20 @@ touching the data plane.
   same session entry, giving bidirectional translation. `TraceFlow` predicts
   pool/twice/hairpin translations.
 
+## Management authorization and rescue configuration (v0.43)
+
+- `Engine.requestCommandLocked` implements `request system configuration rescue
+  save`: admin-only (`configure` token scope), audited, writes the committed
+  configuration as a checksummed `backupBundle` to `RescuePath` (mode 0600).
+- `rollback rescue` verifies the rescue bundle format/version/SHA-256 and
+  validates the config before replacing the candidate; it respects the shared
+  configuration lock and never applies immediately. Missing/corrupt/invalid
+  files leave the candidate unchanged.
+- `Config.RedactedClone` clears secret fields for read/display paths. CLI show
+  config/display set/compare, gNMI `GNMIConfig`, NETCONF `get`/`get-config` and
+  structured CLI output use redaction; Web/REST/gRPC already redact. `backup`
+  is admin-only because restore bundles contain secrets.
+
 ## Incremental data plane updates and statistics collection (v0.42)
 
 - The `arca_fw` plugin distinguishes full `load` from incremental `update`.

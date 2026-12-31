@@ -108,6 +108,19 @@ arca-firewalld
   ルーティング（許可後）で送信元変換を同じセッションエントリで行い、双方向変換を
   提供します。`TraceFlow` もプール／twice／hairpin の変換を予測します。
 
+## 管理権限と復旧用設定（v0.43）
+
+- `Engine.requestCommandLocked` が `request system configuration rescue save` を
+  実装します。admin 限定（`configure` トークンスコープ）・監査対象で、確定済み設定を
+  チェックサム付き `backupBundle` として `RescuePath`（モード 0600）へ保存します。
+- `rollback rescue` は復旧用バンドルの形式／バージョン／SHA-256 と設定検証を確認して
+  から候補を置き換えます。共有設定ロックを守り、即時適用は行いません。ファイルが
+  存在しない／破損／不正な場合は候補を変更しません。
+- `Config.RedactedClone` は読み取り／表示用に秘密フィールドを消去します。CLI の
+  show configuration／display set／compare、gNMI `GNMIConfig`、NETCONF
+  `get`／`get-config`、構造化 CLI 出力で伏せ字を使用します（Web／REST／gRPC は既に
+  対応）。`backup` は復元用バンドルに秘密情報を含むため admin 限定です。
+
 ## データプレーンの差分適用と統計取得（v0.42）
 
 - `arca_fw` プラグインは全体 `load` と差分 `update` を区別します。リロード時に

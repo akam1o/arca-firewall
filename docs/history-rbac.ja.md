@@ -64,15 +64,31 @@ delete system rbac
 
 ロール:
 
-- `read-only`: `show`、`run show`、`help`、`backup`、`exit`、`quit`、`save`
+- `read-only`: `show`、`run show`、`help`、`exit`、`quit`、`save`
 - `operator`: read-only に加え `configure`、`set`、`delete`、`activate`、
   `deactivate`、`insert`、`rename`、`load`、`rollback`、`validate`
-- `admin`: `commit`、`restore` を含む全操作
+- `admin`: `commit`、`restore`、`backup`、`request system configuration rescue save`
+  を含む全操作
 
 RBAC が無効（既定）の場合は全ユーザーを許可します。有効時、`users` にないユーザーには
 `default-role`（既定 `read-only`）が適用されます。CLI Unix ソケットサーバ、NETCONF
 RPC、gRPC API、Web UI で検査します（Web UI は RBAC 無効時に Web からの変更をすべて
 拒否します）。
+
+## 復旧用設定と秘密情報の伏せ字（v0.43）
+
+- `request system configuration rescue save`（admin、`configure` トークンスコープ）は
+  確定済み設定をチェックサム付き・モード 0600 の復旧用バンドルとして `--rescue`
+  （既定 `/var/lib/arca-firewall/rescue.json`）へ保存します。
+- `rollback rescue`（operator、共有設定ロックが必要）は復旧用設定のチェックサム／検証を
+  確認し、適用せず候補として読み込みます。その後 `commit`（admin）で正常な管理アクセスを
+  復旧します。復旧ファイルが存在しない／破損／不正な場合は候補を変更しません。
+- `backup` は復元に必要な秘密情報を含むため admin（`restore` スコープ）が必要になり
+  ました。
+- 秘密情報の伏せ字を CLI（`show configuration`、`| display set/json/xml`、compare）、
+  Web UI、REST（admin の `include_secrets` を除く）、gNMI Get、gRPC、NETCONF
+  get/get-config で確認しています。NETCONF `edit-config` は設定入力として秘密情報を
+  引き続き受け付けます。
 
 ## 外部認証・API トークン・mTLS（v0.31）
 

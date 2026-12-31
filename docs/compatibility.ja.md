@@ -123,6 +123,13 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.43 では `request system configuration rescue save`（admin、監査対象）と
+  `rollback rescue`（operator、共有ロック、候補読み込み）を追加し、`--rescue`
+  （既定 `/var/lib/arca-firewall/rescue.json`）に復旧用バンドルを保存します。管理
+  権限を強化し、`backup` は admin（`restore` スコープ）限定、CLI／gNMI／NETCONF の
+  読み取り出力は秘密情報を伏せます（REST／Web／gRPC は既に対応）。設定スキーマと
+  復旧用バンドル形式は互換です。[management.ja.md](management.ja.md)、
+  [history-rbac.ja.md](history-rbac.ja.md) を参照してください。
 - v0.42 では VPP プラグインの差分リロードコマンド `update <file>` と、
   `show rules`／`show sessions`／`export sessions` のシャード別統計スナップショット
   を追加します。`VPPDataPlane.Apply` と `SyncPolicyRoutes` は初回ロード後に `update`

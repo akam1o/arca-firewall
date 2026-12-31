@@ -4,7 +4,7 @@
 
 arca-firewall は、ゾーン間の通信をセッション単位で制御する Linux 向けファイアウォールを目指す。最初の利用例は、社内ネットワークから外部への HTTPS 接続とその応答を許可し、外部からの新規接続を拒否する構成とする。
 
-## v0.42.0 時点の実装状況
+## v0.43.0 時点の実装状況
 
 単体構成に加え、[HA](docs/ha.ja.md)、[拠点間 IPsec](docs/ipsec.ja.md)、[NETCONF](docs/netconf.ja.md)、[Suricata 連携](docs/suricata.ja.md) を実装した。現状の主な制約と対応予定は以下のとおり。
 
@@ -21,6 +21,7 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 - Web UI にポリシー順序、アドレスエントリ、NAT ルールの構造化候補エディターを追加し、コミット前に候補差分と v0.38 のポリシー影響分析を表示する。通信トレースでは確定済み／候補の判定を比較し、一致セッション、セッションイベント、Suricata アラート、監査ログを関連付ける。詳細は [docs/web-ui.ja.md](docs/web-ui.ja.md) を参照（v0.40）。
 - リリース候補検証として `scripts/release-validation.sh` と `scripts/operational-baseline.sh candidate` を追加し、自動セキュリティ／互換性結果、性能ベースライン、HA 継続性マトリクス、運用／更新／復旧手順を [docs/release-candidate.ja.md](docs/release-candidate.ja.md) に公開する（v0.41）。
 - VPP プラグインの差分 `update` リロードが影響のないセッション、NAT 変換／ポート所有、変更のないルール／NAT カウンタを保持し、`VPPDataPlane.Apply`／`SyncPolicyRoutes` が差分更新を使用する。`show rules`／`show sessions`／`export sessions` は全シャードロックを保持せずシャード単位でスナップショットする。詳細は [docs/performance.ja.md](docs/performance.ja.md) を参照（v0.42）。
+- 管理権限と復旧用設定として、admin 限定・監査付きの `request system configuration rescue save`、共有ロックを守る `rollback rescue` の候補読み込みと admin によるコミット復旧、admin 限定の backup、CLI／gNMI／NETCONF 読み取り出力の秘密情報伏せ字を追加する。詳細は [docs/management.ja.md](docs/management.ja.md) と [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照（v0.43）。
 - ヘルスプローブ付きマルチ WAN リンクとポリシーベースルーティングが、回線状態と順序付きポリシーに従って新規フローを迂回し、メインテーブルのデフォルトルートを更新しつつ、固定セッション用の WAN 別テーブルルートを維持する。既存セッション、戻り経路、SNAT の扱いを明記する。詳細は [docs/routing.ja.md](docs/routing.ja.md) を参照（v0.34）。
 - 透過型ブリッジファイアウォールがゾーン割り当て済み VPP インターフェースを L2 ブリッジドメインへ収容して端末の IP・ゲートウェイを変えずにゾーンポリシーとステートフルセッションを適用し、VLAN サブインターフェースをブリッジドメインごとに分離しつつ ARP と IPv6 ND／ICMPv6 エラーを通過させる。詳細は [docs/network.ja.md](docs/network.ja.md) を参照（v0.33）。
 - 読み取り専用 SNMPv3/USM エージェントが CLI／Prometheus と整合する識別情報、HA、セッション、破棄、NAT、設定カウンタを公開し、対象・サイズ限定の PCAP キャプチャと秘密情報／キャプチャを既定で除外するサポートバンドルを提供する。詳細は [docs/telemetry.ja.md](docs/telemetry.ja.md) を参照（v0.32）。
@@ -44,13 +45,12 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 - VPP プラグインはセッション、NAT ポート状態、ルール／NAT カウンタ、ゾーン／Screen 保護を 64 個のロック保護シャードへ分割し、世代チェック付きグローバルセッションインデックスで双方向セッションの所有権を、グローバルな NAT ポート所有ハッシュで SNAT ポートの一意性を維持する。設定リロード／CLI は全シャードロックを順序取得し、`show rules` はシャード別カウンタを集計する。詳細は [docs/performance.ja.md](docs/performance.ja.md) を参照（v0.29）。
 - VPP プラグインは複数 VPP ワーカーに対応し、共有状態をスレッドセーフに保護する。ワーカー数別のスループット、接続/秒、セッション数、p99 遅延のラボ測定結果は [docs/performance.ja.md](docs/performance.ja.md) に公開（v0.12）。HA はセッションを差分同期し、定期および失敗時に全体再同期する（v0.18）。
 
-## v0.43 以降の開発計画案
+## v0.44 以降の開発計画案
 
 バージョンは開発順序の目安で、リリース日は未定。設定履歴、監視、API は arca-router と操作方法を揃える方針とする。
 
 | 段階 | 開発範囲 | 完了条件 |
 | --- | --- | --- |
-| v0.43 | 管理経路の権限統一と復旧用設定 | CLI・Web UI・API で権限、共有ロック、秘密情報のマスキングを検証する。`request system configuration rescue save` で正常な設定を保存し、`rollback rescue` で候補に読み戻して管理接続を復旧できる |
 | v0.44 | IPS 判定器と Suricata 連携の検証 | 判定器の未設定を `commit check` で検出し、停止・タイムアウト時の通知と転送方針を確認する。実際の Suricata と接続して、新規フロー判定とパケット・ストリーム検査の対応範囲を明記する |
 | v0.45 | ポリシーの通信回帰試験 | 通信条件と期待する許可・拒否を定義し、`commit check detail` で候補設定に対して実行する。不一致時に試験名、期待値、実際の判定と適用ルールを表示し、稼働設定は変更しない |
 | v0.46 | DHCP と IPv6 アドレス配布 | DHCPv4 サーバー・リレー・クライアントの払い出しと更新を検証する。DHCPv6-PD で取得したプレフィックスの変更が LAN 側の RA に反映されることを確認する |

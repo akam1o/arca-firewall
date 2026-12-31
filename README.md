@@ -168,6 +168,24 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Management authorization and rescue configuration (v0.43)
+
+- Added `request system configuration rescue save` (admin, audited) to write the
+  committed configuration as a checksummed mode-0600 rescue bundle at `--rescue`
+  (default `/var/lib/arca-firewall/rescue.json`).
+- Added `rollback rescue` (operator, shared configuration lock) to verify and
+  stage the rescue bundle as the candidate without applying; `commit` (admin)
+  restores management access. Missing/corrupt/invalid rescue files leave the
+  candidate unchanged.
+- Hardened management authorization and secret redaction: `backup` is now
+  admin-only (contains secrets for restore); CLI `show configuration`,
+  `| display set/json/xml`, compare, gNMI Get and NETCONF get/get-config redact
+  secret fields (REST/Web/gRPC were already redacted); NETCONF edit-config still
+  accepts secrets as input.
+- Updated English/Japanese management, history/RBAC, CLI, NETCONF, gNMI,
+  architecture, compatibility, operations, README and roadmap docs; version
+  metadata bumped to 0.43.0.
+
 ### Incremental data plane updates and statistics collection (v0.42)
 
 - The VPP plugin now supports incremental `vppctl arca-fw update <file>` reloads:
@@ -800,7 +818,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.42.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.43.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

@@ -155,6 +155,30 @@ VPP を再起動し、サービス／status を待って `/etc/arca-firewall/con
 影響を受けるアクティブセッション、管理アクセス喪失の可能性を含む読み取り専用の
 影響レポートを確認できます。[cli.ja.md](cli.ja.md) を参照してください。
 
+## 復旧用設定と管理アクセス復旧（v0.43）
+
+危険な管理変更の前に、正常な確定済み設定を保存します（admin RBAC、監査対象）:
+
+```
+arca-fw# request system configuration rescue save
+```
+
+変更により管理アクセスやポリシーが壊れた場合は、設定モードから復旧用設定を候補へ
+読み込み（operator、共有ロック必要）、admin でコミットします:
+
+```
+arca-fw# configure
+arca-fw# rollback rescue
+arca-fw# show | compare
+arca-fw# commit
+```
+
+`rollback rescue` は復旧用バンドルのチェックサム／検証を確認して候補のみを置き換え、
+ファイルが存在しない／不正な場合は候補を変更しません。既定の復旧パスは
+`/var/lib/arca-firewall/rescue.json`（`--rescue`）です。
+[management.ja.md](management.ja.md)、[history-rbac.ja.md](history-rbac.ja.md) を
+参照してください。
+
 ## 既知の制約（v0.26 文書整理）
 
 各機能ガイドの制約を統合します:

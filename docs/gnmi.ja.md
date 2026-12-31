@@ -54,5 +54,5 @@ gNMI サーバを追加しました。`--gnmi-addr`（既定 `127.0.0.1:9339`、
 - gNMI ストリーミング購読は未実装です（ONCE／POLL スナップショットのみ）。
 - パスは `/config`、`/zones`、`/interfaces`、`/policies` に限定されます。その他の
   設定セクションは CLI／NETCONF／REST を使用してください。
-- `Get /config` は秘密情報を含む確定設定を返すため、NETCONF と同様にアクセスを制限
-  してください。
+- `Get /config` は秘密情報（PSK、秘密鍵、パスワード、トークン）を伏せた確定設定を
+  返します。NETCONF と同様にアクセスは制限してください。

@@ -67,14 +67,31 @@ delete system rbac
 
 Roles:
 
-- `read-only`: `show`, `run show`, `help`, `backup`, `exit`, `quit`, `save`
+- `read-only`: `show`, `run show`, `help`, `exit`, `quit`, `save`
 - `operator`: read-only plus `configure`, `set`, `delete`, `activate`,
   `deactivate`, `insert`, `rename`, `load`, `rollback`, `validate`
-- `admin`: all actions, including `commit` and `restore`
+- `admin`: all actions, including `commit`, `restore`, `backup` and
+  `request system configuration rescue save`
 
 When RBAC is disabled (default) all users are allowed. When enabled, users not
 listed in `users` receive `default-role` (default `read-only`). RBAC is
 enforced by the CLI Unix socket server, NETCONF RPCs, the gRPC API and the Web UI (which additionally denies all Web changes while RBAC is disabled).
+
+## Rescue configuration and secret redaction (v0.43)
+
+- `request system configuration rescue save` (admin, `configure` token scope)
+  writes the committed configuration as a checksummed, mode-0600 rescue bundle
+  to `--rescue` (default `/var/lib/arca-firewall/rescue.json`).
+- `rollback rescue` (operator, requires the shared configuration lock) verifies
+  the rescue checksum/validation and stages it as the candidate without
+  applying; `commit` (admin) then restores the known-good management access.
+  Missing/corrupt/invalid rescue files leave the candidate unchanged.
+- `backup` now requires admin (`restore` scope) because the backup bundle
+  contains secrets needed for restore.
+- Secret redaction is verified across CLI (`show configuration`, `| display
+  set/json/xml`, compare), Web UI, REST (unless admin `include_secrets`), gNMI
+  Get, gRPC and NETCONF get/get-config. NETCONF `edit-config` still accepts
+  secrets for configuration input.
 
 ## External authentication, API tokens and mTLS (v0.31)
 

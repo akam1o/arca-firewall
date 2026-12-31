@@ -160,6 +160,31 @@ Before applying policy changes, `commit check detail` provides a read-only impac
 report covering test-flow decision changes, affected active sessions and
 potential loss of management access; see [cli.md](cli.md).
 
+## Rescue configuration and management-access recovery (v0.43)
+
+Before a risky management change, save a known-good committed configuration
+(admin RBAC; audited):
+
+```
+arca-fw# request system configuration rescue save
+```
+
+If a change removes management access or breaks policy, stage the rescue
+configuration from configuration mode (operator, shared lock required) and
+commit it as admin:
+
+```
+arca-fw# configure
+arca-fw# rollback rescue
+arca-fw# show | compare
+arca-fw# commit
+```
+
+`rollback rescue` verifies the rescue bundle checksum/validation and stages only
+the candidate; invalid or missing files leave the candidate unchanged. The
+default rescue path is `/var/lib/arca-firewall/rescue.json` (`--rescue`). See
+[management.md](management.md) and [history-rbac.md](history-rbac.md).
+
 ## Known limitations (v0.26 documentation review)
 
 This list consolidates limitations from the feature guides:

@@ -295,6 +295,14 @@ the session in configuration mode with its candidate and lock intact. `load`
 and edit commands require the shared configuration lock when another session
 holds it. `exit` in configuration mode releases the lock.
 
+`request system configuration rescue save` (admin) writes a checksummed
+mode-0600 rescue bundle to `--rescue` (default
+`/var/lib/arca-firewall/rescue.json`). `rollback rescue` (operator, shared lock)
+verifies and stages it as the candidate without applying; review with
+`show | compare` and commit (admin) to restore management access. Secret fields
+are redacted in CLI `show configuration`, `| display set/json/xml` and compare
+output.
+
 ## Legacy shorthand
 
 The short-form commands documented in earlier releases (`set zone`,

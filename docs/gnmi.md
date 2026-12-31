@@ -58,5 +58,6 @@ gRPC API. Restrict the listener to loopback or a protected management network.
 - gNMI streaming subscriptions are not implemented (ONCE/POLL snapshots only).
 - Path coverage is limited to `/config`, `/zones`, `/interfaces` and
   `/policies`; other configuration sections use CLI/NETCONF/REST.
-- `Get /config` returns the committed configuration including secrets, so
-  access must be restricted like NETCONF.
+- `Get /config` returns the committed configuration with secret fields redacted
+  (PSKs, private keys, passwords, tokens), so access must still be restricted
+  like NETCONF.

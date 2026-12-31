@@ -1,4 +1,4 @@
-# 管理制御、ESP フィルタ、共有ロック（v0.11）
+# 管理制御、ESP フィルタ、共有ロック（v0.11、v0.43 更新）
 
 [English](management.md) | 日本語
 
@@ -97,8 +97,8 @@ arca-fw# commit
   `restore` と NETCONF の `edit-config`/`commit`/confirmed commit/
   `discard-changes`/`cancel-commit`/`lock` はロックエラーで拒否されます
   （NETCONF では `lock-denied`）。
-- 読み取り操作（`show`、`get-config`、`get`、`validate`、backup）はロック中も
-  利用できます。
+- 読み取り操作（`show`、`get-config`、`get`、`validate`）はロック中も利用できます。
+  `backup` は admin 限定で、`rollback rescue` は共有ロックが必要です。
 - `arcafwctl show system status` に現在のロック所有者を表示します。
 
 ## 検証結果（v0.11）
@@ -120,6 +120,35 @@ Debian 13 amd64、VPP 26.10、v0.11.0 パッケージで確認しました。
 - 共有ロック: CLI `configure` 中は NETCONF の `lock`/`edit-config` が `lock-denied`。
   CLI 切断後に NETCONF がロック取得。NETCONF ロック中は CLI 編集が拒否され、
   NETCONF セッションを unlock せず閉じるとロックが解放され CLI 編集が成功。
+
+## 復旧用設定と管理アクセスの復旧（v0.43）
+
+管理設定を変更する前に正常な設定を保存します:
+
+```
+arca-fw# request system configuration rescue save
+rescue configuration saved to /var/lib/arca-firewall/rescue.json
+```
+
+- 復旧ファイルは `--rescue`（既定 `/var/lib/arca-firewall/rescue.json`）にモード
+  0600 のチェックサム付きバックアップバンドルとして保存されます。保存には admin RBAC
+  （`configure` トークンスコープ）が必要で、監査ログに記録されます。
+- 変更により管理アクセスやポリシーが壊れた場合は、設定モードから復旧用設定を
+  候補へ読み込みます（operator、共有ロックが必要）:
+
+```
+arca-fw# configure
+arca-fw# rollback rescue
+candidate loaded from rescue configuration
+arca-fw# show | compare
+arca-fw# commit
+```
+
+`rollback rescue` は候補へ読み込むだけで、形式・バージョン・SHA-256 チェックサム・
+設定検証を確認し、失敗時は候補を変更しません。`commit` は admin 限定で、正常な管理
+ポリシー／許可リストを復旧します。
+- 秘密情報の伏せ字は CLI／Web／gRPC／REST／gNMI／NETCONF の読み取り出力で適用され
+  ます。[history-rbac.ja.md](history-rbac.ja.md) を参照してください。
 
 ## 既知の制約
 

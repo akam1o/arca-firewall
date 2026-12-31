@@ -159,8 +159,9 @@ YANG モデルは `internal/yang/arca-firewall.yang`（モジュール `arca-fir
 </config>
 ```
 
-`get-config` は IPsec の事前共有鍵を含む設定全体を返すため、NETCONF へのアクセスは
-他の特権管理インターフェースと同様に制限してください。
+`get`／`get-config` は秘密情報（PSK、秘密鍵、パスワード、トークン）を伏せた設定を
+返します。`edit-config` は設定入力として秘密情報を引き続き受け付けます。NETCONF への
+アクセスは他の特権管理インターフェースと同様に制限してください。
 
 ## 検証結果（v0.9）
 

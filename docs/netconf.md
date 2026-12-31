@@ -164,9 +164,10 @@ Configuration is represented in namespace `urn:arca-firewall:config:1.0`:
 </config>
 ```
 
-`get-config` returns the full configuration including IPsec pre-shared keys, so
-access to NETCONF must be restricted like any other privileged management
-interface.
+`get`/`get-config` return the configuration with secret fields redacted
+(PSKs, private keys, passwords, tokens); `edit-config` still accepts secrets
+when configuring them. Access to NETCONF must still be restricted like any
+other privileged management interface.
 
 ## Verification (v0.9)
 

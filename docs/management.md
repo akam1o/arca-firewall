@@ -1,4 +1,4 @@
-# Management controls, ESP filtering and shared locks (v0.11)
+# Management controls, ESP filtering and shared locks (v0.11, updated v0.43)
 
 English | [日本語](management.ja.md)
 
@@ -104,8 +104,9 @@ The candidate configuration has a single shared lock across CLI and NETCONF:
   `restore` and NETCONF `edit-config`/`commit`/confirmed commit/
   `discard-changes`/`cancel-commit`/`lock` are rejected with a lock error
   (`lock-denied` for NETCONF).
-- Read-only operations (`show`, `get-config`, `get`, `validate`, backup) remain
-  available while locked.
+- Read-only operations (`show`, `get-config`, `get`, `validate`) remain
+  available while locked; `backup` is admin-only and `rollback rescue` requires
+  the shared lock.
 - `arcafwctl show system status` reports the current lock owner.
 
 ## Verification (v0.11)
@@ -132,6 +133,36 @@ Verified on Debian 13 amd64 with VPP 26.10 and the v0.11.0 package:
   `lock-denied`; after CLI disconnect NETCONF acquired the lock; CLI edits were
   rejected while NETCONF held the lock; closing the NETCONF session without
   unlock released the lock and CLI edits succeeded.
+
+## Rescue configuration and management recovery (v0.43)
+
+Save a known-good configuration before risky management changes:
+
+```
+arca-fw# request system configuration rescue save
+rescue configuration saved to /var/lib/arca-firewall/rescue.json
+```
+
+- The rescue file is a checksummed backup bundle with mode 0600 at `--rescue`
+  (default `/var/lib/arca-firewall/rescue.json`). Saving requires admin RBAC
+  (`configure` token scope); the command is audited.
+- If a change removes management access or breaks policy, stage the rescue
+  configuration from configuration mode (operator, shared lock required):
+
+```
+arca-fw# configure
+arca-fw# rollback rescue
+candidate loaded from rescue configuration
+arca-fw# show | compare
+arca-fw# commit
+```
+
+`rollback rescue` only stages the candidate; it verifies the rescue format,
+version, SHA-256 checksum and configuration validation and leaves the candidate
+unchanged on failure. Commit remains admin-only and restores the known-good
+management policies/allowlist.
+- Secret redaction is enforced across CLI/Web/gRPC/REST/gNMI/NETCONF read
+  output; see [history-rbac.md](history-rbac.md).
 
 ## Known limitations
 

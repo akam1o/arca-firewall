@@ -279,6 +279,12 @@ show security policies | match allow | except allow-http\s | count
 ロックを保持している場合に共有設定ロックを必要とします。設定モードの `exit` はロックを
 解放します。
 
+`request system configuration rescue save`（admin）はチェックサム付き・モード 0600 の
+復旧用バンドルを `--rescue`（既定 `/var/lib/arca-firewall/rescue.json`）へ保存します。
+`rollback rescue`（operator、共有ロック）は検証後に適用せず候補へ読み込み、
+`show | compare` で確認して `commit`（admin）で管理アクセスを復旧します。CLI の
+`show configuration`、`| display set/json/xml`、compare 出力では秘密情報を伏せます。
+
 ## 従来の短縮構文
 
 以前のリリースで文書化した短縮コマンド（`set zone`、`set interface ... zone ...`、
