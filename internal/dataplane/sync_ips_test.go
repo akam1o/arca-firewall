@@ -1,0 +1,73 @@
+package dataplane
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestRenderVPPConfigSynchronousInlineIPS(t *testing.T) {
+	c := transitionDataplaneConfig(t)
+	for _, line := range []string{
+		"set suricata enabled true",
+		"set suricata eve-log /var/log/suricata/eve.json",
+		"set suricata mode inline",
+		"set suricata failure-policy drop",
+		"set suricata inspection-timeout 750",
+		"set suricata verdict-socket /run/arca-firewall/verdict.sock",
+		"set security policies from-zone inside to-zone outside policy allow-web match protocol tcp destination-port 443",
+		"set security policies from-zone inside to-zone outside policy allow-web then permit inspect",
+		"set security policies from-zone inside to-zone outside policy allow-other match protocol tcp destination-port 80",
+		"set security policies from-zone inside to-zone outside policy allow-other then permit",
+	} {
+		if err := c.ApplyConfigLine(line); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	out := RenderVPPConfig(c)
+	for _, want := range []string{
+		"INLINE_SOCKET /run/arca-firewall/verdict.sock",
+		"INLINE_TIMEOUT_MS 750",
+		"INLINE_FAILURE drop",
+		"INSPECT_RULE inside|outside|allow-web",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("VPP config missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "INSPECT_RULE inside|outside|allow-other") {
+		t.Fatalf("non-inspected policy should not emit INSPECT_RULE:\n%s", out)
+	}
+	// Reactive IPS mode keeps the v0.22 behavior and emits no inline directives.
+	c2 := c.Clone()
+	c2.Suricata.Mode = "ips"
+	out2 := RenderVPPConfig(c2)
+	if strings.Contains(out2, "INLINE_SOCKET") || strings.Contains(out2, "INSPECT_RULE") {
+		t.Fatalf("reactive IPS should not emit inline directives:\n%s", out2)
+	}
+}
+
+func TestSynchronousInlineIPSPluginHooks(t *testing.T) {
+	data, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	for _, want := range []string{
+		`strcmp (toks[0], "INLINE_SOCKET") == 0`,
+		`strcmp (toks[0], "INLINE_TIMEOUT_MS") == 0`,
+		`strcmp (toks[0], "INLINE_FAILURE") == 0`,
+		`strcmp (toks[0], "INSPECT_RULE") == 0`,
+		"inline_verdict_allow (",
+		"inline_timeouts",
+		`unformat (input, "show inline")`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("vpp-plugin/arca_fw.c missing %q", want)
+		}
+	}
+}
