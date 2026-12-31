@@ -3230,8 +3230,29 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		}
 	}
 	if len(tokens) >= 2 && tokens[1] == "check" {
+		if len(tokens) > 2 && tokens[2] != "detail" {
+			return "", fmt.Errorf("usage: commit check [detail]")
+		}
+		if len(tokens) > 3 {
+			return "", fmt.Errorf("usage: commit check [detail]")
+		}
 		if err := e.Candidate.Validate(); err != nil {
 			return "", fmt.Errorf("configuration check failed: %w", err)
+		}
+		if len(tokens) == 3 && tokens[2] == "detail" {
+			committed := e.Committed.Clone()
+			committed.EnsureDefaults()
+			committed.Normalize()
+			candidate := e.Candidate.Clone()
+			candidate.EnsureDefaults()
+			candidate.Normalize()
+			e.resolveConfigDNS(&candidate, committed.DNSResolved)
+			sessions, err := e.DP.Sessions(committed)
+			if err != nil {
+				return "", fmt.Errorf("configuration check detail: list sessions: %w", err)
+			}
+			report := config.AnalyzePolicyImpact(committed, candidate, impactSessions(committed, sessions), e.now())
+			return "configuration check succeeds\n" + report.Render(), nil
 		}
 		return "configuration check succeeds", nil
 	}
@@ -3409,6 +3430,7 @@ const helpText = `Commands:
   delete interfaces <iface> [members <iface>... | vrf | zone]
   load set|merge|override <file|terminal>  load set-format configuration lines (CLI command)
   commit check                      validate candidate without applying
+  commit check detail               validate and analyze policy/session/management impact
   commit                            apply candidate and make it the committed configuration
   commit confirmed <minutes>        apply candidate, roll back unless confirmed in time
   commit and-quit                   apply candidate and leave configuration mode on success
