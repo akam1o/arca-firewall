@@ -1,4 +1,4 @@
-# QoS and traffic control (v0.47)
+# QoS and traffic control (v0.47, updated v0.48.2)
 
 English | [日本語](qos.ja.md)
 
@@ -80,8 +80,18 @@ configuration without changing runtime state.
 - `internal/config`, `internal/daemon` and `internal/netconf` tests verify
   parsing, validation, rendering/round-trip, NETCONF XML, status commands and
   daemon simulation results.
-- QoS classification/policing/shaping/scheduling is implemented in the Go
-  control-plane QoS engine. VPP dataplane QoS offload (hardware/plugin queueing
-  and policing) is not implemented in this release; host-independent validation
-  verifies the engine's per-class throughput, latency, drops and egress DSCP
-  values rather than on-wire VPP queues.
+- QoS classification, DSCP marking, per-class token-bucket policing/rate
+  limiting and statistics are implemented in both the Go control-plane QoS
+  engine and the VPP `arca_fw` plugin. `RenderVPPConfig` emits `QOS_LINE`,
+  `QOS_DEFAULT`, `QOS_CLASS` and `QOS_CLASSIFIER`; the plugin classifies IPv4/IPv6
+  packets, rewrites the IPv4 TOS/IPv6 traffic-class DSCP bits (updating the IPv4
+  checksum), applies token-bucket rate/police limits and reports per-class
+  packets/bytes/drops via `vppctl arca-fw show qos`.
+- `scripts/qos-live-validation.sh` verifies live VPP QoS status and optionally
+  captures receiver-side DSCP values with `tcpdump` and sends DSCP-marked ping
+  probes; it prints `SKIP` when VPP/lab prerequisites are absent.
+- VPP plugin enforcement uses rate-limit/token-bucket drops rather than
+  hardware queue scheduling; Go engine tests additionally model queueing,
+  priority scheduling, latency and queue-limit tail drops under congestion.
+  Host-independent validation uses source-hook checks for the C plugin and full
+  Go simulation tests; live traffic measurement requires a VPP lab.

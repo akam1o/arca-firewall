@@ -149,6 +149,20 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### VPP データプレーンへの QoS 適用（v0.48.2）
+
+- QoS ポリシーを VPP プラグイン設定（`QOS_LINE`、`QOS_DEFAULT`、`QOS_CLASS`、
+  `QOS_CLASSIFIER`）へ出力し、プラグイン側の IPv4/IPv6 分類、DSCP 書き換え
+  （IPv4 TOS／IPv6 traffic class、IPv4 チェックサム更新）、トークンバケットによる
+  レート／ポリシング適用、`vppctl arca-fw show qos` のクラス別パケット／バイト／破棄
+  統計を追加しました。
+- 実機 VPP の QoS 状態確認と任意の受信側 DSCP 取得／プローブ用の
+  `scripts/qos-live-validation.sh` を追加しました（VPP／ラボ前提条件がない場合は
+  `SKIP`）。
+- データプレーン出力とプラグインソースフックテストを追加しました。
+  [docs/qos.ja.md](docs/qos.ja.md) を参照してください。
+- 英語・日本語文書、README、ロードマップを更新し、バージョンを 0.48.2 に更新しました。
+
 ### DHCP・IPv6 実通信検証とリース永続化（v0.48.1）
 
 - DHCPv4 リースと DHCPv6-PD 委譲プレフィックスをデーモン状態に保存し、再起動後に
@@ -850,7 +864,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.1_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.2_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

@@ -168,6 +168,19 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### QoS enforcement in VPP (v0.48.2)
+
+- Rendered QoS policy into the VPP plugin configuration (`QOS_LINE`,
+  `QOS_DEFAULT`, `QOS_CLASS`, `QOS_CLASSIFIER`) and added plugin-side IPv4/IPv6
+  classification, DSCP rewriting (IPv4 TOS/IPv6 traffic class with IPv4 checksum
+  update), token-bucket rate/policing enforcement and per-class packet/byte/drop
+  statistics via `vppctl arca-fw show qos`.
+- Added `scripts/qos-live-validation.sh` for live VPP QoS status and optional
+  receiver DSCP capture/probes (prints `SKIP` without VPP/lab prerequisites).
+- Added dataplane rendering and plugin source-hook tests; see
+  [docs/qos.md](docs/qos.md).
+- Updated English/Japanese docs, README and roadmap; version bumped to 0.48.2.
+
 ### DHCP/IPv6 live-network validation and lease persistence (v0.48.1)
 
 - Persisted DHCPv4 leases and DHCPv6-PD delegated prefixes in daemon state and
@@ -922,7 +935,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.1_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.2_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

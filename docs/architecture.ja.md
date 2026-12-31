@@ -185,6 +185,18 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## VPP データプレーンへの QoS 適用（v0.48.2）
+
+- `RenderVPPConfigAt` は `config.QoSConfig` から `QOS_LINE`、`QOS_DEFAULT`、
+  `QOS_CLASS`、`QOS_CLASSIFIER` を出力します。
+- VPP プラグインは QoS クラス／クラシファイアを解析・保持し、ロード時にクラス参照を
+  解決して IPv4/IPv6 パケットを分類、IPv4 TOS／IPv6 traffic-class の DSCP を書き換え
+  （IPv4 チェックサム更新）、クラス別トークンバケットのポリシング／レート制限を適用し、
+  `vppctl arca-fw show qos` でパケット／バイト／破棄を表示します。設定リロードで
+  QoS 実行時トークン／カウンタを初期化します。
+- `scripts/qos-live-validation.sh` は実機 VPP の QoS 状態を確認し、任意で受信側 DSCP
+  値／プローブを実行し、VPP 利用不可時はスキップします。
+
 ## DHCP・IPv6 永続化と実通信検証（v0.48.1）
 
 - `dhcp.Runtime.Snapshot`／`Restore` は有効な DHCPv4 リースと DHCPv6-PD 委譲

@@ -205,6 +205,18 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## QoS enforcement in VPP (v0.48.2)
+
+- `RenderVPPConfigAt` emits `QOS_LINE`, `QOS_DEFAULT`, `QOS_CLASS` and
+  `QOS_CLASSIFIER` from `config.QoSConfig`.
+- The VPP plugin parses/stores QoS classes and classifiers, resolves class
+  references on load, classifies IPv4/IPv6 packets, rewrites DSCP in the IPv4
+  TOS/IPv6 traffic-class field (updating IPv4 checksum), applies per-class
+  token-bucket police/rate limits, and exposes packets/bytes/drops via
+  `vppctl arca-fw show qos`. Config reload resets QoS runtime tokens/counters.
+- `scripts/qos-live-validation.sh` checks live VPP QoS status and optionally
+  captures receiver DSCP values/probes, skipping when VPP is unavailable.
+
 ## DHCP/IPv6 persistence and live validation (v0.48.1)
 
 - `dhcp.Runtime.Snapshot`/`Restore` capture and restore active DHCPv4 leases
