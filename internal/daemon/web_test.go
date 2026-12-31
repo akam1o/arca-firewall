@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/akam1o/arca-firewall/internal/dataplane"
+	"github.com/akam1o/arca-firewall/internal/webui"
 )
 
 func setupWebRBACEngine(t *testing.T, dp *fakeDP) *Engine {
@@ -247,4 +248,78 @@ func TestWebCommitConfirmedCheckAndRollbackPersistence(t *testing.T) {
 // setupWebRBACEngineHelper avoids depending on setupWebRBACEngine's session fixture.
 func setupWebRBACEngineHelper(t *testing.T, dp *fakeDP) *Engine {
 	return setupWebRBACEngine(t, dp)
+}
+
+func TestWebSnapshotEditorsImpactAndWebTrace(t *testing.T) {
+	dp := &fakeDP{}
+	e := setupWebRBACEngine(t, dp)
+	for _, cmd := range []string{
+		"set security address-book corp address 192.0.2.0/24",
+		"set security address-book global address web 198.51.100.10",
+	} {
+		if _, err := e.ExecuteForAuthorContext("test", "admin", cmd, "configure", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.ExecuteForAuthorContext("test", "admin", "commit", "configure", nil); err != nil {
+		t.Fatal(err)
+	}
+	owner := "web-trace-1"
+	if err := e.WebLock(owner, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{
+		"set security policies from-zone trust to-zone untrust policy deny-https match protocol tcp destination-port 443",
+		"set security policies from-zone trust to-zone untrust policy deny-https then deny",
+		"insert security policies from-zone trust to-zone untrust policy deny-https before policy allow-web",
+	} {
+		if _, err := e.WebApply(owner, "admin", cmd); err != nil {
+			t.Fatalf("%s: %v", cmd, err)
+		}
+	}
+	snap, err := e.WebSnapshot("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.AddressBooks) != 1 || snap.AddressBooks[0].Name != "corp" || len(snap.NamedAddresses) != 1 || snap.NamedAddresses[0].Name != "web" {
+		t.Fatalf("snapshot address editors: books=%+v named=%+v", snap.AddressBooks, snap.NamedAddresses)
+	}
+	if len(snap.CandidatePolicies) < 3 || len(snap.CandidateNATRules) != 1 {
+		t.Fatalf("snapshot candidate editors: policies=%+v nat=%+v", snap.CandidatePolicies, snap.CandidateNATRules)
+	}
+	if !strings.Contains(snap.Impact, "Policy impact analysis") || !strings.Contains(snap.Impact, "trust/untrust/allow-web") {
+		t.Fatalf("snapshot impact missing candidate change:\n%s", snap.Impact)
+	}
+	// Seed a related session event and alert for trace correlation.
+	e.RecentEvents = []dataplane.SessionEvent{{
+		Kind: "START", Protocol: "tcp", Src: "192.0.2.10", SrcPort: "40000",
+		Dst: "198.51.100.10", DstPort: "443", Rule: "trust/untrust/allow-web",
+		Timestamp: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Unix(),
+	}}
+	res, err := e.WebTrace("admin", webuiTraceQuery())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Committed.Action != "permit" || res.Committed.Rule != "trust/untrust/allow-web" || res.Committed.NATRule != "snat1" {
+		t.Fatalf("committed trace: %+v", res.Committed)
+	}
+	if res.Candidate.Action != "deny" || res.Candidate.Rule != "trust/untrust/deny-https" {
+		t.Fatalf("candidate trace: %+v", res.Candidate)
+	}
+	if len(res.Sessions) != 1 || res.Sessions[0].ID == "" || len(res.RelatedEvents) == 0 {
+		t.Fatalf("trace correlation: sessions=%+v events=%+v", res.Sessions, res.RelatedEvents)
+	}
+	if _, err := e.WebTrace("admin", webuiTraceQueryWithZone("missing")); err == nil {
+		t.Fatal("invalid zone trace should fail")
+	}
+}
+
+func webuiTraceQuery() webui.TraceQuery {
+	return webui.TraceQuery{FromZone: "trust", ToZone: "untrust", Protocol: "tcp", Source: "192.0.2.10", SourcePort: 40000, Destination: "198.51.100.10", DestinationPort: 443}
+}
+
+func webuiTraceQueryWithZone(zone string) webui.TraceQuery {
+	q := webuiTraceQuery()
+	q.ToZone = zone
+	return q
 }

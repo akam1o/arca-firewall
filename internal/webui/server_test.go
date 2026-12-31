@@ -32,6 +32,8 @@ type fakeEngine struct {
 	calls     []string
 	audit     []string
 	failNext  error
+	trace     TraceResult
+	traceErr  error
 }
 
 func (f *fakeEngine) WebSnapshot(author string) (Snapshot, error) {
@@ -98,6 +100,17 @@ func (f *fakeEngine) WebCommit(owner, author, action string, minutes int, expect
 	f.snap.CandidateHash = "hash-committed"
 	return "commit complete", nil
 }
+func (f *fakeEngine) WebTrace(author string, q TraceQuery) (TraceResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "trace:"+q.FromZone+":"+q.ToZone+":"+q.Source+":"+q.Destination)
+	if f.traceErr != nil {
+		return TraceResult{}, f.traceErr
+	}
+	res := f.trace
+	res.Query = q
+	return res, nil
+}
 func (f *fakeEngine) RecordAudit(author, action, detail string, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -148,10 +161,18 @@ func testSnapshot(role string, rbac bool) Snapshot {
 			{Key: "trust/untrust/allow-web", FromZone: "trust", ToZone: "untrust", Match: "protocol tcp destination-port 443", Action: "permit", Status: "active", Hits: 5},
 			{Key: "trust/untrust/allow-dns", FromZone: "trust", ToZone: "untrust", Match: "protocol udp destination-port 53", Action: "deny", Status: "active", Hits: 1},
 		},
-		NATRules:   []NATRule{{Name: "snat1", Kind: "snat", Zones: "trust->untrust", Match: "trust->untrust tcp 443", Translation: "source 198.51.100.1", Attempts: 3}},
-		ZoneMatrix: zoneMatrix,
-		Interfaces: []Interface{{Name: "eth1", Zone: "trust"}, {Name: "eth2", Zone: "untrust"}},
-		Candidate:  "set zone trust", Committed: "set zone trust",
+		NATRules:       []NATRule{{Name: "snat1", Kind: "snat", Zones: "trust->untrust", Match: "trust->untrust tcp 443", Translation: "source 198.51.100.1", Attempts: 3}},
+		ZoneMatrix:     zoneMatrix,
+		Interfaces:     []Interface{{Name: "eth1", Zone: "trust"}, {Name: "eth2", Zone: "untrust"}},
+		AddressBooks:   []AddressBook{{Name: "corp", Entries: []string{"192.0.2.0/24"}}},
+		NamedAddresses: []NamedAddress{{Name: "web", Addresses: []string{"198.51.100.10"}}},
+		CandidatePolicies: []Policy{
+			{Key: "trust/untrust/allow-web", FromZone: "trust", ToZone: "untrust", Match: "protocol tcp destination-port 443", Action: "permit", Status: "active"},
+			{Key: "trust/untrust/allow-dns", FromZone: "trust", ToZone: "untrust", Match: "protocol udp destination-port 53", Action: "deny", Status: "active"},
+		},
+		CandidateNATRules: []NATRule{{Name: "snat1", Kind: "snat", Zones: "trust->untrust", Match: "trust->untrust tcp 443", Translation: "source 198.51.100.1"}},
+		Impact:            "Policy impact analysis (committed -> candidate)\nTest flows: 1 evaluated, 0 decision change(s)\nManagement access: OK",
+		Candidate:         "set zone trust", Committed: "set zone trust",
 		CandidateHash: "hash-initial", CommittedHash: "hash-initial",
 		RBACEnabled: rbac, Role: role,
 	}
@@ -471,4 +492,129 @@ func writeSelfSigned(t *testing.T, certPath, keyPath string) {
 	if err := os.WriteFile(keyPath, keyPEM, 0600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestWebUIStructuredEditorsImpactAndTrace(t *testing.T) {
+	eng := &fakeEngine{snap: testSnapshot("admin", true)}
+	eng.trace = TraceResult{
+		Committed:     TraceDecision{Action: "permit", Rule: "trust/untrust/allow-web", Reason: "first-match", NATRule: "snat1", NATKind: "snat", TranslatedSource: "198.51.100.1"},
+		Candidate:     TraceDecision{Action: "deny", Rule: "", Reason: "default deny"},
+		Sessions:      []Session{{ID: "s1", Protocol: "tcp", Src: "192.0.2.10", SrcPort: "40000", Dst: "198.51.100.10", DstPort: "443", Rule: "trust/untrust/allow-web", NATRule: "snat1", NATKind: "snat", Packets: 2, Bytes: 200}},
+		RelatedEvents: []TraceEvent{{Kind: "session-start", Time: "2026-01-01T00:00:00Z", Protocol: "tcp", Source: "192.0.2.10", Destination: "198.51.100.10", Rule: "trust/untrust/allow-web"}, {Kind: "audit", Detail: "admin commit ok"}},
+	}
+	srv := NewServer("127.0.0.1:0", "", "", map[string]string{"root": "pw"}, eng, log.New(io.Discard, "", 0))
+	client, ts := newTLSClient(t, srv)
+	defer ts.Close()
+	info := getSessionInfo(t, client, ts.URL, "root", "pw")
+	csrf := info["csrf"].(string)
+	// Acquire lock first.
+	resp := authReq(t, client, "POST", ts.URL+"/api/lock", "root", "pw", nil, csrf)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("lock status %d", resp.StatusCode)
+	}
+	// Configuration page shows structured editors and impact analysis.
+	resp = authReq(t, client, "GET", ts.URL+"/configuration", "root", "pw", nil, "")
+	body := readBodyString(t, resp)
+	if resp.StatusCode != 200 || !strings.Contains(body, "Structured editors") || !strings.Contains(body, "Candidate impact analysis") || !strings.Contains(body, "Policy order") || !strings.Contains(body, "NAT rule") || !strings.Contains(body, "Addresses") {
+		t.Fatalf("configuration page missing editors/impact: status=%d\n%s", resp.StatusCode, body)
+	}
+	// Policy move up (allow-dns is second, moves before allow-web).
+	form := url.Values{"policy": {"trust/untrust/allow-dns"}, "direction": {"up"}, "expected_hash": {eng.snap.CandidateHash}}
+	resp = authReq(t, client, "POST", ts.URL+"/api/configuration/policy-move", "root", "pw", strings.NewReader(form.Encode()), csrf)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("policy move status %d", resp.StatusCode)
+	}
+	foundMove := false
+	for _, c := range eng.calls {
+		if strings.HasPrefix(c, "apply:insert security policies from-zone trust to-zone untrust policy allow-dns before policy allow-web") {
+			foundMove = true
+		}
+	}
+	if !foundMove {
+		t.Fatalf("policy move command not generated: %v", eng.calls)
+	}
+	// Address book add and global named dns delete.
+	form = url.Values{"scope": {"book"}, "action": {"add"}, "name": {"corp"}, "value": {"198.51.100.0/24"}}
+	resp = authReq(t, client, "POST", ts.URL+"/api/configuration/address", "root", "pw", strings.NewReader(form.Encode()), csrf)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("address add status %d", resp.StatusCode)
+	}
+	form = url.Values{"scope": {"named"}, "action": {"delete"}, "name": {"web"}, "value": {"dns:example.com"}}
+	resp = authReq(t, client, "POST", ts.URL+"/api/configuration/address", "root", "pw", strings.NewReader(form.Encode()), csrf)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("address delete status %d", resp.StatusCode)
+	}
+	// NAT save new and update existing (delete+set), then delete.
+	form = url.Values{"action": {"save"}, "kind": {"snat"}, "name": {"snat2"}, "from_zone": {"trust"}, "to_zone": {"untrust"}, "protocol": {"tcp"}, "destination_port": {"443"}, "translate_source": {"198.51.100.2"}}
+	resp = authReq(t, client, "POST", ts.URL+"/api/configuration/nat", "root", "pw", strings.NewReader(form.Encode()), csrf)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("nat save status %d", resp.StatusCode)
+	}
+	form = url.Values{"action": {"save"}, "kind": {"snat"}, "name": {"snat1"}, "from_zone": {"trust"}, "to_zone": {"untrust"}, "protocol": {"tcp"}, "destination_port": {"8443"}, "translate_source": {"198.51.100.9"}}
+	resp = authReq(t, client, "POST", ts.URL+"/api/configuration/nat", "root", "pw", strings.NewReader(form.Encode()), csrf)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("nat update status %d", resp.StatusCode)
+	}
+	form = url.Values{"action": {"delete"}, "kind": {"snat"}, "name": {"snat2"}}
+	resp = authReq(t, client, "POST", ts.URL+"/api/configuration/nat", "root", "pw", strings.NewReader(form.Encode()), csrf)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("nat delete status %d", resp.StatusCode)
+	}
+	joined := strings.Join(eng.calls, "\n")
+	for _, want := range []string{
+		"apply:set security address-book corp address 198.51.100.0/24",
+		"apply:delete security address-book global address web dns-name example.com",
+		"apply:set security nat snat snat2 from-zone trust to-zone untrust protocol tcp destination-port 443 translate source 198.51.100.2",
+		"apply:delete security nat snat snat1\nset security nat snat snat1 from-zone trust to-zone untrust protocol tcp destination-port 8443 translate source 198.51.100.9",
+		"apply:delete security nat snat snat2",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing generated command %q in:\n%s", want, joined)
+		}
+	}
+	// Stale expected hash is rejected with 409 and no apply.
+	beforeCalls := len(eng.calls)
+	form = url.Values{"policy": {"trust/untrust/allow-dns"}, "direction": {"up"}, "expected_hash": {"stale"}}
+	resp = authReq(t, client, "POST", ts.URL+"/api/configuration/policy-move", "root", "pw", strings.NewReader(form.Encode()), csrf)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict || len(eng.calls) != beforeCalls {
+		t.Fatalf("stale hash status=%d calls=%d->%d", resp.StatusCode, beforeCalls, len(eng.calls))
+	}
+	// Trace page with query and API.
+	resp = authReq(t, client, "GET", ts.URL+"/trace?from_zone=trust&to_zone=untrust&protocol=tcp&source=192.0.2.10&destination=198.51.100.10&destination_port=443", "root", "pw", nil, "")
+	traceBody := readBodyString(t, resp)
+	if resp.StatusCode != 200 || !strings.Contains(traceBody, "Traffic trace") || !strings.Contains(traceBody, "Committed") || !strings.Contains(traceBody, "Candidate") || !strings.Contains(traceBody, "session-start") || !strings.Contains(traceBody, "snat1") {
+		t.Fatalf("trace page: status=%d\n%s", resp.StatusCode, traceBody)
+	}
+	form = url.Values{"from_zone": {"trust"}, "to_zone": {"untrust"}, "protocol": {"tcp"}, "source": {"192.0.2.10"}, "destination": {"198.51.100.10"}, "destination_port": {"443"}}
+	req, _ := http.NewRequest("POST", ts.URL+"/api/trace", strings.NewReader(form.Encode()))
+	req.SetBasicAuth("root", "pw")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tr TraceResult
+	_ = json.NewDecoder(resp.Body).Decode(&tr)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || tr.Committed.Action != "permit" || tr.Candidate.Action != "deny" || len(tr.Sessions) != 1 || len(tr.RelatedEvents) != 2 {
+		t.Fatalf("trace API: %d %+v", resp.StatusCode, tr)
+	}
+}
+
+func readBodyString(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
