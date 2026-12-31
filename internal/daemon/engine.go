@@ -1972,14 +1972,14 @@ func (e *Engine) showCGNATLocked() (string, error) {
 func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string, error) {
 	tokens = append([]string(nil), tokens...)
 	if len(tokens) >= 2 && tokens[1] != "|" {
-		kw, err := resolveToken(tokens[1], "configuration", "security", "system", "interfaces", "route", "bgp", "compare")
+		kw, err := resolveToken(tokens[1], "configuration", "security", "system", "interfaces", "route", "bgp", "compare", "class-of-service")
 		if err != nil {
 			return "", fmt.Errorf("unknown show command %q: %v", strings.Join(tokens, " "), err)
 		}
 		tokens[1] = kw
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
-		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "nat64", "nptv6", "cgnat", "ike", "ipsec", "wireguard", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace")
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "nat64", "nptv6", "cgnat", "ike", "ipsec", "wireguard", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace", "qos")
 		if err != nil {
 			return "", fmt.Errorf("unknown show security command: %v", err)
 		}
@@ -2018,6 +2018,12 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	}
 	if len(tokens) == 3 && tokens[1] == "system" && tokens[2] == "router-advertisement" {
 		return e.showRouterAdvertisementLocked()
+	}
+	if len(tokens) == 2 && tokens[1] == "class-of-service" {
+		return e.showQoSLocked()
+	}
+	if len(tokens) == 3 && tokens[1] == "security" && tokens[2] == "qos" {
+		return e.showQoSLocked()
 	}
 	if len(tokens) == 1 || (len(tokens) == 2 && tokens[1] == "configuration") {
 		if mode == "configure" {
@@ -3520,6 +3526,9 @@ const helpText = `Commands:
   set system services dhcp client <name> interface <iface> [hostname <name>] [renew-time <s>]
   set system services dhcpv6-pd client <name> interface <iface> [prefix-length <n>] [renew-time <s>]
   set system services router-advertisement <iface> [pd-client <name>] [prefix-length <n>] [lifetime <s>] [valid-lifetime <s>] [preferred-lifetime <s>] [managed] [other-config]
+  set class-of-service line-rate <kbps> | default-forwarding-class <name>
+  set class-of-service forwarding-class <name> [queue <0-7>] [priority <0-7>] [dscp <0-63>] [rate <kbps>] [burst <bytes>] [police-rate <kbps>] [police-burst <bytes>] [queue-limit <bytes>]
+  set class-of-service classifier <name> [protocol <proto>] [destination-port <port>] [source-address <cidr>] [destination-address <cidr>] [dscp <0-63>] forwarding-class <name>
   save <file>                       save configuration as set commands (CLI command)
   backup                            export committed configuration as JSON backup
   capture interface|zone ... file <name>  export a scoped, size-limited PCAP to the capture directory
@@ -3543,6 +3552,8 @@ const helpText = `Commands:
   show system telemetry             IPFIX/Syslog exporter configuration
   show system dhcp                  DHCPv4 server/relay/client and DHCPv6-PD status
   show system router-advertisement  IPv6 router advertisements and delegated prefixes
+  show class-of-service            QoS classes, classifiers, DSCP marking, shaping and policing
+  show security qos                 alias for show class-of-service
   show security nat                 NAT rules, translation attempts and failures
   show security ike                 IKE proposals, policies and gateways
   show security ipsec               IPsec profiles and IKEv2 SA status

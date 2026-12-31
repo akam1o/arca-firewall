@@ -55,6 +55,7 @@ type XMLConfig struct {
 	ThreatFeeds         XMLThreatFeeds         `xml:"threat-feeds"`
 	PolicyTests         XMLPolicyTests         `xml:"policy-tests"`
 	Services            *XMLServices           `xml:"services,omitempty"`
+	QoS                 *XMLQoS                `xml:"class-of-service,omitempty"`
 	Routing             *XMLRouting            `xml:"routing,omitempty"`
 	Management          *XMLManagement         `xml:"management,omitempty"`
 	Flow                XMLFlow                `xml:"flow"`
@@ -110,6 +111,33 @@ type XMLServices struct {
 	DHCPClients          []XMLDHCPClient          `xml:"dhcp-client,omitempty"`
 	DHCPv6PDClients      []XMLDHCPv6PDClient      `xml:"dhcpv6-pd-client,omitempty"`
 	RouterAdvertisements []XMLRouterAdvertisement `xml:"router-advertisement,omitempty"`
+}
+
+type XMLQoSForwardingClass struct {
+	Name        string `xml:"name,attr"`
+	Queue       int    `xml:"queue,attr,omitempty"`
+	Priority    int    `xml:"priority,attr,omitempty"`
+	DSCP        *int   `xml:"dscp,attr,omitempty"`
+	Rate        int    `xml:"rate,attr,omitempty"`
+	Burst       int    `xml:"burst,attr,omitempty"`
+	PoliceRate  int    `xml:"police-rate,attr,omitempty"`
+	PoliceBurst int    `xml:"police-burst,attr,omitempty"`
+	QueueLimit  int    `xml:"queue-limit,attr,omitempty"`
+}
+type XMLQoSClassifier struct {
+	Name               string `xml:"name,attr"`
+	Protocol           string `xml:"protocol,attr,omitempty"`
+	DestinationPort    int    `xml:"destination-port,attr,omitempty"`
+	SourceAddress      string `xml:"source-address,attr,omitempty"`
+	DestinationAddress string `xml:"destination-address,attr,omitempty"`
+	DSCP               *int   `xml:"dscp,attr,omitempty"`
+	ForwardingClass    string `xml:"forwarding-class,attr"`
+}
+type XMLQoS struct {
+	LineRate               int                     `xml:"line-rate,attr,omitempty"`
+	DefaultForwardingClass string                  `xml:"default-forwarding-class,attr,omitempty"`
+	ForwardingClasses      []XMLQoSForwardingClass `xml:"forwarding-class,omitempty"`
+	Classifiers            []XMLQoSClassifier      `xml:"classifier,omitempty"`
 }
 
 type XMLSuricata struct {
@@ -1307,6 +1335,22 @@ func ConfigToXML(c config.Config) XMLConfig {
 		}
 		x.Services = xs
 	}
+	if c.QoS != nil && !c.QoS.Empty() {
+		xq := &XMLQoS{LineRate: c.QoS.LineRate, DefaultForwardingClass: c.QoS.DefaultForwardingClass}
+		for _, name := range sortedMapKeysGeneric(c.QoS.ForwardingClasses) {
+			fc := c.QoS.ForwardingClasses[name]
+			if fc != nil {
+				xq.ForwardingClasses = append(xq.ForwardingClasses, XMLQoSForwardingClass{Name: name, Queue: fc.Queue, Priority: fc.Priority, DSCP: fc.DSCP, Rate: fc.Rate, Burst: fc.Burst, PoliceRate: fc.PoliceRate, PoliceBurst: fc.PoliceBurst, QueueLimit: fc.QueueLimit})
+			}
+		}
+		for _, name := range sortedMapKeysGeneric(c.QoS.Classifiers) {
+			cl := c.QoS.Classifiers[name]
+			if cl != nil {
+				xq.Classifiers = append(xq.Classifiers, XMLQoSClassifier{Name: name, Protocol: cl.Protocol, DestinationPort: cl.DestinationPort, SourceAddress: cl.SourceAddress, DestinationAddress: cl.DestinationAddress, DSCP: cl.DSCP, ForwardingClass: cl.ForwardingClass})
+			}
+		}
+		x.QoS = xq
+	}
 	if c.Routing != nil {
 		r := c.Routing
 		xr := &XMLRouting{FRR: XMLFRR{Enabled: r.FRR.Enabled, ConfigFile: r.FRR.ConfigFile, ReloadCommand: r.FRR.ReloadCommand, DisableRouteSync: r.FRR.DisableRouteSync}, RouterID: r.RouterID}
@@ -1682,6 +1726,22 @@ func ConfigFromXML(x XMLConfig) config.Config {
 		for _, feed := range x.ThreatFeeds.Feed {
 			c.ThreatFeeds[feed.Name] = config.ThreatFeed{URL: feed.URL, Interval: feed.Interval}
 		}
+	}
+	if x.QoS != nil {
+		q := &config.QoSConfig{LineRate: x.QoS.LineRate, DefaultForwardingClass: x.QoS.DefaultForwardingClass}
+		if len(x.QoS.ForwardingClasses) > 0 {
+			q.ForwardingClasses = map[string]*config.ForwardingClass{}
+			for _, fc := range x.QoS.ForwardingClasses {
+				q.ForwardingClasses[fc.Name] = &config.ForwardingClass{Queue: fc.Queue, Priority: fc.Priority, DSCP: fc.DSCP, Rate: fc.Rate, Burst: fc.Burst, PoliceRate: fc.PoliceRate, PoliceBurst: fc.PoliceBurst, QueueLimit: fc.QueueLimit}
+			}
+		}
+		if len(x.QoS.Classifiers) > 0 {
+			q.Classifiers = map[string]*config.QoSClassifier{}
+			for _, cl := range x.QoS.Classifiers {
+				q.Classifiers[cl.Name] = &config.QoSClassifier{Protocol: cl.Protocol, DestinationPort: cl.DestinationPort, SourceAddress: cl.SourceAddress, DestinationAddress: cl.DestinationAddress, DSCP: cl.DSCP, ForwardingClass: cl.ForwardingClass}
+			}
+		}
+		c.QoS = q
 	}
 	if len(x.PolicyTests.Test) > 0 {
 		c.PolicyTests = map[string]config.PolicyTest{}

@@ -73,6 +73,7 @@ type Config struct {
 	ThreatFeeds         map[string]ThreatFeed          `json:"threat_feeds,omitempty"`
 	PolicyTests         map[string]PolicyTest          `json:"policy_tests,omitempty"`
 	Services            *ServicesConfig                `json:"services,omitempty"`
+	QoS                 *QoSConfig                     `json:"qos,omitempty"`
 	Routing             *RoutingConfig                 `json:"routing,omitempty"`
 	Management          *ManagementConfig              `json:"management,omitempty"`
 	Policies            []Policy                       `json:"policies,omitempty"`
@@ -400,6 +401,9 @@ func (c *Config) EnsureDefaults() {
 	if c.Services != nil {
 		c.ensureServices()
 	}
+	if c.QoS != nil {
+		c.ensureQoS()
+	}
 }
 
 // Clone returns a deep copy of the configuration.
@@ -591,6 +595,34 @@ func (c Config) Clone() Config {
 			}
 		}
 		out.Services = s
+	}
+	if c.QoS != nil {
+		q := &QoSConfig{
+			LineRate: c.QoS.LineRate, DefaultForwardingClass: c.QoS.DefaultForwardingClass,
+			ForwardingClasses: make(map[string]*ForwardingClass, len(c.QoS.ForwardingClasses)),
+			Classifiers:       make(map[string]*QoSClassifier, len(c.QoS.Classifiers)),
+		}
+		for k, v := range c.QoS.ForwardingClasses {
+			if v != nil {
+				cp := *v
+				if v.DSCP != nil {
+					val := *v.DSCP
+					cp.DSCP = &val
+				}
+				q.ForwardingClasses[k] = &cp
+			}
+		}
+		for k, v := range c.QoS.Classifiers {
+			if v != nil {
+				cp := *v
+				if v.DSCP != nil {
+					val := *v.DSCP
+					cp.DSCP = &val
+				}
+				q.Classifiers[k] = &cp
+			}
+		}
+		out.QoS = q
 	}
 	if c.Routing != nil {
 		r := *c.Routing
@@ -1159,6 +1191,9 @@ func (c Config) Validate() error {
 	if err := c.validateServices(); err != nil {
 		return err
 	}
+	if err := c.validateQoS(); err != nil {
+		return err
+	}
 	if err := c.validateThreatFeeds(); err != nil {
 		return err
 	}
@@ -1423,6 +1458,7 @@ func (c *Config) Normalize() {
 	c.normalizeThreatFeeds()
 	c.normalizePolicyTests()
 	c.normalizeServices()
+	c.normalizeQoS()
 	c.normalizeRouting()
 	c.normalizeRoutingSyntax()
 	for name, entries := range c.AddressBooks {
@@ -1576,7 +1612,7 @@ func (c *Config) Set(args []string) error {
 		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
 		"threat-feed", "management", "policy", "nat", "vrf", "telemetry", "routing",
-		"routing-options", "protocols", "policy-options", "routing-instances", "bridge-domain")
+		"routing-options", "protocols", "policy-options", "routing-instances", "bridge-domain", "class-of-service")
 	if err != nil {
 		return fmt.Errorf("set: %v", err)
 	}
@@ -1603,6 +1639,8 @@ func (c *Config) Set(args []string) error {
 		return c.setRoutingInstances(args[1:])
 	case "bridge-domain":
 		return c.setBridgeDomain(args[1:])
+	case "class-of-service":
+		return c.setClassOfService(args[1:])
 	case "system":
 		if len(args) >= 2 {
 			kw, err := resolveKeyword(args[1], "hostname", "rbac", "auth", "snmp", "services")
@@ -2225,7 +2263,7 @@ func (c *Config) Delete(args []string) error {
 		"security", "applications", "system", "zone", "interface", "interfaces", "flow",
 		"address-book", "application", "application-set", "ipsec", "suricata",
 		"threat-feed", "management", "policy", "nat", "vrf", "telemetry", "routing",
-		"routing-options", "protocols", "policy-options", "routing-instances", "bridge-domain")
+		"routing-options", "protocols", "policy-options", "routing-instances", "bridge-domain", "class-of-service")
 	if err != nil {
 		return fmt.Errorf("delete: %v", err)
 	}
@@ -2252,6 +2290,8 @@ func (c *Config) Delete(args []string) error {
 		return c.deleteRoutingInstances(args[1:])
 	case "bridge-domain":
 		return c.deleteBridgeDomain(args[1:])
+	case "class-of-service":
+		return c.deleteClassOfService(args[1:])
 	case "system":
 		if len(args) >= 2 {
 			kw, err := resolveKeyword(args[1], "hostname", "rbac", "auth", "snmp", "services")
@@ -2603,6 +2643,7 @@ func (c Config) Render() string {
 	c.renderSNMPHuman(&b)
 	c.renderServicesHuman(&b)
 	b.WriteString("}\n")
+	c.renderQoSHuman(&b)
 	c.renderBridgeDomainsHuman(&b)
 	if c.Management != nil && len(c.Management.AllowedSources) > 0 {
 		b.WriteString("management {\n")
