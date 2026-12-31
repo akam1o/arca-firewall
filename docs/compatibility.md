@@ -133,6 +133,11 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.38 adds the read-only `commit check detail` command and its impact report
+  (policy changes, representative test flows, affected active sessions and
+  management-access risk). No configuration schema, persistence or data-plane
+  format changes are introduced; plain `commit check` output and behavior are
+  unchanged. See [cli.md](cli.md).
 - v0.37 adds additive `suricata` fields (`inspection_timeout`, `verdict_socket`,
   `verdict_command`), the `inline` mode value (aliases `sync`, `synchronous`,
   `inline-ips`), policy `inspect` and `then inspect`, VPP plugin directives

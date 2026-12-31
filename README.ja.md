@@ -27,7 +27,7 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - セッションテーブル上限の設定。追跡できない新規通信を拒否し、拒否件数を記録。
 - `configure` での候補編集（Junos SRX 風の階層、`edit`・`up`・`top`、Tab 補完、`?`、
   相対 `set`/`delete`）、`show | compare`、`show configuration | display set`、
-  `load set|merge|override`、`commit check`、`commit`、`commit confirmed <分>`、`rollback`。
+  `load set|merge|override`、`commit check`、`commit check detail`、`commit`、`commit confirmed <分>`、`rollback`。
 - 確定待ちの自動ロールバックは CLI 切断、デーモン再起動、停止中の期限超過に対応。
 - 適用失敗時は直前の設定を復元し、復元にも失敗した場合は転送を停止して障害を記録。
 
@@ -149,6 +149,18 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### ポリシー変更の影響分析（v0.38）
+
+- `commit check detail` を追加し、候補設定を検証したうえで、確定済み設定と候補設定の
+  ポリシー判定を代表的なテストフロー、アクティブセッション、確定済みの
+  `to-zone local` 許可ポリシーから導出した管理アクセス試験フローで比較します。
+- ポリシー変更（追加／削除／変更／順序変更）、判定が変わるテストフロー、拒否される
+  または別ルールに一致するようになるアクティブセッション、候補ポリシーや
+  `management allowed-source` の制限により既存の管理アクセスが失われる可能性を
+  `Management access: WARNING potential loss of management access` として表示します。
+- 分析は読み取り専用で、適用前に実行され、候補設定の確定・変更やコミットの抑止は
+  行いません。[docs/cli.ja.md](docs/cli.ja.md) を参照してください。
+
 ### Suricata 同期型インライン IPS（v0.37）
 
 - v0.22 の EVE 検知後遮断（`mode ips`）と併存する `set suricata mode inline`
@@ -198,6 +210,25 @@ arca-fw# show security cgnat
   内部サーバへ接続可能。
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
+
+### ポリシー変更の影響分析（v0.38）
+
+```
+arca-fw# configure
+arca-fw# set security policies from-zone trust to-zone untrust policy deny-https match protocol tcp destination-port 443
+arca-fw# set security policies from-zone trust to-zone untrust policy deny-https then deny
+arca-fw# insert security policies from-zone trust to-zone untrust policy deny-https before policy allow-web
+arca-fw# commit check detail
+configuration check succeeds
+Policy impact analysis (committed -> candidate)
+Policy changes: 1
+  + added trust/untrust/deny-https (action=deny)
+Test flows: 4 evaluated, 1 decision change(s)
+  ! trust/untrust/allow-web test flow: permit (trust/untrust/allow-web) -> deny (trust/untrust/deny-https) [...]
+Active sessions: 2 checked, 1 affected
+  ! tcp 192.0.2.10:40000 -> 198.51.100.10:443 rule=trust/untrust|allow-web: session would be denied by candidate policy ...
+Management access: OK (1 probe flow(s) preserved)
+```
 
 ### Suricata 同期型インライン IPS（v0.37）
 
@@ -644,7 +675,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.37.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.38.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

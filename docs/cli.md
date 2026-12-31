@@ -21,7 +21,9 @@ hierarchies and `show security ike` (see [ipsec.md](ipsec.md)). The existing
 v0.36 adds `security nat64`, `security nptv6` and `security cgnat`
 hierarchies plus `show security nat64|nptv6|cgnat` (see [nat64.md](nat64.md)).
 v0.37 adds `suricata mode inline`, synchronous verdict settings and policy
-`then inspect` (see [suricata.md](suricata.md)).
+`then inspect` (see [suricata.md](suricata.md)). v0.38 adds `commit check detail`
+for policy change impact analysis (test flows, active sessions and management
+access).
 The existing short-form commands remain available as compatibility aliases.
 
 ## Interactive mode
@@ -270,7 +272,24 @@ order, activation state and decisions.
 
 The candidate configuration, shared CLI/NETCONF lock, `commit check`, `commit`,
 `commit confirmed <minutes>`, `rollback`, automatic rollback on disconnect and
-daemon restart behave as in previous releases. `commit and-quit` commits and
+daemon restart behave as in previous releases.
+
+`commit check detail` validates the candidate and prints a read-only impact
+analysis before apply:
+
+- policy changes: added, removed, modified and reordered policies;
+- representative test flows derived from committed/candidate policies with
+  committed vs candidate action and winning rule, highlighting decision changes;
+- active sessions whose candidate decision would deny the session or match a
+  different rule;
+- management-access probes derived from committed `to-zone local` permit
+  policies and candidate `management allowed-source` changes, with a clear
+  `Management access: WARNING potential loss of management access` flag.
+
+`commit check detail` does not commit, modify the candidate or block a commit.
+The plain `commit check` output and behavior are unchanged.
+
+`commit and-quit` commits and
 leaves configuration mode only when the commit succeeds; a failed commit keeps
 the session in configuration mode with its candidate and lock intact. `load`
 and edit commands require the shared configuration lock when another session

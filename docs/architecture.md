@@ -122,6 +122,21 @@ touching the data plane.
   same session entry, giving bidirectional translation. `TraceFlow` predicts
   pool/twice/hairpin translations.
 
+## Policy change impact analysis (v0.38)
+
+- `config.AnalyzePolicyImpact` compares committed and candidate policy decisions
+  using `Config.MatchFlow` for representative test flows derived from policies,
+  active sessions converted from data-plane `Session` records, and management
+  probes derived from committed active `to-zone local` permit policies.
+- `commit check detail` validates the candidate, then runs the analysis without
+  applying or modifying configuration. The report lists added/removed/modified/
+  reordered policies, changed test-flow decisions, affected active sessions
+  (denied or matched to a different rule), and management-access risk from
+  candidate policy decisions or narrowed `management allowed-sources`. Plain
+  `commit check` remains a validation-only command.
+- The analysis is read-only and advisory; it does not block commits or persist
+  state.
+
 ## Synchronous Suricata inline IPS (v0.37)
 
 - `config.SuricataConfig` adds `InspectionTimeout` (ms), `VerdictSocket` and

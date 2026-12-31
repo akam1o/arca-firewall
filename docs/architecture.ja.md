@@ -108,6 +108,19 @@ arca-firewalld
   ルーティング（許可後）で送信元変換を同じセッションエントリで行い、双方向変換を
   提供します。`TraceFlow` もプール／twice／hairpin の変換を予測します。
 
+## ポリシー変更の影響分析（v0.38）
+
+- `config.AnalyzePolicyImpact` は `Config.MatchFlow` を使い、ポリシーから導出した
+  代表的なテストフロー、データプレーンの `Session` レコードから変換したアクティブ
+  セッション、確定済みの有効な `to-zone local` 許可ポリシーから導出した管理アクセス
+  試験フローについて、確定済み設定と候補設定の判定を比較します。
+- `commit check detail` は候補設定を検証後、設定を適用・変更せずに分析を実行します。
+  レポートには追加／削除／変更／順序変更されたポリシー、判定が変わるテストフロー、
+  拒否または別ルール一致となる影響アクティブセッション、候補ポリシー判定や
+  `management allowed-sources` の絞り込みによる管理アクセス喪失リスクを表示します。
+  通常の `commit check` は検証のみのコマンドとして維持します。
+- 分析は読み取り専用の参考情報で、コミット抑止や状態永続化は行いません。
+
 ## Suricata 同期型インライン IPS（v0.37）
 
 - `config.SuricataConfig` に `InspectionTimeout`（ms）、`VerdictSocket`、

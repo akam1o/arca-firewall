@@ -134,6 +134,10 @@ Older-package notes observed during the baseline:
   must match the running VPP; the daemon otherwise logs unsupported plugin
   command errors until VPP is restarted.
 
+Before applying policy changes, `commit check detail` provides a read-only impact
+report covering test-flow decision changes, affected active sessions and
+potential loss of management access; see [cli.md](cli.md).
+
 ## Known limitations (v0.26 documentation review)
 
 This list consolidates limitations from the feature guides:

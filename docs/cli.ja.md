@@ -19,7 +19,8 @@ NAT ルールセット、Security Screen、host-inbound-traffic の階層を追�
 追加しました（[ipsec.ja.md](ipsec.ja.md) 参照）。v0.36 では `security nat64`、`security nptv6`、`security cgnat` 階層と
 `show security nat64|nptv6|cgnat` を追加しました（[nat64.ja.md](nat64.ja.md) 参照）。
 v0.37 では `suricata mode inline`、同期判定設定、ポリシーの `then inspect` を
-追加しました（[suricata.ja.md](suricata.ja.md) 参照）。
+追加しました（[suricata.ja.md](suricata.ja.md) 参照）。v0.38 ではポリシー変更の
+影響分析を行う `commit check detail` を追加しました。
 従来の短縮構文も互換エイリアスとして
 利用できます。
 
@@ -258,7 +259,22 @@ show security policies | match allow | except allow-http\s | count
 
 候補設定、CLI／NETCONF 共有ロック、`commit check`、`commit`、
 `commit confirmed <分>`、`rollback`、切断・デーモン再起動時の自動ロールバックは従来と
-同じ動作です。`commit and-quit` はコミットが成功した場合だけ設定モードを終了し、失敗時は
+同じ動作です。
+
+`commit check detail` は候補設定を検証し、適用前に読み取り専用の影響分析を表示します:
+
+- 追加／削除／変更／順序変更されたポリシー
+- 確定済み／候補ポリシーから導出した代表的なテストフローの確定済み・候補判定と
+  適用ルール（判定が変わるフローを強調）
+- 候補判定で拒否される、または別ルールに一致するようになるアクティブセッション
+- 確定済みの `to-zone local` 許可ポリシーから導出した管理アクセス試験フローと候補の
+  `management allowed-source` 変更。管理アクセス喪失の可能性がある場合は
+  `Management access: WARNING potential loss of management access` と表示
+
+`commit check detail` はコミット・候補変更・コミット抑止を行いません。通常の
+`commit check` の出力と動作は変更しません。
+
+`commit and-quit` はコミットが成功した場合だけ設定モードを終了し、失敗時は
 候補設定とロックを保持したまま設定モードに残ります。`load` と編集コマンドは、別セッションが
 ロックを保持している場合に共有設定ロックを必要とします。設定モードの `exit` はロックを
 解放します。

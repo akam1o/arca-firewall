@@ -33,7 +33,7 @@ implementation structure.
 - Candidate editing in `configure` with a Junos SRX-style hierarchy (`edit`,
   `up`, `top`, Tab completion, `?`, relative `set`/`delete`), `show | compare`,
   `show configuration | display set`, `load set|merge|override`, `commit check`,
-  `commit`, `commit confirmed <minutes>`, `rollback`.
+  `commit check detail`, `commit`, `commit confirmed <minutes>`, `rollback`.
 - Confirmed-commit rollback survives CLI disconnect, daemon restart and expiry
   while the daemon is stopped.
 - Failed apply restores the previous configuration; if restore fails, forwarding
@@ -168,6 +168,20 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Policy change impact analysis (v0.38)
+
+- Added `commit check detail` to validate the candidate and compare committed
+  vs candidate policy decisions for representative test flows, active sessions
+  and management-access probes derived from committed `to-zone local` permit
+  policies.
+- Reports policy changes (added/removed/modified/reordered), changed test-flow
+  decisions, active sessions that would be denied or match a different rule,
+  and a clear `WARNING potential loss of management access` when candidate
+  policies or `management allowed-source` restrictions would remove existing
+  management access.
+- Analysis is read-only: it runs before apply, does not commit or modify the
+  candidate, and does not block commits. See [docs/cli.md](docs/cli.md).
+
 ### Synchronous Suricata inline IPS (v0.37)
 
 - Added `set suricata mode inline` (aliases `sync`, `synchronous`, `inline-ips`)
@@ -218,6 +232,25 @@ arca-fw# show security cgnat
 - Packet trace prediction and `show configuration | display set` support all
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
+
+### Policy change impact analysis (v0.38)
+
+```
+arca-fw# configure
+arca-fw# set security policies from-zone trust to-zone untrust policy deny-https match protocol tcp destination-port 443
+arca-fw# set security policies from-zone trust to-zone untrust policy deny-https then deny
+arca-fw# insert security policies from-zone trust to-zone untrust policy deny-https before policy allow-web
+arca-fw# commit check detail
+configuration check succeeds
+Policy impact analysis (committed -> candidate)
+Policy changes: 1
+  + added trust/untrust/deny-https (action=deny)
+Test flows: 4 evaluated, 1 decision change(s)
+  ! trust/untrust/allow-web test flow: permit (trust/untrust/allow-web) -> deny (trust/untrust/deny-https) [...]
+Active sessions: 2 checked, 1 affected
+  ! tcp 192.0.2.10:40000 -> 198.51.100.10:443 rule=trust/untrust|allow-web: session would be denied by candidate policy (permit (trust/untrust|allow-web) -> deny)
+Management access: OK (1 probe flow(s) preserved)
+```
 
 ### Synchronous Suricata inline IPS (v0.37)
 
@@ -695,7 +728,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.37.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.38.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
