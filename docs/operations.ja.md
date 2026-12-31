@@ -1,4 +1,4 @@
-# 運用ベースライン：短時間負荷・障害復旧・更新・切り戻し（v0.26）
+# 運用ベースライン：短時間負荷・障害復旧・更新・切り戻し（v0.26、v0.41 検証）
 
 [English](operations.md) | 日本語
 
@@ -6,6 +6,25 @@ v0.26 では v0.25 系の短時間運用ベースラインを公開し、README 
 対応状況・制約を整理します。これは短時間の運用確認であり、長時間のソーク試験や
 スループット測定ではありません。168 時間（7 日間）の連続負荷試験は v1.0 公開後の
 計画です。
+
+## リリース候補検証（v0.41）
+
+v0.41 では v0.26 ベースライン手順をリリース候補で再実施し、検証レポートを
+[release-candidate.ja.md](release-candidate.ja.md) に公開します。ホスト非依存検査
+（`scripts/release-validation.sh`）はテスト、vet、整形、Linux amd64 クロスビルド、
+Terraform／Ansible、シェル／差分検査を実施します。Debian 12／13 の候補ホストでは
+次の手順で v0.26 シーケンスを実行できます:
+
+```
+sudo scripts/operational-baseline.sh candidate
+# 任意で候補と前バージョンの更新／切り戻しを往復:
+sudo scripts/operational-baseline.sh candidate <candidate.deb> <previous.deb>
+```
+
+`candidate` は `check`、`load`、`recovery` と、指定時の設定保持付きパッケージ
+更新／切り戻しを実行します。下記の v0.26 Debian 12／13 結果は記録済みのラボ
+ベースラインとして維持し、v0.41 の新しいラボ測定（監視／設定変更中のワーカー別
+転送、複合障害時の中断時間、HA 継続性の時間）は同じ手順で候補ホストにて記録します。
 
 ## 対応環境と試験条件
 
@@ -27,6 +46,7 @@ sudo scripts/operational-baseline.sh load
 sudo scripts/operational-baseline.sh recovery
 sudo scripts/operational-baseline.sh upgrade /path/to/arca-firewall_0.26.0_amd64.deb
 sudo scripts/operational-baseline.sh downgrade /path/to/arca-firewall_0.25.0_amd64.deb
+sudo scripts/operational-baseline.sh candidate
 ```
 
 `check` はパッケージ／CLI バージョン、`vpp`／`arca-firewall-vpp-ifaces`／

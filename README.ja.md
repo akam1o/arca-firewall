@@ -149,6 +149,19 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### リリース候補検証（v0.41）
+
+- ホスト非依存のリリース候補検査（Go テスト／vet／整形、Linux amd64 クロスビルド、
+  Terraform／Ansible、シェル構文、差分検査）を行う `scripts/release-validation.sh`
+  と、Debian 12／13 ホストで v0.26 の check／load／recovery と任意の更新／切り戻し
+  シーケンスを再実施する `scripts/operational-baseline.sh candidate` モードを追加
+  しました。
+- 自動セキュリティ／互換性結果、性能ベースライン、HA 継続性マトリクス、運用／更新／
+  復旧手順をまとめた [docs/release-candidate.ja.md](docs/release-candidate.ja.md) を
+  公開しました。v0.41 では設定スキーマやデータプレーン形式の変更はありません。
+- 英語・日本語の運用、性能、HA、互換性、README、ロードマップ文書を更新し、バージョン
+  情報を 0.41.0 に更新しました。
+
 ### Web UI 設定エディターと通信分析（v0.40）
 
 - Web UI に候補設定の構造化エディターを追加しました。ゾーン内のポリシー順序
@@ -716,7 +729,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.40.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.41.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -1061,6 +1074,8 @@ arca-fw# show security nat
   メインテーブルのデフォルトルートを切り替え、確立済みセッションは期限切れ／TCP
   クローズまで元の WAN に固定されます。WAN ごとの SNAT には選択された出力ゾーンに
   一致するルールが必要です（[docs/routing.ja.md](docs/routing.ja.md) 参照）。
-- 運用ベースラインの値は短時間の VM 観測値であり性能保証ではありません。168 時間連続
+- 運用ベースラインの値は短時間の VM 観測値であり性能保証ではありません。v0.41 の
+  リリース候補検証レポートと再現手順は [docs/release-candidate.ja.md](docs/release-candidate.ja.md)
+  を参照してください。168 時間連続
   負荷試験は v1.0 公開後の計画です（[docs/operations.ja.md](docs/operations.ja.md)
   参照）。

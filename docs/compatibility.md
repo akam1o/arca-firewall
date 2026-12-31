@@ -133,6 +133,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.41 is a release-candidate validation pass: it adds
+  `scripts/release-validation.sh`, the `candidate` mode of
+  `scripts/operational-baseline.sh`, and the published validation report
+  [release-candidate.md](release-candidate.md). No configuration schema,
+  persistence, CLI/API behavior or data-plane format changes are introduced;
+  all v0.1-v0.40 compatibility guarantees remain in effect.
 - v0.40 adds structured Web UI candidate editors (policy order, address
   book/global named addresses, NAT rules), candidate impact review using the
   v0.38 analysis, and `/trace` + `POST /api/trace` traffic tracing with related

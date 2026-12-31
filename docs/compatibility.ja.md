@@ -123,6 +123,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.41 はリリース候補検証です。`scripts/release-validation.sh`、
+  `scripts/operational-baseline.sh` の `candidate` モード、検証レポート
+  [release-candidate.ja.md](release-candidate.ja.md) を追加します。設定スキーマ、
+  永続化、CLI／API 動作、データプレーン形式の変更はなく、v0.1～v0.40 の互換性保証は
+  維持されます。
 - v0.40 では Web UI の構造化候補エディター（ポリシー順序、アドレス帳／
   グローバル名前付きアドレス、NAT ルール）、v0.38 の影響分析を使う候補影響
   レビュー、`/trace` と `POST /api/trace` の通信トレース（関連セッション／イベント／

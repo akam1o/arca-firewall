@@ -168,6 +168,20 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Release candidate validation (v0.41)
+
+- Added `scripts/release-validation.sh` for host-independent release candidate
+  checks (Go tests/vet/formatting, Linux amd64 cross-builds, Terraform/Ansible,
+  shell syntax and diff checks) and the `candidate` mode of
+  `scripts/operational-baseline.sh` to repeat the v0.26 check/load/recovery and
+  optional upgrade/downgrade sequence on Debian 12/13 hosts.
+- Published [docs/release-candidate.md](docs/release-candidate.md) with the
+  automated security/compatibility results, performance baseline, HA continuity
+  matrix and operations/upgrade/recovery procedures; no configuration schema or
+  data-plane changes were introduced in v0.41.
+- Updated English/Japanese operations, performance, HA, compatibility, README
+  and roadmap docs; version metadata bumped to 0.41.0.
+
 ### Web UI configuration editors and traffic analysis (v0.40)
 
 - Added structured Web UI candidate editors for policy order (move up/down
@@ -771,7 +785,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.40.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.41.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

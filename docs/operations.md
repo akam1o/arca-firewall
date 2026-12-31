@@ -1,4 +1,4 @@
-# Operational baseline: short load, recovery, upgrade and downgrade (v0.26)
+# Operational baseline: short load, recovery, upgrade and downgrade (v0.26, validated v0.41)
 
 English | [日本語](operations.ja.md)
 
@@ -6,6 +6,27 @@ v0.26 publishes the short operational baseline for the v0.25 feature set and
 reconciles feature support and limitations across the README and guides. This
 is a short operational check, not a sustained soak or throughput benchmark;
 the 168-hour (seven-day) sustained load test is planned after v1.0.
+
+## Release candidate validation (v0.41)
+
+v0.41 repeats the v0.26 baseline sequence on the release candidate and publishes
+the validation report in [release-candidate.md](release-candidate.md). The
+host-independent checks (`scripts/release-validation.sh`) cover tests, vet,
+formatting, Linux amd64 cross-builds, Terraform/Ansible and shell/diff checks.
+On Debian 12/13 candidate hosts, run the v0.26 sequence with:
+
+```
+sudo scripts/operational-baseline.sh candidate
+# optional upgrade/downgrade round-trip:
+sudo scripts/operational-baseline.sh candidate <candidate.deb> <previous.deb>
+```
+
+`candidate` runs `check`, `load`, `recovery` and optional package
+upgrade/downgrade with configuration preservation. The v0.26 Debian 12/13
+results below remain the recorded lab baseline; new v0.41 lab measurements
+(worker-count forwarding during monitoring/configuration changes, combined
+failure interruption and HA continuity timing) are recorded with the same
+procedure on candidate hosts.
 
 ## Supported platforms and test conditions
 
@@ -28,6 +49,7 @@ sudo scripts/operational-baseline.sh load
 sudo scripts/operational-baseline.sh recovery
 sudo scripts/operational-baseline.sh upgrade /path/to/arca-firewall_0.26.0_amd64.deb
 sudo scripts/operational-baseline.sh downgrade /path/to/arca-firewall_0.25.0_amd64.deb
+sudo scripts/operational-baseline.sh candidate
 ```
 
 `check` verifies package/CLI version, `vpp`/`arca-firewall-vpp-ifaces`/

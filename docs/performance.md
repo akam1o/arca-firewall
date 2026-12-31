@@ -113,6 +113,15 @@ for comparing the v0.29 sharded plugin.
 - `vppctl show interface rx-placement` confirmed queues assigned to `vpp_wk_0`
   and `vpp_wk_1` with 2 workers.
 
+## Release candidate validation (v0.41)
+
+v0.41 repeats the operational baseline as a release-candidate validation pass
+and publishes the host-independent results and lab procedures in
+[release-candidate.md](release-candidate.md). The v0.12 and v0.29 lab numbers
+above remain the recorded performance baseline; measure worker-count forwarding
+during monitoring/configuration changes on the candidate Debian 12/13 hosts with
+the same traffic procedure before replacing them.
+
 ## Known limitations
 
 - A short-lived global hash lock still protects the session index lookup/add/
