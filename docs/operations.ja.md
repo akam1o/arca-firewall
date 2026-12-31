@@ -166,12 +166,14 @@ VPP を再起動し、サービス／status を待って `/etc/arca-firewall/con
   VPP FIB へ反映します。prefix-list／policy-statement は arca-firewall 設定で定義し
   FRR の route-map へ描画します。ルートテーブル／カウンタはメモリ上のみで HA 同期
   されません（[routing.ja.md](routing.ja.md) 参照）。
-- Suricata 連携は EVE ログ駆動です。IPS モードはアラート観測後に検知 5-tuple を遮断
-  する方式で同期パケット判定ではなく、検査状態は EVE ログの利用可否・読み取り可否に
-  基づきます。Suricata 本体の同梱や通信ミラーはなく、ブロックはメモリ上のみで HA
-  同期されません。脅威情報フィードはプレーンテキストの IP／CIDR ブロックリストで
-  ローカル状態キャッシュを持ち HA 同期はありません（[suricata.ja.md](suricata.ja.md)、
-  [threat-feeds.ja.md](threat-feeds.ja.md) 参照）。
+- Suricata `mode ips` は EVE ログ駆動で、アラート観測後に検知 5-tuple を遮断します。
+  `mode inline`（v0.37）は `then inspect` 指定ポリシーに一致する新規フローを保持し、
+  `verdict-command` または注入した評価器からの同期判定を設定可能なタイムアウトと
+  `failure-policy pass|drop` で適用します。検査状態は EVE ログの利用可否・読み取り
+  可否に基づきます。Suricata 本体の同梱や通信ミラーはなく、ブロック／判定状態は
+  メモリ上のみで HA 同期されません。脅威情報フィードはプレーンテキストの IP／CIDR
+  ブロックリストでローカル状態キャッシュを持ち HA 同期はありません
+  （[suricata.ja.md](suricata.ja.md)、[threat-feeds.ja.md](threat-feeds.ja.md) 参照）。
 - Web UI／REST API は既定で無効で、HTTPS と認証（ローカル／外部 Basic、Bearer API
   トークン／OIDC、任意の mTLS）および変更時の RBAC 有効化が必要です（Web UI は CSRF
   トークンと共有設定ロックも使用）。OIDC の対話的ブラウザログインは未実装で、Web UI

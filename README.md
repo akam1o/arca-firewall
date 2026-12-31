@@ -168,6 +168,27 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Synchronous Suricata inline IPS (v0.37)
+
+- Added `set suricata mode inline` (aliases `sync`, `synchronous`, `inline-ips`)
+  alongside the v0.22 reactive `mode ips` EVE flow blocking. Inline mode holds
+  new flows in the VPP plugin and requests a synchronous verdict from the
+  daemon over a Unix socket (`verdict-socket`, default
+  `/run/arca-firewall/suricata-verdict.sock`) with a configurable
+  `inspection-timeout` (default 1000 ms).
+- Added per-policy inspection with `then inspect` / `then permit inspect`; the
+  plugin queries only inspect-enabled permit policies before forwarding the
+  triggering packet. `verdict-command` runs an external synchronous verdict
+  helper (JSON request on stdin, `allow`/`pass` or `drop`/`deny` on stdout).
+- Applied `failure-policy pass|drop` to verdict timeouts, evaluator/command
+  failures and plugin socket failures, with timeout/failure counters,
+  `show security suricata` status and metrics
+  (`arca_firewall_suricata_verdict_*`, `arca_firewall_suricata_mode{mode="inline"}`).
+- Updated JSON/NETCONF XML, CLI schema/completion, plugin config/CLI
+  (`show inline`), English/Japanese Suricata, CLI, architecture, compatibility,
+  operations, README and roadmap docs; version metadata bumped to 0.37.0. See
+  [docs/suricata.md](docs/suricata.md).
+
 ### NAT64, NPTv6 and CGNAT (v0.36)
 
 ```
@@ -197,6 +218,22 @@ arca-fw# show security cgnat
 - Packet trace prediction and `show configuration | display set` support all
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
+
+### Synchronous Suricata inline IPS (v0.37)
+
+```
+arca-fw# set suricata enabled true
+arca-fw# set suricata eve-log /var/log/suricata/eve.json
+arca-fw# set suricata mode inline
+arca-fw# set suricata failure-policy drop
+arca-fw# set suricata inspection-timeout 1000
+arca-fw# set suricata verdict-socket /run/arca-firewall/suricata-verdict.sock
+arca-fw# set suricata verdict-command /usr/local/bin/arca-verdict
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-web match protocol tcp destination-port 443
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-web then permit inspect
+arca-fw# commit
+arca-fw# show security suricata
+```
 
 ### NAT64, NPTv6 and CGNAT (v0.36)
 
@@ -658,7 +695,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.36.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.37.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -948,13 +985,17 @@ arca-fw# show security nat
   policy statements are defined by arca-firewall and rendered as FRR route
   maps. Route state/counters remain in-memory and are not HA-synchronized. See
   [docs/routing.md](docs/routing.md).
-- Suricata integration is EVE-log-driven; IPS mode blocks the triggering
-  5-tuple after the alert is observed rather than holding packets for synchronous
-  verdicts, inspection health is based on EVE log availability/readability,
-  Suricata is not embedded and traffic is not mirrored, and blocks are in-memory
-  and not HA-synced. Threat feeds are plain-text IP/CIDR blocklists with local
-  state caching and no HA synchronization. See [docs/suricata.md](docs/suricata.md)
-  and [docs/threat-feeds.md](docs/threat-feeds.md).
+- Suricata `mode ips` remains EVE-log-driven and blocks the triggering 5-tuple
+  after the alert is observed; `mode inline` (v0.37) holds new flows for a
+  synchronous verdict over a Unix socket using a per-policy `then inspect`
+  flag, with configurable timeout and `failure-policy pass|drop`. Inline mode
+  requires an external evaluator (`verdict-command` or injected evaluator),
+  Suricata is not embedded and traffic is not mirrored; the plugin socket call
+  runs on the packet path (bounded by `inspection-timeout`), inspection health
+  is based on EVE log availability/readability, and blocks/verdict state are
+  in-memory and not HA-synced. Threat feeds are plain-text IP/CIDR blocklists
+  with local state caching and no HA synchronization. See
+  [docs/suricata.md](docs/suricata.md) and [docs/threat-feeds.md](docs/threat-feeds.md).
 - Web UI and REST API are disabled by default, require HTTPS and authentication
   (local Basic users, external RADIUS/TACACS+ Basic, Bearer API tokens/OIDC and
   optional mTLS client certificates), and require RBAC enabled for changes (Web

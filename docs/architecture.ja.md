@@ -108,6 +108,32 @@ arca-firewalld
   ルーティング（許可後）で送信元変換を同じセッションエントリで行い、双方向変換を
   提供します。`TraceFlow` もプール／twice／hairpin の変換を予測します。
 
+## Suricata 同期型インライン IPS（v0.37）
+
+- `config.SuricataConfig` に `InspectionTimeout`（ms）、`VerdictSocket`、
+  `VerdictCommand` を追加し、`mode inline`（エイリアス `sync`／`synchronous`／
+  `inline-ips`）をリアクティブな `ids`／`ips` と併存させます。`config.Policy.Inspect`
+  は `then inspect` または `then permit inspect` で設定し、許可ポリシー限定として
+  検証します。
+- `RenderVPPConfig` は `INLINE_SOCKET`、`INLINE_TIMEOUT_MS`、`INLINE_FAILURE`、
+  有効な検査対象許可ポリシーの `INSPECT_RULE <rule-key>` を出力します。`arca_fw`
+  プラグインはルールごとの `inspect` フラグと同期ソケット設定を解析します。検査対象
+  ルールに一致する新規フロー（IPv4／IPv6 ルーティング postrouting と L2 ブリッジ
+  経路）では Unix ソケットへ `CHECK <family> <proto> <src> <sport> <dst> <dport>
+  <from-zone> <to-zone> <rule-key>` を送信し、タイムアウトまで待って `DROP` なら
+  セッションを作成せずパケットを破棄します。ソケット失敗／タイムアウトは
+  `INLINE_FAILURE` に従い、プラグインカウンタは `show inline` で表示します。
+- `internal/suricata.VerdictServer` がデーモン所有の Unix ソケットで要求を受け付けます。
+  デーモンは一致ポリシーが有効な検査対象許可ポリシーであることを確認し、注入された
+  `VerdictEvaluator` または `verdict-command` を実行する `CommandEvaluator`（標準入力
+  JSON、標準出力 allow/drop）で評価し、タイムアウト／エラー時に
+  `failure-policy pass|drop` を適用します。カウンタは `show security suricata` と
+  `arca_firewall_suricata_verdict_*` メトリクスで公開し、サーバはコミット時の有効
+  モード／ソケットに応じて起動・停止します。
+- 検査状態（`SuricataInspectionOK`）は引き続き EVE の利用可否を表し、リアクティブ
+  `ips` と同期 `inline` の両方で `failure-policy drop` 時にプラグインの検査ドロップ
+  ゲートを適用します。
+
 ## NAT64・NPTv6・CGNAT（v0.36）
 
 - `config.NAT64`（`security nat64`）は IPv6 プレフィックス、IPv4 プール、

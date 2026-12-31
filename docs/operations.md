@@ -169,13 +169,15 @@ This list consolidates limitations from the feature guides:
   statements are defined by arca-firewall and rendered as FRR route maps, and
   the route table/counters are in-memory and not HA-synchronized (see
   [routing.md](routing.md)).
-- Suricata integration is EVE-log-driven; IPS mode blocks the triggering
-  5-tuple after the alert is observed (not synchronous packet verdicts),
-  inspection health is based on EVE log availability/readability, Suricata is
-  not embedded and traffic is not mirrored, and blocks are in-memory and not
-  HA-synchronized. Threat feeds are plain-text IP/CIDR blocklists with local
-  state caching and no HA sync (see [suricata.md](suricata.md),
-  [threat-feeds.md](threat-feeds.md)).
+- Suricata `mode ips` remains EVE-log-driven and blocks the triggering 5-tuple
+  after the alert is observed; `mode inline` (v0.37) holds new flows matching
+  `then inspect` policies and enforces synchronous verdicts from
+  `verdict-command` or an injected evaluator, with configurable timeout and
+  `failure-policy pass|drop`. Inspection health is based on EVE log
+  availability/readability, Suricata is not embedded and traffic is not
+  mirrored, and blocks/verdict state are in-memory and not HA-synchronized.
+  Threat feeds are plain-text IP/CIDR blocklists with local state caching and
+  no HA sync (see [suricata.md](suricata.md), [threat-feeds.md](threat-feeds.md)).
 - Web UI and REST API are disabled by default, require HTTPS and authentication
   (local/external Basic, Bearer API tokens/OIDC and optional mTLS), and require
   RBAC enabled for changes (Web UI also uses CSRF tokens and shared configuration

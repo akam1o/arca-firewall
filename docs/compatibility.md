@@ -133,6 +133,15 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.37 adds additive `suricata` fields (`inspection_timeout`, `verdict_socket`,
+  `verdict_command`), the `inline` mode value (aliases `sync`, `synchronous`,
+  `inline-ips`), policy `inspect` and `then inspect`, VPP plugin directives
+  `INLINE_SOCKET`/`INLINE_TIMEOUT_MS`/`INLINE_FAILURE`/`INSPECT_RULE`, and
+  `show security suricata` / `vppctl arca-fw show inline` status plus
+  `arca_firewall_suricata_verdict_*` metrics. Existing `ids` and reactive `ips`
+  EVE behavior and all prior configuration remain unchanged; the previous
+  undocumented `mode inline` alias for `ips` now selects synchronous inline IPS
+  (use `mode ips` for reactive EVE blocking). See [suricata.md](suricata.md).
 - v0.36 adds additive `nat64`, `nptv6_bindings` and `cgnat_rules`
   configuration in JSON/NETCONF XML, the `security nat64`, `security nptv6` and
   `security cgnat` hierarchies, `show security nat64|nptv6|cgnat`, and the
@@ -288,13 +297,16 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   management connections in nftables and the NETCONF server; configuration locks
   are in-memory per daemon and not HA-synchronized. See
   [management.md](management.md).
-- Suricata integration is EVE JSON tailing; IPS mode blocks the triggering
-  5-tuple flow (and optionally the source IP) after the alert is observed rather
-  than holding packets for synchronous verdicts. Inspection health is based on
-  EVE log availability/readability. It does not embed Suricata or mirror
-  traffic, blocks are not persisted/HA-synced, and all alert/drop events are
-  treated equally. Threat feeds are plain-text IP/CIDR blocklists with local
-  state caching and no HA synchronization. See [suricata.md](suricata.md) and
+- Suricata `mode ips` remains EVE JSON tailing and blocks the triggering
+  5-tuple flow (and optionally the source IP) after the alert is observed.
+  `mode inline` (v0.37) holds new flows matching `then inspect` policies and
+  enforces synchronous verdicts from `verdict-command` or an injected
+  evaluator, with configurable timeout and `failure-policy pass|drop`.
+  Inspection health is based on EVE log availability/readability. It does not
+  embed Suricata or mirror traffic, blocks/verdict state are not
+  persisted/HA-synced, and all alert/drop events are treated equally. Threat
+  feeds are plain-text IP/CIDR blocklists with local state caching and no HA
+  synchronization. See [suricata.md](suricata.md) and
   [threat-feeds.md](threat-feeds.md).
 - VPP data interfaces and addresses are configured by
   `arca-firewall-vpp-ifaces.service` from `/etc/arca-firewall/vpp-ifaces.conf`

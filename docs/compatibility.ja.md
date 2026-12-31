@@ -123,6 +123,16 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.37 では `suricata` の追加フィールド（`inspection_timeout`、`verdict_socket`、
+  `verdict_command`）、`inline` モード値（エイリアス `sync`、`synchronous`、
+  `inline-ips`）、ポリシーの `inspect` と `then inspect`、VPP プラグイン
+  ディレクティブ `INLINE_SOCKET`／`INLINE_TIMEOUT_MS`／`INLINE_FAILURE`／
+  `INSPECT_RULE`、`show security suricata`／`vppctl arca-fw show inline` の状態、
+  `arca_firewall_suricata_verdict_*` メトリクスを追加します。既存の `ids` と
+  リアクティブ `ips` の EVE 動作および従来設定は変更しません。以前の未文書化の
+  `mode inline`（`ips` エイリアス）は同期型インライン IPS を選択するようになります
+  （リアクティブ遮断には `mode ips` を使用してください）。
+  [suricata.ja.md](suricata.ja.md) を参照してください。
 - v0.36 では `nat64`、`nptv6_bindings`、`cgnat_rules` 設定を JSON／NETCONF XML
   に追加し、`security nat64`、`security nptv6`、`security cgnat` 階層、
   `show security nat64|nptv6|cgnat`、メトリクス
@@ -268,10 +278,12 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 - 管理許可リスト（`management.allowed_sources`）は nftables と NETCONF サーバで
   新規管理接続に適用されます。設定ロックはデーモンごとのメモリ上で HA 同期されません
   （[management.ja.md](management.ja.md) 参照）。
-- Suricata 連携は EVE ログ駆動です。IPS モードはアラート観測後に検知 5-tuple フロー
-  （必要なら送信元 IP）を遮断する方式で、パケットを保持して同期判定する方式では
-  ありません。検査状態は EVE ログの利用可否・読み取り可否に基づきます。Suricata 本体の
-  同梱や通信ミラー、ブロックの永続化・HA 同期、イベントの重要度別フィルタはありません。
+- Suricata `mode ips` は EVE ログ駆動で、アラート観測後に検知 5-tuple フロー
+  （必要なら送信元 IP）を遮断します。`mode inline`（v0.37）は `then inspect` 指定
+  ポリシーに一致する新規フローを保持し、`verdict-command` または注入した評価器からの
+  同期判定を設定可能なタイムアウトと `failure-policy pass|drop` で適用します。
+  検査状態は EVE ログの利用可否・読み取り可否に基づきます。Suricata 本体の同梱や通信
+  ミラー、ブロック／判定状態の永続化・HA 同期、イベントの重要度別フィルタはありません。
   脅威情報フィードはプレーンテキストの IP／CIDR ブロックリストで、ローカル状態
   キャッシュを持ち HA 同期は行いません（[suricata.ja.md](suricata.ja.md)、
   [threat-feeds.ja.md](threat-feeds.ja.md) 参照）。

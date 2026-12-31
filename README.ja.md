@@ -149,6 +149,28 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### Suricata 同期型インライン IPS（v0.37）
+
+- v0.22 の EVE 検知後遮断（`mode ips`）と併存する `set suricata mode inline`
+  （エイリアス `sync`、`synchronous`、`inline-ips`）を追加しました。インライン
+  モードでは VPP プラグインが新規フローを保持し、Unix ソケット
+  （`verdict-socket`、既定 `/run/arca-firewall/suricata-verdict.sock`）経由で
+  デーモンへ同期判定を問い合わせます。タイムアウトは `inspection-timeout`
+  （既定 1000ms）で設定します。
+- ポリシー単位の検査を `then inspect`／`then permit inspect` で指定でき、
+  プラグインは検査対象の許可ポリシーに一致する新規フローのみ転送前に判定を
+  取得します。`verdict-command` で外部の同期判定ヘルパー（標準入力に JSON、
+  標準出力に `allow`/`pass` または `drop`/`deny`）を利用できます。
+- 判定タイムアウト、評価器／コマンド失敗、プラグインのソケット失敗に
+  `failure-policy pass|drop` を適用し、タイムアウト／失敗カウンタ、
+  `show security suricata` の状態、メトリクス
+  （`arca_firewall_suricata_verdict_*`、`arca_firewall_suricata_mode{mode="inline"}`）
+  を追加しました。
+- JSON／NETCONF XML、CLI スキーマ・補完、プラグイン設定／CLI（`show inline`）、
+  英語・日本語の Suricata、CLI、アーキテクチャ、互換性、運用、README、
+  ロードマップ文書を更新し、バージョン情報を 0.37.0 に更新しました。
+  [docs/suricata.ja.md](docs/suricata.ja.md) を参照してください。
+
 ### NAT64・NPTv6・CGNAT（v0.36）
 
 ```
@@ -176,6 +198,22 @@ arca-fw# show security cgnat
   内部サーバへ接続可能。
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
+
+### Suricata 同期型インライン IPS（v0.37）
+
+```
+arca-fw# set suricata enabled true
+arca-fw# set suricata eve-log /var/log/suricata/eve.json
+arca-fw# set suricata mode inline
+arca-fw# set suricata failure-policy drop
+arca-fw# set suricata inspection-timeout 1000
+arca-fw# set suricata verdict-socket /run/arca-firewall/suricata-verdict.sock
+arca-fw# set suricata verdict-command /usr/local/bin/arca-verdict
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-web match protocol tcp destination-port 443
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-web then permit inspect
+arca-fw# commit
+arca-fw# show security suricata
+```
 
 ### NAT64・NPTv6・CGNAT（v0.36）
 
@@ -606,7 +644,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.36.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.37.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -889,12 +927,15 @@ arca-fw# show security nat
   VPP FIB へ反映します。prefix-list と policy-statement は arca-firewall 設定で定義し
   FRR の route-map へ描画します。ルート状態／カウンタはメモリ上のみで HA 同期されません
   （[docs/routing.ja.md](docs/routing.ja.md) 参照）。
-- Suricata 連携は EVE ログ駆動です。IPS モードはアラート観測後に検知 5-tuple を遮断
-  する方式で、パケットを保持して同期判定する方式ではありません。検査状態は EVE ログの
-  利用可否・読み取り可否に基づき、Suricata 本体の同梱や通信ミラーはなく、ブロックは
-  メモリ上のみで HA 同期されません。脅威情報フィードはプレーンテキストの IP／CIDR
-  ブロックリストでローカル状態キャッシュを持ち HA 同期はありません
-  （[docs/suricata.ja.md](docs/suricata.ja.md)、
+- Suricata `mode ips` は従来どおり EVE ログ駆動で、アラート観測後に検知 5-tuple を
+  遮断します。`mode inline`（v0.37）はポリシーの `then inspect` 指定に従い、Unix
+  ソケット経由の同期判定を設定可能なタイムアウトと `failure-policy pass|drop` で
+  適用します。インラインには外部評価器（`verdict-command` または注入した評価器）が
+  必要で、Suricata 本体の同梱や通信ミラーはありません。プラグインのソケット呼び出しは
+  パケット経路上で `inspection-timeout` に制限されます。検査状態は EVE ログの利用可否・
+  読み取り可否に基づき、ブロック／判定状態はメモリ上のみで HA 同期されません。
+  脅威情報フィードはプレーンテキストの IP／CIDR ブロックリストでローカル状態
+  キャッシュを持ち HA 同期はありません（[docs/suricata.ja.md](docs/suricata.ja.md)、
   [docs/threat-feeds.ja.md](docs/threat-feeds.ja.md) 参照）。
 - Web UI／REST API は既定で無効で、HTTPS と認証（ローカル Basic ユーザー、外部
   RADIUS／TACACS+ Basic、Bearer API トークン／OIDC、任意の mTLS クライアント証明書）

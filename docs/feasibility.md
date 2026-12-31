@@ -83,11 +83,12 @@ and a shared CLI/NETCONF candidate lock. See `docs/management.md`.
 ## Suricata and threat feeds
 
 v0.10 tails Suricata EVE JSON alerts in the daemon and can push alert source
-addresses into a VPP plugin blocklist; v0.22 adds inline IPS mode (blocking the
-triggering 5-tuple after an alert is observed, with fail-open/fail-closed
-inspection failure handling) and IP/CIDR threat feeds. The integration remains
-EVE-log-driven rather than synchronous packet-verdict inline IPS; see
-`docs/suricata.md` and `docs/threat-feeds.md`.
+addresses into a VPP plugin blocklist; v0.22 adds reactive IPS mode (blocking
+the triggering 5-tuple after an alert is observed, with fail-open/fail-closed
+inspection failure handling) and IP/CIDR threat feeds; v0.37 adds synchronous
+inline IPS (`mode inline`) with per-policy `then inspect` verdicts before
+forwarding. Suricata itself is still not embedded and `mode ips` remains
+EVE-log-driven; see `docs/suricata.md` and `docs/threat-feeds.md`.
 
 ## Dynamic routing
 

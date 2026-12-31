@@ -122,6 +122,32 @@ touching the data plane.
   same session entry, giving bidirectional translation. `TraceFlow` predicts
   pool/twice/hairpin translations.
 
+## Synchronous Suricata inline IPS (v0.37)
+
+- `config.SuricataConfig` adds `InspectionTimeout` (ms), `VerdictSocket` and
+  `VerdictCommand`; `mode inline` (aliases `sync`/`synchronous`/`inline-ips`)
+  coexists with reactive `ids`/`ips`. `config.Policy.Inspect` is set with
+  `then inspect` or `then permit inspect` and validated as permit-only.
+- `RenderVPPConfig` emits `INLINE_SOCKET`, `INLINE_TIMEOUT_MS`,
+  `INLINE_FAILURE` and `INSPECT_RULE <rule-key>` for active inspected permit
+  policies. The `arca_fw` plugin parses them into per-rule `inspect` flags and
+  synchronous socket settings. On a new flow matching an inspected rule (IPv4
+  and IPv6 routed postrouting plus L2 bridge paths), the plugin sends
+  `CHECK <family> <proto> <src> <sport> <dst> <dport> <from-zone> <to-zone>
+  <rule-key>` to the Unix socket, waits up to the timeout and drops the packet
+  without creating a session on `DROP`. Socket failures/timeouts follow
+  `INLINE_FAILURE` and update plugin counters exposed by `show inline`.
+- `internal/suricata.VerdictServer` accepts requests on the daemon-owned Unix
+  socket. The daemon verifies the matched policy is an active inspected permit
+  policy, evaluates via the injected `VerdictEvaluator` or a
+  `CommandEvaluator` running `verdict-command` (JSON stdin, allow/drop stdout),
+  and applies `failure-policy pass|drop` on timeout/error. Counters are exposed
+  in `show security suricata` and `arca_firewall_suricata_verdict_*` metrics;
+  the server starts/stops on commit according to the active mode and socket.
+- Inspection health (`SuricataInspectionOK`) continues to gate EVE availability
+  and applies the plugin inspection drop gate for `failure-policy drop` in both
+  reactive `ips` and synchronous `inline` modes.
+
 ## NAT64, NPTv6 and CGNAT (v0.36)
 
 - `config.NAT64` (`security nat64`) stores the IPv6 prefix, IPv4 pools,

@@ -76,10 +76,11 @@ IPsec 端点バイパス付きの通過 ESP ゾーンポリシー、CLI／NETCON
 
 v0.10 ではデーモンが Suricata EVE JSON アラートを追尾し、アラート送信元アドレスを
 VPP プラグインのブロックリストへ反映して一時的な自動ブロックを行えます。v0.22 では
-アラート観測後に検知 5-tuple を遮断するインライン IPS モード（検査障害時の
+アラート観測後に検知 5-tuple を遮断するリアクティブ IPS モード（検査障害時の
 フェイルオープン／フェイルクローズ付き）と IP／CIDR 脅威情報フィードを追加しました。
-引き続き EVE ログ駆動で、同期パケット判定のインライン IPS ではありません。詳細は
-`docs/suricata.ja.md` と `docs/threat-feeds.ja.md` を参照してください。
+v0.37 では同期型インライン IPS（`mode inline`）とポリシー別の `then inspect` 判定を
+追加しました。Suricata 本体は同梱せず、`mode ips` は引き続き EVE ログ駆動です。
+詳細は `docs/suricata.ja.md` と `docs/threat-feeds.ja.md` を参照してください。
 
 ## 動的ルーティング
 

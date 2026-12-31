@@ -1,11 +1,14 @@
-# Suricata EVE JSON 連携（v0.10、v0.22 更新）
+# Suricata EVE JSON 連携（v0.10、v0.22・v0.37 更新）
 
 [English](suricata.md) | 日本語
 
 v0.10 では、Suricata の EVE JSON ログ（`eve.json`）を追尾してアラートを取り込み、
 必要に応じてアラートの送信元アドレスを VPP データプレーンで一定時間ブロックする
-機能を追加しました。v0.22 では、検知フローを遮断するインライン IPS モードと、
-検査障害時の転送ポリシー・通知を追加しました。
+機能を追加しました。v0.22 では、EVE アラート観測後に検知フローを遮断するリアクティブ
+IPS モードと、検査障害時の転送ポリシー・通知を追加しました。v0.37 では v0.22 の
+リアクティブ遮断と併存する同期型インライン IPS モードを追加しました。VPP プラグイン
+が検査対象ポリシーに一致する新規フローを保持し、転送前にデーモンへフロー単位の
+判定を問い合わせます。
 
 ## 設定
 
@@ -18,24 +21,30 @@ arca-fw# set suricata mode ips
 arca-fw# set suricata failure-policy drop
 arca-fw# set suricata block-alerts false
 arca-fw# set suricata block-timeout 300
+arca-fw# set suricata inspection-timeout 1000
+arca-fw# set suricata verdict-socket /run/arca-firewall/suricata-verdict.sock
+arca-fw# set suricata verdict-command /usr/local/bin/arca-verdict
 arca-fw# commit
 ```
 
 | 設定 | 既定値 | 意味 |
 | --- | --- | --- |
-| `enabled` | `false` | EVE JSON 取り込みを有効化 |
+| `enabled` | `false` | EVE JSON 取り込みとインライン判定処理を有効化 |
 | `eve-log` | `/var/log/suricata/eve.json` | Suricata EVE JSON ログの絶対パス |
-| `block-alerts` | `false` | アラート送信元 IP を自動ブロック（IDS／IPS 両モード） |
+| `block-alerts` | `false` | アラート送信元 IP を自動ブロック（IDS／リアクティブ IPS） |
 | `block-timeout` | `300` | 送信元／フローブロックの有効時間（秒、1〜86400） |
-| `mode` | `ids` | `ids` は記録し `block-alerts` 指定時のみ送信元を遮断。`ips` は検知した 5-tuple フローを遮断 |
-| `failure-policy` | `pass` | `ips` モードで検査が利用できない場合の転送方針。`pass`（フェイルオープン）または `drop`（フェイルクローズ） |
+| `mode` | `ids` | `ids` は記録のみ。`ips`（v0.22）は EVE アラート観測後に検知 5-tuple を遮断。`inline`（v0.37、エイリアス `sync`、`synchronous`、`inline-ips`）は新規フローを保持して同期判定 |
+| `failure-policy` | `pass` | `ips`／`inline` モードで検査が利用不可・タイムアウト・失敗した場合の転送方針。`pass`（フェイルオープン）または `drop`（フェイルクローズ） |
+| `inspection-timeout` | `1000` | 同期判定のタイムアウト（ミリ秒、10〜60000） |
+| `verdict-socket` | `/run/arca-firewall/suricata-verdict.sock` | `inline` モードでデーモンがプラグインの判定要求を受け付ける Unix ソケットの絶対パス |
+| `verdict-command` | 空 | 外部の同期判定ヘルパーの絶対パス（任意。標準入力に JSON、標準出力に `allow`/`pass` または `drop`/`deny`） |
 
 `delete suricata` でセクション全体を既定値に戻し、
-`delete suricata <enabled|eve-log|block-alerts|block-timeout|mode|failure-policy>`
+`delete suricata <enabled|eve-log|block-alerts|block-timeout|mode|failure-policy|inspection-timeout|verdict-socket|verdict-command>`
 で個別に戻せます。
 
 同じ設定は JSON（`suricata` オブジェクト）および NETCONF XML
-（`<suricata enabled="..." eve-log="..." block-alerts="..." block-timeout="..." mode="..." failure-policy="..."/>`）
+（`<suricata enabled="..." eve-log="..." block-alerts="..." block-timeout="..." mode="..." failure-policy="..." inspection-timeout="..." verdict-socket="..." verdict-command="..."/>`）
 でも利用できます。
 
 Suricata 本体はパッケージに同梱しません（`Suggests: suricata`）。Suricata が設定した
@@ -61,6 +70,52 @@ Suricata 本体はパッケージに同梱しません（`Suggests: suricata`）
 - 同一送信元／フローの再アラートで期限を更新し、期限切れは自動的に解除します。
 - プラグインは IPv4/IPv6 の prerouting でセッション検索前にブロックリストの
   送信元／フローを破棄します。ブロック中は既存セッションの通信も破棄されます。
+
+## 同期型インライン IPS（v0.37）
+
+```
+arca-fw# set suricata enabled true
+arca-fw# set suricata mode inline
+arca-fw# set suricata failure-policy drop
+arca-fw# set suricata inspection-timeout 1000
+arca-fw# set suricata verdict-socket /run/arca-firewall/suricata-verdict.sock
+arca-fw# set suricata verdict-command /usr/local/bin/arca-verdict
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-web match protocol tcp destination-port 443
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-web then permit inspect
+arca-fw# commit
+```
+
+- `mode inline` は v0.22 のリアクティブな `mode ips` と併存します。`ids` と
+  リアクティブ `ips` の動作は変更しません。
+- ポリシー単位の検査は `then inspect`（または `then permit inspect`）で有効化し、
+  許可ポリシーでのみ有効です。`delete ... then inspect` で解除します。非アクティブ
+  ポリシーは検査対象外です。`inspect` のないポリシーは判定要求なしで通常転送します。
+- `RenderVPPConfig` は `INLINE_SOCKET <path>`、`INLINE_TIMEOUT_MS <ms>`、
+  `INLINE_FAILURE <pass|drop>`、検査対象許可ポリシーの `INSPECT_RULE <rule-key>` を
+  出力します。`arca_fw` プラグインは IPv4／IPv6 ルーティング postrouting と L2
+  ブリッジ経路で、検査対象ルールに一致する新規フローについてデーモンの Unix
+  ソケットへ行プロトコルで問い合わせ、設定タイムアウトまで待ってからセッション作成・
+  トリガーパケット転送を行います:
+
+  `CHECK <family> <proto> <src> <sport> <dst> <dport> <from-zone> <to-zone> <rule-key>`
+
+  デーモンは `ALLOW` または `DROP` を返し、`DROP` ではプラグインはパケットを破棄して
+  セッションを作成しません。
+- デーモンは一致したルールが有効な検査対象許可ポリシーであることを確認します。
+  判定評価には設定された `VerdictEvaluator`、なければ `verdict-command`（標準入力に
+  フローの JSON、標準出力の先頭が `allow`/`pass` または `drop`/`deny`）を使用します。
+  評価器もコマンドもない場合は許可として扱います。
+- タイムアウトや評価器／コマンド失敗には `failure-policy` を適用します（`pass` は許可、
+  `drop` は破棄）。プラグイン側のソケット接続／送信／受信失敗とタイムアウトにも
+  `INLINE_FAILURE` で通知した同じ方針を適用します。`inline` モードで EVE ログが
+  利用不可の場合、`failure-policy drop` なら既存の検査ドロップゲートも適用します。
+- デーモンの判定カウンタは `show security suricata` と Prometheus
+  （`arca_firewall_suricata_verdict_requests_total`、`..._allows_total`、
+  `..._drops_total`、`..._failures_total`、`..._timeouts_total`、`..._server_up`）で
+  公開します。プラグインは `vppctl arca-fw show inline` で checks／allows／drops／
+  failures／timeouts を表示します。
+- `verdict-command` は同期型 Suricata 判定アダプターとの連携点です。arca-firewall は
+  引き続き Suricata 本体の同梱や VPP 通信のミラーを行いません。
 
 ## 検査障害時の扱い
 
@@ -92,7 +147,13 @@ Suricata 本体はパッケージに同梱しません（`Suggests: suricata`）
   - `arca_firewall_suricata_flow_blocks_total`
   - `arca_firewall_suricata_inspection_healthy`
   - `arca_firewall_suricata_inspection_failures_total`
-  - `arca_firewall_suricata_mode{mode="ids|ips"}`
+  - `arca_firewall_suricata_mode{mode="ids|ips|inline"}`
+  - `arca_firewall_suricata_verdict_requests_total`
+  - `arca_firewall_suricata_verdict_allows_total`
+  - `arca_firewall_suricata_verdict_drops_total`
+  - `arca_firewall_suricata_verdict_failures_total`
+  - `arca_firewall_suricata_verdict_timeouts_total`
+  - `arca_firewall_suricata_verdict_server_up`
 
 ## 検証結果（v0.22）
 
@@ -103,14 +164,25 @@ Suricata 本体はパッケージに同梱しません（`Suggests: suricata`）
 - Watcher テストで EVE ログの利用可否がエンジンへ通知されることを確認しました。
 - プラグインの変更（CIDR 対応送信元ブロック、フローブロックリスト、検査ドロップ
   ゲート）は VPP 26.10 ヘッダでビルド確認済みです。
+- v0.37 のテストでは、インラインモードの設定／検証／往復、判定プロトコル解析、
+  Unix ソケットの許可／破棄／不正要求処理、コマンド評価器の許可／破棄／エラー／
+  タイムアウト、`INLINE_*`／`INSPECT_RULE` の VPP 設定・プラグインフック、ポリシー
+  別判定ルーティング、許可／破棄カウンタ、`failure-policy pass|drop` のタイムアウト・
+  評価器失敗、インラインモード解除時の判定サーバ停止を確認します。
 
 ## 既知の制約
 
-- 連携は引き続き EVE ログ駆動です。Suricata 本体がミラー／TAP などで通信を検査する
-  必要があり、arca-firewall は Suricata の同梱や VPP 通信のミラーを行いません。
-- 「インライン IPS」は EVE アラートを観測した後に検知 5-tuple（必要なら送信元 IP）を
-  遮断する方式で、パケットを保持して Suricata の同期判定を待つ方式ではありません。
+- `mode ips` は引き続き EVE ログ駆動のリアクティブ方式です。Suricata 本体がミラー／
+  TAP などで通信を検査する必要があり、arca-firewall は Suricata の同梱や VPP 通信の
+  ミラーを行いません。
+- `mode ips` は EVE アラートを観測した後に検知 5-tuple（必要なら送信元 IP）を遮断
+  する方式で、パケットを保持して Suricata の同期判定を待つ方式ではありません。
   検知遅延は Suricata のアラート出力とデーモンの 500ms EVE ポーリング間隔に依存します。
+- `mode inline` は検査対象の新規フローを同期的に保持しますが、判定は
+  `verdict-command` または注入した評価器から取得し、実際の Suricata 判定アダプターは
+  外部で用意する必要があります。プラグインのソケット問い合わせはシャードロック保持中に
+  実行され、パケット経路を `inspection-timeout` までブロックします。判定キャッシュや
+  専用 VPP ワーカーノードは未実装です。判定状態は永続化・HA 同期されません。
 - 検査状態は EVE ログの利用可否・読み取り可否に基づき、Suricata プロセスの
   ハートビートではありません。ログが読める状態で停止していても利用可能と判定されます。
 - ブロックはメモリ上のみで、デーモン／VPP 再起動をまたいだ永続化や HA 同期は行いません。

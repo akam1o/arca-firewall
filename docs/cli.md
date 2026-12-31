@@ -20,6 +20,8 @@ separate `security ike` and `security ipsec` proposal/policy/gateway/vpn
 hierarchies and `show security ike` (see [ipsec.md](ipsec.md)). The existing
 v0.36 adds `security nat64`, `security nptv6` and `security cgnat`
 hierarchies plus `show security nat64|nptv6|cgnat` (see [nat64.md](nat64.md)).
+v0.37 adds `suricata mode inline`, synchronous verdict settings and policy
+`then inspect` (see [suricata.md](suricata.md)).
 The existing short-form commands remain available as compatibility aliases.
 
 ## Interactive mode
@@ -94,9 +96,10 @@ delete applications application-set <name> [application <application-name>]
 set security policies from-zone <src> to-zone <dst> policy <name> match <criteria>
 set security policies from-zone <src> to-zone <dst> policy <name> description <text>
 set security policies from-zone <src> to-zone <dst> policy <name> scheduler-name <schedule>
-set security policies from-zone <src> to-zone <dst> policy <name> then <permit|deny>
+set security policies from-zone <src> to-zone <dst> policy <name> then <permit|deny> [inspect]
+set security policies from-zone <src> to-zone <dst> policy <name> then inspect
 set security policies from-zone <src> to-zone <dst> policy <name> then log <session-init|session-close>
-delete security policies from-zone <src> to-zone <dst> policy <name> [match [field...] | then [log ...] | description | scheduler-name]
+delete security policies from-zone <src> to-zone <dst> policy <name> [match [field...] | then [inspect | log ...] | description | scheduler-name]
 activate|deactivate security policies from-zone <src> to-zone <dst> policy <name>
 insert security policies from-zone <src> to-zone <dst> policy <name> before|after [policy] <other>
 rename security policies from-zone <src> to-zone <dst> policy <old> to [policy] <new>
@@ -165,7 +168,7 @@ set protocols bfd profile <name> receive-interval <ms> transmit-interval <ms> de
 set policy-options prefix-list <name> <prefix>...
 set policy-options policy-statement <name> term <term> from prefix-list|protocol|neighbor|validation-state|as-path ... then accept|reject|local-preference|community ...
 set routing-instances <name> instance-type vrf | route-distinguisher <rd> | vrf-target [import|export] <target> | vrf-import|vrf-export <policy> | interface <iface> | table <id>
-set suricata enabled <true|false> | eve-log <path> | block-alerts <true|false> | block-timeout <seconds> | mode <ids|ips> | failure-policy <pass|drop>
+set suricata enabled <true|false> | eve-log <path> | block-alerts <true|false> | block-timeout <seconds> | mode <ids|ips|inline> | failure-policy <pass|drop> | inspection-timeout <ms> | verdict-socket <path> | verdict-command <path>
 ```
 
 Every hierarchy supports the same `edit` / `up` / `top`, relative `set` /
