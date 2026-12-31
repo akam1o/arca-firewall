@@ -123,6 +123,9 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.48.4 では候補読み込み専用の `rollback load N` エイリアスを追加し、
+  `commit confirmed` の分省略時を既定 10 分にしました（arca-firewall の `rollback N` は
+  引き続き候補のみ）。[cli-consistency.ja.md](cli-consistency.ja.md) を参照してください。
 - v0.48.3 では Suricata 検知後遮断／インライン判定の遅延指標を追加し、ライブ検証
   スクリプトを PCAP 再生時間／EVE タイムスタンプ／任意の判定アダプター確認に対応させます。
   既存の設定構文は互換です。

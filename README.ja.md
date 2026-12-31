@@ -149,6 +149,18 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### Junos 風 CLI の整合性（v0.48.4）
+
+- 候補のみのリビジョン読み込みの互換エイリアスとして `rollback load <N>` を追加しました
+  （arca-firewall では `rollback N` も引き続き候補のみ）。
+- `commit confirmed` は分省略時に既定 10 分となり、arca-router と揃いました。補完には
+  既定値とリビジョン候補を含めました。
+- 階層移動、候補編集、設定の往復（set 出力 -> `load override`、ポリシー順序／有効状態、
+  QoS／DHCP）、ロールバック、既定の確定付きコミットの共通 CLI 整合性テストを追加し、
+  `scripts/cli-consistency-validation.sh` と製品差を記録した
+  [docs/cli-consistency.ja.md](docs/cli-consistency.ja.md) を追加しました。
+- 英語・日本語文書、README、ロードマップを更新し、バージョンを 0.48.4 に更新しました。
+
 ### IPS 検査範囲とタイミング（v0.48.3）
 
 - 検知後遮断のタイミング指標（EVE 通知タイムスタンプから遮断適用まで）と同期インライン
@@ -876,7 +888,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.3_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.4_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

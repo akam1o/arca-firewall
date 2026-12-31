@@ -294,6 +294,18 @@ show security qos
 
 See [qos.md](qos.md) for marking, policing, shaping and scheduling behavior.
 
+## Junos-style CLI consistency (v0.48.4)
+
+- `edit <path>`, `up`, `top`, separate `[edit ...]` prompt lines, `?`/Tab
+  completion and unambiguous abbreviations work on shared and SRX hierarchies.
+- `rollback load <N>` loads revision N into the candidate only (alias of
+  `rollback N`; `rollback N` remains candidate-only in arca-firewall).
+- `commit confirmed [minutes]` defaults to 10 minutes when omitted.
+- `show configuration | display set` output can be loaded back with
+  `load override`; policy order and active state, QoS and DHCP settings are
+  preserved. See [cli-consistency.md](cli-consistency.md) for behavior and
+  differences from arca-router.
+
 ## DHCP and IPv6 services (v0.46)
 
 ```

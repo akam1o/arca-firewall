@@ -168,6 +168,19 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Junos-style CLI consistency (v0.48.4)
+
+- Added `rollback load <N>` as a compatibility alias for candidate-only revision
+  loading (`rollback N` remains candidate-only in arca-firewall).
+- `commit confirmed` now defaults to 10 minutes when minutes are omitted,
+  matching arca-router; completion includes default and revision candidates.
+- Added shared CLI consistency tests for navigation, candidate editing,
+  configuration round trip (set output -> `load override`, policy order/active
+  state, QoS/DHCP), rollback and default confirmed commit; added
+  `scripts/cli-consistency-validation.sh` and recorded behavior/product
+  differences in [docs/cli-consistency.md](docs/cli-consistency.md).
+- Updated English/Japanese docs, README and roadmap; version bumped to 0.48.4.
+
 ### IPS inspection coverage and timing (v0.48.3)
 
 - Added reactive blocking timing metrics (EVE alert timestamp to block
@@ -949,7 +962,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.3_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.4_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

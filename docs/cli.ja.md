@@ -282,6 +282,17 @@ show security qos
 マーキング、ポリシング、シェーピング、スケジューリング動作は [qos.ja.md](qos.ja.md) を
 参照してください。
 
+## Junos 風 CLI の整合性（v0.48.4）
+
+- `edit <path>`、`up`、`top`、独立した `[edit ...]` プロンプト行、`?`／Tab 補完、
+  一意な短縮は共通階層と SRX 階層で動作します。
+- `rollback load <N>` はリビジョン N を候補のみに読み込みます（`rollback N` の
+  エイリアス。arca-firewall の `rollback N` は候補のみ）。
+- `commit confirmed [分]` は分省略時に既定 10 分です。
+- `show configuration | display set` の出力を `load override` で読み戻せ、ポリシー
+  順序・有効状態、QoS、DHCP 設定を保持します。動作と arca-router との差異は
+  [cli-consistency.ja.md](cli-consistency.ja.md) を参照してください。
+
 ## DHCP と IPv6 サービス（v0.46）
 
 ```

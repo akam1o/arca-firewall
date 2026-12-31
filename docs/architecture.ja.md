@@ -185,6 +185,17 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## Junos 風 CLI の整合性（v0.48.4）
+
+- `rollback load <revision>` を `rollback <revision>` の候補読み込み専用エイリアス
+  として追加しました。arca-firewall では安全性のため `rollback <revision>` も候補のみ
+  です。`commit confirmed` は分省略時を既定 10 分とします。
+- 補完は `rollback load` とリビジョン候補、`commit confirmed` の既定値／分数候補を
+  返します。
+- 共通 CLI 受入テストと `scripts/cli-consistency-validation.sh` が階層移動、候補編集、
+  set 出力往復（ポリシー順序／inactive 状態、QoS、DHCP）、ロールバック、確定付き
+  コミットを検証し、文書に arca-router との動作差を記録します。
+
 ## IPS 検査範囲とタイミング（v0.48.3）
 
 - `HandleSuricataAlert` は EVE 通知タイムスタンプからフロー／送信元遮断適用までの

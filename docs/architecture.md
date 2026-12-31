@@ -205,6 +205,19 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Junos-style CLI consistency (v0.48.4)
+
+- `rollback load <revision>` is accepted as a candidate-only alias of
+  `rollback <revision>`; `rollback <revision>` remains candidate-only in
+  arca-firewall for safety. `commit confirmed` accepts omitted minutes
+  (default 10).
+- Completion exposes `rollback load` and revision candidates, and default/
+  minute candidates for `commit confirmed`.
+- Shared CLI acceptance tests and `scripts/cli-consistency-validation.sh`
+  verify navigation, candidate editing, set-output round trip (including policy
+  order/inactive state, QoS and DHCP), rollback and confirmed commit; docs
+  record behavior and differences from arca-router.
+
 ## IPS inspection coverage and timing (v0.48.3)
 
 - `HandleSuricataAlert` records reactive block latency from the EVE alert
