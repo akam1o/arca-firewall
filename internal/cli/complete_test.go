@@ -503,3 +503,24 @@ func TestIKEIPsecCompletionAndContexts(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedCLIAlignmentCompletions(t *testing.T) {
+	dyn := testDynamic()
+	for _, tc := range []struct {
+		line string
+		want []string
+	}{
+		{"rollback ", []string{"rescue", "load"}},
+		{"rollback load ", []string{"1", "2"}},
+		{"commit confirmed ", []string{"10", "1", "5"}},
+		{"edit security policies from-zone trust to-zone untrust ", nil},
+		{"set security policies from-zone trust to-zone untrust policy p1 then ", []string{"permit", "deny"}},
+	} {
+		_, cands := Complete(tc.line, nil, "configure", dyn)
+		for _, want := range tc.want {
+			if !hasCandidate(cands, want) {
+				t.Errorf("Complete(%q) missing %q; got %v", tc.line, want, texts(cands))
+			}
+		}
+	}
+}
