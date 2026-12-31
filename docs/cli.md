@@ -18,7 +18,9 @@ adds the routing hierarchy shared with arca-router (`routing-options`,
 [routing.md](routing.md)) plus `show route` and `show bgp summary`. v0.28.1 adds
 separate `security ike` and `security ipsec` proposal/policy/gateway/vpn
 hierarchies and `show security ike` (see [ipsec.md](ipsec.md)). The existing
-short-form commands remain available as compatibility aliases.
+v0.36 adds `security nat64`, `security nptv6` and `security cgnat`
+hierarchies plus `show security nat64|nptv6|cgnat` (see [nat64.md](nat64.md)).
+The existing short-form commands remain available as compatibility aliases.
 
 ## Interactive mode
 
@@ -101,6 +103,13 @@ rename security policies from-zone <src> to-zone <dst> policy <old> to [policy] 
 
 set security nat <snat|dnat|static> <name> ...
 set security nat source|destination|static rule-set <name> [from zone <zone>] [to zone <zone>] rule <rule> match ... then ...
+set security nat64 prefix <ipv6-prefix> | pool <ip4-start>[-<ip4-end>] | inside-interface <iface> | outside-interface <iface> | static-bib <name> ipv6 <addr> ipv6-port <port> ipv4 <addr> ipv4-port <port> protocol <tcp|udp|icmp> | dns64
+delete security nat64 [prefix|pool <range>|inside-interface|outside-interface|static-bib <name>|dns64]
+set security nptv6 binding <name> interface <iface> internal <ipv6-prefix> external <ipv6-prefix>
+delete security nptv6 binding <name>
+set security cgnat rule <name> inside-prefix <ipv4-cidr> outside-pool <ip4-start>[-<ip4-end>] block-size <n> [from-zone <zone>] [to-zone <zone>]
+delete security cgnat rule <name>
+show security nat64 | nptv6 | cgnat
 set security screen ids-option <name> <tcp|icmp|udp|ip> <option> ...
 set security zones security-zone <zone> screen <profile>
 set security zones security-zone <zone> host-inbound-traffic system-services <service>... | protocols <protocol>...

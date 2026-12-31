@@ -122,6 +122,33 @@ touching the data plane.
   same session entry, giving bidirectional translation. `TraceFlow` predicts
   pool/twice/hairpin translations.
 
+## NAT64, NPTv6 and CGNAT (v0.36)
+
+- `config.NAT64` (`security nat64`) stores the IPv6 prefix, IPv4 pools,
+  inside/outside interfaces, static BIB entries and `DNS64` flag.
+  `VPPDataPlane.reconcileNAT64` deletes changed/removed entries and applies
+  `nat64 add prefix`, `nat64 add pool address`, `nat64 add static bib` and
+  `set interface nat64 in <inside> out <outside>`, with an applied flag to
+  skip unchanged configurations. `NAT64SynthesizeIPv6`/`NAT64ExtractIPv4`
+  implement RFC 6052 embedding for prefix lengths 32/40/48/56/64/96.
+- `config.NPTv6Binding` (`security nptv6 binding`) is validated (zone-assigned
+  interface, one binding per interface, IPv6 prefixes 1..64 and distinct) and
+  reconciled through `set npt66 binding interface <iface> internal <prefix>
+  external <prefix>`; removed bindings are deleted.
+- `config.CGNATRule` (`security cgnat rule`) validates an IPv4 inside CIDR,
+  ordered outside pool and block size 1..64512. `Mapping` computes deterministic
+  round-robin blocks over ports 1024..65535 with `BlocksPerOutsideIP` and
+  total capacity; hosts beyond capacity are reported exhausted.
+  `RenderVPPConfig` emits `CGNAT <name> <from> <to> <inStart> <inEnd>
+  <outStart> <outEnd> <blockSize>`. The `arca_fw` plugin parses up to 128
+  rules, applies them before SNAT in outbound policy processing, claims ports
+  inside the host block via the NAT port table and increments `nat_failures`
+  when blocks or ports are exhausted.
+- `show security nat64|nptv6|cgnat` and the `arca_firewall_nat64_enabled`,
+  `arca_firewall_nptv6_bindings` and `arca_firewall_cgnat_rules` metrics expose
+  state. NAT64/NPTv6 rely on the VPP `nat64`/`npt66` plugins and DNS64
+  synthesis is performed by an external resolver.
+
 ## WireGuard and IKEv2 remote access (v0.35)
 
 - `config.WireGuardInterface` (`security wireguard interface`) and

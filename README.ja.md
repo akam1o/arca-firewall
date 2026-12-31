@@ -149,6 +149,22 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### NAT64・NPTv6・CGNAT（v0.36）
+
+```
+arca-fw# set security nat64 prefix 64:ff9b::/96
+arca-fw# set security nat64 pool 203.0.113.10-203.0.113.12
+arca-fw# set security nat64 inside-interface host-eth1
+arca-fw# set security nat64 outside-interface host-eth2
+arca-fw# set security nat64 dns64
+arca-fw# set security nptv6 binding site interface host-eth3 internal fd00:1::/48 external 2001:db8:1::/48
+arca-fw# set security cgnat rule cgn1 inside-prefix 10.0.0.0/30 outside-pool 203.0.113.10-203.0.113.11 block-size 64 from-zone inside to-zone outside
+arca-fw# commit
+arca-fw# show security nat64
+arca-fw# show security nptv6
+arca-fw# show security cgnat
+```
+
 ### NAT プール・Twice NAT・ヘアピン NAT（v0.20）
 
 - 名前付き SNAT アドレスプール（`set security nat pool <name> address <ip>`、任意の
@@ -160,6 +176,25 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   内部サーバへ接続可能。
 - パケット診断と `show configuration | display set` が新しい NAT 方式に対応。
 - 構文と制約は [docs/nat.ja.md](docs/nat.ja.md) を参照。
+
+### NAT64・NPTv6・CGNAT（v0.36）
+
+- `security nat64` 設定（IPv6 プレフィックス、既定 `64:ff9b::/96`、IPv4
+  プール、内側／外側インターフェース、静的 BIB エントリ、`dns64` フラグ）を
+  追加しました。デーモンはプレフィックスを検証し、RFC 6052 の合成／抽出ヘルパーを
+  提供し、VPP の NAT64 プラグインへ反映します。
+- `security nptv6 binding <name> interface <iface> internal <prefix> external
+  <prefix>` 設定を追加し、VPP の `npt66` バインドへ反映します。
+- `security cgnat rule <name> inside-prefix <cidr> outside-pool <start>-<end>
+  block-size <n> [from-zone] [to-zone]` を追加しました。ポート
+  1024..65535 を使った決定的な外側アドレス／ポートブロックのラウンドロビン
+  割り当てと、VPP プラグインでの枯渇処理（`nat_failures` 加算）に対応します。
+- `show security nat64`、`show security nptv6`、`show security cgnat`、
+  メトリクス（`arca_firewall_nat64_enabled`、`arca_firewall_nptv6_bindings`、
+  `arca_firewall_cgnat_rules`）、JSON／NETCONF XML 往復、CLI スキーマ・補完、
+  英語・日本語の NAT64、CLI、アーキテクチャ、互換性、運用、README、ロードマップ
+  文書を追加・更新し、バージョン情報を 0.36.0 に更新しました。
+  [docs/nat64.ja.md](docs/nat64.ja.md) を参照してください。
 
 ### WireGuard・IKEv2 リモートアクセス VPN（v0.35）
 
@@ -571,7 +606,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.35.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.36.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -821,8 +856,11 @@ arca-fw# show security nat
 
 ## 制約
 
-- IPv6 の NAT/NAPT、NAT64/NPTv6、CGNAT は未対応です（NAT ルールは IPv4 のみ。
-  [docs/nat.ja.md](docs/nat.ja.md) 参照）。
+- IPv6 の NAT/NAPT は未対応です（従来の NAT ルールは IPv4 のみ。
+  [docs/nat.ja.md](docs/nat.ja.md) 参照）。NAT64／NPTv6 は VPP の
+  `nat64`／`npt66` プラグインに依存し（`npt66` は既定で無効）、DNS64 合成は
+  外部リゾルバが行います。CGNAT はホストごとの決定的なポートブロック
+  （ポート 1024..65535）を使います（[docs/nat64.ja.md](docs/nat64.ja.md) 参照）。
 - IPsec はサイト間 IKEv2 で、プロポーザルにより変換方式を設定できます。プロファイル
   単位の SA ライフタイムと PFS グループは保持・表示しますが、この連携で使用する
   VPP 26.10 の IKEv2 プロファイル CLI では公開していません。IKEv2 クライアント、

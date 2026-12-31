@@ -168,6 +168,22 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### NAT64, NPTv6 and CGNAT (v0.36)
+
+```
+arca-fw# set security nat64 prefix 64:ff9b::/96
+arca-fw# set security nat64 pool 203.0.113.10-203.0.113.12
+arca-fw# set security nat64 inside-interface host-eth1
+arca-fw# set security nat64 outside-interface host-eth2
+arca-fw# set security nat64 dns64
+arca-fw# set security nptv6 binding site interface host-eth3 internal fd00:1::/48 external 2001:db8:1::/48
+arca-fw# set security cgnat rule cgn1 inside-prefix 10.0.0.0/30 outside-pool 203.0.113.10-203.0.113.11 block-size 64 from-zone inside to-zone outside
+arca-fw# commit
+arca-fw# show security nat64
+arca-fw# show security nptv6
+arca-fw# show security cgnat
+```
+
 ### NAT pools, twice NAT and hairpin NAT (v0.20)
 
 - Named SNAT address pools (`set security nat pool <name> address <ip>`,
@@ -181,6 +197,25 @@ implementation structure.
 - Packet trace prediction and `show configuration | display set` support all
   new NAT modes.
 - See [docs/nat.md](docs/nat.md) for syntax and limitations.
+
+### NAT64, NPTv6 and CGNAT (v0.36)
+
+- Added `security nat64` configuration with IPv6 prefix (default
+  `64:ff9b::/96`), IPv4 pools, inside/outside interfaces, static BIB entries
+  and a `dns64` flag; the daemon validates the prefix, provides RFC 6052
+  synthesis/extraction helpers and reconciles the VPP NAT64 plugin.
+- Added `security nptv6 binding <name> interface <iface> internal <prefix>
+  external <prefix>` configuration reconciled to VPP `npt66` bindings.
+- Added `security cgnat rule <name> inside-prefix <cidr> outside-pool
+  <start>-<end> block-size <n> [from-zone] [to-zone]` with deterministic
+  round-robin outside address/port-block allocation over ports 1024..65535
+  and exhaustion handling in the VPP plugin (`nat_failures` increment).
+- Added `show security nat64`, `show security nptv6`, `show security cgnat`,
+  metrics (`arca_firewall_nat64_enabled`, `arca_firewall_nptv6_bindings`,
+  `arca_firewall_cgnat_rules`), JSON/NETCONF XML round-trip, CLI
+  schema/completion, and English/Japanese NAT64, CLI, architecture,
+  compatibility, operations, README and roadmap docs; version metadata bumped
+  to 0.36.0. See [docs/nat64.md](docs/nat64.md).
 
 ### WireGuard and IKEv2 remote access VPN (v0.35)
 
@@ -623,7 +658,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.35.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.36.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
@@ -878,8 +913,11 @@ arca-fw# show security nat
 
 ## Limitations
 
-- IPv6 NAT/NAPT, NAT64/NPTv6 and CGNAT are not implemented (NAT rules are IPv4
-  only; see [docs/nat.md](docs/nat.md)).
+- IPv6 NAT/NAPT is not implemented (classic NAT rules are IPv4 only; see
+  [docs/nat.md](docs/nat.md)). NAT64/NPTv6 rely on the VPP `nat64`/`npt66`
+  plugins (`npt66` is disabled by default), DNS64 synthesis is provided by an
+  external resolver, and CGNAT uses deterministic per-host port blocks
+  (ports 1024..65535; see [docs/nat64.md](docs/nat64.md)).
 - IPsec is site-to-site IKEv2; proposals configure transforms, while per-profile
   SA lifetimes and PFS group selection are stored/rendered but not exposed by
   the VPP 26.10 IKEv2 profile CLI used here. IKEv2 client profiles, CA-chain/CRL

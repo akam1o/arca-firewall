@@ -138,8 +138,11 @@ Older-package notes observed during the baseline:
 
 This list consolidates limitations from the feature guides:
 
-- IPv6 NAT/NAPT, NAT64/NPTv6 and CGNAT are not implemented (NAT rules are IPv4
-  only; see [nat.md](nat.md)).
+- IPv6 NAT/NAPT is not implemented (classic NAT rules are IPv4 only; see
+  [nat.md](nat.md)). NAT64/NPTv6 (v0.36) rely on the VPP `nat64`/`npt66`
+  plugins (`npt66` is disabled by default), DNS64 synthesis is external, and
+  CGNAT uses deterministic per-host port blocks over ports 1024..65535; see
+  [nat64.md](nat64.md).
 - IPsec is site-to-site IKEv2 with fixed transforms; no IKEv2 client profiles,
   per-profile transforms, CA-chain/CRL validation, multiple local keys or custom
   `ipsec-over-udp` ports. VPP 26.10 profiles negotiate one traffic-selector

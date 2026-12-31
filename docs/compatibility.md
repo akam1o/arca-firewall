@@ -133,6 +133,14 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.36 adds additive `nat64`, `nptv6_bindings` and `cgnat_rules`
+  configuration in JSON/NETCONF XML, the `security nat64`, `security nptv6` and
+  `security cgnat` hierarchies, `show security nat64|nptv6|cgnat`, and the
+  `arca_firewall_nat64_enabled`, `arca_firewall_nptv6_bindings` and
+  `arca_firewall_cgnat_rules` metrics. The VPP plugin adds the `CGNAT`
+  directive; existing NAT, IPsec, routing and bridge configuration remain
+  unchanged. NAT64/NPTv6 require the VPP `nat64`/`npt66` plugins and DNS64 uses
+  an external resolver. See [nat64.md](nat64.md).
 - v0.35 adds additive `wireguard_interfaces` and `ike_remote_accesses`
   configuration in JSON/NETCONF XML, `security wireguard
   interface|peer` and `security ike remote-access` hierarchies, `show security
@@ -251,7 +259,8 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
 
 ## Known limitations
 
-- IPv6 NAT/NAPT is not implemented; NAT rules are IPv4 only.
+- IPv6 NAT/NAPT is not implemented; classic NAT rules are IPv4 only.
+  NAT64/NPTv6/CGNAT are available since v0.36 (see [nat64.md](nat64.md)).
 - The VPP plugin supports VPP worker threads with 64 sharded session/NAT/
   counter tables, a short-lived global session index lock and a global NAT-port
   ownership lock for new allocations; per-shard lock-free counters and

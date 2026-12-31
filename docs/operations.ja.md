@@ -135,8 +135,11 @@ VPP を再起動し、サービス／status を待って `/etc/arca-firewall/con
 
 各機能ガイドの制約を統合します:
 
-- IPv6 NAT/NAPT、NAT64/NPTv6、CGNAT は未対応です（NAT ルールは IPv4 のみ。
-  [nat.ja.md](nat.ja.md) 参照）。
+- IPv6 の NAT/NAPT は未対応です（従来の NAT ルールは IPv4 のみ。
+  [nat.ja.md](nat.ja.md) 参照）。NAT64／NPTv6（v0.36）は VPP の
+  `nat64`／`npt66` プラグインに依存し（`npt66` は既定で無効）、DNS64 合成は
+  外部、CGNAT はポート 1024..65535 のホスト別決定的ポートブロックを使用します。
+  [nat64.ja.md](nat64.ja.md) を参照してください。
 - IPsec はサイト間 IKEv2 の固定変換方式のみです。IKEv2 クライアント、プロファイル別
   変換方式、CA チェーン／CRL 検証、複数ローカル鍵、カスタム `ipsec-over-udp` ポートは
   未対応です。VPP 26.10 は各側 1 範囲のトラフィックセレクタのみ交渉するため、複数

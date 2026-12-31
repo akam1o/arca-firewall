@@ -108,6 +108,33 @@ arca-firewalld
   ルーティング（許可後）で送信元変換を同じセッションエントリで行い、双方向変換を
   提供します。`TraceFlow` もプール／twice／hairpin の変換を予測します。
 
+## NAT64・NPTv6・CGNAT（v0.36）
+
+- `config.NAT64`（`security nat64`）は IPv6 プレフィックス、IPv4 プール、
+  内側／外側インターフェース、静的 BIB エントリ、`DNS64` フラグを保持します。
+  `VPPDataPlane.reconcileNAT64` は変更・削除されたエントリを削除して
+  `nat64 add prefix`、`nat64 add pool address`、`nat64 add static bib`、
+  `set interface nat64 in <inside> out <outside>` を適用し、適用済みフラグで
+  未変更設定を省略します。`NAT64SynthesizeIPv6`／`NAT64ExtractIPv4` は
+  32/40/48/56/64/96 のプレフィックス長で RFC 6052 埋め込みを実装します。
+- `config.NPTv6Binding`（`security nptv6 binding`）はゾーン割り当て済み
+  インターフェース、インターフェースごとに 1 バインド、IPv6 プレフィックス
+  1..64 かつ相互に異なることを検証し、`set npt66 binding interface <iface>
+  internal <prefix> external <prefix>` で反映し、削除時は VPP から削除します。
+- `config.CGNATRule`（`security cgnat rule`）は IPv4 内側 CIDR、順序付き外側
+  プール、ブロックサイズ 1..64512 を検証します。`Mapping` はポート
+  1024..65535 上で決定的なラウンドロビンブロックを計算し、`BlocksPerOutsideIP`
+  と総容量を返します。容量を超えるホストは枯渇として扱います。
+  `RenderVPPConfig` は `CGNAT <name> <from> <to> <inStart> <inEnd> <outStart>
+  <outEnd> <blockSize>` を出力します。`arca_fw` プラグインは最大 128 ルールを
+  解析し、送信ポリシー処理で SNAT より先に適用し、NAT ポートテーブルでホスト
+  ブロック内のポートを確保し、ブロック／ポート枯渇時に `nat_failures` を加算
+  します。
+- `show security nat64|nptv6|cgnat` とメトリクス
+  （`arca_firewall_nat64_enabled`、`arca_firewall_nptv6_bindings`、
+  `arca_firewall_cgnat_rules`）が状態を公開します。NAT64／NPTv6 は VPP の
+  `nat64`／`npt66` プラグインに依存し、DNS64 合成は外部リゾルバが行います。
+
 ## WireGuard・IKEv2 リモートアクセス（v0.35）
 
 - `config.WireGuardInterface`（`security wireguard interface`）と

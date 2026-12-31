@@ -99,7 +99,8 @@ v0.25 では FRR を連携し、BGP／OSPF／BFD 設定の生成とリロード�
 - ポリシー変更はプラグイン設定全体を再読み込みします。変更のない許可ルールの
   セッションは維持し、削除ルールのセッションは削除します。
 - 管理プレーンのフィルタリングは Linux の nftables と conntrack を使用します。
-- IPv6 NAT/NAPT、NAT64／NPTv6／CGNAT は未対応です。IPv6 サイト間 IKEv2 IPsec は
-  v0.21 で対応し、Witness リースとセッション同期を備えたアクティブ／スタンバイ HA は
-  v0.7、動的ルーティング連携は v0.25 で実装しました（`docs/ha.ja.md`、
+- IPv6 NAT/NAPT は未対応です。NAT64／NPTv6／CGNAT は v0.36 で追加しました
+  （`docs/nat64.ja.md` 参照）。IPv6 サイト間 IKEv2 IPsec は v0.21 で対応し、
+  Witness リースとセッション同期を備えたアクティブ／スタンバイ HA は v0.7、
+  動的ルーティング連携は v0.25 で実装しました（`docs/ha.ja.md`、
   `docs/ipsec.ja.md`、`docs/routing.ja.md` 参照）。

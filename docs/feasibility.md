@@ -109,6 +109,7 @@ zone mapping. See `docs/routing.md`.
 - Policy changes reload the complete plugin configuration; existing sessions
   are preserved for unchanged permit rules and removed for deleted rules.
 - Management plane filtering uses Linux nftables/conntrack.
-- No NAT64/NPTv6/CGNAT or IPv6 NAT/NAPT yet. IPv6 site-to-site IKEv2 IPsec is
-  supported (v0.21), active/standby HA in v0.7 (`docs/ha.md`), and dynamic
-  routing integration in v0.25 (`docs/routing.md`).
+- No IPv6 NAT/NAPT yet. NAT64/NPTv6/CGNAT were added in v0.36
+  (`docs/nat64.md`). IPv6 site-to-site IKEv2 IPsec is supported (v0.21),
+  active/standby HA in v0.7 (`docs/ha.md`), and dynamic routing integration in
+  v0.25 (`docs/routing.md`).

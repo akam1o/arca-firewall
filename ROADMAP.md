@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.35.0
+## Status at v0.36.0
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -14,6 +14,7 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - VLAN subinterfaces can be assigned to zones, LACP bonds are configured and provisioned through `vpp-ifaces.conf`/HA interfaces, and VRF table IDs isolate overlapping session address spaces in the VPP plugin; see [docs/network.md](docs/network.md) (v0.15).
 - Per-zone DoS thresholds, new-session/packet rate limits and source spoofing protection are enforced in the VPP plugin with per-zone drop counters and Prometheus metrics while established sessions remain unaffected; see [docs/dos.md](docs/dos.md) (v0.16).
 - WireGuard interfaces/peers and IKEv2 remote-access clients provide per-client zone/policy access controls, split and full tunnel configurations, and immediate rejection of revoked credentials by removing peers/profiles, routes and tunnels; see [docs/wireguard.md](docs/wireguard.md) and [docs/ipsec.md](docs/ipsec.md) (v0.35).
+- Stateful NAT64 with DNS64 prefix configuration and static BIB entries, NPTv6 prefix bindings, and deterministic CGNAT port-block allocation with exhaustion accounting are implemented and reconciled to the VPP NAT64/NPT66 plugins and the plugin CGNAT path; see [docs/nat64.md](docs/nat64.md) (v0.36).
 - Multi-WAN links with health probes and policy-based routing reroute new flows according to link health and ordered policies, update the main default route, retain per-WAN table routes for pinned sessions, and document established-session, return-path and SNAT behavior; see [docs/routing.md](docs/routing.md) (v0.34).
 - A transparent bridge firewall places zone-assigned VPP interfaces in L2 bridge domains without changing host addresses or gateways, enforces zone policies and stateful sessions on bridged IPv4/IPv6 traffic, keeps VLAN subinterfaces isolated per bridge domain, and passes ARP plus IPv6 ND/ICMPv6 errors; see [docs/network.md](docs/network.md) (v0.33).
 - A read-only SNMPv3/USM agent exposes identity, HA, session, drop, NAT and configuration counters matching CLI/Prometheus data; scoped, size-limited PCAP capture and sanitized support bundles (excluding secrets and captures by default) are available; see [docs/telemetry.md](docs/telemetry.md) (v0.32).
@@ -37,13 +38,12 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - The VPP plugin splits sessions, NAT port state, rule/NAT counters and zone/screen protection into 64 lock-protected shards, preserving bidirectional session ownership via a generation-checked global session index and unique SNAT ports via a global NAT-port ownership hash; configuration reloads/CLI acquire all shard locks in order and `show rules` aggregates shard counters; see [docs/performance.md](docs/performance.md) (v0.29).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.36
+## Proposed milestones from v0.37
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.36 | NAT64, NPTv6 and CGNAT | Verify IPv6-only clients reaching IPv4 services with DNS64, bidirectional prefix translation, port block allocation and exhaustion behavior. |
 | v0.37 | Synchronous Suricata inline IPS | Offer a choice alongside v0.22 reactive EVE blocking. Enforce per-policy verdicts before forwarding the triggering packet and verify behavior on inspection failure and timeout. |
 | v0.38 | Policy change impact analysis | Use `commit check detail` to compare committed and candidate decisions for test flows, identify affected active sessions and flag potential loss of management access before applying changes. |
 | v0.39 | YANG, partial NETCONF updates, gNMI and individual Terraform resources | Update zones and policies independently while preserving unrelated configuration. Verify CLI consistency, conflict rejection and idempotent reapplication. |

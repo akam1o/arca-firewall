@@ -16,7 +16,9 @@ NAT ルールセット、Security Screen、host-inbound-traffic の階層を追�
 `policy-options`、`routing-instances`。[routing.ja.md](routing.ja.md) 参照）と
 `show route`、`show bgp summary` を追加しました。v0.28.1 では `security ike` と
 `security ipsec` の proposal／policy／gateway／vpn 階層、`show security ike` を
-追加しました（[ipsec.ja.md](ipsec.ja.md) 参照）。従来の短縮構文も互換エイリアスとして
+追加しました（[ipsec.ja.md](ipsec.ja.md) 参照）。v0.36 では `security nat64`、`security nptv6`、`security cgnat` 階層と
+`show security nat64|nptv6|cgnat` を追加しました（[nat64.ja.md](nat64.ja.md) 参照）。
+従来の短縮構文も互換エイリアスとして
 利用できます。
 
 ## 対話モード
@@ -98,6 +100,13 @@ rename security policies from-zone <src> to-zone <dst> policy <old> to [policy] 
 
 set security nat <snat|dnat|static> <name> ...
 set security nat source|destination|static rule-set <name> [from zone <zone>] [to zone <zone>] rule <rule> match ... then ...
+set security nat64 prefix <ipv6-prefix> | pool <ip4-start>[-<ip4-end>] | inside-interface <iface> | outside-interface <iface> | static-bib <name> ipv6 <addr> ipv6-port <port> ipv4 <addr> ipv4-port <port> protocol <tcp|udp|icmp> | dns64
+delete security nat64 [prefix|pool <range>|inside-interface|outside-interface|static-bib <name>|dns64]
+set security nptv6 binding <name> interface <iface> internal <ipv6-prefix> external <ipv6-prefix>
+delete security nptv6 binding <name>
+set security cgnat rule <name> inside-prefix <ipv4-cidr> outside-pool <ip4-start>[-<ip4-end>] block-size <n> [from-zone <zone>] [to-zone <zone>]
+delete security cgnat rule <name>
+show security nat64 | nptv6 | cgnat
 set security screen ids-option <name> <tcp|icmp|udp|ip> <option> ...
 set security zones security-zone <zone> screen <profile>
 set security zones security-zone <zone> host-inbound-traffic system-services <service>... | protocols <protocol>...

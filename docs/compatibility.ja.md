@@ -123,6 +123,15 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.36 では `nat64`、`nptv6_bindings`、`cgnat_rules` 設定を JSON／NETCONF XML
+  に追加し、`security nat64`、`security nptv6`、`security cgnat` 階層、
+  `show security nat64|nptv6|cgnat`、メトリクス
+  （`arca_firewall_nat64_enabled`、`arca_firewall_nptv6_bindings`、
+  `arca_firewall_cgnat_rules`）を追加します。VPP プラグインは `CGNAT`
+  ディレクティブを追加し、既存の NAT、IPsec、ルーティング、ブリッジ設定は
+  変更しません。NAT64／NPTv6 は VPP の `nat64`／`npt66` プラグインが必要で、
+  DNS64 は外部リゾルバを使用します。[nat64.ja.md](nat64.ja.md) を参照して
+  ください。
 - v0.35 では `wireguard_interfaces`、`ike_remote_accesses` 設定を
   JSON／NETCONF XML に追加し、`security wireguard interface|peer` と
   `security ike remote-access` 階層、`show security wireguard`、
@@ -233,7 +242,8 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
 
 ## 既知の制約
 
-- IPv6 の NAT/NAPT は未対応です（NAT ルールは IPv4 のみ）。
+- IPv6 の NAT/NAPT は未対応です（従来の NAT ルールは IPv4 のみ）。
+  NAT64／NPTv6／CGNAT は v0.36 で対応しました（[nat64.ja.md](nat64.ja.md) 参照）。
 - VPP プラグインは VPP ワーカースレッドに対応し、セッション／NAT／カウンタを 64 シャードに
   分割します。セッションインデックスには短時間のグローバルロック、新規 NAT ポート
   割り当てにはグローバルなポート所有ロックを使用します。シャード別のロックレス
