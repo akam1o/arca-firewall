@@ -2656,6 +2656,13 @@ func (e *Engine) showSuricataLocked() (string, error) {
 		}
 		fmt.Fprintf(&b, "Inline verdict socket: %s (%s)\n", cfg.Suricata.VerdictSocket, state)
 		fmt.Fprintf(&b, "Inspection timeout: %dms\n", cfg.Suricata.InspectionTimeout)
+		evaluator := "missing"
+		if e.VerdictEvaluator != nil {
+			evaluator = "injected"
+		} else if cfg.Suricata.VerdictCommand != "" {
+			evaluator = "command " + cfg.Suricata.VerdictCommand
+		}
+		fmt.Fprintf(&b, "Evaluator: %s\n", evaluator)
 		if cfg.Suricata.VerdictCommand != "" {
 			fmt.Fprintf(&b, "Verdict command: %s\n", cfg.Suricata.VerdictCommand)
 		}
@@ -3223,6 +3230,27 @@ func (e *Engine) showStatusLocked() (string, error) {
 	return b.String(), nil
 }
 
+func (e *Engine) validateInlineEvaluatorLocked(cfg config.Config) error {
+	if !cfg.Suricata.Enabled || cfg.Suricata.Mode != config.SuricataModeInline {
+		return nil
+	}
+	if e.VerdictEvaluator != nil {
+		return nil
+	}
+	cmd := strings.TrimSpace(cfg.Suricata.VerdictCommand)
+	if cmd == "" {
+		return fmt.Errorf("suricata inline IPS evaluator is missing: set verdict-command")
+	}
+	info, err := os.Stat(cmd)
+	if err != nil {
+		return fmt.Errorf("suricata inline IPS evaluator %q is missing: %v", cmd, err)
+	}
+	if info.IsDir() || info.Mode()&0111 == 0 {
+		return fmt.Errorf("suricata inline IPS evaluator %q is not executable", cmd)
+	}
+	return nil
+}
+
 func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 	comment := ""
 	if len(tokens) >= 2 {
@@ -3256,6 +3284,9 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		if err := e.Candidate.Validate(); err != nil {
 			return "", fmt.Errorf("configuration check failed: %w", err)
 		}
+		if err := e.validateInlineEvaluatorLocked(e.Candidate); err != nil {
+			return "", fmt.Errorf("configuration check failed: %w", err)
+		}
 		if len(tokens) == 3 && tokens[2] == "detail" {
 			committed := e.Committed.Clone()
 			committed.EnsureDefaults()
@@ -3282,6 +3313,9 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 			return "", fmt.Errorf("commit confirmed minutes must be a positive integer")
 		}
 		if err := e.Candidate.Validate(); err != nil {
+			return "", fmt.Errorf("configuration check failed: %w", err)
+		}
+		if err := e.validateInlineEvaluatorLocked(e.Candidate); err != nil {
 			return "", fmt.Errorf("configuration check failed: %w", err)
 		}
 		previousActive := e.activeConfigLocked()
@@ -3313,6 +3347,9 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		return "", fmt.Errorf("usage: commit | commit check | commit confirmed <minutes>")
 	}
 	if err := e.Candidate.Validate(); err != nil {
+		return "", fmt.Errorf("configuration check failed: %w", err)
+	}
+	if err := e.validateInlineEvaluatorLocked(e.Candidate); err != nil {
 		return "", fmt.Errorf("configuration check failed: %w", err)
 	}
 	previousActive := e.activeConfigLocked()

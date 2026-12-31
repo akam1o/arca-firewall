@@ -196,6 +196,9 @@ func validateSuricataConfig(s SuricataConfig) error {
 	if s.VerdictCommand != "" && !filepath.IsAbs(s.VerdictCommand) {
 		return fmt.Errorf("suricata verdict-command must be an absolute path")
 	}
+	if s.Enabled && s.Mode == SuricataModeInline && strings.TrimSpace(s.VerdictCommand) == "" {
+		return fmt.Errorf("suricata mode inline requires verdict-command (missing IPS evaluator)")
+	}
 	switch s.FailurePolicy {
 	case "", SuricataFailurePass, SuricataFailureDrop:
 	default:
