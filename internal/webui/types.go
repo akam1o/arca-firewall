@@ -135,23 +135,91 @@ type System struct {
 	LastError    string   `json:"last_error,omitempty"`
 }
 
+// AddressBook is one address book entry set shown in the Web UI editor.
+type AddressBook struct {
+	Name    string   `json:"name"`
+	Entries []string `json:"entries,omitempty"`
+}
+
+// NamedAddress is one global named address entry shown in the Web UI editor.
+type NamedAddress struct {
+	Name      string   `json:"name"`
+	Addresses []string `json:"addresses,omitempty"`
+	DNSNames  []string `json:"dns_names,omitempty"`
+}
+
+// TraceQuery describes a flow to trace from the Web UI or API.
+type TraceQuery struct {
+	FromZone        string `json:"from_zone"`
+	ToZone          string `json:"to_zone"`
+	Protocol        string `json:"protocol"`
+	Source          string `json:"source"`
+	SourcePort      int    `json:"source_port,omitempty"`
+	Destination     string `json:"destination"`
+	DestinationPort int    `json:"destination_port,omitempty"`
+}
+
+// TraceDecision is one policy/NAT decision (committed or candidate).
+type TraceDecision struct {
+	Action                    string `json:"action"`
+	Rule                      string `json:"rule,omitempty"`
+	Reason                    string `json:"reason,omitempty"`
+	NATRule                   string `json:"nat_rule,omitempty"`
+	NATKind                   string `json:"nat_kind,omitempty"`
+	TranslatedSource          string `json:"translated_source,omitempty"`
+	TranslatedSourcePort      int    `json:"translated_source_port,omitempty"`
+	TranslatedDestination     string `json:"translated_destination,omitempty"`
+	TranslatedDestinationPort int    `json:"translated_destination_port,omitempty"`
+	SpoofDropped              bool   `json:"spoof_dropped,omitempty"`
+}
+
+// TraceEvent is a related session event, alert or audit entry.
+type TraceEvent struct {
+	Kind            string `json:"kind"`
+	Time            string `json:"time,omitempty"`
+	Protocol        string `json:"protocol,omitempty"`
+	Source          string `json:"source,omitempty"`
+	SourcePort      string `json:"source_port,omitempty"`
+	Destination     string `json:"destination,omitempty"`
+	DestinationPort string `json:"destination_port,omitempty"`
+	Rule            string `json:"rule,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	Detail          string `json:"detail,omitempty"`
+}
+
+// TraceResult is the result of tracing one flow through policy/NAT and
+// correlating active/ended sessions and related events.
+type TraceResult struct {
+	Query         TraceQuery    `json:"query"`
+	Committed     TraceDecision `json:"committed"`
+	Candidate     TraceDecision `json:"candidate"`
+	Sessions      []Session     `json:"sessions,omitempty"`
+	RelatedEvents []TraceEvent  `json:"related_events,omitempty"`
+	Error         string        `json:"error,omitempty"`
+}
+
 // Snapshot is the server-side view used by the Web UI and JSON API.
 type Snapshot struct {
-	System        System       `json:"system"`
-	Dashboard     Dashboard    `json:"dashboard"`
-	Sessions      []Session    `json:"sessions"`
-	Policies      []Policy     `json:"policies"`
-	NATRules      []NATRule    `json:"nat_rules"`
-	ZoneMatrix    []ZonePair   `json:"zone_matrix"`
-	Interfaces    []Interface  `json:"interfaces"`
-	Candidate     string       `json:"candidate"`
-	Committed     string       `json:"committed"`
-	Diff          string       `json:"diff"`
-	CandidateHash string       `json:"candidate_hash"`
-	CommittedHash string       `json:"committed_hash"`
-	Pending       *Pending     `json:"pending,omitempty"`
-	RBACEnabled   bool         `json:"rbac_enabled"`
-	Role          string       `json:"role"`
-	LockOwner     string       `json:"lock_owner,omitempty"`
-	Audit         []AuditEntry `json:"audit,omitempty"`
+	System            System         `json:"system"`
+	Dashboard         Dashboard      `json:"dashboard"`
+	Sessions          []Session      `json:"sessions"`
+	Policies          []Policy       `json:"policies"`
+	NATRules          []NATRule      `json:"nat_rules"`
+	ZoneMatrix        []ZonePair     `json:"zone_matrix"`
+	Interfaces        []Interface    `json:"interfaces"`
+	AddressBooks      []AddressBook  `json:"address_books,omitempty"`
+	NamedAddresses    []NamedAddress `json:"named_addresses,omitempty"`
+	CandidatePolicies []Policy       `json:"candidate_policies,omitempty"`
+	CandidateNATRules []NATRule      `json:"candidate_nat_rules,omitempty"`
+	Impact            string         `json:"impact,omitempty"`
+	Candidate         string         `json:"candidate"`
+	Committed         string         `json:"committed"`
+	Diff              string         `json:"diff"`
+	CandidateHash     string         `json:"candidate_hash"`
+	CommittedHash     string         `json:"committed_hash"`
+	Pending           *Pending       `json:"pending,omitempty"`
+	RBACEnabled       bool           `json:"rbac_enabled"`
+	Role              string         `json:"role"`
+	LockOwner         string         `json:"lock_owner,omitempty"`
+	Audit             []AuditEntry   `json:"audit,omitempty"`
 }

@@ -183,6 +183,52 @@ func (e *Engine) WebSnapshot(author string) (webui.Snapshot, error) {
 			Attempts: counters[dataplane.NATCommentPrefix+n.Name],
 		})
 	}
+	// Address book and global named address data for the structured editors.
+	bookNames := make([]string, 0, len(cfg.AddressBooks))
+	for name := range cfg.AddressBooks {
+		bookNames = append(bookNames, name)
+	}
+	sort.Strings(bookNames)
+	for _, name := range bookNames {
+		entries := append([]string(nil), cfg.AddressBooks[name]...)
+		sort.Strings(entries)
+		snap.AddressBooks = append(snap.AddressBooks, webui.AddressBook{Name: name, Entries: entries})
+	}
+	namedNames := make([]string, 0, len(cfg.NamedAddresses))
+	for name := range cfg.NamedAddresses {
+		namedNames = append(namedNames, name)
+	}
+	sort.Strings(namedNames)
+	for _, name := range namedNames {
+		na := cfg.NamedAddresses[name]
+		addrs := append([]string(nil), na.Addresses...)
+		dns := append([]string(nil), na.DNSNames...)
+		sort.Strings(addrs)
+		sort.Strings(dns)
+		snap.NamedAddresses = append(snap.NamedAddresses, webui.NamedAddress{Name: name, Addresses: addrs, DNSNames: dns})
+	}
+	// Candidate policy/NAT rows for structured order/NAT editors.
+	for _, p := range candidate.Policies {
+		status := "active"
+		if p.Inactive {
+			status = "inactive"
+		}
+		snap.CandidatePolicies = append(snap.CandidatePolicies, webui.Policy{
+			Key: p.Key(), FromZone: p.FromZone, ToZone: p.ToZone,
+			Match: candidate.PolicyMatchText(p), Action: p.Action, Status: status,
+			Description: p.Description, Scheduler: p.SchedulerName,
+		})
+	}
+	for _, n := range candidate.NATRules {
+		zones := n.FromZone + "->" + n.ToZone
+		if n.Kind == "static" {
+			zones = n.ExternalZone + "<->" + n.InternalZone
+		}
+		snap.CandidateNATRules = append(snap.CandidateNATRules, webui.NATRule{
+			Name: n.Name, Kind: n.Kind, Zones: zones,
+			Match: candidate.NATMatchText(n), Translation: candidate.NATTranslationText(n),
+		})
+	}
 
 	sessions, err := e.DP.Sessions(cfg)
 	if err != nil {
@@ -337,6 +383,9 @@ func (e *Engine) WebSnapshot(author string) (webui.Snapshot, error) {
 			Action: a.Action, Outcome: a.Outcome, Detail: a.Detail,
 		})
 	}
+	// Candidate impact analysis (diff/impact review before commit).
+	impact := config.AnalyzePolicyImpact(committed, candidate, impactSessions(committed, sessions), now)
+	snap.Impact = redactSecrets(impact.Render())
 	return snap, nil
 }
 

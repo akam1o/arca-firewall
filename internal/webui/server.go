@@ -35,6 +35,7 @@ type Engine interface {
 	WebApply(owner, author, content string) (string, error)
 	WebCheck(owner, author, expectedHash string) (string, error)
 	WebCommit(owner, author, action string, minutes int, expectedHash string) (string, error)
+	WebTrace(author string, q TraceQuery) (TraceResult, error)
 	RecordAudit(author, action, detail string, err error)
 }
 
@@ -214,7 +215,11 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /network", s.authPage(s.handleNetwork))
 	mux.HandleFunc("GET /system", s.authPage(s.handleSystem))
 	mux.HandleFunc("GET /audit", s.authPage(s.handleAudit))
+	mux.HandleFunc("GET /trace", s.authPage(s.handleTrace))
 	mux.HandleFunc("GET /configuration", s.authPage(s.handleConfiguration))
+	mux.HandleFunc("POST /configuration/policy-move", s.authPage(s.handlePolicyMove))
+	mux.HandleFunc("POST /configuration/address", s.authPage(s.handleAddressEdit))
+	mux.HandleFunc("POST /configuration/nat", s.authPage(s.handleNATEdit))
 	mux.HandleFunc("POST /configuration/lock", s.authPage(s.handleLock))
 	mux.HandleFunc("POST /configuration/unlock", s.authPage(s.handleUnlock))
 	mux.HandleFunc("POST /configuration/commands", s.authPage(s.handleCommands))
@@ -233,6 +238,10 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /api/network", s.authAPI(s.handleAPINetwork))
 	mux.HandleFunc("GET /api/system", s.authAPI(s.handleAPISystem))
 	mux.HandleFunc("GET /api/configuration", s.authAPI(s.handleAPIConfiguration))
+	mux.HandleFunc("POST /api/trace", s.authAPI(s.handleAPITrace))
+	mux.HandleFunc("POST /api/configuration/policy-move", s.authAPI(s.handlePolicyMove))
+	mux.HandleFunc("POST /api/configuration/address", s.authAPI(s.handleAddressEdit))
+	mux.HandleFunc("POST /api/configuration/nat", s.authAPI(s.handleNATEdit))
 	mux.HandleFunc("POST /api/lock", s.authAPI(s.handleLock))
 	mux.HandleFunc("POST /api/unlock", s.authAPI(s.handleUnlock))
 	mux.HandleFunc("POST /api/candidate", s.authAPI(s.handleCommands))
@@ -508,7 +517,7 @@ const headerTmpl = `<!doctype html>
 <body>
 <header>
 <strong>arca-firewall</strong>
-<a href="/">Dashboard</a><a href="/sessions">Sessions</a><a href="/policies">Policies</a><a href="/nat">NAT</a><a href="/zones">Zones</a><a href="/network">Network</a><a href="/system">System</a><a href="/configuration">Configuration</a><a href="/audit">Audit</a>
+<a href="/">Dashboard</a><a href="/sessions">Sessions</a><a href="/trace">Trace</a><a href="/policies">Policies</a><a href="/nat">NAT</a><a href="/zones">Zones</a><a href="/network">Network</a><a href="/system">System</a><a href="/configuration">Configuration</a><a href="/audit">Audit</a>
 <span style="margin-left:auto">{{.User}} ({{.Snapshot.Role}}{{if not .Snapshot.RBACEnabled}} / RBAC disabled{{end}})</span>
 <form class="inline" method="post" action="/logout"><input type="hidden" name="_csrf" value="{{.CSRF}}"><button class="secondary" type="submit">Logout</button></form>
 </header>
@@ -564,6 +573,10 @@ type pageData struct {
 	PageLinks     []PageLink
 	ZoneNames     []string
 	Matrix        [][]ZoneCell
+	// trace
+	TraceQuery TraceQuery
+	Trace      *TraceResult
+	TraceError string
 }
 
 type PageLink struct {
@@ -773,7 +786,8 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request, user str
 <p><strong>NAT:</strong> {{if .Selected.NATRule}}{{.Selected.NATRule}} ({{.Selected.NATKind}}) {{.Selected.NATMatch}} → {{.Selected.NATTranslation}}{{else}}none{{end}}</p>
 <p><strong>Volume:</strong> {{.Selected.Packets}} packets / {{.Selected.Bytes}} bytes</p>
 <p><a class="button" href="/policies?key={{.Selected.Rule}}&return={{.ReturnURL}}">View Policy</a>
-{{if .Selected.NATRule}}<a class="button" href="/nat?name={{.Selected.NATRule}}&return={{.ReturnURL}}">View NAT Rule</a>{{end}}</p>
+{{if .Selected.NATRule}}<a class="button" href="/nat?name={{.Selected.NATRule}}&return={{.ReturnURL}}">View NAT Rule</a>{{end}}
+<a class="button" href="/trace?from_zone={{.Selected.FromZone}}&to_zone={{.Selected.ToZone}}&protocol={{.Selected.Protocol}}&source={{.Selected.Src}}&source_port={{.Selected.SrcPort}}&destination={{.Selected.Dst}}&destination_port={{.Selected.DstPort}}">Trace this flow</a></p>
 </article>
 {{else}}<article><p class="muted">Select a session row to inspect original/translated endpoints, policy, NAT rule and volume.</p></article>{{end}}
 </div>
@@ -847,6 +861,138 @@ func filterPolicies(all []Policy, q policyQuery) []Policy {
 		out = append(out, p)
 	}
 	return out
+}
+
+func requestValues(r *http.Request) map[string]string {
+	out := map[string]string{}
+	for k, vs := range r.URL.Query() {
+		if len(vs) > 0 {
+			out[k] = vs[0]
+		}
+	}
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		var m map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		for k, v := range m {
+			switch t := v.(type) {
+			case string:
+				out[k] = t
+			case float64:
+				out[k] = strconv.Itoa(int(t))
+			case bool:
+				out[k] = strconv.FormatBool(t)
+			}
+		}
+		return out
+	}
+	_ = r.ParseForm()
+	for k, vs := range r.PostForm {
+		if len(vs) > 0 {
+			out[k] = vs[0]
+		}
+	}
+	return out
+}
+
+func traceQueryFromValues(vals map[string]string) (TraceQuery, error) {
+	q := TraceQuery{
+		FromZone:    strings.TrimSpace(vals["from_zone"]),
+		ToZone:      strings.TrimSpace(vals["to_zone"]),
+		Protocol:    strings.ToLower(strings.TrimSpace(vals["protocol"])),
+		Source:      strings.TrimSpace(vals["source"]),
+		Destination: strings.TrimSpace(vals["destination"]),
+	}
+	if q.Protocol == "" {
+		q.Protocol = "tcp"
+	}
+	if s := strings.TrimSpace(vals["source_port"]); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 || n > 65535 {
+			return q, fmt.Errorf("source_port must be 0..65535")
+		}
+		q.SourcePort = n
+	}
+	if s := strings.TrimSpace(vals["destination_port"]); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 0 || n > 65535 {
+			return q, fmt.Errorf("destination_port must be 0..65535")
+		}
+		q.DestinationPort = n
+	}
+	if q.FromZone == "" || q.ToZone == "" || q.Source == "" || q.Destination == "" {
+		return q, fmt.Errorf("from_zone, to_zone, source and destination are required")
+	}
+	return q, nil
+}
+
+func (s *Server) handleTrace(w http.ResponseWriter, r *http.Request, user string, sess *webSession) {
+	snap, err := s.engine.WebSnapshot(user)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	vals := requestValues(r)
+	q := TraceQuery{
+		FromZone: vals["from_zone"], ToZone: vals["to_zone"],
+		Protocol: vals["protocol"], Source: vals["source"],
+		Destination: vals["destination"],
+	}
+	q.SourcePort, _ = strconv.Atoi(vals["source_port"])
+	q.DestinationPort, _ = strconv.Atoi(vals["destination_port"])
+	var trace *TraceResult
+	traceErr := ""
+	if q.FromZone != "" || q.ToZone != "" || q.Source != "" || q.Destination != "" {
+		parsed, err := traceQueryFromValues(vals)
+		if err != nil {
+			traceErr = err.Error()
+		} else {
+			q = parsed
+			res, err := s.engine.WebTrace(user, q)
+			if err != nil {
+				traceErr = err.Error()
+			} else {
+				trace = &res
+			}
+		}
+	}
+	body := `<h1>Traffic trace</h1>
+<section>
+<p class="muted">Trace a flow through committed and candidate policy/NAT decisions and correlate matching sessions and related events.</p>
+<form method="get" action="/trace" class="inline">
+<label>From zone <input name="from_zone" value="{{.TraceQuery.FromZone}}" size="8"></label>
+<label>To zone <input name="to_zone" value="{{.TraceQuery.ToZone}}" size="8"></label>
+<label>Protocol <input name="protocol" value="{{.TraceQuery.Protocol}}" size="6"></label>
+<label>Source <input name="source" value="{{.TraceQuery.Source}}" size="16"></label>
+<label>Source port <input name="source_port" value="{{if .TraceQuery.SourcePort}}{{.TraceQuery.SourcePort}}{{end}}" size="5"></label>
+<label>Destination <input name="destination" value="{{.TraceQuery.Destination}}" size="16"></label>
+<label>Destination port <input name="destination_port" value="{{if .TraceQuery.DestinationPort}}{{.TraceQuery.DestinationPort}}{{end}}" size="5"></label>
+<button type="submit">Trace</button>
+</form>
+{{if .TraceError}}<p class="error">{{.TraceError}}</p>{{end}}
+</section>
+{{if .Trace}}
+<section><h2>Decision</h2>
+<div class="grid">
+<div class="card"><div class="muted">Committed</div><div class="big">{{.Trace.Committed.Action}}</div><div>{{.Trace.Committed.Rule}}</div><div class="muted">{{.Trace.Committed.Reason}}</div>
+{{if .Trace.Committed.NATRule}}<div>NAT: {{.Trace.Committed.NATRule}} ({{.Trace.Committed.NATKind}}) {{.Trace.Committed.TranslatedSource}}{{if .Trace.Committed.TranslatedSourcePort}}:{{.Trace.Committed.TranslatedSourcePort}}{{end}} → {{.Trace.Committed.TranslatedDestination}}{{if .Trace.Committed.TranslatedDestinationPort}}:{{.Trace.Committed.TranslatedDestinationPort}}{{end}}</div>{{end}}</div>
+<div class="card"><div class="muted">Candidate</div><div class="big">{{.Trace.Candidate.Action}}</div><div>{{.Trace.Candidate.Rule}}</div><div class="muted">{{.Trace.Candidate.Reason}}</div>
+{{if .Trace.Candidate.NATRule}}<div>NAT: {{.Trace.Candidate.NATRule}} ({{.Trace.Candidate.NATKind}}) {{.Trace.Candidate.TranslatedSource}}{{if .Trace.Candidate.TranslatedSourcePort}}:{{.Trace.Candidate.TranslatedSourcePort}}{{end}} → {{.Trace.Candidate.TranslatedDestination}}{{if .Trace.Candidate.TranslatedDestinationPort}}:{{.Trace.Candidate.TranslatedDestinationPort}}{{end}}</div>{{end}}</div>
+</div>
+</section>
+<section><h2>Matching sessions</h2>
+<table><thead><tr><th>Source</th><th>Destination</th><th>Translated</th><th>Proto</th><th>Policy</th><th>NAT</th><th>Packets / Bytes</th><th>State</th></tr></thead><tbody>
+{{range .Trace.Sessions}}<tr><td><a href="/sessions?source={{.Src}}&selected={{.ID}}">{{.Src}}{{if .SrcPort}}:{{.SrcPort}}{{end}}</a></td><td>{{.Dst}}{{if .DstPort}}:{{.DstPort}}{{end}}</td><td>{{if .TransSrc}}{{.TransSrc}}{{if .TransSrcPort}}:{{.TransSrcPort}}{{end}} → {{end}}{{if .TransDst}}{{.TransDst}}{{if .TransDstPort}}:{{.TransDstPort}}{{end}}{{else}}-{{end}}</td><td>{{.Protocol}}</td><td>{{.Rule}}</td><td>{{if .NATRule}}{{.NATRule}} ({{.NATKind}}){{else}}-{{end}}</td><td>{{.Packets}} / {{.Bytes}}</td><td>{{if .Ended}}ended ({{.EndedReason}}){{else}}active{{end}}</td></tr>
+{{else}}<tr><td colspan="8" class="muted">No matching sessions.</td></tr>{{end}}
+</tbody></table>
+</section>
+<section><h2>Related events</h2>
+<table><thead><tr><th>Kind</th><th>Time</th><th>Flow</th><th>Rule</th><th>Detail</th></tr></thead><tbody>
+{{range .Trace.RelatedEvents}}<tr><td>{{.Kind}}</td><td>{{.Time}}</td><td>{{.Protocol}} {{.Source}}{{if .SourcePort}}:{{.SourcePort}}{{end}} → {{.Destination}}{{if .DestinationPort}}:{{.DestinationPort}}{{end}}</td><td>{{.Rule}}</td><td>{{.Reason}} {{.Detail}}</td></tr>
+{{else}}<tr><td colspan="5" class="muted">No related events.</td></tr>{{end}}
+</tbody></table>
+</section>
+{{end}}`
+	s.render(w, body, pageData{Title: "Trace", Snapshot: snap, User: user, CSRF: sess.CSRF, Owner: ownerFor(sess), TraceQuery: q, Trace: trace, TraceError: traceErr})
 }
 
 func (s *Server) handlePolicies(w http.ResponseWriter, r *http.Request, user string, sess *webSession) {
@@ -1040,6 +1186,49 @@ func (s *Server) renderConfig(w http.ResponseWriter, r *http.Request, user strin
 {{end}}
 </section>
 {{if .CanEdit}}
+<section><h2>Structured editors</h2>
+<p class="muted">Edit policy order, address entries and NAT rules. Edits apply to the candidate only and preserve unrelated configuration.</p>
+<h3>Policy order</h3>
+<form method="post" action="/configuration/policy-move">
+<input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="expected_hash" value="{{.Snapshot.CandidateHash}}">
+<label>Policy <select name="policy">{{range .Snapshot.CandidatePolicies}}<option value="{{.Key}}">{{.Key}} · {{.Action}} · {{.Match}}</option>{{end}}</select></label>
+<label>Direction <select name="direction"><option value="up">up</option><option value="down">down</option></select></label>
+<button type="submit">Move policy</button>
+</form>
+<h3>Addresses</h3>
+<form method="post" action="/configuration/address">
+<input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="expected_hash" value="{{.Snapshot.CandidateHash}}">
+<label>Scope <select name="scope"><option value="book">address-book</option><option value="named">global named address</option></select></label>
+<label>Action <select name="action"><option value="add">add</option><option value="delete">delete</option></select></label>
+<label>Name <input name="name" size="14"></label>
+<label>Value <input name="value" size="22" placeholder="192.0.2.0/24 or dns:example.com"></label>
+<button type="submit">Apply address edit</button>
+</form>
+{{if .Snapshot.AddressBooks}}<p class="muted">Address books: {{range .Snapshot.AddressBooks}}<code>{{.Name}}={{.Entries}}</code> {{end}}</p>{{end}}
+{{if .Snapshot.NamedAddresses}}<p class="muted">Named addresses: {{range .Snapshot.NamedAddresses}}<code>{{.Name}}={{.Addresses}} {{.DNSNames}}</code> {{end}}</p>{{end}}
+<h3>NAT rule</h3>
+<form method="post" action="/configuration/nat">
+<input type="hidden" name="_csrf" value="{{.CSRF}}"><input type="hidden" name="expected_hash" value="{{.Snapshot.CandidateHash}}">
+<label>Action <select name="action"><option value="save">save</option><option value="delete">delete</option></select></label>
+<label>Kind <select name="kind"><option value="snat">snat</option><option value="dnat">dnat</option><option value="static">static</option><option value="twice">twice</option><option value="hairpin">hairpin</option></select></label>
+<label>Name <input name="name" size="10"></label>
+<label>From zone <input name="from_zone" size="8"></label>
+<label>To zone <input name="to_zone" size="8"></label>
+<label>Protocol <input name="protocol" size="5" placeholder="tcp"></label>
+<label>Dst port <input name="destination_port" size="5"></label>
+<label>Src addr <input name="source_address" size="12"></label>
+<label>Dst addr <input name="destination_address" size="12"></label>
+<label>Translate src <input name="translate_source" size="12"></label>
+<label>Translate dst <input name="translate_destination" size="12"></label>
+<label>Translate port <input name="translate_port" size="5"></label>
+<label>Internal zone <input name="internal_zone" size="7"></label>
+<label>External zone <input name="external_zone" size="7"></label>
+<label>Internal addr <input name="internal_address" size="12"></label>
+<label>External addr <input name="external_address" size="12"></label>
+<button type="submit">Apply NAT edit</button>
+</form>
+{{if .Snapshot.CandidateNATRules}}<p class="muted">Candidate NAT: {{range .Snapshot.CandidateNATRules}}<code>{{.Name}} ({{.Kind}} {{.Zones}} {{.Match}} → {{.Translation}})</code> {{end}}</p>{{end}}
+</section>
 <section><h2>Edit candidate</h2>
 <p class="muted">Apply SRX-style <code>set</code> / <code>delete</code> commands to the candidate. Saving edits does not change forwarding.</p>
 <form method="post" action="/configuration/commands">
@@ -1076,6 +1265,7 @@ func (s *Server) renderConfig(w http.ResponseWriter, r *http.Request, user strin
 <p class="muted">Read-only or RBAC-disabled session: configuration changes, compare and validate are disabled.</p>
 {{end}}
 {{if .ShowDiff}}<section><h2>Candidate diff</h2><pre>{{.Diff}}</pre></section>{{end}}
+{{if .Snapshot.Impact}}<section><h2>Candidate impact analysis</h2><pre>{{.Snapshot.Impact}}</pre></section>{{end}}
 <section><h2>Candidate configuration (redacted)</h2><pre>{{.Snapshot.Candidate}}</pre></section>
 <section><h2>Committed configuration (redacted)</h2><pre>{{.Snapshot.Committed}}</pre></section>`
 	s.render(w, body, pageData{
@@ -1103,6 +1293,239 @@ func formOrJSON(r *http.Request, key string) string {
 	}
 	_ = r.ParseForm()
 	return r.PostFormValue(key)
+}
+
+func (s *Server) checkExpectedCandidateHash(w http.ResponseWriter, r *http.Request, snap Snapshot, vals map[string]string) bool {
+	expected := strings.TrimSpace(vals["expected_hash"])
+	if expected != "" && expected != snap.CandidateHash {
+		err := fmt.Errorf("candidate changed since comparison")
+		if isAPI(r) {
+			s.writeAPIError(w, 409, err)
+		} else {
+			s.writeMutationError(w, r, 409, err)
+		}
+		return false
+	}
+	return true
+}
+
+func (s *Server) handlePolicyMove(w http.ResponseWriter, r *http.Request, user string, sess *webSession) {
+	if !s.checkCSRF(w, r, sess) {
+		return
+	}
+	vals := requestValues(r)
+	snap, err := s.engine.WebSnapshot(user)
+	if err != nil {
+		s.writeMutationError(w, r, 500, err)
+		return
+	}
+	if !roleCanEdit(snap) {
+		s.deny(w, r, user, "configure", webChangeDenied(snap, user, "reorder policies"))
+		return
+	}
+	if !s.checkExpectedCandidateHash(w, r, snap, vals) {
+		return
+	}
+	key := strings.TrimSpace(vals["policy"])
+	parts := strings.SplitN(key, "/", 3)
+	if len(parts) != 3 {
+		s.writeMutationError(w, r, 400, fmt.Errorf("policy must be from/to/name"))
+		return
+	}
+	from, to, name := parts[0], parts[1], parts[2]
+	direction := strings.ToLower(strings.TrimSpace(vals["direction"]))
+	if direction != "up" && direction != "down" {
+		s.writeMutationError(w, r, 400, fmt.Errorf("direction must be up or down"))
+		return
+	}
+	var pair []string
+	cur := -1
+	for _, p := range snap.CandidatePolicies {
+		if p.FromZone == from && p.ToZone == to {
+			if p.Key == key {
+				cur = len(pair)
+			}
+			pair = append(pair, p.Key)
+		}
+	}
+	if cur < 0 {
+		s.writeMutationError(w, r, 400, fmt.Errorf("policy %q not found in candidate", key))
+		return
+	}
+	neighbor := -1
+	pos := "before"
+	if direction == "up" {
+		neighbor = cur - 1
+		pos = "before"
+	} else {
+		neighbor = cur + 1
+		pos = "after"
+	}
+	if neighbor < 0 || neighbor >= len(pair) {
+		s.writeMutationError(w, r, 400, fmt.Errorf("policy %q is already at the %s of zone pair %s->%s", name, map[bool]string{true: "top", false: "bottom"}[direction == "up"], from, to))
+		return
+	}
+	neighborName := strings.SplitN(pair[neighbor], "/", 3)[2]
+	cmd := fmt.Sprintf("insert security policies from-zone %s to-zone %s policy %s %s policy %s", from, to, name, pos, neighborName)
+	out, err := s.engine.WebApply(ownerFor(sess), user, cmd)
+	if err != nil {
+		s.writeMutationError(w, r, 400, err)
+		return
+	}
+	s.afterMutation(w, r, user, sess, out, nil)
+}
+
+func (s *Server) handleAddressEdit(w http.ResponseWriter, r *http.Request, user string, sess *webSession) {
+	if !s.checkCSRF(w, r, sess) {
+		return
+	}
+	vals := requestValues(r)
+	snap, err := s.engine.WebSnapshot(user)
+	if err != nil {
+		s.writeMutationError(w, r, 500, err)
+		return
+	}
+	if !roleCanEdit(snap) {
+		s.deny(w, r, user, "configure", webChangeDenied(snap, user, "edit addresses"))
+		return
+	}
+	if !s.checkExpectedCandidateHash(w, r, snap, vals) {
+		return
+	}
+	scope := strings.ToLower(strings.TrimSpace(vals["scope"]))
+	action := strings.ToLower(strings.TrimSpace(vals["action"]))
+	name := strings.TrimSpace(vals["name"])
+	value := strings.TrimSpace(vals["value"])
+	if name == "" || value == "" {
+		s.writeMutationError(w, r, 400, fmt.Errorf("name and value are required"))
+		return
+	}
+	var cmd string
+	switch scope {
+	case "book":
+		if action == "delete" {
+			cmd = fmt.Sprintf("delete security address-book %s address %s", name, value)
+		} else {
+			cmd = fmt.Sprintf("set security address-book %s address %s", name, value)
+		}
+	case "named", "global":
+		if strings.HasPrefix(value, "dns:") {
+			fqdn := strings.TrimPrefix(value, "dns:")
+			if action == "delete" {
+				cmd = fmt.Sprintf("delete security address-book global address %s dns-name %s", name, fqdn)
+			} else {
+				cmd = fmt.Sprintf("set security address-book global address %s dns-name %s", name, fqdn)
+			}
+		} else if action == "delete" {
+			cmd = fmt.Sprintf("delete security address-book global address %s address %s", name, value)
+		} else {
+			cmd = fmt.Sprintf("set security address-book global address %s address %s", name, value)
+		}
+	default:
+		s.writeMutationError(w, r, 400, fmt.Errorf("scope must be book or named"))
+		return
+	}
+	out, err := s.engine.WebApply(ownerFor(sess), user, cmd)
+	if err != nil {
+		s.writeMutationError(w, r, 400, err)
+		return
+	}
+	s.afterMutation(w, r, user, sess, out, nil)
+}
+
+func buildNATEditCommands(vals map[string]string, existingKind string) (string, error) {
+	action := strings.ToLower(strings.TrimSpace(vals["action"]))
+	if action == "" {
+		action = "save"
+	}
+	kind := strings.ToLower(strings.TrimSpace(vals["kind"]))
+	name := strings.TrimSpace(vals["name"])
+	if name == "" {
+		return "", fmt.Errorf("NAT rule name is required")
+	}
+	if action == "delete" {
+		if existingKind == "" {
+			existingKind = kind
+		}
+		if existingKind == "" {
+			return "", fmt.Errorf("NAT rule kind is required")
+		}
+		return fmt.Sprintf("delete security nat %s %s", existingKind, name), nil
+	}
+	if kind == "" {
+		return "", fmt.Errorf("NAT rule kind is required")
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "set security nat %s %s", kind, name)
+	add := func(field, value string) {
+		value = strings.TrimSpace(value)
+		if value != "" {
+			fmt.Fprintf(&b, " %s %s", field, value)
+		}
+	}
+	if kind == "static" {
+		add("internal-zone", vals["internal_zone"])
+		add("external-zone", vals["external_zone"])
+		add("internal-address", vals["internal_address"])
+		add("external-address", vals["external_address"])
+		return b.String(), nil
+	}
+	add("from-zone", vals["from_zone"])
+	add("to-zone", vals["to_zone"])
+	add("protocol", vals["protocol"])
+	add("destination-port", vals["destination_port"])
+	add("source-address", vals["source_address"])
+	add("destination-address", vals["destination_address"])
+	if v := strings.TrimSpace(vals["translate_source"]); v != "" {
+		fmt.Fprintf(&b, " translate source %s", v)
+	}
+	if v := strings.TrimSpace(vals["translate_destination"]); v != "" {
+		fmt.Fprintf(&b, " translate destination %s", v)
+	}
+	add("translate-port", vals["translate_port"])
+	add("port-range", vals["port_range"])
+	return b.String(), nil
+}
+
+func (s *Server) handleNATEdit(w http.ResponseWriter, r *http.Request, user string, sess *webSession) {
+	if !s.checkCSRF(w, r, sess) {
+		return
+	}
+	vals := requestValues(r)
+	snap, err := s.engine.WebSnapshot(user)
+	if err != nil {
+		s.writeMutationError(w, r, 500, err)
+		return
+	}
+	if !roleCanEdit(snap) {
+		s.deny(w, r, user, "configure", webChangeDenied(snap, user, "edit NAT rules"))
+		return
+	}
+	if !s.checkExpectedCandidateHash(w, r, snap, vals) {
+		return
+	}
+	name := strings.TrimSpace(vals["name"])
+	existingKind := ""
+	for _, n := range snap.CandidateNATRules {
+		if n.Name == name {
+			existingKind = n.Kind
+			break
+		}
+	}
+	cmd, err := buildNATEditCommands(vals, existingKind)
+	if err != nil {
+		s.writeMutationError(w, r, 400, err)
+		return
+	}
+	if existingKind != "" && strings.ToLower(strings.TrimSpace(vals["action"])) != "delete" {
+		cmd = fmt.Sprintf("delete security nat %s %s\n%s", existingKind, name, cmd)
+	}
+	out, err := s.engine.WebApply(ownerFor(sess), user, cmd)
+	if err != nil {
+		s.writeMutationError(w, r, 400, err)
+		return
+	}
+	s.afterMutation(w, r, user, sess, out, nil)
 }
 
 func (s *Server) handleLock(w http.ResponseWriter, r *http.Request, user string, sess *webSession) {
@@ -1400,6 +1823,21 @@ func (s *Server) handleAPISystem(w http.ResponseWriter, r *http.Request, user st
 	s.writeJSON(w, 200, snap.System)
 }
 
+func (s *Server) handleAPITrace(w http.ResponseWriter, r *http.Request, user string, sess *webSession) {
+	vals := requestValues(r)
+	q, err := traceQueryFromValues(vals)
+	if err != nil {
+		s.writeAPIError(w, 400, err)
+		return
+	}
+	res, err := s.engine.WebTrace(user, q)
+	if err != nil {
+		s.writeAPIError(w, 400, err)
+		return
+	}
+	s.writeJSON(w, 200, res)
+}
+
 func (s *Server) handleAPIConfiguration(w http.ResponseWriter, r *http.Request, user string, sess *webSession) {
 	snap, err := s.engine.WebSnapshot(user)
 	if err != nil {
@@ -1409,6 +1847,7 @@ func (s *Server) handleAPIConfiguration(w http.ResponseWriter, r *http.Request, 
 	s.writeJSON(w, 200, map[string]any{
 		"candidate": snap.Candidate, "committed": snap.Committed, "diff": snap.Diff,
 		"candidate_hash": snap.CandidateHash, "committed_hash": snap.CommittedHash,
+		"impact":  snap.Impact,
 		"pending": snap.Pending, "lock_owner": snap.LockOwner,
 		"rbac_enabled": snap.RBACEnabled, "role": snap.Role,
 		"can_edit": roleCanEdit(snap), "can_commit": roleCanCommit(snap),
