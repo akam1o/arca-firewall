@@ -24,6 +24,7 @@ import (
 	"github.com/akam1o/arca-firewall/internal/capture"
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
+	"github.com/akam1o/arca-firewall/internal/dhcp"
 	"github.com/akam1o/arca-firewall/internal/routing"
 	"github.com/akam1o/arca-firewall/internal/snmp"
 	"github.com/akam1o/arca-firewall/internal/suricata"
@@ -112,6 +113,7 @@ type Engine struct {
 	RoutingError               string
 	RouteChangesTotal          uint64
 	WANMonitor                 *routing.WANMonitor
+	DHCPRuntime                *dhcp.Runtime
 	WANProber                  func(config.WANLink) error
 	WANError                   string
 	lastWANSignature           string
@@ -141,6 +143,7 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 		ThreatFeeds:          map[string]*ThreatFeedState{},
 		RouteTable:           routing.NewRouteTable(),
 		WANMonitor:           routing.NewWANMonitor(),
+		DHCPRuntime:          dhcp.NewRuntime(),
 	}
 	if e.RescuePath == "" {
 		e.RescuePath = filepath.Join(filepath.Dir(statePath), "rescue.json")
@@ -2004,11 +2007,17 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		}
 	}
 	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] != "|" {
-		sub, err := resolveToken(tokens[2], "status", "events", "telemetry", "commit", "audit")
+		sub, err := resolveToken(tokens[2], "status", "events", "telemetry", "commit", "audit", "dhcp", "router-advertisement")
 		if err != nil {
 			return "", fmt.Errorf("unknown show system command: %v", err)
 		}
 		tokens[2] = sub
+	}
+	if len(tokens) == 3 && tokens[1] == "system" && tokens[2] == "dhcp" {
+		return e.showDHCPLocked()
+	}
+	if len(tokens) == 3 && tokens[1] == "system" && tokens[2] == "router-advertisement" {
+		return e.showRouterAdvertisementLocked()
 	}
 	if len(tokens) == 1 || (len(tokens) == 2 && tokens[1] == "configuration") {
 		if mode == "configure" {
@@ -3506,6 +3515,11 @@ const helpText = `Commands:
   show system commit                list configuration revisions
   show system audit [limit N]       list audit log entries
   set system rbac enabled <on|off> | default-role <role> | user <name> role <read-only|operator|admin>
+  set system services dhcp server <name> interface <iface> pool <start>-<end> gateway <ip> [dns <ip>] [netmask <ip>] [lease-time <s>] [server-id <ip>]
+  set system services dhcp relay <name> interface <iface> server <ip> [address <ip>] [option82 <on|off>]
+  set system services dhcp client <name> interface <iface> [hostname <name>] [renew-time <s>]
+  set system services dhcpv6-pd client <name> interface <iface> [prefix-length <n>] [renew-time <s>]
+  set system services router-advertisement <iface> [pd-client <name>] [prefix-length <n>] [lifetime <s>] [valid-lifetime <s>] [preferred-lifetime <s>] [managed] [other-config]
   save <file>                       save configuration as set commands (CLI command)
   backup                            export committed configuration as JSON backup
   capture interface|zone ... file <name>  export a scoped, size-limited PCAP to the capture directory
@@ -3527,6 +3541,8 @@ const helpText = `Commands:
   show route [terse|<prefix>]       configured/learned routes with next-hop, interface and zone
   show bgp summary                  configured BGP neighbors
   show system telemetry             IPFIX/Syslog exporter configuration
+  show system dhcp                  DHCPv4 server/relay/client and DHCPv6-PD status
+  show system router-advertisement  IPv6 router advertisements and delegated prefixes
   show security nat                 NAT rules, translation attempts and failures
   show security ike                 IKE proposals, policies and gateways
   show security ipsec               IPsec profiles and IKEv2 SA status

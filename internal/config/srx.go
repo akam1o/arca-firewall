@@ -1091,6 +1091,7 @@ func (c Config) RenderSet() string {
 	b.WriteString(c.RenderRBACSet())
 	b.WriteString(c.RenderAuthSet())
 	b.WriteString(c.RenderSNMPSet())
+	b.WriteString(c.RenderServicesSet())
 	b.WriteString(c.RenderBridgeDomainSet())
 	zones := append([]string(nil), c.Zones...)
 	sort.Strings(zones)

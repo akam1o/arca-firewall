@@ -72,6 +72,7 @@ type Config struct {
 	Suricata            SuricataConfig                 `json:"suricata"`
 	ThreatFeeds         map[string]ThreatFeed          `json:"threat_feeds,omitempty"`
 	PolicyTests         map[string]PolicyTest          `json:"policy_tests,omitempty"`
+	Services            *ServicesConfig                `json:"services,omitempty"`
 	Routing             *RoutingConfig                 `json:"routing,omitempty"`
 	Management          *ManagementConfig              `json:"management,omitempty"`
 	Policies            []Policy                       `json:"policies,omitempty"`
@@ -396,6 +397,9 @@ func (c *Config) EnsureDefaults() {
 	if c.PolicyTests == nil {
 		c.PolicyTests = map[string]PolicyTest{}
 	}
+	if c.Services != nil {
+		c.ensureServices()
+	}
 }
 
 // Clone returns a deep copy of the configuration.
@@ -547,6 +551,46 @@ func (c Config) Clone() Config {
 	out.PolicyTests = make(map[string]PolicyTest, len(c.PolicyTests))
 	for k, v := range c.PolicyTests {
 		out.PolicyTests[k] = v
+	}
+	if c.Services != nil {
+		s := &ServicesConfig{
+			DHCPServers:          make(map[string]*DHCPServerConfig, len(c.Services.DHCPServers)),
+			DHCPRelays:           make(map[string]*DHCPRelayConfig, len(c.Services.DHCPRelays)),
+			DHCPClients:          make(map[string]*DHCPClientConfig, len(c.Services.DHCPClients)),
+			DHCPv6PDClients:      make(map[string]*DHCPv6PDClientConfig, len(c.Services.DHCPv6PDClients)),
+			RouterAdvertisements: make(map[string]*RouterAdvertisementConfig, len(c.Services.RouterAdvertisements)),
+		}
+		for k, v := range c.Services.DHCPServers {
+			if v != nil {
+				cp := *v
+				s.DHCPServers[k] = &cp
+			}
+		}
+		for k, v := range c.Services.DHCPRelays {
+			if v != nil {
+				cp := *v
+				s.DHCPRelays[k] = &cp
+			}
+		}
+		for k, v := range c.Services.DHCPClients {
+			if v != nil {
+				cp := *v
+				s.DHCPClients[k] = &cp
+			}
+		}
+		for k, v := range c.Services.DHCPv6PDClients {
+			if v != nil {
+				cp := *v
+				s.DHCPv6PDClients[k] = &cp
+			}
+		}
+		for k, v := range c.Services.RouterAdvertisements {
+			if v != nil {
+				cp := *v
+				s.RouterAdvertisements[k] = &cp
+			}
+		}
+		out.Services = s
 	}
 	if c.Routing != nil {
 		r := *c.Routing
@@ -1112,6 +1156,9 @@ func (c Config) Validate() error {
 	if err := c.validatePolicyTests(); err != nil {
 		return err
 	}
+	if err := c.validateServices(); err != nil {
+		return err
+	}
 	if err := c.validateThreatFeeds(); err != nil {
 		return err
 	}
@@ -1375,6 +1422,7 @@ func (c *Config) Normalize() {
 	normalizeSuricataConfig(&c.Suricata)
 	c.normalizeThreatFeeds()
 	c.normalizePolicyTests()
+	c.normalizeServices()
 	c.normalizeRouting()
 	c.normalizeRoutingSyntax()
 	for name, entries := range c.AddressBooks {
@@ -1557,7 +1605,7 @@ func (c *Config) Set(args []string) error {
 		return c.setBridgeDomain(args[1:])
 	case "system":
 		if len(args) >= 2 {
-			kw, err := resolveKeyword(args[1], "hostname", "rbac", "auth", "snmp")
+			kw, err := resolveKeyword(args[1], "hostname", "rbac", "auth", "snmp", "services")
 			if err == nil && kw == "rbac" {
 				return c.setSystemRBAC(args[2:])
 			}
@@ -1567,12 +1615,15 @@ func (c *Config) Set(args []string) error {
 			if err == nil && kw == "snmp" {
 				return c.setSystemSNMP(args[2:])
 			}
+			if err == nil && kw == "services" {
+				return c.setSystemServices(args[2:])
+			}
 			if len(args) == 3 && kw == "hostname" {
 				c.Hostname = args[2]
 				return nil
 			}
 		}
-		return fmt.Errorf("usage: set system hostname <name> | rbac ... | auth ...")
+		return fmt.Errorf("usage: set system hostname <name> | rbac ... | auth ... | snmp ... | services ...")
 	case "zone":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: set zone <zone>")
@@ -2203,7 +2254,7 @@ func (c *Config) Delete(args []string) error {
 		return c.deleteBridgeDomain(args[1:])
 	case "system":
 		if len(args) >= 2 {
-			kw, err := resolveKeyword(args[1], "hostname", "rbac", "auth", "snmp")
+			kw, err := resolveKeyword(args[1], "hostname", "rbac", "auth", "snmp", "services")
 			if err == nil && kw == "rbac" {
 				return c.deleteSystemRBAC(args[2:])
 			}
@@ -2213,12 +2264,15 @@ func (c *Config) Delete(args []string) error {
 			if err == nil && kw == "snmp" {
 				return c.deleteSystemSNMP(args[2:])
 			}
+			if err == nil && kw == "services" {
+				return c.deleteSystemServices(args[2:])
+			}
 			if len(args) == 2 && kw == "hostname" {
 				c.Hostname = ""
 				return nil
 			}
 		}
-		return fmt.Errorf("usage: delete system hostname | rbac ... | auth ...")
+		return fmt.Errorf("usage: delete system hostname | rbac ... | auth ... | snmp ... | services ...")
 	case "zone":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: delete zone <zone>")
@@ -2547,6 +2601,7 @@ func (c Config) Render() string {
 	}
 	c.renderAuthHuman(&b)
 	c.renderSNMPHuman(&b)
+	c.renderServicesHuman(&b)
 	b.WriteString("}\n")
 	c.renderBridgeDomainsHuman(&b)
 	if c.Management != nil && len(c.Management.AllowedSources) > 0 {

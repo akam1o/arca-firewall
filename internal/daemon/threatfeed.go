@@ -147,6 +147,7 @@ func (e *Engine) syncRuntimeLocked() {
 		e.Logger.Printf("suricata sync flow blocks: %v", err)
 	}
 	e.syncSNMPLocked()
+	e.syncDHCPRuntimeLocked()
 	e.pollWANLocked()
 }
 

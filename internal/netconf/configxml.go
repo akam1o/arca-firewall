@@ -54,6 +54,7 @@ type XMLConfig struct {
 	Suricata            XMLSuricata            `xml:"suricata"`
 	ThreatFeeds         XMLThreatFeeds         `xml:"threat-feeds"`
 	PolicyTests         XMLPolicyTests         `xml:"policy-tests"`
+	Services            *XMLServices           `xml:"services,omitempty"`
 	Routing             *XMLRouting            `xml:"routing,omitempty"`
 	Management          *XMLManagement         `xml:"management,omitempty"`
 	Flow                XMLFlow                `xml:"flow"`
@@ -61,6 +62,54 @@ type XMLConfig struct {
 
 type XMLManagement struct {
 	AllowedSources []string `xml:"allowed-source"`
+}
+
+type XMLDHCPServer struct {
+	Name      string `xml:"name,attr"`
+	Interface string `xml:"interface,attr"`
+	PoolStart string `xml:"pool-start,attr"`
+	PoolEnd   string `xml:"pool-end,attr"`
+	Gateway   string `xml:"gateway,attr"`
+	DNS       string `xml:"dns,attr,omitempty"`
+	Netmask   string `xml:"netmask,attr,omitempty"`
+	ServerID  string `xml:"server-id,attr,omitempty"`
+	LeaseTime int    `xml:"lease-time,attr,omitempty"`
+}
+type XMLDHCPRelay struct {
+	Name      string `xml:"name,attr"`
+	Interface string `xml:"interface,attr"`
+	Server    string `xml:"server,attr"`
+	Address   string `xml:"address,attr,omitempty"`
+	Option82  bool   `xml:"option82,attr,omitempty"`
+}
+type XMLDHCPClient struct {
+	Name      string `xml:"name,attr"`
+	Interface string `xml:"interface,attr"`
+	Hostname  string `xml:"hostname,attr,omitempty"`
+	RenewTime int    `xml:"renew-time,attr,omitempty"`
+}
+type XMLDHCPv6PDClient struct {
+	Name         string `xml:"name,attr"`
+	Interface    string `xml:"interface,attr"`
+	PrefixLength int    `xml:"prefix-length,attr,omitempty"`
+	RenewTime    int    `xml:"renew-time,attr,omitempty"`
+}
+type XMLRouterAdvertisement struct {
+	Interface         string `xml:"interface,attr"`
+	PDClient          string `xml:"pd-client,attr,omitempty"`
+	PrefixLength      int    `xml:"prefix-length,attr,omitempty"`
+	Lifetime          int    `xml:"lifetime,attr,omitempty"`
+	ValidLifetime     int    `xml:"valid-lifetime,attr,omitempty"`
+	PreferredLifetime int    `xml:"preferred-lifetime,attr,omitempty"`
+	Managed           bool   `xml:"managed,attr,omitempty"`
+	OtherConfig       bool   `xml:"other-config,attr,omitempty"`
+}
+type XMLServices struct {
+	DHCPServers          []XMLDHCPServer          `xml:"dhcp-server,omitempty"`
+	DHCPRelays           []XMLDHCPRelay           `xml:"dhcp-relay,omitempty"`
+	DHCPClients          []XMLDHCPClient          `xml:"dhcp-client,omitempty"`
+	DHCPv6PDClients      []XMLDHCPv6PDClient      `xml:"dhcpv6-pd-client,omitempty"`
+	RouterAdvertisements []XMLRouterAdvertisement `xml:"router-advertisement,omitempty"`
 }
 
 type XMLSuricata struct {
@@ -1224,6 +1273,40 @@ func ConfigToXML(c config.Config) XMLConfig {
 		t := c.PolicyTests[name]
 		x.PolicyTests.Test = append(x.PolicyTests.Test, XMLPolicyTest{Name: name, FromZone: t.FromZone, ToZone: t.ToZone, Protocol: t.Protocol, Source: t.Source, Destination: t.Destination, DestinationPort: t.DestinationPort, Expect: t.Expect, Description: t.Description})
 	}
+	if c.Services != nil {
+		xs := &XMLServices{}
+		for _, name := range sortedMapKeysGeneric(c.Services.DHCPServers) {
+			srv := c.Services.DHCPServers[name]
+			if srv != nil {
+				xs.DHCPServers = append(xs.DHCPServers, XMLDHCPServer{Name: name, Interface: srv.Interface, PoolStart: srv.PoolStart, PoolEnd: srv.PoolEnd, Gateway: srv.Gateway, DNS: srv.DNS, Netmask: srv.Netmask, ServerID: srv.ServerID, LeaseTime: srv.LeaseTime})
+			}
+		}
+		for _, name := range sortedMapKeysGeneric(c.Services.DHCPRelays) {
+			r := c.Services.DHCPRelays[name]
+			if r != nil {
+				xs.DHCPRelays = append(xs.DHCPRelays, XMLDHCPRelay{Name: name, Interface: r.Interface, Server: r.Server, Address: r.Address, Option82: r.Option82})
+			}
+		}
+		for _, name := range sortedMapKeysGeneric(c.Services.DHCPClients) {
+			cl := c.Services.DHCPClients[name]
+			if cl != nil {
+				xs.DHCPClients = append(xs.DHCPClients, XMLDHCPClient{Name: name, Interface: cl.Interface, Hostname: cl.Hostname, RenewTime: cl.RenewTime})
+			}
+		}
+		for _, name := range sortedMapKeysGeneric(c.Services.DHCPv6PDClients) {
+			cl := c.Services.DHCPv6PDClients[name]
+			if cl != nil {
+				xs.DHCPv6PDClients = append(xs.DHCPv6PDClients, XMLDHCPv6PDClient{Name: name, Interface: cl.Interface, PrefixLength: cl.PrefixLength, RenewTime: cl.RenewTime})
+			}
+		}
+		for _, iface := range sortedMapKeysGeneric(c.Services.RouterAdvertisements) {
+			ra := c.Services.RouterAdvertisements[iface]
+			if ra != nil {
+				xs.RouterAdvertisements = append(xs.RouterAdvertisements, XMLRouterAdvertisement{Interface: iface, PDClient: ra.PDClient, PrefixLength: ra.PrefixLength, Lifetime: ra.Lifetime, ValidLifetime: ra.ValidLifetime, PreferredLifetime: ra.PreferredLifetime, Managed: ra.Managed, OtherConfig: ra.OtherConfig})
+			}
+		}
+		x.Services = xs
+	}
 	if c.Routing != nil {
 		r := c.Routing
 		xr := &XMLRouting{FRR: XMLFRR{Enabled: r.FRR.Enabled, ConfigFile: r.FRR.ConfigFile, ReloadCommand: r.FRR.ReloadCommand, DisableRouteSync: r.FRR.DisableRouteSync}, RouterID: r.RouterID}
@@ -1605,6 +1688,40 @@ func ConfigFromXML(x XMLConfig) config.Config {
 		for _, t := range x.PolicyTests.Test {
 			c.PolicyTests[t.Name] = config.PolicyTest{FromZone: t.FromZone, ToZone: t.ToZone, Protocol: t.Protocol, Source: t.Source, Destination: t.Destination, DestinationPort: t.DestinationPort, Expect: t.Expect, Description: t.Description}
 		}
+	}
+	if x.Services != nil {
+		svc := &config.ServicesConfig{}
+		if len(x.Services.DHCPServers) > 0 {
+			svc.DHCPServers = map[string]*config.DHCPServerConfig{}
+			for _, s := range x.Services.DHCPServers {
+				svc.DHCPServers[s.Name] = &config.DHCPServerConfig{Interface: s.Interface, PoolStart: s.PoolStart, PoolEnd: s.PoolEnd, Gateway: s.Gateway, DNS: s.DNS, Netmask: s.Netmask, ServerID: s.ServerID, LeaseTime: s.LeaseTime}
+			}
+		}
+		if len(x.Services.DHCPRelays) > 0 {
+			svc.DHCPRelays = map[string]*config.DHCPRelayConfig{}
+			for _, r := range x.Services.DHCPRelays {
+				svc.DHCPRelays[r.Name] = &config.DHCPRelayConfig{Interface: r.Interface, Server: r.Server, Address: r.Address, Option82: r.Option82}
+			}
+		}
+		if len(x.Services.DHCPClients) > 0 {
+			svc.DHCPClients = map[string]*config.DHCPClientConfig{}
+			for _, cl := range x.Services.DHCPClients {
+				svc.DHCPClients[cl.Name] = &config.DHCPClientConfig{Interface: cl.Interface, Hostname: cl.Hostname, RenewTime: cl.RenewTime}
+			}
+		}
+		if len(x.Services.DHCPv6PDClients) > 0 {
+			svc.DHCPv6PDClients = map[string]*config.DHCPv6PDClientConfig{}
+			for _, cl := range x.Services.DHCPv6PDClients {
+				svc.DHCPv6PDClients[cl.Name] = &config.DHCPv6PDClientConfig{Interface: cl.Interface, PrefixLength: cl.PrefixLength, RenewTime: cl.RenewTime}
+			}
+		}
+		if len(x.Services.RouterAdvertisements) > 0 {
+			svc.RouterAdvertisements = map[string]*config.RouterAdvertisementConfig{}
+			for _, ra := range x.Services.RouterAdvertisements {
+				svc.RouterAdvertisements[ra.Interface] = &config.RouterAdvertisementConfig{PDClient: ra.PDClient, PrefixLength: ra.PrefixLength, Lifetime: ra.Lifetime, ValidLifetime: ra.ValidLifetime, PreferredLifetime: ra.PreferredLifetime, Managed: ra.Managed, OtherConfig: ra.OtherConfig}
+			}
+		}
+		c.Services = svc
 	}
 	if x.Routing != nil {
 		r := &config.RoutingConfig{FRR: config.FRRConfig{Enabled: x.Routing.FRR.Enabled, ConfigFile: x.Routing.FRR.ConfigFile, ReloadCommand: x.Routing.FRR.ReloadCommand, DisableRouteSync: x.Routing.FRR.DisableRouteSync}, RouterID: x.Routing.RouterID}
