@@ -100,13 +100,13 @@ func resolveRole(cfg config.Config, user string, groups []string, users, groupRo
 // ScopeForAction maps a CLI/API action to the token scope that permits it.
 func ScopeForAction(action string) string {
 	switch action {
-	case "show", "run", "help", "backup", "exit", "quit", "save":
+	case "show", "run", "help", "exit", "quit", "save":
 		return "read"
-	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "load", "rollback", "validate":
+	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "load", "rollback", "validate", "request":
 		return "configure"
 	case "commit":
 		return "commit"
-	case "restore":
+	case "restore", "backup":
 		return "restore"
 	default:
 		return "configure"

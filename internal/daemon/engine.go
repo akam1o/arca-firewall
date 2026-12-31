@@ -53,6 +53,7 @@ type Engine struct {
 	mu         sync.Mutex
 	ConfigPath string
 	StatePath  string
+	RescuePath string
 	HookDir    string
 	DP         dataplane.DataPlane
 	Logger     *log.Logger
@@ -140,6 +141,9 @@ func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, lo
 		ThreatFeeds:          map[string]*ThreatFeedState{},
 		RouteTable:           routing.NewRouteTable(),
 		WANMonitor:           routing.NewWANMonitor(),
+	}
+	if e.RescuePath == "" {
+		e.RescuePath = filepath.Join(filepath.Dir(statePath), "rescue.json")
 	}
 	e.externalIdentities = map[string]externalIdentity{}
 	e.authSvc = auth.NewService(e.ConfigForSync)
@@ -1505,7 +1509,7 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 	}
 	cmd, err := resolveToken(tokens[0], "help", "configure", "exit", "show", "run",
 		"set", "delete", "activate", "deactivate", "insert", "rename", "commit",
-		"rollback", "backup", "capture", "support-bundle")
+		"rollback", "backup", "capture", "support-bundle", "request")
 	if err != nil {
 		return "", fmt.Errorf("unknown command %q (try 'help'): %v", tokens[0], err)
 	}
@@ -1515,7 +1519,7 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 	action := tokens[0]
 	audit := false
 	switch action {
-	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "commit", "rollback", "capture", "support-bundle":
+	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "commit", "rollback", "capture", "support-bundle", "request":
 		audit = true
 	}
 	if err := e.authorizeLocked(author, action); err != nil {
@@ -1665,6 +1669,8 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 		return e.rollbackCommandLocked(tokens)
 	case "backup":
 		return e.backupLocked()
+	case "request":
+		return e.requestCommandLocked(tokens)
 	case "capture":
 		return e.captureLocked(tokens[1:])
 	case "support-bundle":
@@ -2007,11 +2013,11 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	if len(tokens) == 1 || (len(tokens) == 2 && tokens[1] == "configuration") {
 		if mode == "configure" {
 			if len(ctx) > 0 {
-				return e.Candidate.RenderSubtree(ctx), nil
+				return redactSecrets(e.Candidate.RenderSubtree(ctx)), nil
 			}
-			return e.Candidate.Render(), nil
+			return redactSecrets(e.Candidate.Render()), nil
 		}
-		return e.activeConfigLocked().Render(), nil
+		return redactSecrets(e.activeConfigLocked().Render()), nil
 	}
 	if len(tokens) >= 5 && tokens[1] == "|" && tokens[2] == "compare" && tokens[3] == "rollback" {
 		n, err := strconv.Atoi(tokens[4])
@@ -2026,7 +2032,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		if diff == "" {
 			return "No changes.", nil
 		}
-		return diff, nil
+		return redactSecrets(diff), nil
 	}
 	if len(tokens) >= 4 && tokens[1] == "compare" && tokens[2] == "rollback" {
 		n, err := strconv.Atoi(tokens[3])
@@ -2041,39 +2047,39 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		if diff == "" {
 			return "No changes.", nil
 		}
-		return diff, nil
+		return redactSecrets(diff), nil
 	}
 	if len(tokens) >= 2 && tokens[1] == "|" && len(tokens) == 3 && tokens[2] == "compare" {
 		diff := config.Diff(e.Committed, e.Candidate)
 		if diff == "" {
 			return "No changes.", nil
 		}
-		return diff, nil
+		return redactSecrets(diff), nil
 	}
 	if len(tokens) == 2 && tokens[1] == "compare" {
 		diff := config.Diff(e.Committed, e.Candidate)
 		if diff == "" {
 			return "No changes.", nil
 		}
-		return diff, nil
+		return redactSecrets(diff), nil
 	}
 	if len(tokens) >= 4 && tokens[1] == "|" && tokens[2] == "display" && tokens[3] == "set" {
 		if mode == "configure" {
 			if len(ctx) > 0 {
-				return e.Candidate.RenderSetSubtree(ctx), nil
+				return redactSecrets(e.Candidate.RenderSetSubtree(ctx)), nil
 			}
-			return e.Candidate.RenderSet(), nil
+			return redactSecrets(e.Candidate.RenderSet()), nil
 		}
-		return e.activeConfigLocked().RenderSet(), nil
+		return redactSecrets(e.activeConfigLocked().RenderSet()), nil
 	}
 	if len(tokens) >= 5 && tokens[1] == "configuration" && tokens[2] == "|" && tokens[3] == "display" && tokens[4] == "set" {
 		if mode == "configure" {
 			if len(ctx) > 0 {
-				return e.Candidate.RenderSetSubtree(ctx), nil
+				return redactSecrets(e.Candidate.RenderSetSubtree(ctx)), nil
 			}
-			return e.Candidate.RenderSet(), nil
+			return redactSecrets(e.Candidate.RenderSet()), nil
 		}
-		return e.activeConfigLocked().RenderSet(), nil
+		return redactSecrets(e.activeConfigLocked().RenderSet()), nil
 	}
 	if len(tokens) >= 2 && tokens[1] == "interfaces" {
 		return e.showInterfacesLocked(mode, tokens[2:])
@@ -3340,6 +3346,9 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 }
 
 func (e *Engine) rollbackCommandLocked(tokens []string) (string, error) {
+	if len(tokens) == 2 && strings.EqualFold(tokens[1], "rescue") {
+		return e.rescueRollbackLocked()
+	}
 	if len(tokens) >= 2 {
 		n, err := strconv.Atoi(tokens[1])
 		if err != nil || n < 0 {
@@ -3446,7 +3455,8 @@ const helpText = `Commands:
   commit confirmed <minutes>        apply candidate, roll back unless confirmed in time
   commit and-quit                   apply candidate and leave configuration mode on success
   commit comment <text>             commit with a history comment
-  rollback [0|N]                    discard candidate changes or load revision N as candidate
+  rollback [0|N|rescue]             discard candidate changes or load revision N/rescue as candidate
+  request system configuration rescue save  save committed configuration as rescue
   show | compare rollback <N>       diff candidate against revision N (0=committed, 1=previous)
   show system commit                list configuration revisions
   show system audit [limit N]       list audit log entries

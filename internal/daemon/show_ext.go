@@ -730,6 +730,7 @@ func (e *Engine) showStructuredLocked(tokens []string, mode string, ctx []string
 		if mode == "configure" {
 			cfg = e.Candidate
 		}
+		cfg = cfg.RedactedClone()
 		if format == "json" {
 			data, err := cfg.Marshal()
 			if err != nil {

@@ -248,6 +248,7 @@ func operationalCommands() []Candidate {
 		c("show", "show status and configuration"),
 		c("backup", "export configuration backup"),
 		c("restore", "restore configuration backup"),
+		c("request", "system requests (rescue configuration)"),
 		c("capture", "export a scoped, size-limited PCAP"),
 		c("support-bundle", "export a sanitized support bundle"),
 		c("help", "command help"),
@@ -289,7 +290,26 @@ func completeTokens(tokens []string, mode string, dyn Dynamic) []Candidate {
 			return completeShow(tokens[2:], dyn)
 		}
 		return nil
-	case "backup", "restore", "save", "help", "exit", "quit", "up", "top", "rollback", "configure":
+	case "request":
+		if len(tokens) == 1 {
+			return list(c("system", "system requests"))
+		}
+		if len(tokens) == 2 && tokens[1] == "system" {
+			return list(c("configuration", "configuration requests"))
+		}
+		if len(tokens) == 3 && tokens[1] == "system" && tokens[2] == "configuration" {
+			return list(c("rescue", "rescue configuration"))
+		}
+		if len(tokens) == 4 && tokens[1] == "system" && tokens[2] == "configuration" && tokens[3] == "rescue" {
+			return list(c("save", "save committed configuration as rescue"))
+		}
+		return nil
+	case "rollback":
+		if len(tokens) == 1 {
+			return list(c("rescue", "load rescue configuration as candidate"))
+		}
+		return nil
+	case "backup", "restore", "save", "help", "exit", "quit", "up", "top", "configure":
 		return nil
 	}
 	return nil

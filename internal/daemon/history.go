@@ -31,7 +31,7 @@ type AuditEntry struct {
 	Detail    string    `json:"detail,omitempty"`
 }
 
-var secretRedactRe = regexp.MustCompile(`(?i)(pre-shared-key|psk|password|passwd|token|secret|community)(\s*[=:]?\s*|\s+)((?:ascii-text\s+|text\s+)?)([^\s]+)`)
+var secretRedactRe = regexp.MustCompile(`(?i)(pre-shared-key|private-key|psk|password|passwd|token|secret|community)(\s*[=:]?\s*|\s+)((?:ascii-text\s+|text\s+)?)([^\s]+)`)
 
 func redactSecrets(s string) string {
 	return secretRedactRe.ReplaceAllString(s, "$1$2$3********")
@@ -99,11 +99,11 @@ func (e *Engine) RecordAudit(author, action, detail string, err error) {
 
 func requiredRoleForAction(action string) string {
 	switch action {
-	case "show", "run", "help", "backup", "exit", "quit", "save":
+	case "show", "run", "help", "exit", "quit", "save":
 		return "read-only"
 	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "load", "rollback", "validate":
 		return "operator"
-	case "commit", "restore":
+	case "commit", "restore", "backup", "request":
 		return "admin"
 	default:
 		return "admin"

@@ -14,7 +14,7 @@ func (e *Engine) GNMIConfig(author string) (config.Config, string, int, error) {
 	if err := e.authorizeLocked(author, "show"); err != nil {
 		return config.Config{}, "", 0, err
 	}
-	return e.Committed.Clone(), candidateHashLocked(e.Committed), e.currentRevisionLocked(), nil
+	return e.Committed.RedactedClone(), candidateHashLocked(e.Committed), e.currentRevisionLocked(), nil
 }
 
 // GNMIApply atomically applies a gNMI mutation to the committed configuration.

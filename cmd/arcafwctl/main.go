@@ -225,7 +225,7 @@ func (c *client) loadContent(action, content, mode string, ctx []string) bool {
 var shellCommands = []string{
 	"configure", "exit", "quit", "help", "backup", "restore", "load", "save",
 	"show", "run", "set", "delete", "activate", "deactivate", "insert", "rename",
-	"commit", "rollback", "edit", "up", "top", "capture", "support-bundle",
+	"commit", "rollback", "request", "edit", "up", "top", "capture", "support-bundle",
 }
 
 type shell struct {

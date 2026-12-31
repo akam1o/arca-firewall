@@ -27,6 +27,7 @@ func main() {
 	socketPath := flag.String("socket", "/run/arca-firewall/arcafw.sock", "Unix socket path")
 	configPath := flag.String("config", "/etc/arca-firewall/config.json", "committed configuration path")
 	statePath := flag.String("state", "/var/lib/arca-firewall/state.json", "persistent state path")
+	rescuePath := flag.String("rescue", "/var/lib/arca-firewall/rescue.json", "rescue configuration path")
 	hookDir := flag.String("hooks-dir", "/run/arca-firewall", "directory for test fault-injection hooks")
 	metricsAddr := flag.String("metrics-addr", "127.0.0.1:9101", "Prometheus metrics HTTP listen address (empty disables)")
 	netconfAddr := flag.String("netconf-addr", "127.0.0.1:830", "NETCONF over SSH listen address (empty disables)")
@@ -57,6 +58,9 @@ func main() {
 		logger.Fatalf("initialize engine: %v", err)
 	}
 	engine.Version = version
+	if *rescuePath != "" {
+		engine.RescuePath = *rescuePath
+	}
 	haCfgForPaths := ha.ConfigFromEnv()
 	engine.IfacesConfPath = haCfgForPaths.IfacesConf
 	defer engine.Close()

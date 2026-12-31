@@ -496,7 +496,7 @@ func marshalConfigXML(c config.Config) (string, error) {
 }
 
 func rpcData(id string, c config.Config) (string, error) {
-	cfgXML, err := marshalConfigXML(c)
+	cfgXML, err := marshalConfigXML(c.RedactedClone())
 	if err != nil {
 		return "", err
 	}
