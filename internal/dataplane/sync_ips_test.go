@@ -15,6 +15,7 @@ func TestRenderVPPConfigSynchronousInlineIPS(t *testing.T) {
 		"set suricata failure-policy drop",
 		"set suricata inspection-timeout 750",
 		"set suricata verdict-socket /run/arca-firewall/verdict.sock",
+		"set suricata verdict-command /usr/local/bin/arca-verdict",
 		"set security policies from-zone inside to-zone outside policy allow-web match protocol tcp destination-port 443",
 		"set security policies from-zone inside to-zone outside policy allow-web then permit inspect",
 		"set security policies from-zone inside to-zone outside policy allow-other match protocol tcp destination-port 80",

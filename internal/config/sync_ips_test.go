@@ -107,6 +107,11 @@ func TestSynchronousInlineIPSSuricataAndPolicyConfig(t *testing.T) {
 	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "verdict-command") {
 		t.Fatalf("command validation: %v", err)
 	}
+	bad = c.Clone()
+	bad.Suricata.VerdictCommand = ""
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "missing IPS evaluator") {
+		t.Fatalf("missing evaluator validation: %v", err)
+	}
 	// Delete inspect and reset new suricata fields.
 	if err := c.ApplyConfigLine("delete security policies from-zone trust to-zone untrust policy allow-web then inspect"); err != nil {
 		t.Fatal(err)
