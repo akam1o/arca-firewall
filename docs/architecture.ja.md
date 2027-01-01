@@ -185,6 +185,13 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## 自動ビルドと配布（v0.49.0）
+
+- GitHub Actions は Go 競合検出テスト、Debian 12/13 の VPP プラグインビルド、
+  パッケージ作成・導入、実 API スモークテストを実行し、タグワークフローがチェックサム、
+  CycloneDX SBOM、ライセンスレビュー、検証報告書、Sigstore 署名をまとめます。
+  [release-automation.ja.md](release-automation.ja.md) を参照してください。
+
 ## 実装・検証範囲の棚卸し（v0.48.26）
 
 - [feature-review.ja.md](feature-review.ja.md) が各機能を設定から観測まで追跡し、

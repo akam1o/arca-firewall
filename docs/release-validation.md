@@ -35,6 +35,8 @@ checks block release):
 - `shell-syntax`, `git-diff-check`
 - `cli-consistency` (shared CLI acceptance tests; optional arca-router
   comparison inside the script)
+- `license-review`, `sbom-generate` (dependency license review and CycloneDX
+  SBOM generation added in v0.49.0)
 
 Optional lab checks (reported, may `SKIP`/`FAIL` without blocking release):
 
@@ -77,3 +79,14 @@ a blocking/failure entry. The local v0.48.7 validation passed this self-test and
 `make release-validation` reported `pass=9 fail=0 skip=3 notrun=0 ready=true`
 (the three optional lab checks skipped on the local host because root/VPP/
 Suricata are unavailable).
+
+
+## v0.49.0 release profile and distribution
+
+`make release-validation` remains the development profile; its JSON
+`checks_passed` reports whether mandatory development checks passed, while
+`release_ready` stays `false` until the release profile (live VPP traffic, HA,
+performance and Debian 12/13 live tests) is implemented and complete. The
+v0.49.0 GitHub Release workflow runs the Debian 12/13 package build/install/VPP
+API smoke matrix and publishes checksums, SBOM, license review, validation
+reports and Sigstore signatures; see [release-automation.md](release-automation.md).

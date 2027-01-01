@@ -31,6 +31,7 @@ scripts/release-validation.sh --version 0.48.7 --report-dir build/validation-rep
 - `cross-build-linux-amd64`
 - `terraform-provider-tests`、`ansible-py-compile`
 - `shell-syntax`、`git-diff-check`
+- `license-review`、`sbom-generate`（v0.49.0 のライセンスレビューと CycloneDX SBOM 生成）
 - `cli-consistency`（共通 CLI 受入試験。スクリプト内で任意の arca-router 比較を実行）
 
 任意のラボチェック（報告対象。`SKIP`／`FAIL` でも公開を阻止しない）:
@@ -56,8 +57,13 @@ scripts/release-validation.sh --version 0.48.7 --report-dir build/validation-rep
   CI で公開を阻止）
 - `validation-report.md`
 
-すべての必須チェックが `PASS` の場合のみ終了コード `0` です。必須の `FAIL`、`SKIP`、
-`NOT RUN`、欠落がある場合は非ゼロで終了し、`release_ready: false` を報告します。
+`checks_passed` は必須の開発チェックがすべて `PASS` の場合のみ `true` となり、その場合に
+終了コード `0` です。必須の `FAIL`、`SKIP`、`NOT RUN`、欠落がある場合は非ゼロで終了します。
+`release_ready` はリリースプロファイル（実 VPP 通信、HA、性能、Debian 12/13 実通信）が
+実装・合格するまで `false` のままです。v0.49.0 の GitHub Release ワークフローは
+Debian 12/13 のパッケージ作成・導入・VPP API スモークマトリクスを実行し、チェックサム、
+SBOM、ライセンスレビュー、検証報告書、Sigstore 署名を公開します。詳細は
+[release-automation.ja.md](release-automation.ja.md) を参照してください。
 
 ## 自己試験
 

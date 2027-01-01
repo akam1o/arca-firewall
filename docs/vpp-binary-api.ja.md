@@ -83,6 +83,15 @@ v0.48.16 では読み取り専用の VPP Binary API 抽象を追加し、GoVPP �
   （VPP ヘッダ、vppctl、GoVPP モジュール、ラボなし）。ローカル証拠は L0 ソースフックと
   L1/L2 Go テストです。ラボスクリプトが合格するまで実通信確認済みとして扱わないでください。
 
+## CI バインディング生成と実 API スモーク（v0.49.0）
+
+- `.github/workflows/validation.yml` と `release.yml` は Debian 12/13 コンテナで
+  `vppapigen` により `arca_fw.api` ヘッダ／JSON を生成し、プラグインをコンパイル、
+  プローブ用 GoVPP バインディングを生成して `scripts/vpp-api-smoke.sh`（プラグイン
+  ロード、API 登録、実統計／セッション／QoS と CLI の照合）を実行します。
+- VPP／GoVPP のないローカルホストでは実チェックは `SKIP` のままです。CI 実行結果は
+  実際のワークフロー実行から記録する必要があります。
+
 ## 検証と制限
 
 - テストはバイナリ／CLI の同等性（件数が同じでもセッション内容が異なる場合の不一致検出を

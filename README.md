@@ -168,6 +168,18 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Automated builds and release distribution (v0.49.0)
+
+- Added Debian 12/13 CI workflows that run Go tests with race detection, build
+  the VPP plugin with generated API/GoVPP bindings, build/install the Debian
+  package and run the live VPP API smoke test.
+- Added GitHub Releases automation (`scripts/release-artifacts.sh`) producing
+  `SHA256SUMS`, `release-manifest.json`, CycloneDX SBOMs, license review and
+  validation reports, with Sigstore signing in CI.
+- Added license review/SBOM scripts, docs and release-validation checks;
+  actual GitHub Actions execution and keyless signing remain `NOT_RUN` locally.
+- Bumped version to `0.49.0`.
+
 ### Implementation and validation review (v0.48.26)
 
 - Added the feature trace and support matrix in
@@ -1190,7 +1202,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.26_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.49.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

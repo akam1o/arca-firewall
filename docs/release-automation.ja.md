@@ -1,0 +1,51 @@
+# 自動ビルドとリリース配布（v0.49.0）
+
+[English](release-automation.md) | 日本語
+
+v0.49.0 では Debian 12／13 向けの CI ビルド・導入確認と、チェックサム、SBOM、
+ライセンスレビュー、検証報告書、Sigstore 署名を公開する GitHub Releases ワークフローを
+追加します。
+
+## CI ワークフロー
+
+- `.github/workflows/validation.yml`（push／pull request）
+  - `go`: `make release-validation-selftest`、`make release-validation`、
+    `go test -race ./...`、ライセンスレビュー、SBOM 生成を実行し、検証報告書と
+    リリースメタデータを成果物として保存します。
+  - `vpp`: Debian `bookworm`（12）と `trixie`（13）コンテナのマトリクスです。
+    VPP 26.10 を導入し、`vppapigen` で `arca_fw.api` の C ヘッダ／JSON を生成して
+    `arca_fw_plugin.so` をコンパイルし、生成 Go バインディングで GoVPP プローブを
+    ビルドします。Debian パッケージを作成・導入し、導入プラグインを確認後、VPP API
+    スモークテスト（プラグインロード、API メッセージ登録、実 GoVPP による統計／
+    セッション／QoS と CLI の照合）を実行して候補パッケージを保存します。
+- `.github/workflows/release.yml`（タグ `v*`）
+  - `validate`: 開発検証、競合検出、ライセンスレビュー、SBOM。
+  - `package`: 上記と同じ Debian 12／13 マトリクスのビルド・導入・スモークテスト。
+  - `publish`: `scripts/release-artifacts.sh` でリリース成果物をまとめ、各成果物を
+    キーレス Sigstore（`cosign sign-blob --bundle`、OIDC `id-token: write`）で署名し、
+    GitHub Release を作成します。
+
+## リリース成果物
+
+`scripts/release-artifacts.sh --artifacts-dir <dir> --version <v> --report-dir <dir> --output-dir <dir> [--sign]`
+は次を生成します。
+
+- Debian パッケージ `arca-firewall_<version>_amd64.deb`
+- `SHA256SUMS` と `release-manifest.json`（名前、サイズ、SHA-256）
+- `sbom.cdx.json`（CycloneDX 1.5）と `sbom-terraform-provider.cdx.json`
+- `license-review.md`
+- `validation-report.json`、`.xml`、`.md`
+- `--sign` 指定時: 各成果物の `<asset>.sigstore.json` バンドル
+
+ローカルホストには VPP／GoVPP ラボがなく、GitHub Actions やキーレス署名も実行できない
+ため、ローカル検証はスクリプト構文、チェックサム／マニフェスト／SBOM 生成、文書・
+ワークフローテスト、`make release-validation` までです。実際の Debian 12／13 CI 実行と
+Sigstore 署名はタグの GitHub Actions 実行で確認する必要があり、ローカルでは合格と
+主張せず NOT_RUN と記録します。
+
+## パッケージングとライセンスレビュー
+
+- `make deb` はビルド済み VPP プラグインと `packaging/debian/` のメタデータで Debian
+  パッケージを作成します。
+- `scripts/license-review.sh` と `docs/license-review.md` が依存ライセンスを記録します。
+  プロジェクト自体のライセンスファイルは保守担当者が別途選択する必要があります。

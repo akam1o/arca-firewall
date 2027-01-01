@@ -205,6 +205,13 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Automated builds and distribution (v0.49.0)
+
+- GitHub Actions runs Go race tests, Debian 12/13 VPP plugin builds,
+  package build/install and live API smoke tests; the tag workflow assembles
+  checksums, CycloneDX SBOMs, license review, validation reports and Sigstore
+  signatures; see [release-automation.md](release-automation.md).
+
 ## Implementation and validation review (v0.48.26)
 
 - [feature-review.md](feature-review.md) traces each feature from configuration

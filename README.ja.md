@@ -149,6 +149,18 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### 自動ビルドとリリース配布（v0.49.0）
+
+- Debian 12／13 の CI ワークフローで、競合検出付き Go テスト、生成 API／GoVPP
+  バインディングによる VPP プラグインビルド、Debian パッケージの作成・導入、実 VPP
+  API スモークテストを実行するようにしました。
+- GitHub Releases 自動化（`scripts/release-artifacts.sh`）を追加し、`SHA256SUMS`、
+  `release-manifest.json`、CycloneDX SBOM、ライセンスレビュー、検証報告書を生成し、
+  CI で Sigstore 署名を行います。
+- ライセンスレビュー／SBOM スクリプト、文書、リリース検証チェックを追加しました。
+  実際の GitHub Actions 実行とキーレス署名はローカルでは `NOT_RUN` です。
+- バージョンを `0.49.0` に更新しました。
+
 ### 実装・検証範囲の棚卸し（v0.48.26）
 
 - v0.49.1 の機能対応表向けに、設定入力・検証／適用・観測・検証区分・未接続箇所・
@@ -1096,7 +1108,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.26_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.49.0_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

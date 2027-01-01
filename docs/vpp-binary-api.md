@@ -89,6 +89,15 @@ snapshots used by arca-firewall.
   GoVPP module or lab). Local evidence is L0 source hooks and L1/L2 Go tests.
   Do not treat this feature as live-verified until the lab script passes.
 
+## CI binding generation and live API smoke (v0.49.0)
+
+- `.github/workflows/validation.yml` and `release.yml` run on Debian 12/13
+  containers, generate `arca_fw.api` headers/JSON with `vppapigen`, compile the
+  plugin, generate GoVPP bindings for the probe and run `scripts/vpp-api-smoke.sh`
+  (plugin load, API registration, live stats/session/QoS comparison with CLI).
+- Local hosts without VPP/GoVPP still report the live checks as `SKIP`; CI
+  execution results must be recorded from the actual workflow run.
+
 ## Verification and limitations
 
 - Tests verify binary/CLI equivalence (including mismatch detection when counts
