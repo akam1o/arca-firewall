@@ -54,7 +54,7 @@ jobs:
           set -euo pipefail
           export DEBIAN_FRONTEND=noninteractive
           apt-get update
-          apt-get install -y git ca-certificates curl build-essential python3-ply dpkg-dev
+          apt-get install -y git ca-certificates curl build-essential python3-ply dpkg-dev procps
           # FD.io publishes the VPP 26.10 packages for Debian 12 (bookworm) and the
           # repository metadata uses a SHA-1 legacy signature rejected by Debian 13
           # sqv. Use the bookworm suite in this disposable CI container with
