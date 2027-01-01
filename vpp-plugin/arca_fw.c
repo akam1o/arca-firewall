@@ -196,6 +196,7 @@ typedef struct {
 #define ARCA_MAX_QOS_CLASSIFIERS 128
 #define ARCA_VERDICT_QUEUE_MAX 256
 #define ARCA_VERDICT_CACHE_MAX 1024
+#define ARCA_VERDICT_WORKERS 4
 #define ARCA_IPS_BUFFER_MAX_PACKETS 64
 #define ARCA_IPS_BUFFER_MAX_BYTES 262144
 
@@ -394,7 +395,7 @@ typedef struct {
   int verdict_q_count;
   arca_verdict_cache_t verdict_cache[ARCA_VERDICT_CACHE_MAX];
   int verdict_cache_next;
-  pthread_t verdict_thread;
+  pthread_t verdict_threads[ARCA_VERDICT_WORKERS];
   pthread_mutex_t verdict_mu;
   pthread_cond_t verdict_cv;
   int verdict_thread_started;
@@ -5132,7 +5133,12 @@ arca_fw_init (vlib_main_t *vm)
   clib_spinlock_init (&fw_main.qos_lock);
   pthread_mutex_init (&fw_main.verdict_mu, NULL);
   pthread_cond_init (&fw_main.verdict_cv, NULL);
-  if (pthread_create (&fw_main.verdict_thread, NULL, arca_verdict_worker, NULL) == 0)
+  int verdict_workers_started = 0;
+  for (int vi = 0; vi < ARCA_VERDICT_WORKERS; vi++) {
+    if (pthread_create (&fw_main.verdict_threads[vi], NULL, arca_verdict_worker, NULL) == 0)
+      verdict_workers_started++;
+  }
+  if (verdict_workers_started > 0)
     fw_main.verdict_thread_started = 1;
   fw_main.vm = vm;
   fw_main.session_limit = 100000;

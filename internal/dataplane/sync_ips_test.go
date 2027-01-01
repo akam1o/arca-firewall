@@ -109,3 +109,19 @@ func TestFirstPacketBufferPluginHooks(t *testing.T) {
 		}
 	}
 }
+
+func TestParallelInlineVerdictWorkersPluginHooks(t *testing.T) {
+	data, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	for _, want := range []string{
+		"ARCA_VERDICT_WORKERS 4", "verdict_threads[ARCA_VERDICT_WORKERS]",
+		"verdict_workers_started", "pthread_create (&fw_main.verdict_threads[vi]",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("vpp-plugin/arca_fw.c missing parallel verdict hook %q", want)
+		}
+	}
+}

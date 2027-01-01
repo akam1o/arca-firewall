@@ -31,6 +31,7 @@ type AsyncVerdictQueue struct {
 	timeout     time.Duration
 	failureDrop bool
 	evaluator   VerdictEvaluator
+	workers     int
 	ttl         time.Duration
 	now         func() time.Time
 
@@ -63,10 +64,21 @@ type AsyncQueueStats struct {
 	CacheSize  int
 }
 
-// NewAsyncVerdictQueue creates and starts a bounded asynchronous verdict queue.
+// NewAsyncVerdictQueue creates and starts a bounded asynchronous verdict queue
+// with one worker.
 func NewAsyncVerdictQueue(capacity int, timeout time.Duration, failureDrop bool, evaluator VerdictEvaluator) *AsyncVerdictQueue {
+	return NewAsyncVerdictQueueWithWorkers(capacity, 1, timeout, failureDrop, evaluator)
+}
+
+// NewAsyncVerdictQueueWithWorkers creates a bounded asynchronous verdict queue
+// with workers background evaluators. workers <= 0 models worker startup
+// failure: submissions remain non-blocking and saturate into the failure policy.
+func NewAsyncVerdictQueueWithWorkers(capacity, workers int, timeout time.Duration, failureDrop bool, evaluator VerdictEvaluator) *AsyncVerdictQueue {
 	if capacity <= 0 {
 		capacity = 256
+	}
+	if workers < 0 {
+		workers = 0
 	}
 	if timeout <= 0 {
 		timeout = time.Second
@@ -76,13 +88,15 @@ func NewAsyncVerdictQueue(capacity int, timeout time.Duration, failureDrop bool,
 		ttl = 2 * time.Second
 	}
 	q := &AsyncVerdictQueue{
-		capacity: capacity, timeout: timeout, failureDrop: failureDrop,
+		capacity: capacity, workers: workers, timeout: timeout, failureDrop: failureDrop,
 		evaluator: evaluator, ttl: ttl, now: time.Now,
 		queued: map[VerdictRequest]bool{}, cache: map[VerdictRequest]asyncCacheEntry{},
-		done: make(chan struct{}),
+		done: make(chan struct{}, workers),
 	}
 	q.cond = sync.NewCond(&q.mu)
-	go q.worker()
+	for i := 0; i < workers; i++ {
+		go q.worker()
+	}
 	return q
 }
 
@@ -103,7 +117,7 @@ func (q *AsyncVerdictQueue) failureVerdict() Verdict {
 }
 
 func (q *AsyncVerdictQueue) worker() {
-	defer close(q.done)
+	defer func() { q.done <- struct{}{} }()
 	for {
 		q.mu.Lock()
 		for len(q.queue) == 0 && !q.stop {
@@ -206,5 +220,7 @@ func (q *AsyncVerdictQueue) Close() {
 		q.cond.Broadcast()
 	}
 	q.mu.Unlock()
-	<-q.done
+	for i := 0; i < q.workers; i++ {
+		<-q.done
+	}
 }

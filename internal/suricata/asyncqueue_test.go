@@ -3,6 +3,7 @@ package suricata
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -105,4 +106,86 @@ func TestAsyncVerdictQueueDelayOutageSaturationAndCache(t *testing.T) {
 	}
 	wg.Wait()
 	waitFor(t, func() bool { return q4.Stats().CacheSize == 32 })
+}
+
+func TestAsyncVerdictQueueParallelWorkersDuplicateSuppressionAndStartupFailure(t *testing.T) {
+	req := VerdictRequest{Family: 4, Proto: "tcp", Src: "192.0.2.10", SrcPort: 40000, Dst: "198.51.100.10", DstPort: 443, FromZone: "trust", ToZone: "untrust", Rule: "r"}
+	started := make(chan struct{}, 4)
+	release := make(chan struct{})
+	calls := map[string]int{}
+	var mu sync.Mutex
+	eval := funcEvaluator(func(ctx context.Context, r VerdictRequest) (Verdict, error) {
+		started <- struct{}{}
+		<-release
+		mu.Lock()
+		calls[fmt.Sprintf("%d", r.SrcPort)]++
+		mu.Unlock()
+		return VerdictAllow, nil
+	})
+	q := NewAsyncVerdictQueueWithWorkers(8, 4, 500*time.Millisecond, false, eval)
+	defer q.Close()
+	// Submit 4 distinct flows; at least two workers should run concurrently.
+	for i := 0; i < 4; i++ {
+		r := req
+		r.SrcPort = 41000 + i
+		if v, st := q.Submit(r); st != VerdictStatePending || v != VerdictPending {
+			t.Fatalf("parallel submit %d: %s %s", i, v, st)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("multiple verdict workers did not start concurrently")
+		}
+	}
+	// Duplicate submissions for one pending flow are suppressed.
+	rDup := req
+	rDup.SrcPort = 42000
+	q.Submit(rDup)
+	q.Submit(rDup)
+	close(release)
+	waitFor(t, func() bool {
+		v, st := q.Submit(rDup)
+		return st == VerdictStateReady && v == VerdictAllow
+	})
+	waitFor(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(calls) < 5 {
+			return false
+		}
+		for _, n := range calls {
+			if n != 1 {
+				return false
+			}
+		}
+		return true
+	})
+	mu.Lock()
+	for port, n := range calls {
+		if n != 1 {
+			t.Fatalf("flow %s evaluated %d times (duplicate suppression failed): %+v", port, n, calls)
+		}
+	}
+	mu.Unlock()
+	// Worker startup failure: no workers running; Submit never blocks and saturates into failure policy.
+	qfail := NewAsyncVerdictQueueWithWorkers(1, 0, 50*time.Millisecond, true, eval)
+	defer qfail.Close()
+	start := time.Now()
+	v, st := qfail.Submit(req)
+	if v != VerdictPending || st != VerdictStatePending || time.Since(start) > 50*time.Millisecond {
+		t.Fatalf("zero-worker first submit: %s %s %v", v, st, time.Since(start))
+	}
+	v, st = qfail.Submit(req)
+	if v != VerdictPending || st != VerdictStatePending {
+		// duplicate pending flow is still pending, not saturated
+		t.Fatalf("duplicate pending submit: %s %s", v, st)
+	}
+	r2 := req
+	r2.SrcPort = 43000
+	v, st = qfail.Submit(r2)
+	if v != VerdictDrop || st != VerdictStateSaturated {
+		t.Fatalf("zero-worker saturation: %s %s", v, st)
+	}
 }
