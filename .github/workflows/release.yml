@@ -1,0 +1,123 @@
+name: Release
+on:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: write
+  id-token: write
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Run development validation and race tests
+        run: |
+          make release-validation-selftest
+          make release-validation
+          go test -race ./...
+      - name: License review and SBOM
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          bash scripts/license-review.sh
+          bash scripts/generate-sbom.sh --version "$VERSION"
+          bash scripts/generate-sbom.sh --version "$VERSION" \
+            --component terraform-provider-arca-firewall \
+            --module-dir integrations/terraform-provider-arca-firewall \
+            --output build/release/sbom-terraform-provider.cdx.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-report
+          path: build/validation-report/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-metadata
+          path: build/release/
+  package:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        debian: [bookworm, trixie]
+    container: debian:${{ matrix.debian }}
+    steps:
+      - name: Install VPP 26.10 and build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y git ca-certificates curl gnupg build-essential python3-ply dpkg-dev
+          curl -fsSL https://packagecloud.io/fdio/release/gpgkey | gpg --dearmor > /usr/share/keyrings/fdio.gpg
+          echo "deb [signed-by=/usr/share/keyrings/fdio.gpg] https://packagecloud.io/fdio/release/debian/ ${{ matrix.debian }} main" >/etc/apt/sources.list.d/fdio.list
+          apt-get update
+          apt-get install -y {vpp,vpp-dev,libvppinfra,libvppinfra-dev,vpp-plugin-core,vpp-crypto-engines}=26.10-release
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Generate API, Go bindings and plugin
+        run: |
+          mkdir -p build/vpp-plugin
+          vppapigen --input vpp-plugin/arca_fw.api --outputdir build/vpp-plugin C >build/vpp-plugin/arca_fw.api.h
+          vppapigen --input vpp-plugin/arca_fw.api --outputdir build/vpp-plugin JSON >build/vpp-plugin/arca_fw.api.json
+          cc -O2 -fPIC -shared -DARCA_FW_HAVE_GENERATED_API=1 -Ibuild/vpp-plugin \
+            vpp-plugin/arca_fw.c vpp-plugin/arca_fw_api_handlers.c -o build/arca_fw_plugin.so
+          bash scripts/build-vpp-probe.sh
+      - name: Build, install and smoke-test Debian package
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          PLUGIN_SO="$PWD/build/arca_fw_plugin.so" make deb VERSION="$VERSION"
+          DEB=$(ls dist/arca-firewall_*_amd64.deb)
+          dpkg-deb --info "$DEB"
+          apt-get install -y "./$DEB"
+          dpkg -s arca-firewall | grep '^Version:'
+          arcafwctl --version
+          cmp build/arca_fw_plugin.so /usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so
+          bash scripts/vpp-api-smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-${{ matrix.debian }}
+          path: dist/
+  publish:
+    needs: [validate, package]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: sigstore/cosign-installer@v3
+      - uses: actions/download-artifact@v4
+        with:
+          path: downloaded
+      - name: Assemble, checksum, SBOM and sign release assets
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p release-input
+          cp downloaded/candidate-bookworm/*.deb release-input/
+          test -n "$(find downloaded/candidate-trixie -name '*.deb' -print -quit)"
+          bash scripts/release-artifacts.sh \
+            --artifacts-dir release-input \
+            --version "$VERSION" \
+            --report-dir downloaded/validation-report \
+            --output-dir release-assets \
+            --sign
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            --latest \
+            release-assets/*

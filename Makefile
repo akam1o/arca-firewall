@@ -1,9 +1,9 @@
 GO ?= go
 BIN_DIR ?= bin
 VPP_BUILD_DIR ?= build/vpp-plugin
-VERSION ?= 0.48.26
+VERSION ?= 0.49.0
 
-.PHONY: build vpp-plugin deb test fmt vet clean release-validation release-validation-selftest
+.PHONY: build vpp-plugin deb test fmt vet clean release-validation release-validation-selftest license-review sbom release-artifacts
 
 build:
 	mkdir -p $(BIN_DIR)
@@ -33,6 +33,15 @@ release-validation:
 
 release-validation-selftest:
 	./scripts/release-validation-selftest.sh
+
+license-review:
+	./scripts/license-review.sh
+
+sbom:
+	./scripts/generate-sbom.sh --version $(VERSION)
+
+release-artifacts:
+	./scripts/release-artifacts.sh --artifacts-dir dist --version $(VERSION) --report-dir $(REPORT_DIR) --output-dir release-assets
 
 clean:
 	rm -rf $(BIN_DIR) $(VPP_BUILD_DIR) dist build/deb

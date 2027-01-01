@@ -18,7 +18,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GO="${GO:-go}"
 PYTHON="${PYTHON:-python3}"
-VERSION="0.48.26"
+VERSION="0.49.0"
 REPORT_DIR="$ROOT/build/validation-report"
 SELF_TEST=0
 while [ $# -gt 0 ]; do
@@ -198,6 +198,14 @@ else
     else
       record "ansible-py-compile" "true" "FAIL" "$((t1 - t0))" "py_compile failed" "ansible-py-compile"
     fi
+  fi
+
+  if ! command -v "$GO" >/dev/null 2>&1; then
+    record "license-review" "true" "NOT RUN" "0" "Go command not found: $GO" "scripts/license-review.sh"
+    record "sbom-generate" "true" "NOT RUN" "0" "Go command not found: $GO" "scripts/generate-sbom.sh"
+  else
+    run_check "license-review" "true" bash scripts/license-review.sh --report "$TMPDIR_RC/license-review.md"
+    run_check "sbom-generate" "true" bash scripts/generate-sbom.sh --version "$VERSION" --output "$TMPDIR_RC/sbom.cdx.json"
   fi
 
   check_shell_syntax() {

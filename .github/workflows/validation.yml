@@ -13,14 +13,21 @@ jobs:
       - run: make release-validation-selftest
       - run: make release-validation
       - run: go test -race ./...
+      - run: bash scripts/license-review.sh
+      - run: bash scripts/generate-sbom.sh --version "$(awk '/^VERSION \?=/{print $3}' Makefile)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: development-validation
+          name: validation-report
           path: build/validation-report/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-metadata
+          path: build/release/
   vpp:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -32,9 +39,9 @@ jobs:
         run: |
           set -euo pipefail
           apt-get update
-          apt-get install -y git ca-certificates curl gnupg build-essential python3-ply
+          apt-get install -y git ca-certificates curl gnupg build-essential python3-ply dpkg-dev
           curl -fsSL https://packagecloud.io/fdio/release/gpgkey | gpg --dearmor > /usr/share/keyrings/fdio.gpg
-          echo 'deb [signed-by=/usr/share/keyrings/fdio.gpg] https://packagecloud.io/fdio/release/debian/ bookworm main' >/etc/apt/sources.list.d/fdio.list
+          echo "deb [signed-by=/usr/share/keyrings/fdio.gpg] https://packagecloud.io/fdio/release/debian/ ${{ matrix.debian }} main" >/etc/apt/sources.list.d/fdio.list
           apt-get update
           apt-get install -y {vpp,vpp-dev,libvppinfra,libvppinfra-dev,vpp-plugin-core,vpp-crypto-engines}=26.10-release
       - uses: actions/checkout@v4
@@ -49,14 +56,24 @@ jobs:
           cc -O2 -fPIC -shared -DARCA_FW_HAVE_GENERATED_API=1 -Ibuild/vpp-plugin \
             vpp-plugin/arca_fw.c vpp-plugin/arca_fw_api_handlers.c -o build/arca_fw_plugin.so
           bash scripts/build-vpp-probe.sh
-      - name: Install candidate and test live GoVPP replies
+      - name: Build, install and smoke-test candidate package
         run: |
-          PLUGIN_SO="$PWD/build/arca_fw_plugin.so" make deb
-          apt-get install -y ./dist/arca-firewall_*_amd64.deb
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+'; then
+            VERSION="$(awk '/^VERSION \?=/{print $3}' Makefile)"
+          fi
+          PLUGIN_SO="$PWD/build/arca_fw_plugin.so" make deb VERSION="$VERSION"
+          DEB=$(ls dist/arca-firewall_*_amd64.deb)
+          dpkg-deb --info "$DEB"
+          apt-get install -y "./$DEB"
+          dpkg -s arca-firewall | grep '^Version:'
+          arcafwctl --version
           cmp build/arca_fw_plugin.so /usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so
           bash scripts/vpp-api-smoke.sh
           sha256sum dist/*.deb >dist/SHA256SUMS
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: candidate-${{ matrix.debian }}
           path: dist/

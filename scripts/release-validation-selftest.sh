@@ -40,3 +40,28 @@ for bad in ([], rows[:-1], rows + rows[:1], [dict(rows[0], received=0)] + rows[1
     raise SystemExit("invalid IPS measurements accepted")
 print("PASS: IPS delivery matrix and negative cases")
 PY
+
+# Release artifact assembly: checksums, manifest, SBOM and license report.
+ART="$TMP/artifacts"
+mkdir -p "$ART"
+printf 'candidate' >"$ART/arca-firewall_0.0.0-selftest_amd64.deb"
+GO="${GO:-go}" bash "$ROOT/scripts/release-artifacts.sh" \
+  --artifacts-dir "$ART" --version 0.0.0-selftest \
+  --report-dir "$TMP" --output-dir "$TMP/release-assets" >/dev/null
+for f in SHA256SUMS release-manifest.json sbom.cdx.json sbom-terraform-provider.cdx.json license-review.md validation-report.json; do
+  [ -s "$TMP/release-assets/$f" ] || { echo "FAIL: release asset missing $f" >&2; exit 1; }
+done
+python3 - "$TMP/release-assets" <<'PY2'
+import hashlib, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+bom = json.loads((root / 'sbom.cdx.json').read_text())
+assert bom['bomFormat'] == 'CycloneDX' and bom['specVersion'] == '1.5'
+assert any(c['name'] == 'VPP' for c in bom['components'])
+manifest = json.loads((root / 'release-manifest.json').read_text())
+for item in manifest['files']:
+    data = (root / item['name']).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == item['sha256']
+assert any(line.endswith('arca-firewall_0.0.0-selftest_amd64.deb') for line in (root / 'SHA256SUMS').read_text().splitlines())
+print('PASS: release artifact checksums, manifest and SBOM')
+PY2
