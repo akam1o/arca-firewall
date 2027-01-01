@@ -1,7 +1,7 @@
 GO ?= go
 BIN_DIR ?= bin
 VPP_BUILD_DIR ?= build/vpp-plugin
-VERSION ?= 0.48.14
+VERSION ?= 0.48.15
 
 .PHONY: build vpp-plugin deb test fmt vet clean release-validation release-validation-selftest
 
