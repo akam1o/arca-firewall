@@ -197,6 +197,7 @@ typedef struct {
 #define ARCA_VERDICT_QUEUE_MAX 256
 #define ARCA_VERDICT_CACHE_MAX 1024
 #define ARCA_VERDICT_WORKERS 4
+#define ARCA_CLEANUP_BATCH 32
 #define ARCA_IPS_BUFFER_MAX_PACKETS 64
 #define ARCA_IPS_BUFFER_MAX_BYTES 262144
 
@@ -315,6 +316,8 @@ typedef struct {
   u64 nat_failures;
   arca_zone_protect_t zone_protect[ARCA_MAX_ZONES + 1];
   arca_screen_t screen[ARCA_MAX_ZONES + 1];
+  u32 cleanup_cursor;
+  u32 last_cleanup;
 } arca_shard_t;
 
 typedef struct {
@@ -338,6 +341,8 @@ typedef struct {
 
   arca_rule_t rules[ARCA_MAX_RULES];
   int n_rules;
+  int pair_rule_head[ARCA_MAX_ZONES + 1][ARCA_MAX_ZONES + 1];
+  int rule_next[ARCA_MAX_RULES];
   arca_nat_t nat[ARCA_MAX_NAT];
   int n_nat;
   arca_pbr_t pbr[ARCA_MAX_PBR];
@@ -1390,6 +1395,25 @@ fw_session_expired (arca_session_t *s, u32 now)
   return (u32) (now - s->last_seen) >= s->timeout;
 }
 
+static int
+fw_sessions_cleanup_step (int shard, u32 now, int limit)
+{
+  arca_shard_t *sh = &fw_main.shards[shard];
+  int reclaimed = 0;
+  int scanned = 0;
+  while (scanned < limit && scanned < sh->max_sessions) {
+    int i = (int) (sh->cleanup_cursor % (u32) sh->max_sessions);
+    sh->cleanup_cursor = (sh->cleanup_cursor + 1) % (u32) sh->max_sessions;
+    if (sh->sessions[i].used && fw_session_expired (&sh->sessions[i], now)) {
+      fw_session_free_reason (shard, i, "timeout");
+      reclaimed++;
+    }
+    scanned++;
+  }
+  sh->last_cleanup = now;
+  return reclaimed;
+}
+
 static void
 fw_sessions_cleanup (int shard, u32 now)
 {
@@ -1398,6 +1422,7 @@ fw_sessions_cleanup (int shard, u32 now)
     if (sh->sessions[i].used && fw_session_expired (&sh->sessions[i], now))
       fw_session_free_reason (shard, i, "timeout");
   }
+  sh->last_cleanup = now;
 }
 
 static int
@@ -1814,6 +1839,22 @@ cidr_set_equal (const arca_cidr_set_t *a, const arca_cidr_set_t *b)
       return 0;
   }
   return 1;
+}
+
+static void
+rule_index_build (arca_fw_main_t *cfg)
+{
+  for (int f = 0; f <= ARCA_MAX_ZONES; f++)
+    for (int t = 0; t <= ARCA_MAX_ZONES; t++)
+      cfg->pair_rule_head[f][t] = -1;
+  for (int i = cfg->n_rules - 1; i >= 0; i--) {
+    u8 f = cfg->rules[i].from_zone;
+    u8 t = cfg->rules[i].to_zone;
+    if (f > ARCA_MAX_ZONES || t > ARCA_MAX_ZONES)
+      continue;
+    cfg->rule_next[i] = cfg->pair_rule_head[f][t];
+    cfg->pair_rule_head[f][t] = i;
+  }
 }
 
 static int
@@ -2437,6 +2478,8 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
   }
   fclose (f);
   if (rc == 0)
+    rule_index_build (next);
+  if (rc == 0)
     rc = qos_resolve (next, err, err_len);
   if (rc != 0) {
     clib_mem_free (next);
@@ -2469,6 +2512,8 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
   memcpy (fw_main.screen, next->screen, sizeof (fw_main.screen));
   memcpy (fw_main.rules, next->rules, sizeof (fw_main.rules));
   fw_main.n_rules = next->n_rules;
+  memcpy (fw_main.pair_rule_head, next->pair_rule_head, sizeof (fw_main.pair_rule_head));
+  memcpy (fw_main.rule_next, next->rule_next, sizeof (fw_main.rule_next));
   memcpy (fw_main.nat, next->nat, sizeof (fw_main.nat));
   fw_main.n_nat = next->n_nat;
   memcpy (fw_main.pbr, next->pbr, sizeof (fw_main.pbr));
@@ -2789,6 +2834,8 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
     int shard = (int) shard_for_packet (6, proto, src, dst, sport, dport);
     arca_shard_t *sh = &fw_main.shards[shard];
     clib_spinlock_lock (&sh->lock);
+    if (sh->last_cleanup != now)
+      fw_sessions_cleanup_step (shard, now, ARCA_CLEANUP_BATCH);
     if (fw_main.lease_active && now > fw_main.lease_until) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
@@ -2900,6 +2947,8 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     int shard = (int) shard_for_packet (6, proto, src, dst, sport, dport);
     arca_shard_t *sh = &fw_main.shards[shard];
     clib_spinlock_lock (&sh->lock);
+    if (sh->last_cleanup != now)
+      fw_sessions_cleanup_step (shard, now, ARCA_CLEANUP_BATCH);
     if (fw_main.lease_active && now > fw_main.lease_until) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
@@ -2969,7 +3018,7 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
       continue;
     }
     int matched = -1;
-    for (int r = 0; r < fw_main.n_rules; r++) {
+    for (int r = fw_main.pair_rule_head[from_zone][to_zone]; r >= 0; r = fw_main.rule_next[r]) {
       if (rule_matches (&fw_main.rules[r], from_zone, to_zone, proto, dport, 6, src, dst)) {
         matched = r;
         break;
@@ -3754,7 +3803,7 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       pbr_table = pbr_lookup (4, from_zone, proto, cur_dport, cs, cd);
     }
     int matched = -1;
-    for (int r = 0; r < fw_main.n_rules; r++) {
+    for (int r = fw_main.pair_rule_head[from_zone][to_zone]; r >= 0; r = fw_main.rule_next[r]) {
       if (rule_matches (&fw_main.rules[r], from_zone, to_zone, proto, p_dport, 4, p_src_b, p_dst_b)) {
         matched = r;
         break;
@@ -4090,7 +4139,7 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       continue;
     }
     int matched = -1;
-    for (int r = 0; r < fw_main.n_rules; r++) {
+    for (int r = fw_main.pair_rule_head[from_zone][to_zone]; r >= 0; r = fw_main.rule_next[r]) {
       if (rule_matches (&fw_main.rules[r], from_zone, to_zone, proto, dport, 4, src_b, dst_b)) {
         matched = r;
         break;
@@ -4273,7 +4322,7 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       continue;
     }
     int matched = -1;
-    for (int r = 0; r < fw_main.n_rules; r++) {
+    for (int r = fw_main.pair_rule_head[from_zone][to_zone]; r >= 0; r = fw_main.rule_next[r]) {
       if (rule_matches (&fw_main.rules[r], from_zone, to_zone, proto, dport, 6, src, dst)) {
         matched = r;
         break;
