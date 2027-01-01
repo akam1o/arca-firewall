@@ -1,5 +1,5 @@
 Package: arca-firewall
-Version: 0.48.17
+Version: 0.48.18
 Section: net
 Priority: optional
 Architecture: amd64
