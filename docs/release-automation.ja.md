@@ -38,7 +38,7 @@ v0.49.0 では Debian 12／13 向けの CI ビルド・導入確認と、チェ�
 `scripts/release-artifacts.sh --artifacts-dir <dir> --version <v> --report-dir <dir> --output-dir <dir> [--sign]`
 は次を生成します。
 
-- Debian パッケージ `arca-firewall_<version>_amd64.deb`
+- v0.49.3 の次版から `arca-firewall_<version>-1.debian12_amd64.deb` と `arca-firewall_<version>-1.debian13_amd64.deb`。各 OS 上で `DEBIAN_MAJOR=12 make deb` または `DEBIAN_MAJOR=13 make deb` で作成します。CLI は Debian リビジョンを除いたバージョンを表示します。
 - `SHA256SUMS` と `release-manifest.json`（名前、サイズ、SHA-256）
 - `sbom.cdx.json`（CycloneDX 1.5）と `sbom-terraform-provider.cdx.json`
 - `license-review.md`

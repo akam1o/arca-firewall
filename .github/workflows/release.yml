@@ -40,8 +40,8 @@ jobs:
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
           mkdir -p release-input
-          cp downloaded/candidate-bookworm/*.deb "release-input/arca-firewall_${VERSION}_amd64-bookworm.deb"
-          cp downloaded/candidate-trixie/*.deb "release-input/arca-firewall_${VERSION}_amd64-trixie.deb"
+          cp "downloaded/candidate-bookworm/arca-firewall_${VERSION}-1.debian12_amd64.deb" release-input/
+          cp "downloaded/candidate-trixie/arca-firewall_${VERSION}-1.debian13_amd64.deb" release-input/
           bash scripts/release-artifacts.sh \
             --artifacts-dir release-input \
             --version "$VERSION" \

@@ -83,8 +83,10 @@ jobs:
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+'; then
             VERSION="$(awk '/^VERSION \?=/{print $3}' Makefile)"
           fi
-          PLUGIN_SO="$PWD/build/arca_fw_plugin.so" make deb VERSION="$VERSION"
-          DEB=$(ls dist/arca-firewall_*_amd64.deb)
+          VERSION_ID=$( . /etc/os-release; echo "$VERSION_ID" )
+          DEBIAN_MAJOR="$VERSION_ID" PLUGIN_SO="$PWD/build/arca_fw_plugin.so" make deb VERSION="$VERSION"
+          DEB="dist/arca-firewall_${VERSION}-1.debian${VERSION_ID}_amd64.deb"
+          test "$(dpkg-deb -f "$DEB" Version)" = "${VERSION}-1.debian${VERSION_ID}"
           dpkg-deb --info "$DEB"
           apt-get install -y "./$DEB"
           dpkg -s arca-firewall | grep '^Version:'

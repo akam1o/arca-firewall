@@ -39,7 +39,7 @@ validation reports and Sigstore signatures.
 `scripts/release-artifacts.sh --artifacts-dir <dir> --version <v> --report-dir <dir> --output-dir <dir> [--sign]`
 produces:
 
-- Debian package `arca-firewall_<version>_amd64.deb`
+- After v0.49.3: `arca-firewall_<version>-1.debian12_amd64.deb` and `arca-firewall_<version>-1.debian13_amd64.deb`. Use `DEBIAN_MAJOR=12 make deb` or `DEBIAN_MAJOR=13 make deb` on the corresponding build host. The CLI reports the upstream version.
 - `SHA256SUMS` and `release-manifest.json` (name, size, SHA-256)
 - `sbom.cdx.json` (CycloneDX 1.5) and `sbom-terraform-provider.cdx.json`
 - `license-review.md`

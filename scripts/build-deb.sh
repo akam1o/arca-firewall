@@ -6,11 +6,16 @@
 # headers, or set PLUGIN_SO to an existing arca_fw_plugin.so.
 #
 # Usage: scripts/build-deb.sh [version]
-# Output: dist/arca-firewall_<version>_amd64.deb
+# Output: dist/arca-firewall_<version>[-1.debian<major>]_amd64.deb
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="${1:-${VERSION:-0.49.3}}"
+DEB_VERSION="$VERSION"
+if [[ -n ${DEBIAN_MAJOR:-} ]]; then
+  [[ $DEBIAN_MAJOR =~ ^[0-9]+$ ]] || exit 2
+  DEB_VERSION="${VERSION}-1.debian${DEBIAN_MAJOR}"
+fi
 DIST_DIR="${DIST_DIR:-$ROOT/dist}"
 PLUGIN_SO="${PLUGIN_SO:-}"
 GO="${GO:-go}"
@@ -71,7 +76,7 @@ cat > "$STAGE/usr/share/doc/arca-firewall/vpp-ifaces.conf.example" <<'EOF'
 # ens20 host-ens20 198.51.100.1/24 2001:db8:2::1/64
 EOF
 install -m644 "$ROOT/packaging/debian/control" "$STAGE/DEBIAN/control"
-sed -i.bak "s/^Version: .*/Version: $VERSION/" "$STAGE/DEBIAN/control" && rm -f "$STAGE/DEBIAN/control.bak"
+sed -i.bak "s/^Version: .*/Version: $DEB_VERSION/" "$STAGE/DEBIAN/control" && rm -f "$STAGE/DEBIAN/control.bak"
 install -m755 "$ROOT/packaging/scripts/arca-firewall.postinst" "$STAGE/DEBIAN/postinst"
 install -m755 "$ROOT/packaging/scripts/arca-firewall.prerm" "$STAGE/DEBIAN/prerm"
 install -m755 "$ROOT/packaging/scripts/arca-firewall.postrm" "$STAGE/DEBIAN/postrm"
@@ -82,5 +87,5 @@ cat > "$STAGE/DEBIAN/conffiles" <<'EOF'
 EOF
 
 mkdir -p "$DIST_DIR"
-dpkg-deb --build --root-owner-group "$STAGE" "$DIST_DIR/arca-firewall_${VERSION}_amd64.deb" >/dev/null
-echo "$DIST_DIR/arca-firewall_${VERSION}_amd64.deb"
+dpkg-deb --build --root-owner-group "$STAGE" "$DIST_DIR/arca-firewall_${DEB_VERSION}_amd64.deb" >/dev/null
+echo "$DIST_DIR/arca-firewall_${DEB_VERSION}_amd64.deb"
