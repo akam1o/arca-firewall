@@ -60,7 +60,7 @@ scripts/release-validation.sh --version 0.48.7 --report-dir build/validation-rep
 `checks_passed` は必須の開発チェックがすべて `PASS` の場合のみ `true` となり、その場合に
 終了コード `0` です。必須の `FAIL`、`SKIP`、`NOT RUN`、欠落がある場合は非ゼロで終了します。
 開発用の `release_ready` は `false` です。v0.49.3～v0.49.6 の `release` 判定では
-`scripts/release-gate.py` が同一コミットの開発用必須試験と main の Validation 全ジョブを照合し、全件合格時のみ `true` とします。
+`release.yml` が同じタグで `validation.yml` を呼び出し、開発用必須試験と CI 全件が合格した場合のみ配布用報告書で `true` とします。
 検証が残る機能は Experimental です。v0.49.7 以降は実通信・HA・性能試験を含む判定が必要です。GitHub Release ワークフローは
 Debian 12/13 のパッケージ作成・導入・VPP API スモークマトリクスを実行し、チェックサム、
 SBOM、ライセンスレビュー、検証報告書、Sigstore 署名を公開します。詳細は

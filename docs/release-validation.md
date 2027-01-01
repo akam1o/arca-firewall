@@ -86,8 +86,8 @@ Suricata are unavailable).
 `make release-validation` remains the development profile; its JSON
 `checks_passed` reports whether mandatory development checks passed, while
 `release_ready` stays `false` locally. For v0.49.3–v0.49.6 the `release` profile
-in `scripts/release-gate.py` requires every mandatory development check and all
-main Validation jobs to pass on the same commit. Label unverified features Experimental.
+in `release.yml` calls `validation.yml` on the release tag and requires every
+mandatory development check and all CI jobs to pass. Label unverified features Experimental.
 From v0.49.7, live traffic, HA and performance checks are also required.
 The GitHub Release workflow runs the Debian 12/13 package build/install/VPP
 API smoke matrix and publishes checksums, SBOM, license review, validation

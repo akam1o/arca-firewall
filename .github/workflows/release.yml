@@ -4,121 +4,38 @@ on:
     tags:
       - 'v*'
 permissions:
-  actions: read
-  contents: write
-  id-token: write
+  contents: read
 jobs:
   validate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Run development validation and race tests
-        run: |
-          make release-validation-selftest
-          make release-validation
-          go test -race ./...
-      - name: License review and SBOM
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          bash scripts/license-review.sh
-          bash scripts/generate-sbom.sh --version "$VERSION"
-          bash scripts/generate-sbom.sh --version "$VERSION" \
-            --component terraform-provider-arca-firewall \
-            --module-dir integrations/terraform-provider-arca-firewall \
-            --output build/release/sbom-terraform-provider.cdx.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: validation-report
-          path: build/validation-report/
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: release-metadata
-          path: build/release/
-  package:
+    uses: ./.github/workflows/validation.yml
+  publish:
     needs: validate
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        debian: [bookworm, trixie]
-    container: debian:${{ matrix.debian }}
-    defaults:
-      run:
-        shell: bash
+    permissions:
+      contents: write
+      id-token: write
     steps:
-      - name: Install VPP 26.10 and build tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update
-          apt-get install -y git ca-certificates curl build-essential python3-ply dpkg-dev procps
-          # Unprivileged CI containers cannot apply sysctl settings; the VPP
-          # postinst applies /etc/sysctl.d/80-vpp.conf and would abort without
-          # this stub. VPP is run with a small heap in the smoke test.
-          for s in /usr/sbin/sysctl /sbin/sysctl; do
-            [ -e "$s" ] || continue
-            [ -e "$s.real" ] || mv "$s" "$s.real"
-            printf '#!/bin/sh\nexit 0\n' >"$s"
-            chmod +x "$s"
-          done
-          # FD.io publishes the VPP 26.10 packages for Debian 12 (bookworm) and the
-          # repository metadata uses a SHA-1 legacy signature rejected by Debian 13
-          # sqv. Use the bookworm suite in this disposable CI container with
-          # trusted=yes so both Debian 12 and 13 matrices can install VPP 26.10.
-          echo "deb [trusted=yes] https://packagecloud.io/fdio/release/debian/ bookworm main" >/etc/apt/sources.list.d/fdio.list
-          apt-get update
-          apt-get install -y {vpp,vpp-dev,libvppinfra,libvppinfra-dev,vpp-plugin-core,vpp-crypto-engines}=26.10-release
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/download-artifact@v4
         with:
-          go-version-file: go.mod
-      - name: Generate API, Go bindings and plugin
-        run: |
-          mkdir -p build/vpp-plugin
-          vppapigen --input vpp-plugin/arca_fw.api --outputdir build/vpp-plugin C >build/vpp-plugin/arca_fw.api.h
-          vppapigen --input vpp-plugin/arca_fw.api --outputdir build/vpp-plugin JSON >build/vpp-plugin/arca_fw.api.json
-          cc -O2 -fPIC -shared -DARCA_FW_HAVE_GENERATED_API=1 -Ibuild/vpp-plugin \
-            vpp-plugin/arca_fw.c vpp-plugin/arca_fw_api_handlers.c -o build/arca_fw_plugin.so
-          bash scripts/build-vpp-probe.sh
-      - name: Build, install and smoke-test Debian package
+          path: downloaded
+      - name: Record interim release readiness after CI passes
+        working-directory: downloaded/validation-report
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
-          PLUGIN_SO="$PWD/build/arca_fw_plugin.so" make deb VERSION="$VERSION"
-          DEB=$(ls dist/arca-firewall_*_amd64.deb)
-          dpkg-deb --info "$DEB"
-          apt-get install -y "./$DEB"
-          dpkg -s arca-firewall | grep '^Version:'
-          arcafwctl --version
-          cmp build/arca_fw_plugin.so /usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so
-          bash scripts/vpp-api-smoke.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: candidate-${{ matrix.debian }}
-          path: dist/
-  publish:
-    needs: [validate, package]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+          [[ "$VERSION" =~ ^0\.49\.[3-6]$ ]] || { echo "Full release profile required"; exit 1; }
+          jq -e --arg version "$VERSION" --arg sha "$GITHUB_SHA" '
+            select(.version == $version and .checks_passed == true and
+              .environment.git_dirty == false and (.environment.git_commit as $id | $sha | startswith($id)))
+            | .profile = "release" | .release_ready = true
+          ' validation-report.json > ready.json
+          mv ready.json validation-report.json
+          sed -i 's/NOT READY (development checks only)/READY (interim release profile)/' validation-report.md
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - uses: sigstore/cosign-installer@v3
-      - uses: actions/download-artifact@v4
-        with:
-          path: downloaded
-      - name: Verify mandatory checks and matching main CI
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release-gate.py downloaded/validation-report "${GITHUB_REF_NAME#v}"
       - name: Assemble, checksum, SBOM and sign release assets
         run: |
           set -euo pipefail
@@ -142,10 +59,7 @@ jobs:
               gh release upload "$GITHUB_REF_NAME" "$file" --clobber
             done
             gh release edit "$GITHUB_REF_NAME" --draft=false --latest
-            exit 0
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag \
+              --title "$GITHUB_REF_NAME" --generate-notes --latest release-assets/*
           fi
-          gh release create "$GITHUB_REF_NAME" \
-            --title "$GITHUB_REF_NAME" \
-            --generate-notes \
-            --latest \
-            release-assets/*

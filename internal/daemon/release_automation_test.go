@@ -28,7 +28,7 @@ func TestReleaseAutomationWorkflowScriptsAndDocs(t *testing.T) {
 	release := read("../../.github/workflows/release.yml")
 	for _, want := range []string{
 		"tags:", "'v*'", "id-token: write", "contents: write", "bookworm", "trixie",
-		"go test -race ./...", "license-review.sh", "generate-sbom.sh",
+		"uses: ./.github/workflows/validation.yml", "needs: validate", "checks_passed",
 		"release-artifacts.sh", "--sign", "cosign",
 		"gh release create", "candidate-bookworm", "candidate-trixie",
 	} {
