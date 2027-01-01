@@ -13,6 +13,7 @@ type DatapathStats struct {
 	Workers          int
 	Shards           int
 	Packets          uint64
+	LockAcquisitions uint64
 	LockWaits        uint64
 	LockWaitMicros   uint64
 	InlineChecks     uint64
@@ -63,6 +64,8 @@ func ParseVPPShowDatapath(output string) (DatapathStats, bool) {
 				st.Shards = int(val)
 			case "packets":
 				st.Packets = val
+			case "lock_acquisitions":
+				st.LockAcquisitions = val
 			case "lock_waits":
 				st.LockWaits = val
 			case "lock_wait_us":

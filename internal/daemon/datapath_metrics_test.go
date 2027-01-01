@@ -21,7 +21,7 @@ func (m *monitorDP) DatapathStats() (dataplane.DatapathStats, error) {
 func TestDataPlaneMonitoringMetrics(t *testing.T) {
 	base := &fakeDP{}
 	dp := &monitorDP{fakeDP: base, stats: dataplane.DatapathStats{
-		Workers: 4, Shards: 64, Packets: 1234, LockWaits: 12, LockWaitMicros: 500000,
+		Workers: 4, Shards: 64, Packets: 1234, LockAcquisitions: 1300, LockWaits: 12, LockWaitMicros: 500000,
 		InlineChecks: 20, InlineAllows: 15, InlineDrops: 3, InlineFailures: 2, InlineTimeouts: 1, InlineQueueDrops: 1,
 	}}
 	e, _ := newTestEngine(t, base)
@@ -35,6 +35,7 @@ func TestDataPlaneMonitoringMetrics(t *testing.T) {
 		"arca_firewall_vpp_workers 4",
 		"arca_firewall_vpp_session_shards 64",
 		"arca_firewall_vpp_packets_total 1234",
+		"arca_firewall_vpp_lock_acquisitions_total 1300",
 		"arca_firewall_vpp_lock_waits_total 12",
 		"arca_firewall_vpp_lock_wait_seconds_total 0.500000",
 		"arca_firewall_vpp_inline_checks_total 20",

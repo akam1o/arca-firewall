@@ -391,6 +391,7 @@ typedef struct {
   u64 inline_timeouts;
   u64 inline_queue_drops;
   u64 dp_packets;
+  u64 lock_acquisitions;
   u64 lock_waits;
   u64 lock_wait_us;
   u64 ips_buffer_drops;
@@ -1703,7 +1704,7 @@ fw_shard_lock_timed (vlib_main_t *vm, arca_shard_t *sh)
   f64 t0 = vlib_time_now (vm);
   clib_spinlock_lock (&sh->lock);
   f64 t1 = vlib_time_now (vm);
-  __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
+  __atomic_add_fetch (&fw_main.lock_acquisitions, 1, __ATOMIC_RELAXED);
   if (t1 > t0) {
     u64 us = (u64) ((t1 - t0) * 1000000.0);
     if (us > 0) {
@@ -2840,6 +2841,7 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
   u32 now = arca_now ();
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+    __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
     vnet_feature_next_u16 (&nexts[i], b);
     ip6_header_t *ip6;
     u8 proto, src[16], dst[16];
@@ -2942,6 +2944,7 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
   u32 now = arca_now ();
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+    __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
@@ -3543,6 +3546,7 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
   u32 now = arca_now ();
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+    __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
     vnet_feature_next_u16 (&nexts[i], b);
     ip4_header_t *ip4;
     u8 proto;
@@ -3713,6 +3717,7 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
   u32 now = arca_now ();
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+    __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
@@ -4060,6 +4065,7 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
   u32 now = arca_now ();
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+    __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
@@ -4244,6 +4250,7 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
   u32 now = arca_now ();
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+    __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
@@ -5133,9 +5140,10 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   }
   if (unformat (input, "show datapath")) {
     u32 workers = vlib_num_workers ();
-    vlib_cli_output (vm, "DATAPATH workers=%u shards=%d packets=%llu lock_waits=%llu lock_wait_us=%llu inline_checks=%llu inline_allows=%llu inline_drops=%llu inline_failures=%llu inline_timeouts=%llu inline_queue_drops=%llu",
+    vlib_cli_output (vm, "DATAPATH workers=%u shards=%d packets=%llu lock_acquisitions=%llu lock_waits=%llu lock_wait_us=%llu inline_checks=%llu inline_allows=%llu inline_drops=%llu inline_failures=%llu inline_timeouts=%llu inline_queue_drops=%llu",
                      workers, ARCA_NUM_SHARDS,
                      (unsigned long long) __atomic_load_n (&fw_main.dp_packets, __ATOMIC_RELAXED),
+                     (unsigned long long) __atomic_load_n (&fw_main.lock_acquisitions, __ATOMIC_RELAXED),
                      (unsigned long long) __atomic_load_n (&fw_main.lock_waits, __ATOMIC_RELAXED),
                      (unsigned long long) __atomic_load_n (&fw_main.lock_wait_us, __ATOMIC_RELAXED),
                      (unsigned long long) __atomic_load_n (&fw_main.inline_checks, __ATOMIC_RELAXED),

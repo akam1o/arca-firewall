@@ -1297,6 +1297,8 @@ func (e *Engine) Metrics() (string, error) {
 			fmt.Fprintf(&b, "arca_firewall_vpp_session_shards %d\n", st.Shards)
 			b.WriteString("# TYPE arca_firewall_vpp_packets_total counter\n")
 			fmt.Fprintf(&b, "arca_firewall_vpp_packets_total %d\n", st.Packets)
+			b.WriteString("# TYPE arca_firewall_vpp_lock_acquisitions_total counter\n")
+			fmt.Fprintf(&b, "arca_firewall_vpp_lock_acquisitions_total %d\n", st.LockAcquisitions)
 			b.WriteString("# TYPE arca_firewall_vpp_lock_waits_total counter\n")
 			fmt.Fprintf(&b, "arca_firewall_vpp_lock_waits_total %d\n", st.LockWaits)
 			b.WriteString("# TYPE arca_firewall_vpp_lock_wait_seconds_total counter\n")
