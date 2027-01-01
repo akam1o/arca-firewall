@@ -1,0 +1,61 @@
+# VPP coverage and parallel performance baseline (v0.48.8)
+
+English | [日本語](vpp-coverage.ja.md)
+
+This document maps packet-processing ownership, locks, synchronous I/O and
+unsupported features separately for routed and bridged IPv4/IPv6 paths, and
+defines the baseline measurement procedure for VPP worker counts 0, 1, 2 and 4.
+
+## Processing coverage matrix
+
+| Path | VPP node / feature | Owner & state | Locks / serialization | Synchronous I/O / blocking | Unsupported / caveats |
+| --- | --- | --- | --- | --- | --- |
+| Routed IPv4 | `arca-fw-prerouting` (`ip4-unicast`) | Packet worker; session owner shard (64 shards); per-shard rule/NAT/zone/screen counters | Shard spinlock per packet; short global `hash_lock` for session index lookup/add/delete; `nat_port_lock` only on new SNAT allocation/release | Inline IPS verdict (`inline_verdict_allow`) is called from packet path while shard lock is held (v0.48.9 targets async isolation); verdict socket connect/write/read is blocking up to `inspection-timeout` | QoS marking/policing runs in prerouting; queue-based shaping and bridged QoS not implemented; DHCP/RA sockets are not in VPP plugin |
+| Routed IPv4 postrouting | `arca-fw-postrouting` (`ip4-output`) | Packet worker; owner shard | Shard spinlock; config lock/all-shard lock during reload | Same inline IPS verdict path on new inspected flows | NAT rewrite/DNAT; no queue-based QoS scheduling |
+| Routed IPv6 | `arca-fw-prerouting-v6` / `postrouting-v6` | Packet worker; owner shard (family 6 sessions) | Shard spinlock; `hash_lock` for session index; NAT port lock not used (IPv4 NAT) | Same synchronous inline IPS verdict path | QoS DSCP rewrite/policing in prerouting; no IPv6 NAT (NAT64/NPTv6 are separate features) |
+| Bridged IPv4 | `arca-fw-l2-ip4` (`l2-output-ip4`) | Packet worker; owner shard (family 4) | Shard spinlock; `hash_lock` for session index | Same synchronous inline IPS verdict path | QoS classification/marking/policing is not applied in L2 bridge path; no bridge-domain QoS |
+| Bridged IPv6 | `arca-fw-l2-ip6` (`l2-output-ip6`) | Packet worker; owner shard (family 6) | Shard spinlock; `hash_lock` for session index | Same synchronous inline IPS verdict path | QoS is not applied in L2 bridge path; no bridge-domain QoS |
+| Configuration/CLI | `arca-fw load/update/show/...` | Main thread/CLI | `fw_main.lock`; reload locks all 64 shards in fixed order; `show rules` snapshots one shard at a time; `show sessions`/export per-shard locks | CLI operations pause packet processing while holding locks; `show sessions` may allocate/copy session arrays | Statistics reads can contend with commits; no per-shard counter CLI breakdown |
+| Shared state | `session_hash`, `nat_port_hash`, event log, dynamic blocks, QoS classes | Cross-worker shared plugin state | `hash_lock` (short), `nat_port_lock` (new SNAT), `event_lock`, `qos_lock`, `fw_main.lock` | Inline verdict socket I/O | QoS class token buckets are shared under `qos_lock`, preserving aggregate class rate across workers; disabled QoS currently still calls `qos_apply` (v0.48.10 optimizes) |
+| External services | Suricata EVE tailer/verdict server, DHCP/IPv6/RA runtime, PKI reload, FRR/routing | Go daemon control plane (not VPP worker) | Engine mutex; daemon socket RPC | EVE polling 500 ms; verdict Unix socket handled in daemon goroutine; DHCP/PKI/routing use Go runtime | VPP plugin does not embed Suricata, DHCP, RA or certificate management |
+
+## Baseline conditions
+
+The proposed benchmark targets and measurement conditions are defined in
+[ROADMAP.md](../ROADMAP.md) and [performance.md](performance.md):
+
+- Compare VPP worker counts **0 (main thread only), 1, 2 and 4** on the same
+  hardware with a consistent RX queue placement policy.
+- Record per-worker packet counts, lock wait times, throughput, new connections
+  per second, loss and p99 latency.
+- Measure the effects of commits, session listings, HA synchronization and
+  delayed IPS verdicts separately.
+- Send opposite directions of a flow to different workers; verify unique
+  sessions/NAT ports and that aggregate per-class rate limits do not multiply
+  with worker count. Never resume forwarding on stale verdicts after config
+  changes or timeout.
+
+## Baseline collection
+
+`scripts/vpp-performance-baseline.sh` collects the host-independent and live
+VPP baseline data when run on a lab host:
+
+```
+scripts/vpp-performance-baseline.sh --report-dir build/vpp-baseline
+```
+
+- Without `vppctl`/VPP access it prints `SKIP` and writes a report marking the
+  live baseline as not run (host-independent validation remains unaffected).
+- On a lab host it records VPP version, interface/worker placement, `arca-fw
+  show rules`, optional `ARCA_BASELINE_TRAFFIC_CMD` output, and writes JSON and
+  Markdown reports. Repeat for each worker count (0/1/2/4) and retain the
+  reports with the release candidate.
+
+## Verification
+
+- `internal/dataplane/vpp_coverage_test.go` checks that routed/bridged IPv4/IPv6
+  plugin hooks, lock/IO hooks and QoS hooks exist in `vpp-plugin/arca_fw.c` and
+  that this coverage document lists the required paths and worker conditions.
+- The local v0.48.8 validation host has no VPP installation; live baseline
+  measurements are therefore reported as `SKIP`/not run and must be collected
+  on the Debian/VPP lab hosts using the procedure above.
