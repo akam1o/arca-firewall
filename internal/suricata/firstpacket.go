@@ -159,3 +159,58 @@ func lenMapPackets(m map[VerdictRequest][]BufferedPacket) int {
 	}
 	return n
 }
+
+// FirstPacketPipeline combines an AsyncVerdictQueue with a bounded
+// FirstPacketBuffer. Offered packets are held while their flow verdict is
+// pending, released exactly once when allowed, dropped when denied, and
+// reclaimed on saturation/timeout/reload. Reload invalidates cached and
+// in-flight verdicts so stale verdicts cannot resume forwarding.
+type FirstPacketPipeline struct {
+	queue  *AsyncVerdictQueue
+	buffer *FirstPacketBuffer
+}
+
+// NewFirstPacketPipeline creates a pipeline over a queue and buffer.
+func NewFirstPacketPipeline(queue *AsyncVerdictQueue, buffer *FirstPacketBuffer) *FirstPacketPipeline {
+	return &FirstPacketPipeline{queue: queue, buffer: buffer}
+}
+
+// Process offers a first packet for flow. If a fresh verdict is already cached,
+// it returns that verdict and whether the packet is forwarded (allow) without
+// buffering. Otherwise it queues the flow request and buffers the packet; the
+// returned state is pending, or saturated with the failure-policy verdict.
+func (p *FirstPacketPipeline) Process(flow VerdictRequest, payload []byte) (Verdict, AsyncQueueState, bool) {
+	if verdict, ok := p.queue.Lookup(flow); ok {
+		return verdict, VerdictStateReady, verdict == VerdictAllow
+	}
+	verdict, state := p.queue.Submit(flow)
+	if state == VerdictStateReady {
+		return verdict, state, verdict == VerdictAllow
+	}
+	if state == VerdictStateSaturated {
+		// Buffer was not needed; failure policy decides the packet immediately.
+		p.buffer.OnVerdict(flow, verdict)
+		return verdict, state, verdict == VerdictAllow
+	}
+	if !p.buffer.Offer(flow, payload) {
+		return VerdictDrop, VerdictStateSaturated, false
+	}
+	return VerdictPending, VerdictStatePending, false
+}
+
+// Resume releases buffered packets for flow when a verdict is cached. It
+// returns the verdict and the held packets (exactly once for allow, none for
+// deny); pending verdicts return ok=false.
+func (p *FirstPacketPipeline) Resume(flow VerdictRequest) (Verdict, [][]byte, bool) {
+	verdict, ok := p.queue.Lookup(flow)
+	if !ok {
+		return "", nil, false
+	}
+	return verdict, p.buffer.OnVerdict(flow, verdict), true
+}
+
+// Reload clears buffered packets and invalidates cached/in-flight verdicts.
+func (p *FirstPacketPipeline) Reload() {
+	p.queue.Reset()
+	p.buffer.Clear()
+}

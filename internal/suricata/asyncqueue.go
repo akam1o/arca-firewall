@@ -35,14 +35,15 @@ type AsyncVerdictQueue struct {
 	ttl         time.Duration
 	now         func() time.Time
 
-	mu     sync.Mutex
-	cond   *sync.Cond
-	queue  []VerdictRequest
-	queued map[VerdictRequest]bool
-	cache  map[VerdictRequest]asyncCacheEntry
-	stats  AsyncQueueStats
-	stop   bool
-	done   chan struct{}
+	mu         sync.Mutex
+	cond       *sync.Cond
+	queue      []VerdictRequest
+	queued     map[VerdictRequest]bool
+	cache      map[VerdictRequest]asyncCacheEntry
+	stats      AsyncQueueStats
+	generation uint64
+	stop       bool
+	done       chan struct{}
 }
 
 type asyncCacheEntry struct {
@@ -130,6 +131,7 @@ func (q *AsyncVerdictQueue) worker() {
 		req := q.queue[0]
 		q.queue = q.queue[1:]
 		delete(q.queued, req)
+		reqGen := q.generation
 		q.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), q.timeout)
 		verdict, err := q.evaluator.Evaluate(ctx, req)
@@ -144,6 +146,10 @@ func (q *AsyncVerdictQueue) worker() {
 			verdict = q.failureVerdict()
 		}
 		q.mu.Lock()
+		if reqGen != q.generation {
+			q.mu.Unlock()
+			continue
+		}
 		q.cache[req] = asyncCacheEntry{verdict: verdict, expires: q.now().Add(q.ttl)}
 		if failed {
 			q.stats.Failures++
@@ -200,6 +206,31 @@ func (q *AsyncVerdictQueue) Submit(req VerdictRequest) (Verdict, AsyncQueueState
 	q.stats.Submitted++
 	q.cond.Signal()
 	return VerdictPending, VerdictStatePending
+}
+
+// Lookup returns a cached verdict without submitting a request.
+func (q *AsyncVerdictQueue) Lookup(req VerdictRequest) (Verdict, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	entry, ok := q.cache[req]
+	if !ok || (!entry.expires.IsZero() && !q.now().Before(entry.expires)) {
+		if ok {
+			delete(q.cache, req)
+		}
+		return "", false
+	}
+	return entry.verdict, true
+}
+
+// Reset invalidates cached verdicts and pending requests (configuration change
+// or reload), discarding in-flight worker results from the previous generation.
+func (q *AsyncVerdictQueue) Reset() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.generation++
+	q.cache = map[VerdictRequest]asyncCacheEntry{}
+	q.queue = nil
+	q.queued = map[VerdictRequest]bool{}
 }
 
 // Stats returns a snapshot of queue counters.

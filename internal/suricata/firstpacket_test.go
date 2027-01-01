@@ -2,6 +2,7 @@ package suricata
 
 import (
 	"bytes"
+	"context"
 	"testing"
 	"time"
 )
@@ -63,5 +64,81 @@ func TestFirstPacketBufferAllowDenyExactlyOnceAndReclamation(t *testing.T) {
 	}
 	if st := b.Stats(); st.Packets != 0 || st.Cleared != 1 {
 		t.Fatalf("clear stats: %+v", st)
+	}
+}
+
+func TestFirstPacketPipelineResumptionExactlyOnceAndStaleVerdicts(t *testing.T) {
+	base := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	now := base
+	udp := VerdictRequest{Family: 4, Proto: "udp", Src: "192.0.2.10", SrcPort: 5000, Dst: "198.51.100.10", DstPort: 53, FromZone: "trust", ToZone: "untrust", Rule: "r"}
+	syn := VerdictRequest{Family: 4, Proto: "tcp", Src: "192.0.2.11", SrcPort: 40000, Dst: "198.51.100.10", DstPort: 443, FromZone: "trust", ToZone: "untrust", Rule: "r"}
+	deny := VerdictRequest{Family: 4, Proto: "tcp", Src: "192.0.2.12", SrcPort: 40001, Dst: "198.51.100.10", DstPort: 443, FromZone: "trust", ToZone: "untrust", Rule: "r"}
+	block := make(chan struct{})
+	eval := funcEvaluator(func(ctx context.Context, req VerdictRequest) (Verdict, error) {
+		<-block
+		if req == deny {
+			return VerdictDrop, nil
+		}
+		return VerdictAllow, nil
+	})
+	q := NewAsyncVerdictQueueWithWorkers(8, 2, time.Second, true, eval)
+	buf := NewFirstPacketBuffer(4, 1024, 200*time.Millisecond)
+	buf.SetClock(func() time.Time { return now })
+	pipe := NewFirstPacketPipeline(q, buf)
+	defer q.Close()
+	if v, st, fwd := pipe.Process(udp, []byte("datagram")); v != VerdictPending || st != VerdictStatePending || fwd {
+		t.Fatalf("udp offer: %s %s %v", v, st, fwd)
+	}
+	if v, st, fwd := pipe.Process(syn, []byte("syn")); v != VerdictPending || st != VerdictStatePending || fwd {
+		t.Fatalf("syn offer: %s %s %v", v, st, fwd)
+	}
+	if v, st, fwd := pipe.Process(deny, []byte("deny")); v != VerdictPending || st != VerdictStatePending || fwd {
+		t.Fatalf("deny offer: %s %s %v", v, st, fwd)
+	}
+	if _, _, ok := pipe.Resume(udp); ok {
+		t.Fatal("pending flow resumed before verdict")
+	}
+	close(block)
+	waitFor(t, func() bool {
+		_, ok := q.Lookup(udp)
+		return ok
+	})
+	if v, payloads, ok := pipe.Resume(udp); !ok || v != VerdictAllow || len(payloads) != 1 || !bytes.Equal(payloads[0], []byte("datagram")) {
+		t.Fatalf("udp resume: %s %q %v", v, payloads, ok)
+	}
+	if _, payloads, _ := pipe.Resume(udp); len(payloads) != 0 {
+		t.Fatalf("udp delivered twice: %q", payloads)
+	}
+	if v, payloads, ok := pipe.Resume(syn); !ok || v != VerdictAllow || len(payloads) != 1 || !bytes.Equal(payloads[0], []byte("syn")) {
+		t.Fatalf("syn resume: %s %q %v", v, payloads, ok)
+	}
+	if v, payloads, ok := pipe.Resume(deny); !ok || v != VerdictDrop || len(payloads) != 0 {
+		t.Fatalf("deny resume: %s %q %v", v, payloads, ok)
+	}
+	// Cached allow forwards subsequent packets without buffering.
+	if v, st, fwd := pipe.Process(udp, []byte("next")); !fwd || v != VerdictAllow || st != VerdictStateReady {
+		t.Fatalf("cached forwarding: %s %s %v", v, st, fwd)
+	}
+	// Reload invalidates cache and clears buffer; stale verdict is discarded.
+	slow := VerdictRequest{Family: 4, Proto: "udp", Src: "192.0.2.20", SrcPort: 6000, Dst: "198.51.100.20", DstPort: 53, FromZone: "trust", ToZone: "untrust", Rule: "r"}
+	block2 := make(chan struct{})
+	block = block2
+	q2 := NewAsyncVerdictQueueWithWorkers(4, 1, time.Second, true, funcEvaluator(func(ctx context.Context, req VerdictRequest) (Verdict, error) {
+		<-block2
+		return VerdictAllow, nil
+	}))
+	buf2 := NewFirstPacketBuffer(4, 1024, 200*time.Millisecond)
+	pipe2 := NewFirstPacketPipeline(q2, buf2)
+	defer q2.Close()
+	pipe2.Process(slow, []byte("stale"))
+	pipe2.Reload()
+	close(block2)
+	waitFor(t, func() bool { return q2.Stats().QueueDepth == 0 })
+	time.Sleep(10 * time.Millisecond)
+	if _, ok := q2.Lookup(slow); ok {
+		t.Fatal("stale in-flight verdict survived reload")
+	}
+	if n := buf2.Clear(); n != 0 {
+		t.Fatalf("reload did not reclaim buffer: %d", n)
 	}
 }
