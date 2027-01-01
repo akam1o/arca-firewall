@@ -407,10 +407,12 @@ typedef struct {
   int qos_default_idx;
 
   arca_shard_t *shards;
-  clib_spinlock_t hash_lock;
-  clib_spinlock_t nat_port_lock;
+  clib_spinlock_t hash_locks[ARCA_NUM_SHARDS];
+  clib_spinlock_t nat_port_locks[ARCA_NUM_SHARDS];
+  u32 nat_port_hint;
   clib_bihash_40_8_t nat_port_hash;
   int nat_port_inited;
+  u8 qos_enabled;
   clib_spinlock_t event_lock;
   clib_spinlock_t qos_lock;
   clib_spinlock_t lock;
@@ -989,6 +991,8 @@ static int
 qos_apply (vlib_main_t *vm, vlib_buffer_t *b, int family, ip4_header_t *ip4,
            ip6_header_t *ip6, u8 proto, u16 dport, const u8 *src, const u8 *dst, u32 now)
 {
+  if (!__atomic_load_n (&fw_main.qos_enabled, __ATOMIC_RELAXED))
+    return 1;
   clib_spinlock_lock (&fw_main.qos_lock);
   int idx = fw_main.qos_default_idx;
   for (int i = 0; i < fw_main.n_qos_classifiers; i++) {
@@ -1115,6 +1119,18 @@ key_to_kv (const arca_key_t *k, clib_bihash_kv_40_8_t *kv)
   memcpy (kv->key, k, sizeof (*k));
 }
 
+static u32
+hash_stripe (const arca_key_t *k)
+{
+  const u8 *p = (const u8 *) k;
+  u32 h = 2166136261u;
+  for (size_t i = 0; i < sizeof (*k); i++) {
+    h ^= p[i];
+    h *= 16777619u;
+  }
+  return h % ARCA_NUM_SHARDS;
+}
+
 static int
 hash_lookup (const arca_key_t *k, u64 *value)
 {
@@ -1122,11 +1138,12 @@ hash_lookup (const arca_key_t *k, u64 *value)
     return 0;
   clib_bihash_kv_40_8_t kv;
   key_to_kv (k, &kv);
-  clib_spinlock_lock (&fw_main.hash_lock);
+  u32 stripe = hash_stripe (k);
+  clib_spinlock_lock (&fw_main.hash_locks[stripe]);
   int found = clib_bihash_search_40_8 (&fw_main.session_hash, &kv, &kv) == 0;
   if (found)
     *value = kv.value;
-  clib_spinlock_unlock (&fw_main.hash_lock);
+  clib_spinlock_unlock (&fw_main.hash_locks[stripe]);
   return found;
 }
 
@@ -1138,9 +1155,10 @@ hash_add (const arca_key_t *k, u64 value)
   clib_bihash_kv_40_8_t kv;
   key_to_kv (k, &kv);
   kv.value = value;
-  clib_spinlock_lock (&fw_main.hash_lock);
+  u32 stripe = hash_stripe (k);
+  clib_spinlock_lock (&fw_main.hash_locks[stripe]);
   clib_bihash_add_del_40_8 (&fw_main.session_hash, &kv, 1);
-  clib_spinlock_unlock (&fw_main.hash_lock);
+  clib_spinlock_unlock (&fw_main.hash_locks[stripe]);
 }
 
 static void
@@ -1151,9 +1169,10 @@ hash_del (const arca_key_t *k)
   clib_bihash_kv_40_8_t kv;
   key_to_kv (k, &kv);
   kv.value = 0;
-  clib_spinlock_lock (&fw_main.hash_lock);
+  u32 stripe = hash_stripe (k);
+  clib_spinlock_lock (&fw_main.hash_locks[stripe]);
   clib_bihash_add_del_40_8 (&fw_main.session_hash, &kv, 0);
-  clib_spinlock_unlock (&fw_main.hash_lock);
+  clib_spinlock_unlock (&fw_main.hash_locks[stripe]);
 }
 
 static void
@@ -1161,6 +1180,14 @@ nat_port_to_kv (const arca_nat_port_key_t *k, clib_bihash_kv_40_8_t *kv)
 {
   memset (kv, 0, sizeof (*kv));
   memcpy (kv->key, k, sizeof (*k));
+}
+
+static u32
+nat_port_stripe (u32 ip, u8 proto, u16 vrf)
+{
+  u32 h = ip ^ ((u32) proto << 24) ^ ((u32) vrf << 8);
+  h ^= h >> 16;
+  return h % ARCA_NUM_SHARDS;
 }
 
 static int
@@ -1171,13 +1198,14 @@ nat_port_claim (u32 ip, u8 proto, u16 port, u16 vrf)
   arca_nat_port_key_t nk = { .ip = ip, .port = port, .proto = proto, .vrf = vrf };
   clib_bihash_kv_40_8_t kv;
   nat_port_to_kv (&nk, &kv);
-  clib_spinlock_lock (&fw_main.nat_port_lock);
+  u32 stripe = nat_port_stripe (ip, proto, vrf);
+  clib_spinlock_lock (&fw_main.nat_port_locks[stripe]);
   int exists = clib_bihash_search_40_8 (&fw_main.nat_port_hash, &kv, &kv) == 0;
   if (!exists) {
     kv.value = 1;
     clib_bihash_add_del_40_8 (&fw_main.nat_port_hash, &kv, 1);
   }
-  clib_spinlock_unlock (&fw_main.nat_port_lock);
+  clib_spinlock_unlock (&fw_main.nat_port_locks[stripe]);
   return !exists;
 }
 
@@ -1189,9 +1217,10 @@ nat_port_release (u32 ip, u8 proto, u16 port, u16 vrf)
   arca_nat_port_key_t nk = { .ip = ip, .port = port, .proto = proto, .vrf = vrf };
   clib_bihash_kv_40_8_t kv;
   nat_port_to_kv (&nk, &kv);
-  clib_spinlock_lock (&fw_main.nat_port_lock);
+  u32 stripe = nat_port_stripe (ip, proto, vrf);
+  clib_spinlock_lock (&fw_main.nat_port_locks[stripe]);
   clib_bihash_add_del_40_8 (&fw_main.nat_port_hash, &kv, 0);
-  clib_spinlock_unlock (&fw_main.nat_port_lock);
+  clib_spinlock_unlock (&fw_main.nat_port_locks[stripe]);
 }
 
 static u32
@@ -1379,7 +1408,12 @@ fw_session_alloc (int shard)
 static int
 alloc_snat_port (u32 src_ip, u8 proto, u16 start, u16 end, u16 vrf)
 {
-  for (u32 p = start; p <= end; p++) {
+  if (end < start)
+    return -1;
+  u32 span = (u32) end - (u32) start + 1;
+  u32 off = __atomic_fetch_add (&fw_main.nat_port_hint, 1, __ATOMIC_RELAXED) % span;
+  for (u32 i = 0; i < span; i++) {
+    u32 p = (u32) start + ((off + i) % span);
     if (nat_port_claim (src_ip, proto, (u16) p, vrf))
       return (int) p;
   }
@@ -2443,6 +2477,7 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
   fw_main.qos_line_rate = next->qos_line_rate;
   memcpy (fw_main.qos_default_name, next->qos_default_name, sizeof (fw_main.qos_default_name));
   fw_main.qos_default_idx = next->qos_default_idx;
+  __atomic_store_n (&fw_main.qos_enabled, (next->n_qos_classes > 0 || next->n_qos_classifiers > 0), __ATOMIC_RELAXED);
   for (int qi = 0; qi < fw_main.n_qos_classes; qi++) {
     fw_main.qos_classes[qi].tokens = fw_main.qos_classes[qi].burst_bytes;
     fw_main.qos_classes[qi].police_tokens = fw_main.qos_classes[qi].police_burst_bytes;
@@ -2721,7 +2756,7 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
     u8 icmp_type, tcp_flags;
     if (parse_packet6 (b, 0, &ip6, &proto, src, dst, &sport, &dport, &has_ports, &icmp_type, &tcp_flags) != 0)
       continue;
-    if (!qos_apply (vm, b, 6, NULL, ip6, proto, dport, src, dst, now)) {
+    if (__atomic_load_n (&fw_main.qos_enabled, __ATOMIC_RELAXED) && !qos_apply (vm, b, 6, NULL, ip6, proto, dport, src, dst, now)) {
       nexts[i] = 0;
       continue;
     }
@@ -3426,7 +3461,7 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
     u8 src_b[4], dst_b[4];
     u32_to_bytes (src, src_b);
     u32_to_bytes (dst, dst_b);
-    if (!qos_apply (vm, b, 4, ip4, NULL, proto, dport, src_b, dst_b, now)) {
+    if (__atomic_load_n (&fw_main.qos_enabled, __ATOMIC_RELAXED) && !qos_apply (vm, b, 4, ip4, NULL, proto, dport, src_b, dst_b, now)) {
       nexts[i] = 0;
       continue;
     }
@@ -5064,8 +5099,10 @@ arca_fw_init (vlib_main_t *vm)
 {
   memset (&fw_main, 0, sizeof (fw_main));
   clib_spinlock_init (&fw_main.lock);
-  clib_spinlock_init (&fw_main.hash_lock);
-  clib_spinlock_init (&fw_main.nat_port_lock);
+  for (int li = 0; li < ARCA_NUM_SHARDS; li++) {
+    clib_spinlock_init (&fw_main.hash_locks[li]);
+    clib_spinlock_init (&fw_main.nat_port_locks[li]);
+  }
   clib_spinlock_init (&fw_main.event_lock);
   clib_spinlock_init (&fw_main.qos_lock);
   pthread_mutex_init (&fw_main.verdict_mu, NULL);

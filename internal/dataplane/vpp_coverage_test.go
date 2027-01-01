@@ -16,8 +16,8 @@ func TestVPPCoverageHooksAndDocumentation(t *testing.T) {
 		"arca_fw_prerouting_fn", "arca_fw_postrouting_fn",
 		"arca_fw_prerouting_v6_fn", "arca_fw_postrouting_v6_fn",
 		"arca_fw_l2_ip4_fn", "arca_fw_l2_ip6_fn",
-		"clib_spinlock_lock (&sh->lock)", "clib_spinlock_lock (&fw_main.hash_lock)",
-		"clib_spinlock_lock (&fw_main.nat_port_lock)", "qos_apply",
+		"clib_spinlock_lock (&sh->lock)", "hash_locks[stripe]",
+		"nat_port_locks[stripe]", "qos_apply", "qos_enabled",
 		"inline_verdict_allow", "clib_spinlock_lock (&fw_main.qos_lock)",
 	} {
 		if !strings.Contains(src, want) {
