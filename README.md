@@ -168,6 +168,14 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Live read-only VPP Binary API (v0.48.22)
+
+- Integrated `arca_fw.api` generation and `arca_fw_api_handlers.c` compilation
+  into CMake (`API_FILES`, `ARCA_FW_HAVE_GENERATED_API`) with read-only stats,
+  session dump and QoS handler markers.
+- Added GoVPP-compatible QoS reader (`arca_fw_qos_dump`) and CLI QoS parser for
+  binary/CLI comparison tests; updated docs and version to 0.48.22.
+
 ### Modular VPP plugin (v0.48.21)
 
 - Added module ownership headers for sessions, NAT, QoS, IPS, statistics and
@@ -1143,7 +1151,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.21_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.22_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

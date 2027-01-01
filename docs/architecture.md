@@ -205,6 +205,11 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Live read-only VPP Binary API build (v0.48.22)
+
+- CMake generates `arca_fw.api` bindings and compiles read-only API handlers;
+  GoVPP-compatible reader adds QoS snapshot retrieval and CLI comparison.
+
 ## Modular VPP plugin (v0.48.21)
 
 - Module ownership headers (`arca_fw_sessions.h`, `nat.h`, `qos.h`, `ips.h`,

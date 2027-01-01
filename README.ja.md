@@ -149,6 +149,14 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### 読み取り専用 VPP Binary API の実接続（v0.48.22）
+
+- CMake に `arca_fw.api` 生成と `arca_fw_api_handlers.c` コンパイルを統合し
+  （`API_FILES`、`ARCA_FW_HAVE_GENERATED_API`）、読み取り専用の統計／セッション／
+  QoS ハンドラマーカーを追加しました。
+- GoVPP 互換 QoS リーダー（`arca_fw_qos_dump`）とバイナリ／CLI 比較テスト用の
+  QoS パーサを追加し、文書とバージョンを 0.48.22 に更新しました。
+
 ### VPP プラグインの機能別分割（v0.48.21）
 
 - セッション、NAT、QoS、IPS、統計、読み取り専用 API のモジュール所有ヘッダ
@@ -1052,7 +1060,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.21_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.22_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

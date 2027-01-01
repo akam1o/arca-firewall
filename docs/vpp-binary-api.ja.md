@@ -1,4 +1,4 @@
-# 読み取り専用 VPP Binary API（v0.48.16、v0.48.18 更新）
+# 読み取り専用 VPP Binary API（v0.48.16、v0.48.18・v0.48.22 更新）
 
 [English](vpp-binary-api.md) | 日本語
 
@@ -36,6 +36,22 @@ v0.48.16 では読み取り専用の VPP Binary API 抽象を追加し、GoVPP �
 - 実 VPP 26.10 の GoVPP 結合（生成バインディング、VPP API ソケット、大量取得時の
   転送影響）は Debian／VPP ラボホストが必要です。ローカルホストには GoVPP も稼働中
   VPP もないため、`scripts/vpp-binary-api-validation.sh` は `SKIP` を表示します。
+
+## 実 API ビルド統合と QoS 比較（v0.48.22）
+
+- `vpp-plugin/CMakeLists.txt` は `API_FILES` で `arca_fw.api` を渡し、
+  `arca_fw_api_handlers.c` をコンパイルして VPP 生成 API ヘッダ用に
+  `ARCA_FW_HAVE_GENERATED_API` を定義します。
+- `arca_fw_api_handlers.c` は生成 API ビルドで読み取り専用の統計、セッションダンプ、
+  QoS ダンプハンドラ（`VL_API_ARCA_FW_STATS_REPLY`、
+  `VL_API_ARCA_FW_SESSIONS_DETAILS`、`VL_API_ARCA_FW_QOS_DETAILS`）を使用します。
+- GoVPP 互換リーダーは `VPPBinaryQoSReader.QoS`（`arca_fw_qos_dump`）と
+  QoS スナップショット比較用の `ParseVPPShowQoS` を追加し、テストは CMake 統合、
+  ハンドラマーカー、RPC 呼び出し名、バイナリ／CLI QoS 同等性を確認します。
+- 実 VPP 26.10 の GoVPP バインディング生成、API ソケット比較、VPP 再起動後の再接続
+  （L3 証拠）は Debian／VPP ラボホストが必要です。ローカル検証は生成ファイル／
+  ハンドラマーカー、偽 RPC モニター再接続テストを確認し、ライブ VPP 検証は `SKIP` を
+  報告します。
 
 ## 検証と制限
 

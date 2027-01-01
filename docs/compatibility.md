@@ -133,7 +133,9 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
-''- v0.48.21 documents modular plugin ownership with headers while preserving
+''- v0.48.22 integrates read-only API generation/handlers into CMake and adds
+  QoS binary/CLI comparison helpers; existing configuration remains compatible.
+- v0.48.21 documents modular plugin ownership with headers while preserving
   the single translation unit/ABI and existing behavior.
 - v0.48.20 indexes cached/pending IPS verdicts and removes synchronous I/O
   fallback on verdict worker startup failure; existing configuration and

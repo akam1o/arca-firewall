@@ -185,6 +185,11 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## 読み取り専用 VPP Binary API ビルド統合（v0.48.22）
+
+- CMake が `arca_fw.api` バインディングを生成して読み取り専用 API ハンドラをコンパイルし、
+  GoVPP 互換リーダーが QoS スナップショット取得と CLI 比較を提供します。
+
 ## VPP プラグインの機能別分割（v0.48.21）
 
 - モジュール所有ヘッダ（`arca_fw_sessions.h`、`nat.h`、`qos.h`、`ips.h`、`stats.h`、

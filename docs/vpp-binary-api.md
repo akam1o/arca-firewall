@@ -1,4 +1,4 @@
-# Read-only VPP Binary API (v0.48.16, updated v0.48.18)
+# Read-only VPP Binary API (v0.48.16, updated v0.48.18 and v0.48.22)
 
 English | [日本語](vpp-binary-api.ja.md)
 
@@ -38,6 +38,23 @@ snapshots used by arca-firewall.
   bulk-read forwarding impact) requires the Debian/VPP lab host; the local host
   has neither GoVPP nor a running VPP, so `scripts/vpp-binary-api-validation.sh`
   reports `SKIP` there.
+
+## Live API build integration and QoS comparison (v0.48.22)
+
+- `vpp-plugin/CMakeLists.txt` passes `arca_fw.api` via `API_FILES`, compiles
+  `arca_fw_api_handlers.c` and defines `ARCA_FW_HAVE_GENERATED_API` for VPP
+  generated API headers.
+- `arca_fw_api_handlers.c` registers/uses the read-only stats, session dump and
+  QoS dump handlers (`VL_API_ARCA_FW_STATS_REPLY`,
+  `VL_API_ARCA_FW_SESSIONS_DETAILS`, `VL_API_ARCA_FW_QOS_DETAILS`) in generated
+  API builds.
+- GoVPP-compatible reader adds `VPPBinaryQoSReader.QoS` (`arca_fw_qos_dump`) and
+  `ParseVPPShowQoS` CLI parsing for QoS snapshot comparison; tests verify CMake
+  integration, handler markers, RPC call names and binary/CLI QoS equivalence.
+- Live VPP 26.10 GoVPP binding generation, API socket comparison and VPP restart
+  reconnection (L3 evidence) require the Debian/VPP lab host; local validation
+  covers generated-file/handler markers, fake RPC monitor reconnect tests and
+  reports `SKIP` for live VPP checks.
 
 ## Verification and limitations
 

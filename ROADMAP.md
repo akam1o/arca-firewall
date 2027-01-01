@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.48.21
+## Status at v0.48.22
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -48,6 +48,7 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - Data-plane counter accuracy separates per-node packet observations from shard lock acquisitions/contention in `show datapath`, Go parser and Prometheus, with reconciliation tests; see [docs/vpp-coverage.md](docs/vpp-coverage.md) (v0.48.19).
 - IPS verdict processing indexes cached and in-flight requests with hash buckets, suppresses duplicate requests and applies failure policy directly on worker startup failure without synchronous I/O fallback; see [docs/suricata.md](docs/suricata.md) (v0.48.20).
 - Modular VPP plugin adds module ownership headers for sessions/NAT/QoS/IPS/statistics/API, documents lock and buffer ownership and before/after comparison, and preserves the single translation unit; see [docs/vpp-modules.md](docs/vpp-modules.md) (v0.48.21).
+- Live read-only VPP Binary API integrates `arca_fw.api` generation/handlers into CMake and adds GoVPP-compatible QoS snapshot comparison; live L3 validation remains lab-gated; see [docs/vpp-binary-api.md](docs/vpp-binary-api.md) (v0.48.22).
 - Multi-WAN links with health probes and policy-based routing reroute new flows according to link health and ordered policies, update the main default route, retain per-WAN table routes for pinned sessions, and document established-session, return-path and SNAT behavior; see [docs/routing.md](docs/routing.md) (v0.34).
 - A transparent bridge firewall places zone-assigned VPP interfaces in L2 bridge domains without changing host addresses or gateways, enforces zone policies and stateful sessions on bridged IPv4/IPv6 traffic, keeps VLAN subinterfaces isolated per bridge domain, and passes ARP plus IPv6 ND/ICMPv6 errors; see [docs/network.md](docs/network.md) (v0.33).
 - A read-only SNMPv3/USM agent exposes identity, HA, session, drop, NAT and configuration counters matching CLI/Prometheus data; scoped, size-limited PCAP capture and sanitized support bundles (excluding secrets and captures by default) are available; see [docs/telemetry.md](docs/telemetry.md) (v0.32).
@@ -71,12 +72,16 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - The VPP plugin splits sessions, NAT port state, rule/NAT counters and zone/screen protection into 64 lock-protected shards, preserving bidirectional session ownership via a generation-checked global session index and unique SNAT ports via a global NAT-port ownership hash; configuration reloads/CLI acquire all shard locks in order and `show rules` aggregates shard counters; see [docs/performance.md](docs/performance.md) (v0.29).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.49.0
+## Proposed milestones from v0.48.23
+
+Wrap up data plane feature work at v0.48.24 and prioritize release preparation and quality assurance in v0.49.x. Split VPP plugin implementations incrementally, checking forwarding performance and behavioral equivalence at each step.
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
+| v0.48.23 | First-packet buffering in VPP for IPS | Bound retained VPP buffers and resume allowed traffic on the original worker. Across routed and bridged IPv4 and IPv6 paths, verify that a single UDP datagram and initial TCP SYN arrive exactly once without retransmission when allowed and never when denied. Verify buffer reclamation on saturation, timeout and configuration changes (L4). |
+| v0.48.24 | Data plane diagnostics | Add `show security flow drop-statistics`, `security flow traceoptions` and per-worker counters. Verify drop reasons, matched policies, NAT translations and worker counts against known traffic. Limit trace scope, record count, duration and output size (L4). |
 | v0.49.0 | Automated builds and distribution | Run Go tests and race detection, build the VPP plugin and build and install Debian 12/13 packages in CI. Review licensing terms including dependencies and verify the GitHub Releases workflow with signatures, checksums, an SBOM and validation reports. |
 | v0.49.1 | English and Japanese guides and feature support matrix | Organize guides by installation, configuration, operations and recovery, automation and reference. Publish CLI comparisons and deployment examples. List support level, tested environments, unit, live traffic and HA results and limitations per feature. |
 | v0.49.2 | Debian 12/13 and VPP integration tests | Exercise HA, VPN, route failover, DHCP, QoS, IPS, Web UI, Terraform and Ansible on both platforms. Include environments, procedures and outcomes in the v0.48.7 reports. Require live traffic tests for supported features at release time. |
@@ -96,9 +101,15 @@ Record the tested version, environment, evidence level, result and limitations i
 - `ci`: Also require race detection, VPP plugin builds, DEB creation and installation.
 - `release`: In addition to CI checks, require live VPP traffic, HA, performance measurements and live tests for supported features including IPS, DHCP and QoS on Debian 12 and 13. Only a complete pass of mandatory checks in this profile qualifies a build for release.
 
+### VPP validation environment for v0.49.x
+
+- **v0.49.0:** Generate the Binary API and Go bindings in CI, load the built plugin into VPP and verify API registration and a live statistics read. Mock tests and socket presence alone cannot satisfy this check.
+- **v0.49.1:** Separate current behavior from historical measurements in the feature matrix. Exclude features missing required live traffic tests from stable support and label them `Experimental` if shipped.
+- **v0.49.2:** Provide a reproducible Debian 12/13 lab with a client, HA pair, witness, upstream router and server. Publish configurations and instructions for setup, testing and teardown. Repeat the v0.48.22–v0.48.24 tests with candidate packages.
+
 ### VPP and multi-worker acceptance criteria
 
-Measure v0.48.10 before starting v0.48.11 and repeat under the same conditions after each change. Use the results to prioritize optimizations.
+Use v0.48.10 as the baseline and repeat measurements under the same conditions after each change. Use the results to prioritize optimizations.
 
 - Use native VPP features or `arca_fw` for per-packet decisions, rewrites and traffic control. Document which paths enforce queue-based shaping and bridged QoS. Require forwarding evidence beyond Go simulations. Keep configuration, routing control, DHCP lease management and external service integration separate from forwarding.
 - Compare 0 (main thread only), 1, 2 and 4 workers on the same hardware with a consistent RX queue placement policy. Record per-worker packet counts, lock wait times, throughput, new connections per second, loss and p99 latency. Measure the effects of commits, session listings, HA synchronization and delayed IPS verdicts separately.
