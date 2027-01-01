@@ -185,6 +185,13 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## GoVPP と実 VPP の接続（v0.48.18）
+
+- `vpp-plugin/arca_fw.api` は読み取り専用の統計／セッション／QoS メッセージを定義し、
+  `arca_fw_api_handlers.c` は生成 API ハンドラ骨格を持ちます。Go の
+  `VPPBinaryRPC`／`VPPRPCReader` は注入した GoVPP 互換 RPC トランスポートを
+  `VPPBinaryReader` に適合させます。
+
 ## 初回パケット転送再開と古い判定（v0.48.17）
 
 - `FirstPacketPipeline` は `AsyncVerdictQueue` と `FirstPacketBuffer` を組み合わせ、

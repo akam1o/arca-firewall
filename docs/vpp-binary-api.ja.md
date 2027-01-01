@@ -1,4 +1,4 @@
-# 読み取り専用 VPP Binary API（v0.48.16）
+# 読み取り専用 VPP Binary API（v0.48.16、v0.48.18 更新）
 
 [English](vpp-binary-api.md) | 日本語
 
@@ -19,6 +19,23 @@ v0.48.16 では読み取り専用の VPP Binary API 抽象を追加し、GoVPP �
   なく内容を確認します。
 - `CLIStatsFromVPPOutput` は `arca-fw show datapath`、`show rules`、`show sessions` の
   出力から比較用の統計／セッションを導出します。
+
+## VPP API 定義・ハンドラ・GoVPP 互換リーダー（v0.48.18）
+
+- 読み取り専用の `arca_fw_stats`／`arca_fw_stats_reply`、
+  `arca_fw_sessions_dump`／`arca_fw_sessions_details`（`arca_fw_session`）、
+  `arca_fw_qos_dump`／`arca_fw_qos_details` を定義する `vpp-plugin/arca_fw.api` を
+  追加しました。
+- 生成 API を使うラボビルド向け（`ARCA_FW_HAVE_GENERATED_API`）の読み取り専用統計
+  応答ハンドラ骨格を `vpp-plugin/arca_fw_api_handlers.c` に追加しました。ハンドラは
+  転送状態を変更せずカウンタ／セッションをスナップショットします。
+- 注入した RPC トランスポートで `arca_fw_stats`／`arca_fw_sessions_dump` を呼び出し、
+  共通 `Session` モデルへ変換する GoVPP 互換の読み取り専用リーダー
+  `dataplane.VPPBinaryRPC`／`VPPRPCReader` を追加しました。テストは API 定義、
+  ハンドラソース、RPC 呼び出し名、統計／セッション変換を確認します。
+- 実 VPP 26.10 の GoVPP 結合（生成バインディング、VPP API ソケット、大量取得時の
+  転送影響）は Debian／VPP ラボホストが必要です。ローカルホストには GoVPP も稼働中
+  VPP もないため、`scripts/vpp-binary-api-validation.sh` は `SKIP` を表示します。
 
 ## 検証と制限
 

@@ -205,6 +205,13 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Live GoVPP integration (v0.48.18)
+
+- `vpp-plugin/arca_fw.api` defines read-only stats/session/QoS messages;
+  `arca_fw_api_handlers.c` holds generated-API handler skeleton. Go
+  `VPPBinaryRPC`/`VPPRPCReader` adapts an injected GoVPP-compatible RPC transport
+  to `VPPBinaryReader`.
+
 ## First-packet resumption and stale verdicts (v0.48.17)
 
 - `FirstPacketPipeline` pairs `AsyncVerdictQueue` with `FirstPacketBuffer` for

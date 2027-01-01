@@ -1,4 +1,4 @@
-# Read-only VPP Binary API (v0.48.16)
+# Read-only VPP Binary API (v0.48.16, updated v0.48.18)
 
 English | [日本語](vpp-binary-api.ja.md)
 
@@ -20,6 +20,24 @@ snapshots used by arca-firewall.
   results. Session comparison checks content, not just counts.
 - `CLIStatsFromVPPOutput` derives comparable stats/sessions from
   `arca-fw show datapath`, `show rules` and `show sessions` output.
+
+## VPP API definition, handlers and GoVPP-compatible reader (v0.48.18)
+
+- Added `vpp-plugin/arca_fw.api` defining read-only `arca_fw_stats`/
+  `arca_fw_stats_reply`, `arca_fw_sessions_dump`/`arca_fw_sessions_details`
+  (with `arca_fw_session`) and `arca_fw_qos_dump`/`arca_fw_qos_details`.
+- Added `vpp-plugin/arca_fw_api_handlers.c` with the read-only stats reply
+  handler skeleton for generated-API lab builds (`ARCA_FW_HAVE_GENERATED_API`);
+  handlers snapshot counters/sessions without mutating forwarding state.
+- Added `dataplane.VPPBinaryRPC` and `VPPRPCReader`, a GoVPP-compatible
+  read-only reader that calls `arca_fw_stats` and `arca_fw_sessions_dump` over an
+  injected RPC transport and converts sessions to the common `Session` model.
+  Tests verify API definitions, handler source presence, RPC call names and
+  stats/session conversion.
+- Live VPP 26.10 GoVPP integration (generated bindings, VPP API socket and
+  bulk-read forwarding impact) requires the Debian/VPP lab host; the local host
+  has neither GoVPP nor a running VPP, so `scripts/vpp-binary-api-validation.sh`
+  reports `SKIP` there.
 
 ## Verification and limitations
 

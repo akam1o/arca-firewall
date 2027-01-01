@@ -149,6 +149,15 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### GoVPP と実 VPP の接続（v0.48.18）
+
+- 読み取り専用の統計／セッション／QoS メッセージ定義 `vpp-plugin/arca_fw.api` と、
+  生成 API ラボビルド向けハンドラ骨格 `arca_fw_api_handlers.c` を追加しました。
+- 注入 RPC トランスポート上の GoVPP 互換 `VPPBinaryRPC`／`VPPRPCReader` アダプターと、
+  API 定義・RPC 呼び出し・セッション変換のテストを追加しました。
+- 文書とバージョンを 0.48.18 に更新しました。実 VPP 26.10 の GoVPP 検証はラボ前提で、
+  ローカルホストでは `SKIP` です。
+
 ### 初回パケット保持と転送再開（v0.48.17）
 
 - 非同期判定キューと上限付き初回パケットバッファを組み合わせた
@@ -1020,7 +1029,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.17_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.18_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

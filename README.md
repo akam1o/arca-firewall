@@ -168,6 +168,16 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Live GoVPP integration (v0.48.18)
+
+- Added `vpp-plugin/arca_fw.api` read-only stats/session/QoS message
+  definitions and `arca_fw_api_handlers.c` handler skeleton for generated-API
+  lab builds.
+- Added GoVPP-compatible `VPPBinaryRPC`/`VPPRPCReader` adapter over injected RPC
+  transport and tests for API definitions, RPC calls and session conversion.
+- Updated docs and version to 0.48.18; live VPP 26.10 GoVPP validation remains
+  lab-gated (`SKIP` on local host).
+
 ### First-packet buffering and forwarding resumption (v0.48.17)
 
 - Added `FirstPacketPipeline` combining async verdict queue and bounded
@@ -1106,7 +1116,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.17_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.18_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
