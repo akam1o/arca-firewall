@@ -356,6 +356,15 @@ typedef struct {
   u64 lock_wait_us;
 } arca_worker_stats_t;
 
+#define ARCA_WORKER_MAX_EVENTS 256
+typedef struct {
+  CLIB_CACHE_LINE_ALIGN_MARK (cacheline0);
+  clib_spinlock_t lock;
+  arca_event_t events[ARCA_WORKER_MAX_EVENTS];
+  int head;
+  int count;
+} arca_worker_events_t;
+
 typedef struct {
   u32 ip;
   u16 port;
@@ -473,6 +482,8 @@ typedef struct {
   int qos_default_idx;
 
   arca_shard_t *shards;
+  arca_worker_events_t *worker_events;
+  clib_rwlock_t block_lock;
   clib_spinlock_t hash_locks[ARCA_NUM_SHARDS];
   clib_spinlock_t nat_port_locks[ARCA_NUM_SHARDS];
   u32 nat_port_hint;
@@ -597,12 +608,17 @@ block_lookup (u8 family, const u8 *ip)
 {
   if (__atomic_load_n (&fw_main.n_blocks_active, __ATOMIC_RELAXED) == 0)
     return 0;
+  int matched = 0;
+  clib_rwlock_reader_lock (&fw_main.block_lock);
   for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
     arca_block_t *b = &fw_main.blocks[i];
-    if (b->used && b->family == family && prefix_match (b->addr, ip, b->prefix))
-      return 1;
+    if (b->used && b->family == family && prefix_match (b->addr, ip, b->prefix)) {
+      matched = 1;
+      break;
+    }
   }
-  return 0;
+  clib_rwlock_reader_unlock (&fw_main.block_lock);
+  return matched;
 }
 
 static int
@@ -664,25 +680,25 @@ block_add (const char *text)
   arca_block_t nb;
   if (block_parse (text, &nb) != 0)
     return -1;
-  lock_all_shards ();
+  clib_rwlock_writer_lock (&fw_main.block_lock);
   int free_idx = -1;
   for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
     arca_block_t *b = &fw_main.blocks[i];
     if (b->used && block_same (b, &nb)) {
-      unlock_all_shards ();
+      clib_rwlock_writer_unlock (&fw_main.block_lock);
       return 0;
     }
     if (!b->used && free_idx < 0)
       free_idx = i;
   }
   if (free_idx < 0) {
-    unlock_all_shards ();
+    clib_rwlock_writer_unlock (&fw_main.block_lock);
     return -2;
   }
   fw_main.blocks[free_idx] = nb;
   fw_main.blocks[free_idx].used = 1;
   __atomic_add_fetch (&fw_main.n_blocks_active, 1, __ATOMIC_RELAXED);
-  unlock_all_shards ();
+  clib_rwlock_writer_unlock (&fw_main.block_lock);
   return 0;
 }
 
@@ -692,7 +708,7 @@ block_del (const char *text)
   arca_block_t nb;
   if (block_parse (text, &nb) != 0)
     return -1;
-  lock_all_shards ();
+  clib_rwlock_writer_lock (&fw_main.block_lock);
   for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
     arca_block_t *b = &fw_main.blocks[i];
     if (b->used && block_same (b, &nb)) {
@@ -702,23 +718,23 @@ block_del (const char *text)
       break;
     }
   }
-  unlock_all_shards ();
+  clib_rwlock_writer_unlock (&fw_main.block_lock);
   return 0;
 }
 
 static void
 block_clear (void)
 {
-  lock_all_shards ();
+  clib_rwlock_writer_lock (&fw_main.block_lock);
   memset (fw_main.blocks, 0, sizeof (fw_main.blocks));
   __atomic_store_n (&fw_main.n_blocks_active, 0, __ATOMIC_RELAXED);
-  unlock_all_shards ();
+  clib_rwlock_writer_unlock (&fw_main.block_lock);
 }
 
 static void
 show_blocks (vlib_main_t *vm)
 {
-  lock_all_shards ();
+  clib_rwlock_reader_lock (&fw_main.block_lock);
   for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
     arca_block_t *b = &fw_main.blocks[i];
     if (!b->used)
@@ -741,7 +757,7 @@ show_blocks (vlib_main_t *vm)
     }
     vlib_cli_output (vm, "BLOCK %s", buf);
   }
-  unlock_all_shards ();
+  clib_rwlock_reader_unlock (&fw_main.block_lock);
   vlib_cli_output (vm, "END");
 }
 
@@ -751,6 +767,8 @@ flow_block_lookup (u8 family, u8 proto, const u8 *src, const u8 *dst, u16 sport,
   if (__atomic_load_n (&fw_main.n_flow_blocks_active, __ATOMIC_RELAXED) == 0)
     return 0;
   int len = family == 6 ? 16 : 4;
+  int matched = 0;
+  clib_rwlock_reader_lock (&fw_main.block_lock);
   for (int i = 0; i < ARCA_MAX_FLOW_BLOCKS; i++) {
     arca_flow_block_t *b = &fw_main.flow_blocks[i];
     if (!b->used || b->family != family)
@@ -760,13 +778,18 @@ flow_block_lookup (u8 family, u8 proto, const u8 *src, const u8 *dst, u16 sport,
     int forward = memcmp (b->src, src, len) == 0 && memcmp (b->dst, dst, len) == 0;
     int reverse = memcmp (b->src, dst, len) == 0 && memcmp (b->dst, src, len) == 0;
     if (forward && (b->sport == 0 || b->sport == sport) &&
-        (b->dport == 0 || b->dport == dport))
-      return 1;
+        (b->dport == 0 || b->dport == dport)) {
+      matched = 1;
+      break;
+    }
     if (reverse && (b->sport == 0 || b->sport == dport) &&
-        (b->dport == 0 || b->dport == sport))
-      return 1;
+        (b->dport == 0 || b->dport == sport)) {
+      matched = 1;
+      break;
+    }
   }
-  return 0;
+  clib_rwlock_reader_unlock (&fw_main.block_lock);
+  return matched;
 }
 
 static int
@@ -790,43 +813,43 @@ flow_block_add (const char *proto_text, const char *src_text, u16 sport,
       return -1;
     nb.family = 4;
   }
-  lock_all_shards ();
+  clib_rwlock_writer_lock (&fw_main.block_lock);
   int free_idx = -1;
   for (int i = 0; i < ARCA_MAX_FLOW_BLOCKS; i++) {
     arca_flow_block_t *b = &fw_main.flow_blocks[i];
     if (b->used && b->family == nb.family && b->proto == nb.proto &&
         b->sport == nb.sport && b->dport == nb.dport &&
         memcmp (b->src, nb.src, 16) == 0 && memcmp (b->dst, nb.dst, 16) == 0) {
-      unlock_all_shards ();
+      clib_rwlock_writer_unlock (&fw_main.block_lock);
       return 0;
     }
     if (!b->used && free_idx < 0)
       free_idx = i;
   }
   if (free_idx < 0) {
-    unlock_all_shards ();
+    clib_rwlock_writer_unlock (&fw_main.block_lock);
     return -2;
   }
   fw_main.flow_blocks[free_idx] = nb;
   fw_main.flow_blocks[free_idx].used = 1;
   __atomic_add_fetch (&fw_main.n_flow_blocks_active, 1, __ATOMIC_RELAXED);
-  unlock_all_shards ();
+  clib_rwlock_writer_unlock (&fw_main.block_lock);
   return 0;
 }
 
 static void
 flow_block_clear (void)
 {
-  lock_all_shards ();
+  clib_rwlock_writer_lock (&fw_main.block_lock);
   memset (fw_main.flow_blocks, 0, sizeof (fw_main.flow_blocks));
   __atomic_store_n (&fw_main.n_flow_blocks_active, 0, __ATOMIC_RELAXED);
-  unlock_all_shards ();
+  clib_rwlock_writer_unlock (&fw_main.block_lock);
 }
 
 static void
 show_flow_blocks (vlib_main_t *vm)
 {
-  lock_all_shards ();
+  clib_rwlock_reader_lock (&fw_main.block_lock);
   for (int i = 0; i < ARCA_MAX_FLOW_BLOCKS; i++) {
     arca_flow_block_t *b = &fw_main.flow_blocks[i];
     if (!b->used)
@@ -836,7 +859,7 @@ show_flow_blocks (vlib_main_t *vm)
     inet_ntop (b->family == 6 ? AF_INET6 : AF_INET, b->dst, db, sizeof (db));
     vlib_cli_output (vm, "FLOW %s %s %u %s %u", proto_name (b->proto), sb, b->sport, db, b->dport);
   }
-  unlock_all_shards ();
+  clib_rwlock_reader_unlock (&fw_main.block_lock);
   vlib_cli_output (vm, "END");
 }
 
@@ -1351,24 +1374,33 @@ fw_session_add_keys (int shard, int idx, arca_session_t *s)
   u64 val = pack_session_val (shard, idx, s->gen);
   arca_key_t k;
   if (s->family == 6) {
+    int translated = memcmp (s->t_src6, s->o_src6, 16) != 0 ||
+                     memcmp (s->t_dst6, s->o_dst6, 16) != 0 ||
+                     s->t_sport != s->o_sport || s->t_dport != s->o_dport;
     make_key6 (s->o_src6, s->o_dst6, s->o_sport, s->o_dport, s->proto, s->from_vrf, &k);
-    hash_add (&k, val);
-    make_key6 (s->t_src6, s->t_dst6, s->t_sport, s->t_dport, s->proto, s->from_vrf, &k);
     hash_add (&k, val);
     make_key6 (s->o_dst6, s->o_src6, s->o_dport, s->o_sport, s->proto, s->to_vrf, &k);
     hash_add (&k, val);
-    make_key6 (s->t_dst6, s->t_src6, s->t_dport, s->t_sport, s->proto, s->to_vrf, &k);
-    hash_add (&k, val);
+    if (translated) {
+      make_key6 (s->t_src6, s->t_dst6, s->t_sport, s->t_dport, s->proto, s->from_vrf, &k);
+      hash_add (&k, val);
+      make_key6 (s->t_dst6, s->t_src6, s->t_dport, s->t_sport, s->proto, s->to_vrf, &k);
+      hash_add (&k, val);
+    }
     return;
   }
+  int translated = s->t_src != s->o_src || s->t_dst != s->o_dst ||
+                   s->t_sport != s->o_sport || s->t_dport != s->o_dport;
   make_key4 (s->o_src, s->o_dst, s->o_sport, s->o_dport, s->proto, s->from_vrf, &k);
-  hash_add (&k, val);
-  make_key4 (s->t_src, s->t_dst, s->t_sport, s->t_dport, s->proto, s->from_vrf, &k);
   hash_add (&k, val);
   make_key4 (s->o_dst, s->o_src, s->o_dport, s->o_sport, s->proto, s->to_vrf, &k);
   hash_add (&k, val);
-  make_key4 (s->t_dst, s->t_src, s->t_dport, s->t_sport, s->proto, s->to_vrf, &k);
-  hash_add (&k, val);
+  if (translated) {
+    make_key4 (s->t_src, s->t_dst, s->t_sport, s->t_dport, s->proto, s->from_vrf, &k);
+    hash_add (&k, val);
+    make_key4 (s->t_dst, s->t_src, s->t_dport, s->t_sport, s->proto, s->to_vrf, &k);
+    hash_add (&k, val);
+  }
 }
 
 static void
@@ -1376,31 +1408,80 @@ fw_session_del_keys (arca_session_t *s)
 {
   arca_key_t k;
   if (s->family == 6) {
+    int translated = memcmp (s->t_src6, s->o_src6, 16) != 0 ||
+                     memcmp (s->t_dst6, s->o_dst6, 16) != 0 ||
+                     s->t_sport != s->o_sport || s->t_dport != s->o_dport;
     make_key6 (s->o_src6, s->o_dst6, s->o_sport, s->o_dport, s->proto, s->from_vrf, &k);
-    hash_del (&k);
-    make_key6 (s->t_src6, s->t_dst6, s->t_sport, s->t_dport, s->proto, s->from_vrf, &k);
     hash_del (&k);
     make_key6 (s->o_dst6, s->o_src6, s->o_dport, s->o_sport, s->proto, s->to_vrf, &k);
     hash_del (&k);
-    make_key6 (s->t_dst6, s->t_src6, s->t_dport, s->t_sport, s->proto, s->to_vrf, &k);
-    hash_del (&k);
+    if (translated) {
+      make_key6 (s->t_src6, s->t_dst6, s->t_sport, s->t_dport, s->proto, s->from_vrf, &k);
+      hash_del (&k);
+      make_key6 (s->t_dst6, s->t_src6, s->t_dport, s->t_sport, s->proto, s->to_vrf, &k);
+      hash_del (&k);
+    }
     return;
   }
+  int translated = s->t_src != s->o_src || s->t_dst != s->o_dst ||
+                   s->t_sport != s->o_sport || s->t_dport != s->o_dport;
   make_key4 (s->o_src, s->o_dst, s->o_sport, s->o_dport, s->proto, s->from_vrf, &k);
-  hash_del (&k);
-  make_key4 (s->t_src, s->t_dst, s->t_sport, s->t_dport, s->proto, s->from_vrf, &k);
   hash_del (&k);
   make_key4 (s->o_dst, s->o_src, s->o_dport, s->o_sport, s->proto, s->to_vrf, &k);
   hash_del (&k);
-  make_key4 (s->t_dst, s->t_src, s->t_dport, s->t_sport, s->proto, s->to_vrf, &k);
-  hash_del (&k);
+  if (translated) {
+    make_key4 (s->t_src, s->t_dst, s->t_sport, s->t_dport, s->proto, s->from_vrf, &k);
+    hash_del (&k);
+    make_key4 (s->t_dst, s->t_src, s->t_dport, s->t_sport, s->proto, s->to_vrf, &k);
+    hash_del (&k);
+  }
 }
 
 static void
 fw_event_add (int kind, arca_session_t *s, const char *reason)
 {
-  arca_event_t *ev;
+  arca_event_t tmp;
+  memset (&tmp, 0, sizeof (tmp));
+  tmp.seq = __atomic_add_fetch (&fw_main.event_seq, 1, __ATOMIC_RELAXED);
+  tmp.kind = (u8) kind;
+  tmp.family = s->family;
+  tmp.proto = s->proto;
+  tmp.o_src = s->o_src;
+  tmp.o_dst = s->o_dst;
+  tmp.t_src = s->t_src;
+  tmp.t_dst = s->t_dst;
+  memcpy (tmp.o_src6, s->o_src6, 16);
+  memcpy (tmp.o_dst6, s->o_dst6, 16);
+  memcpy (tmp.t_src6, s->t_src6, 16);
+  memcpy (tmp.t_dst6, s->t_dst6, 16);
+  tmp.o_sport = s->o_sport;
+  tmp.o_dport = s->o_dport;
+  tmp.t_sport = s->t_sport;
+  tmp.t_dport = s->t_dport;
+  snprintf (tmp.rule_key, sizeof (tmp.rule_key), "%s", s->rule_key);
+  if (reason)
+    snprintf (tmp.reason, sizeof (tmp.reason), "%s", reason);
+  tmp.timestamp = (u32) time (NULL);
+  if (fw_main.worker_events) {
+    u32 widx = vlib_get_thread_index ();
+    if (widx >= ARCA_MAX_WORKERS)
+      widx = 0;
+    arca_worker_events_t *we = &fw_main.worker_events[widx];
+    clib_spinlock_lock (&we->lock);
+    arca_event_t *ev;
+    if (we->count < ARCA_WORKER_MAX_EVENTS) {
+      ev = &we->events[(we->head + we->count) % ARCA_WORKER_MAX_EVENTS];
+      we->count++;
+    } else {
+      ev = &we->events[we->head];
+      we->head = (we->head + 1) % ARCA_WORKER_MAX_EVENTS;
+    }
+    *ev = tmp;
+    clib_spinlock_unlock (&we->lock);
+    return;
+  }
   clib_spinlock_lock (&fw_main.event_lock);
+  arca_event_t *ev;
   if (fw_main.event_count < ARCA_MAX_EVENTS) {
     ev = &fw_main.events[(fw_main.event_head + fw_main.event_count) % ARCA_MAX_EVENTS];
     fw_main.event_count++;
@@ -1408,27 +1489,7 @@ fw_event_add (int kind, arca_session_t *s, const char *reason)
     ev = &fw_main.events[fw_main.event_head];
     fw_main.event_head = (fw_main.event_head + 1) % ARCA_MAX_EVENTS;
   }
-  memset (ev, 0, sizeof (*ev));
-  ev->seq = ++fw_main.event_seq;
-  ev->kind = (u8) kind;
-  ev->family = s->family;
-  ev->proto = s->proto;
-  ev->o_src = s->o_src;
-  ev->o_dst = s->o_dst;
-  ev->t_src = s->t_src;
-  ev->t_dst = s->t_dst;
-  memcpy (ev->o_src6, s->o_src6, 16);
-  memcpy (ev->o_dst6, s->o_dst6, 16);
-  memcpy (ev->t_src6, s->t_src6, 16);
-  memcpy (ev->t_dst6, s->t_dst6, 16);
-  ev->o_sport = s->o_sport;
-  ev->o_dport = s->o_dport;
-  ev->t_sport = s->t_sport;
-  ev->t_dport = s->t_dport;
-  snprintf (ev->rule_key, sizeof (ev->rule_key), "%s", s->rule_key);
-  if (reason)
-    snprintf (ev->reason, sizeof (ev->reason), "%s", reason);
-  ev->timestamp = (u32) time (NULL);
+  *ev = tmp;
   clib_spinlock_unlock (&fw_main.event_lock);
 }
 
@@ -1992,7 +2053,10 @@ inline_verdict_async (u8 family, u8 proto, const u8 *src, const u8 *dst,
   verdict_key_init (&key, family, proto, src, dst, sport, dport, rule_key);
   u32 now = arca_now ();
   u32 bucket = verdict_key_hash (&key);
-  pthread_mutex_lock (&fw_main.verdict_mu);
+  /* Non-blocking lock acquisition so VPP polling workers never sleep on the
+     verdict mutex when external verdict workers are updating the cache/queue. */
+  if (pthread_mutex_trylock (&fw_main.verdict_mu) != 0)
+    return -1;
   for (int i = fw_main.verdict_cache_buckets[bucket]; i >= 0; i = fw_main.verdict_cache_next_link[i]) {
     if (i >= ARCA_VERDICT_CACHE_MAX)
       break;
@@ -2096,6 +2160,9 @@ ips_buffer_store (vlib_main_t *vm, vlib_buffer_t *b, u8 family, u8 proto,
     inline_counter_add (&fw_main.ips_buffer_drops);
     return 0;
   }
+  u8 tmp_data[ARCA_IPS_BUFFER_MAX_PACKET_BYTES];
+  /* Copy all segments outside ips_buffer_lock to minimize spinlock hold time. */
+  vlib_buffer_contents (vm, vlib_get_buffer_index (vm, b), tmp_data);
   u32 now_ms = ips_buffer_now_ms ();
   clib_spinlock_lock (&fw_main.ips_buffer_lock);
   ips_buffer_reclaim_expired_locked (now_ms);
@@ -2131,8 +2198,7 @@ ips_buffer_store (vlib_main_t *vm, vlib_buffer_t *b, u8 family, u8 proto,
   h->stored_ms = now_ms;
   h->worker = vlib_get_thread_index ();
   h->len = (u32) len;
-  /* len covers all segments, not just the first buffer. */
-  vlib_buffer_contents (vm, vlib_get_buffer_index (vm, b), h->data);
+  memcpy (h->data, tmp_data, (size_t) len);
   fw_main.ips_buffer_packets++;
   fw_main.ips_buffer_bytes += len;
   clib_spinlock_unlock (&fw_main.ips_buffer_lock);
@@ -4981,12 +5047,14 @@ arca_fw_api_snapshot_sessions (arca_fw_api_session_snapshot_t *out, int max,
 }
 
 int
-arca_fw_api_snapshot_qos (arca_fw_api_qos_snapshot_t *out, int max)
+arca_fw_api_snapshot_qos (arca_fw_api_qos_snapshot_t *out, int max,
+                          arca_fw_qos_cursor_t *cursor)
 {
-  if (!out || max <= 0)
+  if (!out || max <= 0 || !cursor)
     return 0;
   int count = 0;
-  for (int i = 0; i < fw_main.n_qos_classes && count < max; i++) {
+  while (cursor->index < fw_main.n_qos_classes && count < max) {
+    int i = cursor->index++;
     arca_qos_class_t *qc = &fw_main.qos_classes[i];
     clib_spinlock_lock (&fw_main.qos_class_locks[i]);
     arca_fw_api_qos_snapshot_t *d = &out[count++];
@@ -5508,12 +5576,45 @@ sync_sessions_file (vlib_main_t *vm, const char *path)
   return 0;
 }
 
+static int
+fw_event_cmp_seq (const void *a, const void *b)
+{
+  u64 sa = ((const arca_event_t *) a)->seq;
+  u64 sb = ((const arca_event_t *) b)->seq;
+  return (sa > sb) - (sa < sb);
+}
+
 static void
 show_events (vlib_main_t *vm, int drain)
 {
+  int cap = ARCA_MAX_EVENTS + (fw_main.worker_events ? ARCA_MAX_WORKERS * ARCA_WORKER_MAX_EVENTS : 0);
+  arca_event_t *snap = clib_mem_alloc (sizeof (arca_event_t) * (size_t) cap);
+  int total = 0;
+  if (fw_main.worker_events) {
+    for (int wi = 0; wi < ARCA_MAX_WORKERS; wi++) {
+      arca_worker_events_t *we = &fw_main.worker_events[wi];
+      clib_spinlock_lock (&we->lock);
+      for (int i = 0; i < we->count && total < cap; i++)
+        snap[total++] = we->events[(we->head + i) % ARCA_WORKER_MAX_EVENTS];
+      if (drain) {
+        we->head = 0;
+        we->count = 0;
+      }
+      clib_spinlock_unlock (&we->lock);
+    }
+  }
   clib_spinlock_lock (&fw_main.event_lock);
-  for (int i = 0; i < fw_main.event_count; i++) {
-    arca_event_t *ev = &fw_main.events[(fw_main.event_head + i) % ARCA_MAX_EVENTS];
+  for (int i = 0; i < fw_main.event_count && total < cap; i++)
+    snap[total++] = fw_main.events[(fw_main.event_head + i) % ARCA_MAX_EVENTS];
+  if (drain) {
+    fw_main.event_head = 0;
+    fw_main.event_count = 0;
+  }
+  clib_spinlock_unlock (&fw_main.event_lock);
+  if (total > 1)
+    qsort (snap, (size_t) total, sizeof (arca_event_t), fw_event_cmp_seq);
+  for (int i = 0; i < total; i++) {
+    arca_event_t *ev = &snap[i];
     char os[INET6_ADDRSTRLEN], od[INET6_ADDRSTRLEN], ts[INET6_ADDRSTRLEN], td[INET6_ADDRSTRLEN];
     if (ev->family == 6) {
       inet_ntop (AF_INET6, ev->o_src6, os, sizeof (os));
@@ -5539,11 +5640,7 @@ show_events (vlib_main_t *vm, int drain)
                      proto_name (ev->proto), os, osp, od, odp, ts, tsp, td, tdp,
                      ev->rule_key, ev->reason[0] ? ev->reason : "-", ev->timestamp);
   }
-  if (drain) {
-    fw_main.event_head = 0;
-    fw_main.event_count = 0;
-  }
-  clib_spinlock_unlock (&fw_main.event_lock);
+  clib_mem_free (snap);
   vlib_cli_output (vm, "END");
 }
 
@@ -5758,6 +5855,11 @@ arca_fw_init (vlib_main_t *vm)
   }
   clib_spinlock_init (&fw_main.ips_buffer_lock);
   clib_spinlock_init (&fw_main.event_lock);
+  clib_rwlock_init (&fw_main.block_lock);
+  fw_main.worker_events = clib_mem_alloc (sizeof (arca_worker_events_t) * ARCA_MAX_WORKERS);
+  memset (fw_main.worker_events, 0, sizeof (arca_worker_events_t) * ARCA_MAX_WORKERS);
+  for (int wei = 0; wei < ARCA_MAX_WORKERS; wei++)
+    clib_spinlock_init (&fw_main.worker_events[wei].lock);
   clib_spinlock_init (&fw_main.qos_lock);
   for (int qli = 0; qli < ARCA_MAX_QOS_CLASSES; qli++)
     clib_spinlock_init (&fw_main.qos_class_locks[qli]);

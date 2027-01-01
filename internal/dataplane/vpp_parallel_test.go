@@ -102,3 +102,54 @@ func TestVPPFastPathLockContentionAndPerWorkerOptimizations(t *testing.T) {
 		t.Error("hash_lookup should be lock-free via clib_bihash_search_40_8")
 	}
 }
+
+func TestVPPBlockRWLockPerWorkerEventsQoSCursorAndNonBlockingIPS(t *testing.T) {
+	cData, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(cData)
+	for _, want := range []string{
+		"clib_rwlock_t block_lock",
+		"clib_rwlock_init (&fw_main.block_lock)",
+		"clib_rwlock_reader_lock (&fw_main.block_lock)",
+		"clib_rwlock_writer_lock (&fw_main.block_lock)",
+		"arca_worker_events_t",
+		"fw_event_cmp_seq",
+		"pthread_mutex_trylock (&fw_main.verdict_mu)",
+		"u8 tmp_data[ARCA_IPS_BUFFER_MAX_PACKET_BYTES]",
+		"arca_fw_qos_cursor_t *cursor",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("vpp-plugin/arca_fw.c missing %q", want)
+		}
+	}
+	// block_add/block_del/show_blocks must not stall all 64 shards with lock_all_shards.
+	for _, fn := range []string{"block_add (const char *text)", "block_del (const char *text)", "show_blocks (vlib_main_t *vm)", "flow_block_add (", "show_flow_blocks (vlib_main_t *vm)"} {
+		s := strings.Index(src, fn)
+		if s < 0 {
+			t.Fatalf("%s not found", fn)
+		}
+		e := strings.Index(src[s:], "\n}\n")
+		if e < 0 {
+			t.Fatalf("%s end not found", fn)
+		}
+		if strings.Contains(src[s:s+e], "lock_all_shards") {
+			t.Errorf("%s still calls lock_all_shards", fn)
+		}
+	}
+	// inline_verdict_async must use non-blocking trylock, not blocking pthread_mutex_lock.
+	vs := strings.Index(src, "inline_verdict_async (u8 family")
+	ve := strings.Index(src[vs:], "\n}\n")
+	if strings.Contains(src[vs:vs+ve], "pthread_mutex_lock") {
+		t.Error("inline_verdict_async still calls blocking pthread_mutex_lock")
+	}
+	// qos_dump handler must stream via cursor.
+	hData, err := os.ReadFile("../../vpp-plugin/arca_fw_api_handlers.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(hData), "arca_fw_qos_cursor_t cursor") {
+		t.Error("arca_fw_api_handlers.c qos_dump missing cursor streaming")
+	}
+}

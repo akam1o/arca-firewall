@@ -102,19 +102,22 @@ vl_api_arca_fw_qos_dump_t_handler (vl_api_arca_fw_qos_dump_t *mp)
   rp = vl_api_client_index_to_registration (mp->client_index);
   if (rp == 0)
     return;
-  n = arca_fw_api_snapshot_qos (snap, 32);
-  for (int i = 0; i < n; i++) {
-    vl_api_arca_fw_qos_details_t *rmp = vl_msg_api_alloc (sizeof (*rmp));
-    if (!rmp)
-      break;
-    clib_memset (rmp, 0, sizeof (*rmp));
-    rmp->_vl_msg_id = htons (VL_API_ARCA_FW_QOS_DETAILS + arca_fw_base_msg_id);
-    rmp->context = mp->context;
-    clib_memcpy (rmp->name, snap[i].name, sizeof (rmp->name));
-    rmp->packets = clib_host_to_net_u64 (snap[i].packets);
-    rmp->bytes = clib_host_to_net_u64 (snap[i].bytes);
-    rmp->drops = clib_host_to_net_u64 (snap[i].drops);
-    vl_api_send_msg (rp, (u8 *) rmp);
+  arca_fw_qos_cursor_t cursor = { 0 };
+  /* Send outside per-class locks. The array limits batch size, not dump size. */
+  while ((n = arca_fw_api_snapshot_qos (snap, 32, &cursor)) > 0) {
+    for (int i = 0; i < n; i++) {
+      vl_api_arca_fw_qos_details_t *rmp = vl_msg_api_alloc (sizeof (*rmp));
+      if (!rmp)
+        return;
+      clib_memset (rmp, 0, sizeof (*rmp));
+      rmp->_vl_msg_id = htons (VL_API_ARCA_FW_QOS_DETAILS + arca_fw_base_msg_id);
+      rmp->context = mp->context;
+      clib_memcpy (rmp->name, snap[i].name, sizeof (rmp->name));
+      rmp->packets = clib_host_to_net_u64 (snap[i].packets);
+      rmp->bytes = clib_host_to_net_u64 (snap[i].bytes);
+      rmp->drops = clib_host_to_net_u64 (snap[i].drops);
+      vl_api_send_msg (rp, (u8 *) rmp);
+    }
   }
 }
 
