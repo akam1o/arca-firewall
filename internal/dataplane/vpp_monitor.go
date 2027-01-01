@@ -22,6 +22,7 @@ type DatapathStats struct {
 	InlineFailures   uint64
 	InlineTimeouts   uint64
 	InlineQueueDrops uint64
+	WorkerPackets    map[int]uint64
 }
 
 // DatapathStats queries vppctl arca-fw show datapath.
@@ -44,7 +45,23 @@ func ParseVPPShowDatapath(output string) (DatapathStats, bool) {
 	sc := bufio.NewScanner(strings.NewReader(output))
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
-		if len(fields) == 0 || fields[0] != "DATAPATH" {
+		if len(fields) == 0 {
+			continue
+		}
+		if fields[0] == "WORKER" && len(fields) >= 3 {
+			idx, err1 := strconv.Atoi(fields[1])
+			kv := strings.SplitN(fields[2], "=", 2)
+			if err1 == nil && len(kv) == 2 && kv[0] == "packets" {
+				if val, err := strconv.ParseUint(kv[1], 10, 64); err == nil {
+					if st.WorkerPackets == nil {
+						st.WorkerPackets = map[int]uint64{}
+					}
+					st.WorkerPackets[idx] = val
+				}
+			}
+			continue
+		}
+		if fields[0] != "DATAPATH" {
 			continue
 		}
 		found = true
@@ -84,7 +101,6 @@ func ParseVPPShowDatapath(output string) (DatapathStats, bool) {
 				st.InlineQueueDrops = val
 			}
 		}
-		break
 	}
 	return st, found
 }

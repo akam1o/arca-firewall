@@ -86,6 +86,8 @@ type Engine struct {
 	timerDeadline   time.Time
 	lastNATFailures uint64
 	lastDynamicSig  string
+	flowTrace       *flowTracer
+	flowTraceSig    string
 	Revisions       []Revision
 	AuditLog        []AuditEntry
 	auditSeq        uint64
@@ -686,6 +688,10 @@ func (e *Engine) PollEvents() {
 			if err := e.Syslog.Send(msg, ts); err != nil {
 				e.Logger.Printf("syslog send failed: %v", err)
 			}
+		}
+		if e.flowTrace != nil {
+			e.recordFlowTraceLocked(fmt.Sprintf("%s proto=%s source=%s:%s destination=%s:%s rule=%s reason=%s",
+				ev.Kind, ev.Protocol, ev.Src, ev.SrcPort, ev.Dst, ev.DstPort, ev.Rule, ev.Reason))
 		}
 		e.RecentEvents = append(e.RecentEvents, ev)
 	}
@@ -1311,6 +1317,17 @@ func (e *Engine) Metrics() (string, error) {
 			fmt.Fprintf(&b, "arca_firewall_vpp_inline_drops_total %d\n", st.InlineDrops)
 			b.WriteString("# TYPE arca_firewall_vpp_inline_queue_drops_total counter\n")
 			fmt.Fprintf(&b, "arca_firewall_vpp_inline_queue_drops_total %d\n", st.InlineQueueDrops)
+			if len(st.WorkerPackets) > 0 {
+				b.WriteString("# TYPE arca_firewall_vpp_worker_packets_total counter\n")
+				workers := make([]int, 0, len(st.WorkerPackets))
+				for w := range st.WorkerPackets {
+					workers = append(workers, w)
+				}
+				sort.Ints(workers)
+				for _, w := range workers {
+					fmt.Fprintf(&b, "arca_firewall_vpp_worker_packets_total{worker=\"%d\"} %d\n", w, st.WorkerPackets[w])
+				}
+			}
 		}
 	}
 	b.WriteString("# TYPE arca_firewall_ipsec_profiles gauge\n")
@@ -2064,7 +2081,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		}
 		tokens[2] = kw
 		if kw == "flow" && len(tokens) >= 4 && tokens[3] != "|" {
-			sub, err := resolveToken(tokens[3], "session", "trace")
+			sub, err := resolveToken(tokens[3], "session", "trace", "traceoptions", "drop-statistics")
 			if err != nil {
 				return "", fmt.Errorf("unknown show security flow command: %v", err)
 			}
@@ -2251,6 +2268,12 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	}
 	if len(tokens) >= 4 && tokens[1] == "security" && tokens[2] == "flow" && tokens[3] == "trace" {
 		return e.showPacketTraceLocked(tokens[4:], mode)
+	}
+	if len(tokens) >= 4 && tokens[1] == "security" && tokens[2] == "flow" && tokens[3] == "traceoptions" {
+		return e.showFlowTraceOptionsLocked()
+	}
+	if len(tokens) >= 4 && tokens[1] == "security" && tokens[2] == "flow" && tokens[3] == "drop-statistics" {
+		return e.showDropStatisticsLocked()
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "address-book" {
 		return e.showAddressBooksLocked()
@@ -3666,6 +3689,9 @@ const helpText = `Commands:
       source <ip> destination <ip> [destination-port <port>]
   show security flow session [summary|top-talkers [N]] [source-prefix <cidr>] [destination-prefix <cidr>] [source-port <p>] [destination-port <p>] [protocol <proto>]
   show security flow trace ...      predict policy/NAT and compare with observed session
+  show security flow drop-statistics  drop reasons, NAT failures, worker counts
+  show security flow traceoptions   flow trace options and captured records
+  set security flow traceoptions file <path> [match <regex>] [records <n>] [duration <s>] [max-size <bytes>]
   show security packet-trace ...    alias for flow trace
   show security policies [detail] [from-zone <zone>] [to-zone <zone>]
   show security flow session ... | display json|xml / | no-more

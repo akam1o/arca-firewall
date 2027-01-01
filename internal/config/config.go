@@ -189,11 +189,12 @@ type ApplicationSet struct {
 
 // Flow holds session table and timeout settings.
 type Flow struct {
-	SessionLimit   int `json:"session_limit"`
-	TCPEstablished int `json:"tcp_established"`
-	TCPUnreplied   int `json:"tcp_unreplied"`
-	UDPTimeout     int `json:"udp_timeout"`
-	ICMPTimeout    int `json:"icmp_timeout"`
+	SessionLimit   int               `json:"session_limit"`
+	TCPEstablished int               `json:"tcp_established"`
+	TCPUnreplied   int               `json:"tcp_unreplied"`
+	UDPTimeout     int               `json:"udp_timeout"`
+	ICMPTimeout    int               `json:"icmp_timeout"`
+	TraceOptions   *FlowTraceOptions `json:"trace_options,omitempty"`
 }
 
 // Policy is a single first-match policy rule.
@@ -559,6 +560,10 @@ func (c Config) Clone() Config {
 	out.PolicyTests = make(map[string]PolicyTest, len(c.PolicyTests))
 	for k, v := range c.PolicyTests {
 		out.PolicyTests[k] = v
+	}
+	if c.Flow.TraceOptions != nil {
+		t := *c.Flow.TraceOptions
+		out.Flow.TraceOptions = &t
 	}
 	if c.Services != nil {
 		s := &ServicesConfig{
@@ -1209,6 +1214,9 @@ func (c Config) Validate() error {
 	if err := c.validatePolicyTests(); err != nil {
 		return err
 	}
+	if err := c.validateFlowTraceOptions(); err != nil {
+		return err
+	}
 	if err := c.validateServices(); err != nil {
 		return err
 	}
@@ -1482,6 +1490,7 @@ func (c *Config) Normalize() {
 	c.normalizeThreatFeeds()
 	c.normalizePolicyTests()
 	c.normalizeServices()
+	c.normalizeFlowTraceOptions()
 	c.normalizeQoS()
 	c.normalizePKI()
 	c.normalizeRouting()
@@ -1744,7 +1753,12 @@ func (c *Config) Set(args []string) error {
 				return nil
 			}
 		}
-		return fmt.Errorf("usage: set flow session-limit <n> | set flow timeout <name> <seconds>")
+		if len(args) >= 3 {
+			if kw, err := resolveKeyword(args[1], "traceoptions"); err == nil && kw == "traceoptions" {
+				return c.setFlowTraceOptions(args[2:])
+			}
+		}
+		return fmt.Errorf("usage: set flow session-limit <n> | set flow timeout <name> <seconds> | set flow traceoptions ...")
 	case "address-book":
 		if len(args) != 4 {
 			return fmt.Errorf("usage: set address-book <name> address <ip-or-cidr>")
@@ -2376,7 +2390,10 @@ func (c *Config) Delete(args []string) error {
 			}
 			return nil
 		}
-		return fmt.Errorf("usage: delete flow session-limit | delete flow timeout <name>")
+		if len(args) == 2 && args[1] == "traceoptions" {
+			return c.deleteFlowTraceOptions()
+		}
+		return fmt.Errorf("usage: delete flow session-limit | delete flow timeout <name> | delete flow traceoptions")
 	case "address-book":
 		if len(args) == 2 {
 			delete(c.AddressBooks, args[1])
@@ -3163,7 +3180,15 @@ func (c Config) Render() string {
 		b.WriteString("        }\n")
 	}
 	b.WriteString("    }\n    flow {\n")
-	fmt.Fprintf(&b, "        session-limit %d;\n        timeout {\n", c.Flow.SessionLimit)
+	fmt.Fprintf(&b, "        session-limit %d;\n", c.Flow.SessionLimit)
+	if t := c.Flow.TraceOptions; t != nil {
+		fmt.Fprintf(&b, "        traceoptions {\n            file %s;\n", t.File)
+		if t.Match != "" {
+			fmt.Fprintf(&b, "            match %s;\n", t.Match)
+		}
+		fmt.Fprintf(&b, "            records %d;\n            duration %d;\n            max-size %d;\n        }\n", t.Records, t.Duration, t.MaxBytes)
+	}
+	b.WriteString("        timeout {\n")
 	fmt.Fprintf(&b, "            tcp-established %d;\n", c.Flow.TCPEstablished)
 	fmt.Fprintf(&b, "            tcp-unreplied %d;\n", c.Flow.TCPUnreplied)
 	fmt.Fprintf(&b, "            udp %d;\n", c.Flow.UDPTimeout)

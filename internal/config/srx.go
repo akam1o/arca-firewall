@@ -1266,6 +1266,7 @@ func (c Config) RenderSet() string {
 		}
 	}
 	fmt.Fprintf(&b, "set security flow session-limit %d\n", c.Flow.SessionLimit)
+	b.WriteString(c.RenderFlowTraceOptionsSet())
 	fmt.Fprintf(&b, "set security flow timeout tcp-established %d\n", c.Flow.TCPEstablished)
 	fmt.Fprintf(&b, "set security flow timeout tcp-unreplied %d\n", c.Flow.TCPUnreplied)
 	fmt.Fprintf(&b, "set security flow timeout udp %d\n", c.Flow.UDPTimeout)

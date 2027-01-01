@@ -148,6 +148,7 @@ func (e *Engine) syncRuntimeLocked() {
 	}
 	e.syncSNMPLocked()
 	e.syncDHCPRuntimeLocked()
+	e.syncFlowTraceLocked()
 	e.pollWANLocked()
 }
 

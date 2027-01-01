@@ -2,6 +2,7 @@ package dataplane
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -24,7 +25,7 @@ func TestParseVPPShowDatapathAndPluginMonitoringHooks(t *testing.T) {
 		return []byte(out), nil
 	}
 	got, err := d.DatapathStats()
-	if err != nil || got != st {
+	if err != nil || !reflect.DeepEqual(got, st) {
 		t.Fatalf("DatapathStats: %+v %v", got, err)
 	}
 	if len(calls) != 1 || calls[0] != "vppctl arca-fw show datapath" {

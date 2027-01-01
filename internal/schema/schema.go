@@ -477,6 +477,13 @@ func build() *Node {
 
 	flow := kw("flow", "flow settings",
 		leaf("session-limit", "sessions", "", "session table limit"),
+		kw("traceoptions", "flow trace options",
+			leaf("file", "path", "", "trace output file"),
+			leaf("match", "regex", "", "trace match filter"),
+			leaf("records", "n", "", "maximum trace records"),
+			leaf("duration", "seconds", "", "maximum trace duration"),
+			leaf("max-size", "bytes", "", "maximum output size"),
+		),
 		kw("timeout", "session timeouts",
 			leaf("tcp-established", "seconds", "", "TCP established timeout"),
 			leaf("tcp-unreplied", "seconds", "", "TCP unreplied timeout"),

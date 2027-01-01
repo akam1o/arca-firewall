@@ -201,6 +201,7 @@ typedef struct {
 #define ARCA_VERDICT_WORKERS 4
 #define ARCA_VERDICT_BUCKETS 256
 #define ARCA_CLEANUP_BATCH 32
+#define ARCA_MAX_WORKERS 64
 #define ARCA_IPS_BUFFER_MAX_PACKETS 64
 #define ARCA_IPS_BUFFER_MAX_BYTES 262144
 
@@ -394,6 +395,7 @@ typedef struct {
   u64 inline_timeouts;
   u64 inline_queue_drops;
   u64 dp_packets;
+  u64 worker_packets[ARCA_MAX_WORKERS];
   u64 lock_acquisitions;
   u64 lock_waits;
   u64 lock_wait_us;
@@ -2992,6 +2994,12 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
+    {
+      u32 widx = vlib_get_thread_index ();
+      if (widx >= ARCA_MAX_WORKERS)
+        widx = 0;
+      __atomic_add_fetch (&fw_main.worker_packets[widx], 1, __ATOMIC_RELAXED);
+    }
     vnet_feature_next_u16 (&nexts[i], b);
     ip6_header_t *ip6;
     u8 proto, src[16], dst[16];
@@ -3095,6 +3103,12 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
+    {
+      u32 widx = vlib_get_thread_index ();
+      if (widx >= ARCA_MAX_WORKERS)
+        widx = 0;
+      __atomic_add_fetch (&fw_main.worker_packets[widx], 1, __ATOMIC_RELAXED);
+    }
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
@@ -3697,6 +3711,12 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
+    {
+      u32 widx = vlib_get_thread_index ();
+      if (widx >= ARCA_MAX_WORKERS)
+        widx = 0;
+      __atomic_add_fetch (&fw_main.worker_packets[widx], 1, __ATOMIC_RELAXED);
+    }
     vnet_feature_next_u16 (&nexts[i], b);
     ip4_header_t *ip4;
     u8 proto;
@@ -3868,6 +3888,12 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
+    {
+      u32 widx = vlib_get_thread_index ();
+      if (widx >= ARCA_MAX_WORKERS)
+        widx = 0;
+      __atomic_add_fetch (&fw_main.worker_packets[widx], 1, __ATOMIC_RELAXED);
+    }
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
@@ -4216,6 +4242,12 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
+    {
+      u32 widx = vlib_get_thread_index ();
+      if (widx >= ARCA_MAX_WORKERS)
+        widx = 0;
+      __atomic_add_fetch (&fw_main.worker_packets[widx], 1, __ATOMIC_RELAXED);
+    }
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
@@ -4401,6 +4433,12 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
   for (u32 i = 0; i < n; i++) {
     vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
+    {
+      u32 widx = vlib_get_thread_index ();
+      if (widx >= ARCA_MAX_WORKERS)
+        widx = 0;
+      __atomic_add_fetch (&fw_main.worker_packets[widx], 1, __ATOMIC_RELAXED);
+    }
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
@@ -5302,6 +5340,11 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
                      (unsigned long long) __atomic_load_n (&fw_main.inline_failures, __ATOMIC_RELAXED),
                      (unsigned long long) __atomic_load_n (&fw_main.inline_timeouts, __ATOMIC_RELAXED),
                      (unsigned long long) __atomic_load_n (&fw_main.inline_queue_drops, __ATOMIC_RELAXED));
+    for (u32 wi = 0; wi < ARCA_MAX_WORKERS; wi++) {
+      u64 wp = __atomic_load_n (&fw_main.worker_packets[wi], __ATOMIC_RELAXED);
+      if (wp > 0)
+        vlib_cli_output (vm, "WORKER %u packets=%llu", wi, (unsigned long long) wp);
+    }
     return 0;
   }
   if (unformat (input, "show inline")) {
