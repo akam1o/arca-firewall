@@ -55,6 +55,15 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           apt-get update
           apt-get install -y git ca-certificates curl build-essential python3-ply dpkg-dev procps
+          # Unprivileged CI containers cannot apply sysctl settings; the VPP
+          # postinst applies /etc/sysctl.d/80-vpp.conf and would abort without
+          # this stub. VPP is run with a small heap in the smoke test.
+          for s in /usr/sbin/sysctl /sbin/sysctl; do
+            [ -e "$s" ] || continue
+            [ -e "$s.real" ] || mv "$s" "$s.real"
+            printf '#!/bin/sh\nexit 0\n' >"$s"
+            chmod +x "$s"
+          done
           # FD.io publishes the VPP 26.10 packages for Debian 12 (bookworm) and the
           # repository metadata uses a SHA-1 legacy signature rejected by Debian 13
           # sqv. Use the bookworm suite in this disposable CI container with
