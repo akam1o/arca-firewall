@@ -192,3 +192,47 @@ func TestQoSUnmarkedIPv4IPv6MarkingAndPreservation(t *testing.T) {
 		}
 	}
 }
+
+func TestQoSClassificationConcurrentAndUnrelatedClassIsolation(t *testing.T) {
+	c := qosConfig(t,
+		"set class-of-service line-rate 1000",
+		"set class-of-service forwarding-class voice queue 1 priority 7 dscp 46 rate 100 burst 2000",
+		"set class-of-service forwarding-class bulk queue 0 priority 0 dscp 10",
+		"set class-of-service classifier voice-udp protocol udp destination-port 5060 forwarding-class voice",
+		"set class-of-service classifier bulk-tcp protocol tcp destination-port 443 forwarding-class bulk",
+	)
+	e, err := New(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	done := make(chan struct{})
+	for i := 0; i < 8; i++ {
+		go func(i int) {
+			defer func() { done <- struct{}{} }()
+			for j := 0; j < 50; j++ {
+				class, dscp := e.Classify(Packet{Protocol: "udp", DstPort: 5060, DSCP: 0})
+				if class != "voice" || dscp != 46 {
+					t.Errorf("concurrent classify: %s %d", class, dscp)
+					return
+				}
+				rep := e.Process([]Packet{{Length: 200, DSCP: 0, Protocol: "udp", DstPort: 5060, Arrival: base}})
+				if rep.Classes["voice"].PacketsOut != 1 {
+					t.Errorf("voice process: %+v", rep.Classes["voice"])
+					return
+				}
+			}
+		}(i)
+	}
+	for i := 0; i < 8; i++ {
+		<-done
+	}
+	// Bulk class is unaffected by voice shaping/rate limits.
+	rep := e.Process([]Packet{
+		{Length: 1500, DSCP: 0, Protocol: "tcp", DstPort: 443, Arrival: base},
+		{Length: 1500, DSCP: 0, Protocol: "tcp", DstPort: 443, Arrival: base},
+	})
+	if rep.Classes["bulk"].PacketsOut != 2 || rep.Classes["bulk"].PolicerDrops+rep.Classes["bulk"].QueueDrops != 0 {
+		t.Fatalf("bulk affected by voice class: %+v", rep.Classes["bulk"])
+	}
+}

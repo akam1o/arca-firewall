@@ -35,3 +35,33 @@ func TestVPPParallelSessionNATAndQoSPluginHooks(t *testing.T) {
 		t.Error("global nat_port_lock still used for NAT port allocation")
 	}
 }
+
+func TestParallelQoSPerClassLocksPluginHooks(t *testing.T) {
+	data, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	for _, want := range []string{
+		"qos_class_locks[ARCA_MAX_QOS_CLASSES]",
+		"clib_spinlock_lock (&fw_main.qos_class_locks[idx])",
+		"clib_spinlock_unlock (&fw_main.qos_class_locks[idx])",
+		"for (int qli = 0; qli < ARCA_MAX_QOS_CLASSES; qli++)",
+		"Configuration arrays are immutable while packet paths hold shard locks",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("vpp plugin missing parallel QoS hook %q", want)
+		}
+	}
+	// qos_apply must not take the global qos_lock (classification is lock-free;
+	// rate control uses per-class locks).
+	start := strings.Index(src, "qos_apply (vlib_main_t")
+	end := strings.Index(src[start:], "\n}\n")
+	if start < 0 || end < 0 {
+		t.Fatal("qos_apply function not found")
+	}
+	body := src[start : start+end]
+	if strings.Contains(body, "clib_spinlock_lock (&fw_main.qos_lock)") {
+		t.Error("qos_apply still takes global qos_lock")
+	}
+}

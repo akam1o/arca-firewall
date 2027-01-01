@@ -427,6 +427,7 @@ typedef struct {
   u8 qos_enabled;
   clib_spinlock_t event_lock;
   clib_spinlock_t qos_lock;
+  clib_spinlock_t qos_class_locks[ARCA_MAX_QOS_CLASSES];
   clib_spinlock_t lock;
 } arca_fw_main_t;
 
@@ -1005,7 +1006,9 @@ qos_apply (vlib_main_t *vm, vlib_buffer_t *b, int family, ip4_header_t *ip4,
 {
   if (!__atomic_load_n (&fw_main.qos_enabled, __ATOMIC_RELAXED))
     return 1;
-  clib_spinlock_lock (&fw_main.qos_lock);
+  /* Configuration arrays are immutable while packet paths hold shard locks
+     (reload takes all shard locks); classification runs without a global QoS
+     lock so unrelated classes do not contend. */
   int idx = fw_main.qos_default_idx;
   for (int i = 0; i < fw_main.n_qos_classifiers; i++) {
     arca_qos_classifier_t *cl = &fw_main.qos_classifiers[i];
@@ -1031,10 +1034,8 @@ qos_apply (vlib_main_t *vm, vlib_buffer_t *b, int family, ip4_header_t *ip4,
     idx = cl->class_idx;
     break;
   }
-  if (idx < 0 || idx >= fw_main.n_qos_classes) {
-    clib_spinlock_unlock (&fw_main.qos_lock);
+  if (idx < 0 || idx >= fw_main.n_qos_classes)
     return 1;
-  }
   arca_qos_class_t *qc = &fw_main.qos_classes[idx];
   if (qc->has_dscp) {
     if (family == 4 && ip4) {
@@ -1047,11 +1048,12 @@ qos_apply (vlib_main_t *vm, vlib_buffer_t *b, int family, ip4_header_t *ip4,
     }
   }
   u32 len = vlib_buffer_length_in_chain (vm, b);
+  clib_spinlock_lock (&fw_main.qos_class_locks[idx]);
   if (qc->police_rate_kbps > 0) {
     qos_refill (&qc->police_tokens, &qc->last_us, qc->police_rate_kbps, qc->police_burst_bytes, now);
     if (qc->police_tokens < len) {
       qc->drops++;
-      clib_spinlock_unlock (&fw_main.qos_lock);
+      clib_spinlock_unlock (&fw_main.qos_class_locks[idx]);
       return 0;
     }
     qc->police_tokens -= len;
@@ -1060,14 +1062,14 @@ qos_apply (vlib_main_t *vm, vlib_buffer_t *b, int family, ip4_header_t *ip4,
     qos_refill (&qc->tokens, &qc->last_us, qc->rate_kbps, qc->burst_bytes, now);
     if (qc->tokens < len) {
       qc->drops++;
-      clib_spinlock_unlock (&fw_main.qos_lock);
+      clib_spinlock_unlock (&fw_main.qos_class_locks[idx]);
       return 0;
     }
     qc->tokens -= len;
   }
   qc->packets++;
   qc->bytes += len;
-  clib_spinlock_unlock (&fw_main.qos_lock);
+  clib_spinlock_unlock (&fw_main.qos_class_locks[idx]);
   return 1;
 }
 
@@ -4450,18 +4452,19 @@ VNET_FEATURE_INIT (arca_fw_l2_ip6_feature, static) = {
 static void
 show_qos (vlib_main_t *vm)
 {
-  clib_spinlock_lock (&fw_main.qos_lock);
   vlib_cli_output (vm, "QOS_LINE %u", fw_main.qos_line_rate);
   if (fw_main.qos_default_name[0])
     vlib_cli_output (vm, "QOS_DEFAULT %s", fw_main.qos_default_name);
   for (int i = 0; i < fw_main.n_qos_classes; i++) {
     arca_qos_class_t *qc = &fw_main.qos_classes[i];
+    clib_spinlock_lock (&fw_main.qos_class_locks[i]);
+    u64 packets = qc->packets, bytes = qc->bytes, drops = qc->drops;
+    clib_spinlock_unlock (&fw_main.qos_class_locks[i]);
     vlib_cli_output (vm, "QOS %s %llu %llu %llu", qc->name,
-                     (unsigned long long) qc->packets,
-                     (unsigned long long) qc->bytes,
-                     (unsigned long long) qc->drops);
+                     (unsigned long long) packets,
+                     (unsigned long long) bytes,
+                     (unsigned long long) drops);
   }
-  clib_spinlock_unlock (&fw_main.qos_lock);
   vlib_cli_output (vm, "END");
 }
 
@@ -5180,6 +5183,8 @@ arca_fw_init (vlib_main_t *vm)
   }
   clib_spinlock_init (&fw_main.event_lock);
   clib_spinlock_init (&fw_main.qos_lock);
+  for (int qli = 0; qli < ARCA_MAX_QOS_CLASSES; qli++)
+    clib_spinlock_init (&fw_main.qos_class_locks[qli]);
   pthread_mutex_init (&fw_main.verdict_mu, NULL);
   pthread_cond_init (&fw_main.verdict_cv, NULL);
   int verdict_workers_started = 0;

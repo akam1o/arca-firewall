@@ -18,7 +18,7 @@ func TestVPPCoverageHooksAndDocumentation(t *testing.T) {
 		"arca_fw_l2_ip4_fn", "arca_fw_l2_ip6_fn",
 		"clib_spinlock_lock (&sh->lock)", "hash_locks[stripe]",
 		"nat_port_locks[stripe]", "qos_apply", "qos_enabled",
-		"inline_verdict_allow", "clib_spinlock_lock (&fw_main.qos_lock)",
+		"inline_verdict_allow", "clib_spinlock_lock (&fw_main.qos_class_locks[idx])",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("vpp plugin missing coverage hook %q", want)
