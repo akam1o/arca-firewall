@@ -185,6 +185,12 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## 実装・検証範囲の棚卸し（v0.48.26）
+
+- [feature-review.ja.md](feature-review.ja.md) が各機能を設定から観測まで追跡し、
+  検証区分・未接続箇所を記録します。ラボ前提の機能は実 L3/L4 合格まで Experimental
+  です。
+
 ## VPP Binary API と IPS の統合（v0.48.25）
 
 - 生成 API ハンドラを `arca_fw.api.c` と `setup_message_id_table()` でプラグイン

@@ -205,6 +205,12 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Implementation and validation review (v0.48.26)
+
+- [feature-review.md](feature-review.md) traces each feature from configuration
+  to observation, records evidence levels/gaps and keeps lab-gated features
+  Experimental until live L3/L4 validation passes.
+
 ## VPP Binary API and IPS integration (v0.48.25)
 
 - Generated API handlers register through `arca_fw.api.c` and
