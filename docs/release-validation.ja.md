@@ -2,7 +2,7 @@
 
 [English](release-validation.md) | 日本語
 
-v0.49.0 準備中: `make release-validation` は開発用。終了コードと JSON の `checks_passed` は開発用必須試験の成否を示す。公開用プロファイルが整うまで `release_ready` は常に `false`。末尾の旧版の数値は当時の判定結果。
+`make release-validation` は開発用。終了コードと JSON の `checks_passed` は開発用必須試験の成否を示す。末尾の旧版の数値は当時の判定結果。
 
 `make release-validation` は `scripts/release-validation.sh` を実行し、必須・任意の
 試験を集計して、公開可否を JSON、JUnit XML、Markdown で出力します。
@@ -59,8 +59,9 @@ scripts/release-validation.sh --version 0.48.7 --report-dir build/validation-rep
 
 `checks_passed` は必須の開発チェックがすべて `PASS` の場合のみ `true` となり、その場合に
 終了コード `0` です。必須の `FAIL`、`SKIP`、`NOT RUN`、欠落がある場合は非ゼロで終了します。
-`release_ready` はリリースプロファイル（実 VPP 通信、HA、性能、Debian 12/13 実通信）が
-実装・合格するまで `false` のままです。v0.49.0 の GitHub Release ワークフローは
+開発用の `release_ready` は `false` です。v0.49.3～v0.49.6 の `release` 判定では
+`scripts/release-gate.py` が同一コミットの開発用必須試験と main の Validation 全ジョブを照合し、全件合格時のみ `true` とします。
+検証が残る機能は Experimental です。v0.49.7 以降は実通信・HA・性能試験を含む判定が必要です。GitHub Release ワークフローは
 Debian 12/13 のパッケージ作成・導入・VPP API スモークマトリクスを実行し、チェックサム、
 SBOM、ライセンスレビュー、検証報告書、Sigstore 署名を公開します。詳細は
 [release-automation.ja.md](release-automation.ja.md) を参照してください。

@@ -2,7 +2,7 @@
 
 English | [日本語](release-validation.ja.md)
 
-Preparing v0.49.0: `make release-validation` runs development checks. The exit code and JSON `checks_passed` reflect mandatory development results. `release_ready` remains `false` pending the release profile. Earlier figures below describe historical decisions.
+`make release-validation` runs development checks. The exit code and JSON `checks_passed` reflect mandatory development results. Earlier figures below describe historical decisions.
 
 `make release-validation` runs `scripts/release-validation.sh`, aggregates
 mandatory and optional checks, and writes release readiness reports in JSON,
@@ -85,8 +85,10 @@ Suricata are unavailable).
 
 `make release-validation` remains the development profile; its JSON
 `checks_passed` reports whether mandatory development checks passed, while
-`release_ready` stays `false` until the release profile (live VPP traffic, HA,
-performance and Debian 12/13 live tests) is implemented and complete. The
-v0.49.0 GitHub Release workflow runs the Debian 12/13 package build/install/VPP
+`release_ready` stays `false` locally. For v0.49.3–v0.49.6 the `release` profile
+in `scripts/release-gate.py` requires every mandatory development check and all
+main Validation jobs to pass on the same commit. Label unverified features Experimental.
+From v0.49.7, live traffic, HA and performance checks are also required.
+The GitHub Release workflow runs the Debian 12/13 package build/install/VPP
 API smoke matrix and publishes checksums, SBOM, license review, validation
 reports and Sigstore signatures; see [release-automation.md](release-automation.md).

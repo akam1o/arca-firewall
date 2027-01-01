@@ -52,7 +52,7 @@
 | 管理インターフェース（CLI、Web UI、NETCONF、REST、gRPC、gNMI、RBAC、rescue） | 候補（実通信再検証待ち） | v0.49.1 ローカル Go ホスト（L0～L2） | PASS（`cmd/arcafwctl`、`internal/cli`、`internal/auth`、`internal/webui`、`internal/netconf`、`internal/restapi`、`internal/grpcapi`、`internal/gnmi`） | 現行: 管理経路間の実機照合は `NOT_RUN` | 共有ロックと設定同期は L1／L2 PASS、実 HA は `NOT_RUN` | 管理経路間の共通設定整合性、RBAC、ロック、確定待ち競合、バックアップ復元は v0.49.4 で検証する。 |
 | テレメトリ（Prometheus、IPFIX、Syslog、SNMPv3、PCAP、サポートバンドル） | 候補（実通信再検証待ち） | v0.49.1 ローカル Go ホスト（L0～L2） | PASS（`internal/telemetry`、`internal/snmp`、`internal/capture`） | 現行: 実コレクタとの L3／L4 照合は `NOT_RUN` | ノードローカル出力 | 実 VPP 通信に対する Prometheus／IPFIX／Syslog／SNMPv3 出力の照合を v0.49.2 で実施する。 |
 | IaC 自動化（Terraform プロバイダー、Ansible モジュール） | **Experimental** | v0.49.1 ローカル（L1） | PASS（Terraform 単体試験、Ansible `py_compile`） | 現行: 実デーモンエンドポイントへの適用は `NOT_RUN` | 実 HA 適用は `NOT_RUN` | 配布候補デーモンに対する冪等な再適用試験を v0.49.2～v0.49.4 で実施する。 |
-| リリース検証、パッケージング、SBOM、CI 署名 | 候補（CI 実行確認待ち） | v0.49.1 ローカル（L0～L1）、v0.49.0 で CI 実装済み | PASS（`make release-validation` 開発プロファイル、自己試験、ライセンスレビュー、CycloneDX SBOM） | 現行: GitHub Actions の Debian 12/13 DEB 作成／導入とキーレス署名はローカル `NOT_RUN` | 対象外 | `release` プロファイル（v0.49.7）と Debian 12/13 の CI／ラボ合格まで `release_ready` は `false` を維持する。 |
+| リリース検証、パッケージング、SBOM、CI 署名 | 候補 | v0.49.3 GitHub Actions | PASS（開発用必須試験、Debian 12/13 導入、VPP API スモーク試験） | キーレス署名はローカル `NOT_RUN` | 対象外 | v0.49.6 まで[暫定公開基準](release-validation.ja.md)を適用。v0.49.7 以降はラボ実通信も必須。 |
 
 ### 予定／未対応機能（v0.49 系の対象外）
 

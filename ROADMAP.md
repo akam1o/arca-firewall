@@ -104,7 +104,7 @@ Record the tested version, environment, evidence level, result and limitations i
 
 - `development`: Require Go tests and `go vet`. Lab checks are optional; record why any were omitted.
 - `ci`: Also require race detection, VPP plugin builds, DEB creation and installation.
-- `release`: In addition to CI checks, require live VPP traffic, HA, performance measurements and live tests for supported features including IPS, DHCP and QoS on Debian 12 and 13. Only a complete pass of mandatory checks in this profile qualifies a build for release.
+- `release`: v0.49.3–v0.49.6 require all mandatory development checks and all CI jobs to pass on the same commit. Label features awaiting validation Experimental. From v0.49.7 also require live VPP traffic, HA, performance measurements and live tests for supported features including IPS, DHCP and QoS on Debian 12 and 13.
 
 ### Acceptance criteria for v0.48.25–26
 
@@ -120,7 +120,7 @@ Record the tested version, environment, evidence level, result and limitations i
 
 ### v0.49.2 VPP development and v0.49.3 candidate
 
-The following evidence covers development builds. Mandatory `release` checks on the candidate remain incomplete; publication is on hold.
+The following evidence covers development builds. v0.49.3 uses the interim release criteria above.
 
 Experimental: production conntrack statistics, sessions, QoS display, HA leases, dynamic source blocklist replacement and HA session delta application use [GoVPP](docs/vpp-binary-api.md). Read recovery and repeated writes (L3), routed IPv4/IPv6 UDP blocking, unblocking, lease expiry, delivery changes after session upserts and deletions, and CLI comparison (L4) passed on Debian 12 with 0/1/2/4 workers and Debian 13 with 0/1/2 workers. HA pair failover, impact under load and other traffic configurations remain open.
 

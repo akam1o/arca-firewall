@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Self-test for release-validation report generation and mandatory blocking.
 set -euo pipefail
+python3 "$(dirname "$0")/release-gate-test.py"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT

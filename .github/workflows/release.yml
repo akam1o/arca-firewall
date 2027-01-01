@@ -4,6 +4,7 @@ on:
     tags:
       - 'v*'
 permissions:
+  actions: read
   contents: write
   id-token: write
 jobs:
@@ -114,13 +115,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: downloaded
+      - name: Verify mandatory checks and matching main CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release-gate.py downloaded/validation-report "${GITHUB_REF_NAME#v}"
       - name: Assemble, checksum, SBOM and sign release assets
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
           mkdir -p release-input
-          cp downloaded/candidate-bookworm/*.deb release-input/
-          test -n "$(find downloaded/candidate-trixie -name '*.deb' -print -quit)"
+          cp downloaded/candidate-bookworm/*.deb "release-input/arca-firewall_${VERSION}_amd64-bookworm.deb"
+          cp downloaded/candidate-trixie/*.deb "release-input/arca-firewall_${VERSION}_amd64-trixie.deb"
           bash scripts/release-artifacts.sh \
             --artifacts-dir release-input \
             --version "$VERSION" \
@@ -132,6 +137,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft | grep -qx true; then
+            for file in release-assets/*; do
+              gh release upload "$GITHUB_REF_NAME" "$file" --clobber
+            done
+            gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+            exit 0
+          fi
           gh release create "$GITHUB_REF_NAME" \
             --title "$GITHUB_REF_NAME" \
             --generate-notes \

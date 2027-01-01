@@ -296,7 +296,7 @@ mandatory = [r for r in records if r["mandatory"]]
 optional = [r for r in records if not r["mandatory"]]
 blocking = [r for r in mandatory if r["status"] != "PASS"]
 checks_passed = bool(mandatory) and not blocking
-# No release profile exists yet. Do not let the development report authorize a release.
+# Only release-gate.py can combine this report with matching CI evidence.
 ready = False
 
 def count(rows, status):
