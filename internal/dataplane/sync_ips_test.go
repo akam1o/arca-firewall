@@ -102,7 +102,8 @@ func TestFirstPacketBufferPluginHooks(t *testing.T) {
 	src := string(data)
 	for _, want := range []string{
 		"ARCA_IPS_BUFFER_MAX_PACKETS", "ARCA_IPS_BUFFER_MAX_BYTES",
-		"ips_buffer_clear", "ips_buffer_account", "ips_buffer_drops", "ips_buffer_expired",
+		"ips_buffer_clear", "ips_buffer_store", "ips_buffer_release_allowed",
+		"ips_buffer_reclaim", "ips_buffer_drops", "ips_buffer_expired",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("vpp-plugin/arca_fw.c missing first-packet buffer hook %q", want)
@@ -170,5 +171,40 @@ func TestFirstPacketBufferVPPLivePathHooks(t *testing.T) {
 	// All four routed/bridged IPv4/IPv6 inspection paths use the gate.
 	if n := strings.Count(src, "!ips_first_packet_gate (vm, b, "); n != 4 {
 		t.Errorf("expected 4 routed/bridged gate call sites, got %d", n)
+	}
+}
+
+func TestIPSPendingDeniedDistinctionAndSnapshotHooks(t *testing.T) {
+	data, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	for _, want := range []string{
+		"return -1;", "explicit deny: never buffer or forward",
+		"pending (-1): retain first packet within bounded buffer/time limits",
+		"arca_fw_api_snapshot_stats", "arca_fw_api_snapshot_sessions", "arca_fw_api_snapshot_qos",
+		"arca_ips_held_t", "ips_buffer_now_ms", "ips_buffer_reclaim_expired_locked",
+		"ips_buffer_store (vm, b,", "ips_buffer_release_allowed (family",
+		"ips_buffer_bytes", "ips_buffer_lock", "vlib_get_thread_index ()",
+		"vlib_buffer_get_current (b)", "ARCA_IPS_BUFFER_MAX_PACKET_BYTES",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("vpp plugin missing pending/snapshot hook %q", want)
+		}
+	}
+	handler, err := os.ReadFile("../../vpp-plugin/arca_fw_api_handlers.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"arca_fw_api_snapshot_stats", "arca_fw_api_snapshot_sessions", "arca_fw_api_snapshot_qos",
+		"VL_API_ARCA_FW_SESSIONS_DETAILS", "VL_API_ARCA_FW_QOS_DETAILS",
+		"setup_message_id_table", "#include \"arca_fw.api.c\"",
+		"VL_API_ARCA_FW_STATS_REPLY + arca_fw_base_msg_id",
+	} {
+		if !strings.Contains(string(handler), want) {
+			t.Errorf("API handlers missing snapshot/send hook %q", want)
+		}
 	}
 }

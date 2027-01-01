@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -98,12 +99,18 @@ func TestVPPAPIHandlerBuildIntegrationAndQoSComparison(t *testing.T) {
 	}
 	hs := string(handlers)
 	for _, want := range []string{
-		"arca_fw_stats", "arca_fw_sessions_dump", "arca_fw_qos_dump",
-		"VL_API_ARCA_FW_SESSIONS_DETAILS", "VL_API_ARCA_FW_QOS_DETAILS",
-		"VLIB_API_INIT_FUNCTION",
+		"vl_api_arca_fw_stats_t_handler", "vl_api_arca_fw_sessions_dump_t_handler",
+		"vl_api_arca_fw_qos_dump_t_handler", "VL_API_ARCA_FW_SESSIONS_DETAILS",
+		"VL_API_ARCA_FW_QOS_DETAILS", "arca_fw_base_msg_id", "setup_message_id_table",
+		"#include \"arca_fw.api.c\"", "VLIB_INIT_FUNCTION",
 	} {
 		if !strings.Contains(hs, want) {
 			t.Errorf("API handlers missing %q", want)
+		}
+	}
+	for _, bad := range []string{"VLIB_API_INIT_FUNCTION", "skeleton"} {
+		if strings.Contains(hs, bad) {
+			t.Errorf("API handlers still contain %q", bad)
 		}
 	}
 	rpc := &qosRPC{}
@@ -130,4 +137,79 @@ func (q *qosRPC) Call(ctx context.Context, method string, req, resp any) error {
 		*(resp.(*[]VPPBinaryQoS)) = []VPPBinaryQoS{{Name: "voice", Packets: 10, Bytes: 2000, Drops: 2}}
 	}
 	return nil
+}
+
+func TestVPPBinaryQoSMonitorReconnectAndCLICompare(t *testing.T) {
+	base := []VPPBinaryQoS{{Name: "voice", Packets: 10, Bytes: 2000, Drops: 2}, {Name: "bulk", Packets: 5, Bytes: 9000, Drops: 0}}
+	r1 := &fakeBinaryReader{stats: VPPBinaryStats{Workers: 2}, qos: base}
+	r2 := &fakeBinaryReader{stats: VPPBinaryStats{Workers: 2}, qos: base}
+	var mu sync.Mutex
+	created := 0
+	mon := NewVPPBinaryMonitor(func() (VPPBinaryReader, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		created++
+		if created == 1 {
+			return r1, nil
+		}
+		return r2, nil
+	})
+	defer mon.Close()
+	got, err := mon.QoS(context.Background())
+	if err != nil || len(got) != 2 {
+		t.Fatalf("qos: %+v %v", got, err)
+	}
+	cli, ok := ParseVPPShowQoS("QOS voice 10 2000 2\nQOS bulk 5 9000 0\nEND\n")
+	if !ok {
+		t.Fatal("CLI QoS parse failed")
+	}
+	if match, diff := CompareVPPBinaryQoSWithCLI(got, cli); !match {
+		t.Fatalf("QoS binary/CLI mismatch: %s", diff)
+	}
+	// VPP restart: first read errors and monitor reconnects to r2.
+	r1.failNext = true
+	got, err = mon.QoS(context.Background())
+	if err != nil || len(got) != 2 {
+		t.Fatalf("qos after reconnect: %+v %v", got, err)
+	}
+	reconnects, readErrors, _ := mon.MonitorCounters()
+	if reconnects != 1 || readErrors != 1 || !r1.closed || created != 2 {
+		t.Fatalf("reconnect counters: %d %d %v %d", reconnects, readErrors, r1.closed, created)
+	}
+	// Content difference with equal class counts must not match.
+	bad := append([]VPPBinaryQoS(nil), got...)
+	bad[0].Packets++
+	if match, _ := CompareVPPBinaryQoSWithCLI(bad, cli); match {
+		t.Fatal("different QoS content should not match")
+	}
+}
+
+func TestVPPBinaryAPILiveValidationScriptsAndExperimentalDocs(t *testing.T) {
+	apiScript, err := os.ReadFile("../../scripts/vpp-binary-api-validation.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"show plugins", "arca_fw_stats", "arca_fw_sessions_dump", "arca_fw_qos_dump", "show api message-table", "github.com/FDio/govpp"} {
+		if !strings.Contains(string(apiScript), want) {
+			t.Errorf("binary API validation script missing %q", want)
+		}
+	}
+	ipsScript, err := os.ReadFile("../../scripts/vpp-ips-live-validation.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"arca-fw show inline", "arca-fw show datapath", "ARCA_VPP_IPS_TEST_CMD", "SKIP:"} {
+		if !strings.Contains(string(ipsScript), want) {
+			t.Errorf("IPS live validation script missing %q", want)
+		}
+	}
+	doc, err := os.ReadFile("../../docs/vpp-binary-api.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"v0.48.25", "Experimental", "NOT_RUN", "setup_message_id_table", "vl_api_arca_fw_stats_t_handler", "L3"} {
+		if !strings.Contains(string(doc), want) {
+			t.Errorf("binary API doc missing %q", want)
+		}
+	}
 }

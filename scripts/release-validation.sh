@@ -19,7 +19,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GO="${GO:-go}"
 PYTHON="${PYTHON:-python3}"
-VERSION="0.48.24"
+VERSION="0.48.25"
 REPORT_DIR="$ROOT/build/validation-report"
 SELF_TEST=0
 while [ $# -gt 0 ]; do
@@ -228,7 +228,9 @@ else
   for pair in \
     "dhcp-ipv6-live-validation:scripts/dhcp-ipv6-live-validation.sh" \
     "qos-live-validation:scripts/qos-live-validation.sh" \
-    "suricata-live-validation:scripts/suricata-live-validation.sh"; do
+    "suricata-live-validation:scripts/suricata-live-validation.sh" \
+    "vpp-binary-api-validation:scripts/vpp-binary-api-validation.sh" \
+    "vpp-ips-live-validation:scripts/vpp-ips-live-validation.sh"; do
     name="${pair%%:*}"; script="${pair#*:}"
     if [ -x "$script" ]; then
       run_optional_script "$name" "$script"

@@ -113,6 +113,41 @@ func (m *VPPBinaryMonitor) Stats(ctx context.Context) (VPPBinaryStats, error) {
 	return out, err
 }
 
+// QoS reads QoS class snapshots when the underlying reader supports them,
+// reconnecting once on error (for example after a VPP restart).
+func (m *VPPBinaryMonitor) QoS(ctx context.Context) ([]VPPBinaryQoS, error) {
+	var out []VPPBinaryQoS
+	err := m.readWithReconnect(ctx, func(r VPPBinaryReader) error {
+		qr, ok := r.(VPPBinaryQoSReader)
+		if !ok {
+			return fmt.Errorf("VPP binary reader does not support QoS snapshots")
+		}
+		qos, err := qr.QoS(ctx)
+		if err != nil {
+			return err
+		}
+		out = append([]VPPBinaryQoS(nil), qos...)
+		return nil
+	})
+	return out, err
+}
+
+// CompareVPPBinaryQoSWithCLI compares binary API QoS snapshots with CLI output.
+func CompareVPPBinaryQoSWithCLI(binaryQoS, cliQoS []VPPBinaryQoS) (bool, string) {
+	key := func(in []VPPBinaryQoS) string {
+		rows := make([]string, 0, len(in))
+		for _, q := range in {
+			rows = append(rows, fmt.Sprintf("%s|%d|%d|%d", q.Name, q.Packets, q.Bytes, q.Drops))
+		}
+		sort.Strings(rows)
+		return strings.Join(rows, "\n")
+	}
+	if key(binaryQoS) == key(cliQoS) {
+		return true, ""
+	}
+	return false, fmt.Sprintf("binary=%+v cli=%+v", binaryQoS, cliQoS)
+}
+
 // Sessions reads sessions via the binary API reader, reconnecting once on error.
 func (m *VPPBinaryMonitor) Sessions(ctx context.Context) ([]Session, error) {
 	var out []Session

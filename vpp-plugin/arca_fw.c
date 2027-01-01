@@ -40,6 +40,7 @@
 #include <vppinfra/bihash_template.c>
 
 #include "arca_fw_modules.h"
+#include "arca_fw_snapshot.h"
 
 VLIB_PLUGIN_REGISTER () = {
   .version = VPP_BUILD_VER,
@@ -204,6 +205,22 @@ typedef struct {
 #define ARCA_MAX_WORKERS 64
 #define ARCA_IPS_BUFFER_MAX_PACKETS 64
 #define ARCA_IPS_BUFFER_MAX_BYTES 262144
+#define ARCA_IPS_BUFFER_MAX_PACKET_BYTES 2048
+
+typedef struct {
+  u8 used;
+  u8 family;
+  u8 proto;
+  u16 sport;
+  u16 dport;
+  u8 src[16];
+  u8 dst[16];
+  char rule_key[ARCA_KEY_RULE];
+  u32 stored_ms;
+  u32 worker;
+  u32 len;
+  u8 data[ARCA_IPS_BUFFER_MAX_PACKET_BYTES];
+} arca_ips_held_t;
 
 typedef struct {
   u8 used;
@@ -404,6 +421,9 @@ typedef struct {
   u64 ips_buffer_cleared;
   u64 ips_buffer_resumed;
   int ips_buffer_packets;
+  int ips_buffer_bytes;
+  arca_ips_held_t ips_held[ARCA_IPS_BUFFER_MAX_PACKETS];
+  clib_spinlock_t ips_buffer_lock;
   arca_verdict_pending_t verdict_queue[ARCA_VERDICT_QUEUE_MAX];
   int verdict_q_head;
   int verdict_q_tail;
@@ -1901,7 +1921,7 @@ inline_verdict_async (u8 family, u8 proto, const u8 *src, const u8 *dst,
   }
   if (verdict_pending_find_locked (&key) >= 0) {
     pthread_mutex_unlock (&fw_main.verdict_mu);
-    return 0;
+    return -1;
   }
   if (fw_main.verdict_q_count >= ARCA_VERDICT_QUEUE_MAX) {
     pthread_mutex_unlock (&fw_main.verdict_mu);
@@ -1927,65 +1947,171 @@ inline_verdict_async (u8 family, u8 proto, const u8 *src, const u8 *dst,
   fw_main.verdict_q_count++;
   pthread_cond_signal (&fw_main.verdict_cv);
   pthread_mutex_unlock (&fw_main.verdict_mu);
-  return 0;
+  return -1;
+}
+
+static u32
+ips_buffer_now_ms (void)
+{
+  struct timespec ts;
+  clock_gettime (CLOCK_MONOTONIC, &ts);
+  return (u32) (ts.tv_sec * 1000u + ts.tv_nsec / 1000000u);
+}
+
+static u32
+ips_buffer_max_age_ms (void)
+{
+  u32 ms = fw_main.inline_timeout_ms ? fw_main.inline_timeout_ms : 2000;
+  if (ms < 100)
+    ms = 100;
+  if (ms > 60000)
+    ms = 60000;
+  return ms;
+}
+
+static void
+ips_buffer_reclaim_expired_locked (u32 now_ms)
+{
+  u32 max_age = ips_buffer_max_age_ms ();
+  for (int i = 0; i < ARCA_IPS_BUFFER_MAX_PACKETS; i++) {
+    arca_ips_held_t *h = &fw_main.ips_held[i];
+    if (!h->used)
+      continue;
+    if ((u32) (now_ms - h->stored_ms) > max_age) {
+      h->used = 0;
+      if (fw_main.ips_buffer_packets > 0)
+        fw_main.ips_buffer_packets--;
+      fw_main.ips_buffer_bytes -= (int) h->len;
+      if (fw_main.ips_buffer_bytes < 0)
+        fw_main.ips_buffer_bytes = 0;
+      inline_counter_add (&fw_main.ips_buffer_expired);
+    }
+  }
 }
 
 static void
 ips_buffer_clear (void)
 {
+  clib_spinlock_lock (&fw_main.ips_buffer_lock);
+  memset (fw_main.ips_held, 0, sizeof (fw_main.ips_held));
   fw_main.ips_buffer_packets = 0;
+  fw_main.ips_buffer_bytes = 0;
   inline_counter_add (&fw_main.ips_buffer_cleared);
+  clib_spinlock_unlock (&fw_main.ips_buffer_lock);
 }
 
 static int
-ips_buffer_account (int packets, int bytes)
+ips_buffer_store (vlib_main_t *vm, vlib_buffer_t *b, u8 family, u8 proto,
+                  const u8 *src, const u8 *dst, u16 sport, u16 dport,
+                  const char *rule_key)
 {
-  if (packets + 1 > ARCA_IPS_BUFFER_MAX_PACKETS || bytes > ARCA_IPS_BUFFER_MAX_BYTES) {
+  int len = vlib_buffer_length_in_chain (vm, b);
+  if (len <= 0 || len > ARCA_IPS_BUFFER_MAX_PACKET_BYTES) {
     inline_counter_add (&fw_main.ips_buffer_drops);
     return 0;
   }
+  u32 now_ms = ips_buffer_now_ms ();
+  clib_spinlock_lock (&fw_main.ips_buffer_lock);
+  ips_buffer_reclaim_expired_locked (now_ms);
+  if (fw_main.ips_buffer_packets >= ARCA_IPS_BUFFER_MAX_PACKETS ||
+      fw_main.ips_buffer_bytes + len > ARCA_IPS_BUFFER_MAX_BYTES) {
+    inline_counter_add (&fw_main.ips_buffer_drops);
+    clib_spinlock_unlock (&fw_main.ips_buffer_lock);
+    return 0;
+  }
+  int slot = -1;
+  for (int i = 0; i < ARCA_IPS_BUFFER_MAX_PACKETS; i++) {
+    if (!fw_main.ips_held[i].used) {
+      slot = i;
+      break;
+    }
+  }
+  if (slot < 0) {
+    inline_counter_add (&fw_main.ips_buffer_drops);
+    clib_spinlock_unlock (&fw_main.ips_buffer_lock);
+    return 0;
+  }
+  arca_ips_held_t *h = &fw_main.ips_held[slot];
+  memset (h, 0, sizeof (*h));
+  h->used = 1;
+  h->family = family;
+  h->proto = proto;
+  h->sport = sport;
+  h->dport = dport;
+  size_t alen = family == 6 ? 16 : 4;
+  memcpy (h->src, src, alen);
+  memcpy (h->dst, dst, alen);
+  snprintf (h->rule_key, sizeof (h->rule_key), "%s", rule_key ? rule_key : "");
+  h->stored_ms = now_ms;
+  h->worker = vlib_get_thread_index ();
+  h->len = (u32) len;
+  clib_memcpy (h->data, vlib_buffer_get_current (b), (size_t) len);
   fw_main.ips_buffer_packets++;
+  fw_main.ips_buffer_bytes += len;
+  clib_spinlock_unlock (&fw_main.ips_buffer_lock);
   return 1;
 }
 
 static int
-ips_buffer_store (int packets, int bytes)
+ips_buffer_release_allowed (u8 family, u8 proto, const u8 *src, const u8 *dst,
+                            u16 sport, u16 dport, const char *rule_key)
 {
-  return ips_buffer_account (packets, bytes);
-}
-
-static void
-ips_buffer_release_allowed (void)
-{
-  if (fw_main.ips_buffer_packets > 0)
-    fw_main.ips_buffer_packets--;
-  inline_counter_add (&fw_main.ips_buffer_resumed);
+  u32 now_ms = ips_buffer_now_ms ();
+  size_t alen = family == 6 ? 16 : 4;
+  int found = 0;
+  clib_spinlock_lock (&fw_main.ips_buffer_lock);
+  ips_buffer_reclaim_expired_locked (now_ms);
+  for (int i = 0; i < ARCA_IPS_BUFFER_MAX_PACKETS; i++) {
+    arca_ips_held_t *h = &fw_main.ips_held[i];
+    if (!h->used || h->family != family || h->proto != proto ||
+        h->sport != sport || h->dport != dport ||
+        memcmp (h->src, src, alen) != 0 || memcmp (h->dst, dst, alen) != 0 ||
+        strcmp (h->rule_key, rule_key ? rule_key : "") != 0)
+      continue;
+    h->used = 0;
+    if (fw_main.ips_buffer_packets > 0)
+      fw_main.ips_buffer_packets--;
+    fw_main.ips_buffer_bytes -= (int) h->len;
+    if (fw_main.ips_buffer_bytes < 0)
+      fw_main.ips_buffer_bytes = 0;
+    found = 1;
+    break;
+  }
+  if (found)
+    inline_counter_add (&fw_main.ips_buffer_resumed);
+  clib_spinlock_unlock (&fw_main.ips_buffer_lock);
+  return found;
 }
 
 static void
 ips_buffer_reclaim (void)
 {
-  if (fw_main.ips_buffer_packets > 0)
-    fw_main.ips_buffer_packets = 0;
+  clib_spinlock_lock (&fw_main.ips_buffer_lock);
+  memset (fw_main.ips_held, 0, sizeof (fw_main.ips_held));
+  fw_main.ips_buffer_packets = 0;
+  fw_main.ips_buffer_bytes = 0;
   inline_counter_add (&fw_main.ips_buffer_expired);
+  clib_spinlock_unlock (&fw_main.ips_buffer_lock);
 }
 
 /* Routed and bridged IPv4/IPv6 paths enter this gate. Pending flows retain the
-   first packet in the bounded buffer; an allowed cached verdict releases it on
-   the original worker exactly once, while denied/pending packets are not
-   forwarded. */
+   first packet in the bounded per-worker buffer; an allowed cached verdict
+   releases it on the original worker exactly once, while denied/pending packets
+   are not forwarded. Saturation, timeout and reload reclaim retained entries. */
 static int
 ips_first_packet_gate (vlib_main_t *vm, vlib_buffer_t *b, u8 family, u8 proto,
                        const u8 *src, const u8 *dst, u16 sport, u16 dport,
                        u8 from_zone, u8 to_zone, const char *rule_key)
 {
   int verdict = inline_verdict_async (family, proto, src, dst, sport, dport, from_zone, to_zone, rule_key);
-  if (verdict) {
-    ips_buffer_release_allowed ();
+  if (verdict > 0) {
+    (void) ips_buffer_release_allowed (family, proto, src, dst, sport, dport, rule_key);
     return 1;
   }
-  int len = vlib_buffer_length_in_chain (vm, b);
-  (void) ips_buffer_store (1, len);
+  if (verdict == 0)
+    return 0; /* explicit deny: never buffer or forward */
+  /* pending (-1): retain first packet within bounded buffer/time limits */
+  (void) ips_buffer_store (vm, b, family, proto, src, dst, sport, dport, rule_key);
   return 0;
 }
 
@@ -4663,6 +4789,87 @@ VNET_FEATURE_INIT (arca_fw_l2_ip6_feature, static) = {
 
 /* ---------------- CLI ---------------- */
 
+int
+arca_fw_api_snapshot_stats (arca_fw_api_stats_snapshot_t *out)
+{
+  if (!out)
+    return -1;
+  memset (out, 0, sizeof (*out));
+  out->workers = vlib_num_workers ();
+  out->shards = ARCA_NUM_SHARDS;
+  out->packets = __atomic_load_n (&fw_main.dp_packets, __ATOMIC_RELAXED);
+  out->sessions = (unsigned long long) __atomic_load_n (&fw_main.active_sessions, __ATOMIC_RELAXED);
+  out->drops = __atomic_load_n (&fw_main.default_drops, __ATOMIC_RELAXED) +
+               __atomic_load_n (&fw_main.session_limit_drops, __ATOMIC_RELAXED) +
+               __atomic_load_n (&fw_main.nat_failures, __ATOMIC_RELAXED);
+  return 0;
+}
+
+int
+arca_fw_api_snapshot_sessions (arca_fw_api_session_snapshot_t *out, int max)
+{
+  if (!out || max <= 0 || !fw_main.shards)
+    return 0;
+  int count = 0;
+  u32 now = arca_now ();
+  for (int sh = 0; sh < ARCA_NUM_SHARDS && count < max; sh++) {
+    arca_shard_t *shd = &fw_main.shards[sh];
+    clib_spinlock_lock (&shd->lock);
+    for (int i = 0; i < shd->max_sessions && count < max; i++) {
+      arca_session_t *s = &shd->sessions[i];
+      if (!s->used || fw_session_expired (s, now))
+        continue;
+      arca_fw_api_session_snapshot_t *d = &out[count++];
+      memset (d, 0, sizeof (*d));
+      d->protocol = s->proto;
+      if (s->family == 6) {
+        memcpy (d->src, s->o_src6, 16);
+        memcpy (d->dst, s->o_dst6, 16);
+        memcpy (d->trans_src, s->t_src6, 16);
+        memcpy (d->trans_dst, s->t_dst6, 16);
+      } else {
+        u32 vals[4] = { s->o_src, s->o_dst, s->t_src, s->t_dst };
+        u8 *dsts[4] = { d->src, d->dst, d->trans_src, d->trans_dst };
+        for (int k = 0; k < 4; k++) {
+          dsts[k][12] = (u8) (vals[k] >> 24);
+          dsts[k][13] = (u8) (vals[k] >> 16);
+          dsts[k][14] = (u8) (vals[k] >> 8);
+          dsts[k][15] = (u8) vals[k];
+        }
+      }
+      d->src_port = s->o_sport;
+      d->dst_port = s->o_dport;
+      d->trans_src_port = s->t_sport;
+      d->trans_dst_port = s->t_dport;
+      snprintf (d->rule_key, sizeof (d->rule_key), "%s", s->rule_key);
+      u32 remaining = s->last_seen + s->timeout > now ? s->last_seen + s->timeout - now : 0;
+      d->expires = remaining;
+    }
+    clib_spinlock_unlock (&shd->lock);
+  }
+  return count;
+}
+
+int
+arca_fw_api_snapshot_qos (arca_fw_api_qos_snapshot_t *out, int max)
+{
+  if (!out || max <= 0)
+    return 0;
+  int count = 0;
+  for (int i = 0; i < fw_main.n_qos_classes && count < max; i++) {
+    arca_qos_class_t *qc = &fw_main.qos_classes[i];
+    clib_spinlock_lock (&fw_main.qos_class_locks[i]);
+    arca_fw_api_qos_snapshot_t *d = &out[count++];
+    memset (d, 0, sizeof (*d));
+    snprintf (d->name, sizeof (d->name), "%s", qc->name);
+    d->packets = qc->packets;
+    d->bytes = qc->bytes;
+    d->drops = qc->drops;
+    clib_spinlock_unlock (&fw_main.qos_class_locks[i]);
+  }
+  return count;
+}
+
 static void
 show_qos (vlib_main_t *vm)
 {
@@ -5416,6 +5623,7 @@ arca_fw_init (vlib_main_t *vm)
     clib_spinlock_init (&fw_main.hash_locks[li]);
     clib_spinlock_init (&fw_main.nat_port_locks[li]);
   }
+  clib_spinlock_init (&fw_main.ips_buffer_lock);
   clib_spinlock_init (&fw_main.event_lock);
   clib_spinlock_init (&fw_main.qos_lock);
   for (int qli = 0; qli < ARCA_MAX_QOS_CLASSES; qli++)

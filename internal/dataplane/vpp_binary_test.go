@@ -11,6 +11,7 @@ type fakeBinaryReader struct {
 	mu       sync.Mutex
 	stats    VPPBinaryStats
 	sessions []Session
+	qos      []VPPBinaryQoS
 	failNext bool
 	closed   bool
 	statsN   int
@@ -35,6 +36,16 @@ func (f *fakeBinaryReader) Sessions(ctx context.Context) ([]Session, error) {
 		return nil, errors.New("vpp restart")
 	}
 	return append([]Session(nil), f.sessions...), nil
+}
+
+func (f *fakeBinaryReader) QoS(ctx context.Context) ([]VPPBinaryQoS, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failNext {
+		f.failNext = false
+		return nil, errors.New("vpp restart")
+	}
+	return append([]VPPBinaryQoS(nil), f.qos...), nil
 }
 
 func (f *fakeBinaryReader) Close() error {
