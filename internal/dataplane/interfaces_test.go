@@ -11,8 +11,9 @@ import (
 
 func TestHostInterfacePacketVersion(t *testing.T) {
 	for mode, want := range map[string]string{
-		"":   "create host-interface name eth1",
-		"v2": "create host-interface v2 name eth1",
+		"":        "create host-interface v2 name eth1",
+		"v2":      "create host-interface v2 name eth1",
+		"default": "create host-interface name eth1",
 	} {
 		t.Setenv("ARCA_VPP_AF_PACKET", mode)
 		if got := strings.Join(HostInterfaceArgs("eth1"), " "); got != want {
@@ -60,6 +61,7 @@ func integratedConfig(t *testing.T) config.Config {
 }
 
 func TestReconcileInterfacesCommands(t *testing.T) {
+	t.Setenv("ARCA_VPP_AF_PACKET", "")
 	c := integratedConfig(t)
 	var calls []string
 	tunnelCreated := false
@@ -92,9 +94,9 @@ func TestReconcileInterfacesCommands(t *testing.T) {
 	joined := strings.Join(calls, "\n")
 	for _, want := range []string{
 		"ip link set eth1 up",
-		"vppctl create host-interface name eth1",
-		"vppctl create host-interface name ens19",
-		"vppctl create host-interface name ens20",
+		"vppctl create host-interface v2 name eth1",
+		"vppctl create host-interface v2 name ens19",
+		"vppctl create host-interface v2 name ens20",
 		"vppctl create bond mode lacp id 0",
 		"vppctl set interface name BondEthernet0 ae0",
 		"vppctl create ipip tunnel src 192.0.2.1 dst 198.51.100.2",
@@ -124,6 +126,7 @@ func TestReconcileInterfacesCommands(t *testing.T) {
 }
 
 func TestRecoverInterfacesRestoresAfterVPPRestart(t *testing.T) {
+	t.Setenv("ARCA_VPP_AF_PACKET", "")
 	c := integratedConfig(t)
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "vpp.conf")
@@ -172,7 +175,7 @@ func TestRecoverInterfacesRestoresAfterVPPRestart(t *testing.T) {
 	}
 	joined = strings.Join(calls, "\n")
 	for _, want := range []string{
-		"vppctl create host-interface name eth1",
+		"vppctl create host-interface v2 name eth1",
 		"vppctl create bond mode lacp id 0",
 		"vppctl create sub-interfaces host-eth1 7 dot1q 20 exact-match",
 		"vppctl arca-fw load " + cfgPath,
@@ -194,6 +197,7 @@ func TestRecoverInterfacesRestoresAfterVPPRestart(t *testing.T) {
 }
 
 func TestReconcileLegacyVLANSubinterface(t *testing.T) {
+	t.Setenv("ARCA_VPP_AF_PACKET", "default")
 	c := config.NewDefault()
 	for _, line := range []string{
 		"set security zones security-zone trust",

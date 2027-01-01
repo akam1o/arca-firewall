@@ -89,7 +89,8 @@ while IFS= read -r line; do
   if [ -n "$rx_queues" ]; then
     set -- "$@" num-rx-queues "$rx_queues"
   fi
-  if [ "${ARCA_VPP_AF_PACKET:-}" = v2 ]; then
+  # Match dataplane.HostInterfaceArgs: only "default" delegates to VPP.
+  if [ "${ARCA_VPP_AF_PACKET:-}" != default ]; then
     set -- v2 "$@"
   fi
   "$VPPCTL" create host-interface "$@" >/dev/null 2>&1 || true

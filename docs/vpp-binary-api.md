@@ -2,7 +2,11 @@
 
 English | [日本語](vpp-binary-api.ja.md)
 
-## v0.49.2 (Experimental)
+## v0.49.3 candidate (Experimental)
+
+L4 default change check (436f3b3 CI DEB plugins with the updated startup script): add `VPP_TEST_WORKERS=4 VPP_TEST_RELOAD=1 VPP_TEST_RELOAD_NAT=1` to the header check below. With no override both systems showed `tpacket2_hdr` and delivered 294/294 (Debian 12) and 283/283 (13) across 20 updates each. Explicit `v2` and `default` also matched expected headers with full delivery. IPS first-packet tests passed 16/16 per OS.
+
+New AF_PACKET ports default to [V2](network.md). In the comparisons below, collected since v0.49.2 development, “default” in tables and test arguments refers to VPP's own default (V3 on 26.10).
 
 ### TRex STL load from a separate VM (L4)
 
@@ -15,7 +19,7 @@ Totals over three trials per mode per row, excluding warmup. Commit times are me
 | Commit 128k | 1,920,000 | 457,372 | 0 | 23.944 / 25.246 |
 | Commit 256k | 3,840,000 | 1,008,758 | 0 | 28.500 / 30.896 |
 
-V3 ingress, egress and session totals matched offered counts, but its output interface reported 2,803,596 `tx frame not ready` events (V2: zero). TRex also reported 493 `ierrors` at 256k with commits on V3. These observations do not explain every one of the 2,812,376 missing packets. V2 also logged `tx sendto temporary failure`; verify reception independently. Prefer V2 for this virtual setup. The global default remains unchanged.
+V3 ingress, egress and session totals matched offered counts, but its output interface reported 2,803,596 `tx frame not ready` events (V2: zero). TRex also reported 493 `ierrors` at 256k with commits on V3. These observations do not explain every one of the 2,812,376 missing packets. V2 also logged `tx sendto temporary failure`; verify reception independently.
 
 Run on Linux Bash 5. Capture stdout and stderr in `{trex,tc}-{128000,256000}-{default,v2}-{1,2,3}.log` and run `python3 scripts/vpp-trex-summary.py trex tc`. Use `tc` with `--commit`. This matrix exits 1 because it includes delivery failures.
 
@@ -43,7 +47,7 @@ Build `d0ac4079` below, six vCPUs and 8 GiB per VM, four workers. Add `VPP_TEST_
 |13 / 32k|12.312 / 4.047|402.45 / 403.76|21.673 / 22.893|
 |13 / 64k|10.426 / 3.030|401.11 / 403.21|24.881 / 25.264|
 
-All 1,623,586 packets arrived across 24 trials at 32k and 64k. At 128k, 7/12 trials generated under 95% of target. V2 missed 426 of 162,816 on Debian 12 and 718 of 172,416 on Debian 13 (the former also underproduced). Only 4/12 passed. Loss location and peak throughput remain unresolved. Retain V3 by default.
+All 1,623,586 packets arrived across 24 trials at 32k and 64k. At 128k, 7/12 trials generated under 95% of target. V2 missed 426 of 162,816 on Debian 12 and 718 of 172,416 on Debian 13 (the former also underproduced). Only 4/12 passed. Loss location and peak throughput remain unresolved.
 
 ### Four-worker follow-up: persistence and AF_PACKET
 
@@ -56,7 +60,7 @@ Same `0fc36aa` plus working changes, both systems below, VPP 26.10, plugin `d0ac
 |13 / V3|30.369 → 21.859|12.098|
 |13 / V2|30.177 → 22.424|1.473|
 
-Set `ARCA_VPP_AF_PACKET=v2` in `/etc/arca-firewall/vpp.env` for new host interfaces created by the startup script, daemon or HA promotion. Unset uses the VPP default. Existing ports retain their mode. Match both nodes and restart VPP and related services during maintenance. V2 remains optional pending CPU and peak throughput comparisons. Adding `VPP_TEST_IFACES_SCRIPT=./packaging/scripts/arca-firewall-vpp-ifaces.sh VPP_TEST_PACKET_TRACE=1` to reload tests verified V3/V2 headers and delivery on both systems. Concurrent API and startup tests triggered OOM kills of resident VPP on both VMs. After automatic recovery, serial reruns passed. Actual systemd launch: NOT_RUN.
+Add `VPP_TEST_IFACES_SCRIPT=./packaging/scripts/arca-firewall-vpp-ifaces.sh VPP_TEST_PACKET_TRACE=1` to reload tests. With `VPP_TEST_AF_PACKET` unset, `v2` and `default`, expect V2, V2 and V3 headers respectively. Earlier concurrent API and startup tests triggered OOM kills of resident VPP on both VMs. After automatic recovery, serial reruns passed. Actual systemd launch: NOT_RUN.
 
 ### Isolating latency during reloads
 
@@ -94,7 +98,7 @@ sudo env VPP_TEST_RELOAD=1 VPP_TEST_COMMIT=1 VPP_TEST_RELOAD_ACTIVE=1 VPP_TEST_R
 
 Only diagnostic builds write `CLOCK_MONOTONIC` timestamps to VPP stderr. The test requires 20 matched updates and counter reads. `trace_ns` fields: barrier requested, update entry, before/after acquisition, before/after release, barrier held during counter read, `show rules` entry/exit, `vppctl` call start/end. With zero workers `apply_us` measures application work. For UDP over 5 ms the test counts overlaps between send-to-receive intervals and updates (before acquisition through release) or rule reads. Overlap alone cannot establish causality.
 
-Omit `VPP_TEST_RELOAD_TRACE` for normal builds. `VPP_TEST_AF_PACKET=v2` selects a lab comparison mode. `VPP_TEST_PACKET_TRACE=1` verifies the first UDP header. Default V3 receives blocks; V2 receives individual frames. Production settings and the default receive mode are unchanged.
+Omit `VPP_TEST_RELOAD_TRACE` for normal builds. `VPP_TEST_PACKET_TRACE=1` verifies the first UDP header. V3 receives blocks; V2 receives individual frames.
 
 ### Selective session pruning and counter migration (L3/L4)
 

@@ -13,7 +13,8 @@ import (
 // HostInterfaceArgs keeps creation during reconciliation and HA promotion in sync.
 func HostInterfaceArgs(linux string) []string {
 	args := []string{"create", "host-interface"}
-	if os.Getenv("ARCA_VPP_AF_PACKET") == "v2" {
+	// "default" delegates to VPP (TPACKET_V3 on 26.10).
+	if os.Getenv("ARCA_VPP_AF_PACKET") != "default" {
 		args = append(args, "v2")
 	}
 	return append(args, "name", linux)

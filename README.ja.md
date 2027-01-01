@@ -158,7 +158,7 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 
 - GoVPP による統計取得・差分同期、設定のダブルバッファ化、IPS 初回パケットの保持・再投入を実装しました。
 - [VPP の実通信・TRex 測定結果](docs/vpp-binary-api.ja.md)と[第三 VM の Witness を使った HA 試験](docs/ha.ja.md)を公開します。検証が残る機能は Experimental です。
-- AF_PACKET は VPP 既定を維持します。新規ホストインターフェースで V2 を選ぶ場合は `/etc/arca-firewall/vpp.env` に `ARCA_VPP_AF_PACKET=v2` を設定してください。
+- 新規 AF_PACKET ホストインターフェースの既定は V2 です。既存ポートは再作成まで変わりません。VPP 既定（26.10 では V3）に戻す場合は `/etc/arca-firewall/vpp.env` に `ARCA_VPP_AF_PACKET=default` を設定してください。
 
 ### 日英文書と機能対応表（v0.49.1）
 

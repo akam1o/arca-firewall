@@ -35,13 +35,12 @@ export VPP_TEST_WORKERS="$workers"
 export VPP_TEST_BRIDGE=${VPP_TEST_BRIDGE:-0}
 export VPP_TEST_VLAN=${VPP_TEST_VLAN:-0}
 packet_args=()
-case "${VPP_TEST_AF_PACKET:-default}" in
+case "${VPP_TEST_AF_PACKET:-v2}" in
   default) ;;
-  v2) [[ ${VPP_TEST_RELOAD:-0} == 1 && ${VPP_TEST_PAIR:-0} == 0 ]] || exit 2
-      packet_args=(v2) ;;
+  v2) packet_args=(v2) ;;
   *) echo "VPP_TEST_AF_PACKET must be default or v2" >&2; exit 2 ;;
 esac
-echo "af_packet=${VPP_TEST_AF_PACKET:-default}"
+echo "af_packet=${VPP_TEST_AF_PACKET:-v2}"
 if [[ $VPP_TEST_VLAN == 1 ]]; then export VPP_TEST_BRIDGE=1; fi
 if [[ $VPP_TEST_BRIDGE == 1 && -z ${VPP_TEST_DAEMON:-} ]]; then
   echo 'bridge mode requires VPP_TEST_DAEMON' >&2
@@ -125,8 +124,11 @@ for i in 1 2; do
     printf '#!/bin/sh\nexec vppctl -s %s/cli.sock "$@"\n' "$dir" >"$dir/ctl"
     chmod 700 "$dir/ctl"
     echo "edge$i host-edge$i mac 02:00:00:00:0$i:01 rx-queues 1" >"$dir/ifaces"
-    ARCA_FW_IFACES_CONF="$dir/ifaces" VPPCTL="$dir/ctl" \
-      ARCA_VPP_AF_PACKET="${VPP_TEST_AF_PACKET:-default}" sh "$VPP_TEST_IFACES_SCRIPT"
+    (
+      unset ARCA_VPP_AF_PACKET
+      if [[ -n ${VPP_TEST_AF_PACKET:-} ]]; then export ARCA_VPP_AF_PACKET=$VPP_TEST_AF_PACKET; fi
+      ARCA_FW_IFACES_CONF="$dir/ifaces" VPPCTL="$dir/ctl" sh "$VPP_TEST_IFACES_SCRIPT"
+    )
   else
     ctl create host-interface "${packet_args[@]}" name edge$i hw-addr 02:00:00:00:0$i:01
   fi
@@ -179,7 +181,7 @@ if [[ ${VPP_TEST_PAIR:-0} == 1 ]]; then
   bctl() { vppctl -s "$dir/b/cli.sock" "$@"; }
   bctl show version
   for i in 1 2; do
-    bctl create host-interface name edge$i hw-addr 02:00:00:00:0$i:01
+    bctl create host-interface "${packet_args[@]}" name edge$i hw-addr 02:00:00:00:0$i:01
     bctl set interface state host-edge$i up
     bctl set interface ip address host-edge$i 192.0.$i.1/24
     bctl set ip neighbor host-edge$i 192.0.$i.2 02:00:00:00:0$i:02 static

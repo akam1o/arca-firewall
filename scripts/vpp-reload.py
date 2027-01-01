@@ -237,7 +237,7 @@ if rx.recvfrom(64) != (b"warm", peer) or counters() != expected:
     raise RuntimeError("warmup or initial counters failed")
 if packet_trace:
     output = vpp("show", "trace")
-    header = "tpacket2_hdr" if os.environ.get("VPP_TEST_AF_PACKET") == "v2" else "tpacket3_hdr"
+    header = "tpacket3_hdr" if os.environ.get("VPP_TEST_AF_PACKET") == "default" else "tpacket2_hdr"
     if header not in output:
         raise RuntimeError(("unexpected AF_PACKET trace", header, output[:1200]))
     print("warmup trace verified", header)

@@ -150,7 +150,9 @@ Go の IPS 判定キューで評価中の要求を容量と重複抑止の対象
 
 追試（Experimental）：内部状態の JSON 保存を軽量化し、4 ワーカーの平均 commit 時間の中央値は 21.859～24.071 ms（4/4 構成で 25 ms 以下）。V2 を選択可能にした。既定 V3 の遅延目標は未達。単一 Witness と同一 VM 内の 2 系で UDP SNAT の自動切り替えを確認。別ホスト障害は未検証。
 
-高負荷追試：32k・64k pps で V2 の UDP p99 中央値は 5 ms 以下、平均 commit は一部 25 ms 超。128k で送信不足と V2 未着を観測し V3 既定を維持。[別 VM の自動昇格](docs/ha.ja.md)は両方向で確認（Manager 停止、ローカル仮想端末）。VM 停止・共通 L2 の収束は未検証。
+高負荷追試：32k・64k pps で V2 の UDP p99 中央値は 5 ms 以下、平均 commit は一部 25 ms 超。同一 VM の 128k で送信不足と V2 未着を観測。[別 VM の自動昇格](docs/ha.ja.md)は両方向で確認（Manager 停止、ローカル仮想端末）。VM 停止・共通 L2 の収束は未検証。
+
+v0.49.3 配布候補で新規 AF_PACKET ポートの既定を V2 に変更。既存ポートは再作成まで変わらない。`ARCA_VPP_AF_PACKET=default` で VPP 既定（26.10 では V3）に戻せる。
 
 別 VM の [TRex STL 追試](docs/vpp-binary-api.ja.md)（128k / 256k pps、定常・commit）では Debian 12 の V2 が 12/12 全件配送、V3 は 12/12 未着あり。V2 の高負荷 commit は 25 ms 超。第三 VM に単一 Witness と端末を置いた試験では、同じ TCP 接続・UDP ソケットで両方向の昇格後に通信を確認。実スイッチ収束、VM 電源断、物理 NIC は未検証。
 

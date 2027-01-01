@@ -2,7 +2,11 @@
 
 [English](vpp-binary-api.md) | 日本語
 
-## v0.49.2（Experimental）
+## v0.49.3 配布候補（Experimental）
+
+既定変更の L4 追試（436f3b3 の CI DEB 内プラグイン＋変更後の起動スクリプト、4 ワーカー）：下記のヘッダー確認に `VPP_TEST_WORKERS=4 VPP_TEST_RELOAD=1 VPP_TEST_RELOAD_NAT=1` を併用。未指定で両 OS とも `tpacket2_hdr`、20 回の更新中に Debian 12 は 294/294、13 は 283/283 配送。明示 `v2` と `default` も期待ヘッダー・全件配送を確認。IPS 初回配送は各 OS 16/16 合格。
+
+新規 AF_PACKET ポートの既定は [V2](network.ja.md)。以下は v0.49.2 開発時からの比較記録で、表中の「既定」と試験引数 `default` は VPP 自身の既定（26.10 では V3）を指す。
 
 ### TRex STL による別 VM からの負荷試験（L4）
 
@@ -15,7 +19,7 @@
 | 更新 128k | 1,920,000 | 457,372 | 0 | 23.944 / 25.246 |
 | 更新 256k | 3,840,000 | 1,008,758 | 0 | 28.500 / 30.896 |
 
-V3 でも VPP 入出力数とセッション計数は送信数に一致したが、送信側 `tx frame not ready` は計 2,803,596 件（V2 は 0）。更新 256k の V3 では TRex `ierrors` 493 件も観測。未着 2,812,376 件すべての原因は確定できない。V2 にも `tx sendto temporary failure` があり、受信数との照合が必要。この仮想環境では V2 を推奨し、全環境の既定は据え置く。
+V3 でも VPP 入出力数とセッション計数は送信数に一致したが、送信側 `tx frame not ready` は計 2,803,596 件（V2 は 0）。更新 256k の V3 では TRex `ierrors` 493 件も観測。未着 2,812,376 件すべての原因は確定できない。V2 にも `tx sendto temporary failure` があり、受信数との照合が必要。
 
 Linux Bash 5 で実行する。標準出力と標準エラーを `{trex,tc}-{128000,256000}-{default,v2}-{1,2,3}.log` に保存し、`python3 scripts/vpp-trex-summary.py trex tc` で集計する。`tc` は `--commit`。失敗を含む今回の集計は終了コード 1。
 
@@ -43,7 +47,7 @@ python3 scripts/vpp-trex-run.py user@dut /tmp/dut user@gen /tmp/gen v2 --pps 128
 |13 / 32k|12.312 / 4.047|402.45 / 403.76|21.673 / 22.893|
 |13 / 64k|10.426 / 3.030|401.11 / 403.21|24.881 / 25.264|
 
-32k・64k の 24 試行で 1,623,586 件を全件配送。128k は 12 試行中 7 試行で送信が 95% 未満。V2 は 12 で 162,816 件中 426 件、13 で 172,416 件中 718 件が未着（前者は送信不足も該当）。合格は 4/12。未着箇所と最大転送能力は未確定。既定は V3 を維持する。
+32k・64k の 24 試行で 1,623,586 件を全件配送。128k は 12 試行中 7 試行で送信が 95% 未満。V2 は 12 で 162,816 件中 426 件、13 で 172,416 件中 718 件が未着（前者は送信不足も該当）。合格は 4/12。未着箇所と最大転送能力は未確定。
 
 ### 4 ワーカー追試：保存処理と AF_PACKET
 
@@ -56,7 +60,7 @@ python3 scripts/vpp-trex-run.py user@dut /tmp/dut user@gen /tmp/gen v2 --pps 128
 |13 / V3|30.369 → 21.859|12.098|
 |13 / V2|30.177 → 22.424|1.473|
 
-`/etc/arca-firewall/vpp.env` に `ARCA_VPP_AF_PACKET=v2` を指定すると起動スクリプト・デーモン・HA 昇格時の新規 host-interface に適用。未指定で VPP 既定。既存ポートは変わらない。両系で設定を揃え、保守時間帯に VPP と関連サービスを再起動する。高負荷時の CPU と最大転送能力は未比較のため V2 は任意。`VPP_TEST_IFACES_SCRIPT=./packaging/scripts/arca-firewall-vpp-ifaces.sh VPP_TEST_PACKET_TRACE=1` をリロード試験に追加し、両 OS の V3/V2 ヘッダーと通信を確認。API 試験との同時実行では両 VM で OOM が常駐 VPP を停止。自動復帰後、各 VM 内で直列に再試験し合格。systemd からの実起動は NOT_RUN。
+`VPP_TEST_IFACES_SCRIPT=./packaging/scripts/arca-firewall-vpp-ifaces.sh VPP_TEST_PACKET_TRACE=1` をリロード試験に追加し、`VPP_TEST_AF_PACKET` 未指定、`v2`、`default` の順に V2、V2、V3 のヘッダーと通信を検証する。以前の API 試験との同時実行では両 VM で OOM が常駐 VPP を停止。自動復帰後、各 VM 内で直列に再試験し合格。systemd からの実起動は NOT_RUN。
 
 ### 設定更新中の遅延の切り分け
 
@@ -94,7 +98,7 @@ sudo env VPP_TEST_RELOAD=1 VPP_TEST_COMMIT=1 VPP_TEST_RELOAD_ACTIVE=1 VPP_TEST_R
 
 診断ビルドだけが `CLOCK_MONOTONIC` の時刻を VPP の標準エラーに記録する。試験は 20 回の更新と統計取得が揃わなければ失敗する。`trace_ns` は順にバリア取得の有無、更新開始、取得直前、取得直後、解放直前、解放直後、統計取得時のバリア有無、`show rules` 開始・終了、`vppctl` 呼び出し開始・終了。0 ワーカー時の `apply_us` は適用処理時間。5 ms 超の UDP は送受信区間と更新（取得直前～解放直後）・統計取得区間との重なりを集計する。重なりだけでは因果関係は判定できない。
 
-通常ビルドでは `VPP_TEST_RELOAD_TRACE` を外す。`VPP_TEST_AF_PACKET=v2` は比較試験専用。`VPP_TEST_PACKET_TRACE=1` で初回 UDP のヘッダーを検証できる。既定の V3 はブロック単位、V2 はフレーム単位で受信する。運用構成や既定の受信方式は変更していない。
+通常ビルドでは `VPP_TEST_RELOAD_TRACE` を外す。`VPP_TEST_PACKET_TRACE=1` で初回 UDP のヘッダーを検証できる。V3 はブロック単位、V2 はフレーム単位で受信する。
 
 ### 差分更新時のセッション選択とカウンタ移行（L3/L4）
 

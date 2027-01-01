@@ -2,6 +2,8 @@
 
 [English](network.md) | 日本語
 
+**v0.49.3 配布候補**：起動時・設定反映時・HA 昇格時に新規作成する AF_PACKET ポートは、未設定または `ARCA_VPP_AF_PACKET=v2` で V2 を使用します。VPP 既定（26.10 では V3）に戻すには `/etc/arca-firewall/vpp.env` に `ARCA_VPP_AF_PACKET=default` を指定します。HA 両系の設定を揃えてください。既存ポートは commit で再作成されません。切り替えは通信断を伴うため、保守時間帯に VPP と関連サービスを再起動してください。[性能試験の条件と制約](vpp-binary-api.ja.md)
+
 v0.15 では VLAN ごとのゾーン適用、LACP／集約インターフェース、アドレスが重複する
 VRF 間のセッション分離を追加しました。v0.27 では arca-router と共通の
 `interfaces … unit … family …` 構文、IPv4/IPv6 アドレス、MTU、VLAN ID、リンク集約
@@ -89,7 +91,7 @@ set interfaces st0 unit 0 zone untrust
 デーモンは適用時および起動時に、プラグインのポリシー設定を読み込む前に
 インターフェースを次の順で反映します:
 
-1. ホストインターフェース（`create host-interface name <linux-if>`）、ボンド
+1. ホストインターフェース（`create host-interface v2 name <linux-if>`）、ボンド
    （`create bond mode lacp id <id>`）、トンネル（`create ipip tunnel ...`）を作成し、
    必要なら設定名へリネーム
 2. ボンドメンバー接続、パケット MTU 設定、IPv4／IPv6 アドレス割り当て、インターフェース

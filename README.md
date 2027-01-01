@@ -176,7 +176,7 @@ plane decision and limitations, and
 
 - Added GoVPP statistics and incremental synchronization, double-buffered configuration and IPS first-packet buffering and reinjection.
 - See [VPP traffic and TRex results](docs/vpp-binary-api.md) and [HA testing with a third-VM witness](docs/ha.md). Features awaiting validation remain Experimental.
-- AF_PACKET retains the VPP default. Set `ARCA_VPP_AF_PACKET=v2` in `/etc/arca-firewall/vpp.env` to select V2 for new host interfaces.
+- New AF_PACKET host interfaces use V2 by default. Existing ports keep their mode until recreated. Set `ARCA_VPP_AF_PACKET=default` in `/etc/arca-firewall/vpp.env` to use the VPP default (V3 on 26.10).
 
 ### English and Japanese guides and feature support matrix (v0.49.1)
 

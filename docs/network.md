@@ -2,6 +2,8 @@
 
 English | [日本語](network.ja.md)
 
+**v0.49.3 candidate:** New AF_PACKET ports created at startup, reconciliation or HA promotion use V2 when unset or when `ARCA_VPP_AF_PACKET=v2`. Set `ARCA_VPP_AF_PACKET=default` in `/etc/arca-firewall/vpp.env` to restore the VPP default (V3 on 26.10). Match settings on both HA nodes. Commit preserves existing ports. Restart VPP and related services during maintenance to recreate ports, allowing for traffic interruption. [Performance tests and limitations](vpp-binary-api.md)
+
 v0.15 adds VLAN-aware interface zones, LACP/aggregate interfaces and VRF
 isolation for overlapping address spaces. v0.27 integrates interface
 management into the CLI and VPP data plane with arca-router-compatible
@@ -99,7 +101,7 @@ set interfaces st0 unit 0 zone untrust
 On apply/startup, the daemon reconciles interfaces before loading the plugin
 policy configuration:
 
-1. create host interfaces (`create host-interface name <linux-if>`), bonds
+1. create host interfaces (`create host-interface v2 name <linux-if>`), bonds
    (`create bond mode lacp id <id>`) and tunnels (`create ipip tunnel ...`),
    renaming them to the configured logical names when needed;
 2. attach bond members, set packet MTU, assign IPv4/IPv6 addresses and bring

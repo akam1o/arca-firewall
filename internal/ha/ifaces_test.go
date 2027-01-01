@@ -33,6 +33,7 @@ ens20 host-ens20 mac 02:00:00:00:00:20 rx-queues 2 10.10.2.1/24
 }
 
 func TestVPPInterfaceControllerPromoteDemote(t *testing.T) {
+	t.Setenv("ARCA_VPP_AF_PACKET", "")
 	dir := t.TempDir()
 	p := filepath.Join(dir, "vpp-ifaces.conf")
 	if err := os.WriteFile(p, []byte("ens19 host-ens19 10.0.0.1/24\n"), 0644); err != nil {
@@ -51,7 +52,7 @@ func TestVPPInterfaceControllerPromoteDemote(t *testing.T) {
 	}
 	joined := strings.Join(calls, "\n")
 	for _, want := range []string{
-		"vppctl create host-interface name ens19",
+		"vppctl create host-interface v2 name ens19",
 		"vppctl set interface state host-ens19 up",
 		"vppctl set interface ip address host-ens19 10.0.0.1/24",
 	} {
