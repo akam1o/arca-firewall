@@ -205,6 +205,16 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Documentation index and feature support matrix (v0.49.1)
+
+- [docs/README.md](README.md) indexes all guides by installation, configuration,
+  operations and recovery, automation and reference;
+  [feature-matrix.md](feature-matrix.md) separates current candidate evidence
+  from historical measurements and labels features missing live L3/L4 traffic
+  tests as `Experimental`; [cli-comparison.md](cli-comparison.md) and
+  [deployment-examples.md](deployment-examples.md) provide CLI comparisons and
+  validated configuration examples.
+
 ## Automated builds and distribution (v0.49.0)
 
 - GitHub Actions runs Go race tests, Debian 12/13 VPP plugin builds,

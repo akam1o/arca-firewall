@@ -123,6 +123,11 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.49.1 では日英文書を目的別索引（[docs/README.ja.md](README.ja.md)）、
+  機能対応表（[feature-matrix.ja.md](feature-matrix.ja.md)）、CLI 対照表
+  （[cli-comparison.ja.md](cli-comparison.ja.md)）、検証済み構成例
+  （[deployment-examples.ja.md](deployment-examples.ja.md)）として整備します。
+  実行時の設定／CLI 動作は変更しません。
 - v0.49.0 では Debian 12/13 の CI ビルド／導入、CycloneDX SBOM、ライセンス
   レビュー、リリース成果物のチェックサム／署名を追加します。実行時の設定／CLI
   動作は変更しません。

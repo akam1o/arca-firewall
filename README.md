@@ -9,10 +9,14 @@ interactive and single-command CLI.
 
 The transit data plane is the `arca_fw_plugin` VPP plugin (VPP 26.10). The
 management interface remains on Linux and its `to-zone local` policies are
-enforced by the Linux nftables management plane. See
-[docs/feasibility.md](docs/feasibility.md) for the data plane decision and
-limitations, and [docs/architecture.md](docs/architecture.md) for the
-implementation structure.
+enforced by the Linux nftables management plane. See [docs/README.md](docs/README.md) for the purpose-organized documentation
+index (installation, configuration, operations/recovery, automation and
+reference), [docs/feature-matrix.md](docs/feature-matrix.md) for the v0.49.1
+feature support matrix, [docs/cli-comparison.md](docs/cli-comparison.md) for
+CLI comparisons, [docs/deployment-examples.md](docs/deployment-examples.md) for
+deployment examples, [docs/feasibility.md](docs/feasibility.md) for the data
+plane decision and limitations, and
+[docs/architecture.md](docs/architecture.md) for the implementation structure.
 
 ## Features
 
@@ -167,6 +171,21 @@ implementation structure.
 - gRPC management API on `127.0.0.1:9444` (`arca.firewall.v1.Firewall/Execute`
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
+
+### English and Japanese guides and feature support matrix (v0.49.1)
+
+- Organized all English and Japanese guides by installation, configuration,
+  operations and recovery, automation and reference in
+  [docs/README.md](docs/README.md) / [docs/README.ja.md](docs/README.ja.md).
+- Published the v0.49.1 feature support matrix in
+  [docs/feature-matrix.md](docs/feature-matrix.md) /
+  [docs/feature-matrix.ja.md](docs/feature-matrix.ja.md), separating current
+  candidate evidence from historical measurements and labeling features missing
+  required live traffic evidence as `Experimental`.
+- Published CLI comparisons (`arcafwctl`, Junos SRX, `arca-router`) in
+  [docs/cli-comparison.md](docs/cli-comparison.md) and validated deployment
+  examples in [docs/deployment-examples.md](docs/deployment-examples.md).
+- Bumped version to `0.49.1`.
 
 ### Automated builds and release distribution (v0.49.0)
 
@@ -1202,7 +1221,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.49.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.49.1_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

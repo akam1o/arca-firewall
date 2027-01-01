@@ -185,6 +185,15 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## 日英文書索引と機能対応表（v0.49.1）
+
+- [docs/README.ja.md](README.ja.md) で導入・設定・運用／復旧・自動化・リファレンスの
+  目的別に全ガイドを整理し、[feature-matrix.ja.md](feature-matrix.ja.md) で
+  現行候補の結果と過去の測定結果を分離して L3/L4 実通信未実施の機能を
+  `Experimental` と明記します。[cli-comparison.ja.md](cli-comparison.ja.md) と
+  [deployment-examples.ja.md](deployment-examples.ja.md) で CLI 対照表と検証済み
+  構成例を公開します。
+
 ## 自動ビルドと配布（v0.49.0）
 
 - GitHub Actions は Go 競合検出テスト、Debian 12/13 の VPP プラグインビルド、

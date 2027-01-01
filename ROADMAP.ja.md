@@ -4,7 +4,7 @@
 
 arca-firewall は、ゾーン間の通信をセッション単位で制御する Linux 向けファイアウォールを目指す。最初の利用例は、社内ネットワークから外部への HTTPS 接続とその応答を許可し、外部からの新規接続を拒否する構成とする。
 
-## v0.49.0 時点の実装状況
+## v0.49.1 時点の実装状況
 
 単体構成に加え、[HA](docs/ha.ja.md)、[拠点間 IPsec](docs/ipsec.ja.md)、[NETCONF](docs/netconf.ja.md)、[Suricata 連携](docs/suricata.ja.md) を実装した。現状の主な制約と対応予定は以下のとおり。
 
@@ -53,6 +53,7 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 - データプレーン診断として、`show security flow drop-statistics`、上限付き `security flow traceoptions`、`show datapath`／Prometheus のワーカー別パケットカウンタと診断／トレース上限テストを追加する。詳細は [docs/diagnostics.ja.md](docs/diagnostics.ja.md) を参照（v0.48.24）。
 - VPP Binary API と IPS の実処理統合として、生成読み取り専用ハンドラ登録と保留／拒否を区別した上限付き保持スロットを追加する。ローカルでは実 L3/L4 検証が `NOT_RUN` のため **Experimental** とし、ラボ前提とする。詳細は [docs/vpp-binary-api.ja.md](docs/vpp-binary-api.ja.md) と [docs/suricata.ja.md](docs/suricata.ja.md) を参照（v0.48.25）。
 - 実装・検証範囲の棚卸しとして、機能追跡、検証区分、未接続箇所、残課題、サポート区分を [docs/feature-review.ja.md](docs/feature-review.ja.md) に記録する。v0.48.25 の Binary API、IPS、診断はローカルで L3/L4 が `NOT_RUN` のため **Experimental** を維持する（v0.48.26）。
+- 日英文書と機能対応表として、目的別ドキュメント索引（[docs/README.ja.md](docs/README.ja.md)）、機能対応表（[docs/feature-matrix.ja.md](docs/feature-matrix.ja.md)）、CLI 対照表（[docs/cli-comparison.ja.md](docs/cli-comparison.ja.md)）、検証済み構成例（[docs/deployment-examples.ja.md](docs/deployment-examples.ja.md)）を公開し、現行候補の結果と過去測定を分離して必要な実通信試験を終えていない機能を `Experimental` と明記する（v0.49.1）。
 - 自動ビルドと配布として、Debian 12/13 の CI ビルド／導入・実 VPP API スモークテスト、CycloneDX SBOM／ライセンスレビュー、GitHub Release のチェックサム／署名手順を追加する。ローカルの GitHub Actions 実行とキーレス署名は `NOT_RUN`。詳細は [docs/release-automation.ja.md](docs/release-automation.ja.md) と [docs/license-review.ja.md](docs/license-review.ja.md) を参照（v0.49.0）。
 - ヘルスプローブ付きマルチ WAN リンクとポリシーベースルーティングが、回線状態と順序付きポリシーに従って新規フローを迂回し、メインテーブルのデフォルトルートを更新しつつ、固定セッション用の WAN 別テーブルルートを維持する。既存セッション、戻り経路、SNAT の扱いを明記する。詳細は [docs/routing.ja.md](docs/routing.ja.md) を参照（v0.34）。
 - 透過型ブリッジファイアウォールがゾーン割り当て済み VPP インターフェースを L2 ブリッジドメインへ収容して端末の IP・ゲートウェイを変えずにゾーンポリシーとステートフルセッションを適用し、VLAN サブインターフェースをブリッジドメインごとに分離しつつ ARP と IPv6 ND／ICMPv6 エラーを通過させる。詳細は [docs/network.ja.md](docs/network.ja.md) を参照（v0.33）。
@@ -77,9 +78,9 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 - VPP プラグインはセッション、NAT ポート状態、ルール／NAT カウンタ、ゾーン／Screen 保護を 64 個のロック保護シャードへ分割し、世代チェック付きグローバルセッションインデックスで双方向セッションの所有権を、グローバルな NAT ポート所有ハッシュで SNAT ポートの一意性を維持する。設定リロード／CLI は全シャードロックを順序取得し、`show rules` はシャード別カウンタを集計する。詳細は [docs/performance.ja.md](docs/performance.ja.md) を参照（v0.29）。
 - VPP プラグインは複数 VPP ワーカーに対応し、共有状態をスレッドセーフに保護する。ワーカー数別のスループット、接続/秒、セッション数、p99 遅延のラボ測定結果は [docs/performance.ja.md](docs/performance.ja.md) に公開（v0.12）。HA はセッションを差分同期し、定期および失敗時に全体再同期する（v0.18）。
 
-## v0.49.1 以降の開発計画案
+## v0.49.2 以降の開発計画案
 
-v0.49.0 の状況: Debian 12 / VPP 26.10 の API 結合試験で 0・1・64・65・1,000 件のインポート済みセッションを CLI と照合した（L3）。[検証手順と制約](docs/vpp-binary-api.ja.md)を参照。Debian 12/13 の CI ワークフロー、SBOM、ライセンスレビュー、リリース成果物のチェックサム／署名手順は実装済みだが、実際の GitHub Actions 実行とキーレス署名はローカルでは `NOT_RUN`。IPS 初回配送（L4）と Debian 12/13 の CI 実行はラボ／CI 合格まで未完了。
+v0.49.1 の状況: 日英文書を目的別索引（[docs/README.ja.md](docs/README.ja.md)）、機能対応表（[docs/feature-matrix.ja.md](docs/feature-matrix.ja.md)）、CLI 対照表（[docs/cli-comparison.ja.md](docs/cli-comparison.ja.md)）、構成例（[docs/deployment-examples.ja.md](docs/deployment-examples.ja.md)）として整備した。Debian 12 / VPP 26.10 の API 結合試験で 0・1・64・65・1,000 件のインポート済みセッションを CLI と照合した（L3）。[検証手順と制約](docs/vpp-binary-api.ja.md)を参照。Debian 12/13 の CI ワークフロー、SBOM、ライセンスレビュー、リリース成果物のチェックサム／署名手順は実装済みだが、実際の GitHub Actions 実行とキーレス署名はローカルでは `NOT_RUN`。IPS 初回配送（L4）と Debian 12/13 の CI／ラボ実行は合格まで未完了。
 
 v0.48.24 で新機能の追加を一区切りとし、v0.48.25～26 で既存機能の実装と検証の不足を解消する。v0.49 系はリリース準備と品質保証を優先する。VPP プラグインの実処理の分割は、転送性能と動作の同等性を確認しながら段階的に進める。
 
@@ -87,7 +88,6 @@ v0.48.24 で新機能の追加を一区切りとし、v0.48.25～26 で既存機
 
 | 段階 | 開発範囲 | 完了条件 |
 | --- | --- | --- |
-| v0.49.1 | 日英文書と機能対応表 | 導入、設定、運用・復旧、自動化、リファレンスの目的別に整理し、CLI 対照表と構成例を公開する。機能ごとにサポート区分、検証環境、単体・実通信・HA 試験の結果と制約を明記する |
 | v0.49.2 | Debian 12/13・VPP 結合試験 | 両 OS で HA、VPN、経路切り替え、DHCP、QoS、IPS、Web UI、Terraform、Ansible を実行し、環境・手順・判定結果を v0.48.7 の報告書に集約する。サポート対象の実通信試験はリリース時に必須とする |
 | v0.49.3 | 管理経路間の整合性 | CLI・Web UI・NETCONF・REST・gRPC・gNMI の共通設定を相互に照合する。RBAC、共有ロック、確定待ち中の競合、IaC 再適用時の冪等性、バックアップ復元後のルール順序と参照関係を検証する |
 | v0.49.4 | 装置ごとの機能・依存関係診断 | `show system capabilities` と Web UI で利用可否と理由を表示する。必要な VPP プラグイン、FRR、IPS 判定器が利用できない場合に `commit check` が該当設定と不足条件を示すことを確認する |

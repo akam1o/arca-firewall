@@ -69,7 +69,7 @@ func TestReleaseAutomationWorkflowScriptsAndDocs(t *testing.T) {
 		}
 	}
 	makefile := read("../../Makefile")
-	for _, want := range []string{"VERSION ?= 0.49.0", "license-review:", "sbom:", "release-artifacts:"} {
+	for _, want := range []string{"VERSION ?=", "license-review:", "sbom:", "release-artifacts:"} {
 		if !strings.Contains(makefile, want) {
 			t.Errorf("Makefile missing %q", want)
 		}

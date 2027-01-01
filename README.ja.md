@@ -8,6 +8,11 @@ English | [日本語](README.ja.md)
 
 転送データプレーンは VPP 26.10 の `arca_fw_plugin` プラグインです。管理インターフェースは
 Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレーンで適用します。
+目的別ドキュメント索引（導入・設定・運用／復旧・自動化・リファレンス）は
+[docs/README.ja.md](docs/README.ja.md)、機能ごとのサポート区分と制約は
+[docs/feature-matrix.ja.md](docs/feature-matrix.ja.md)、CLI 対照表は
+[docs/cli-comparison.ja.md](docs/cli-comparison.ja.md)、構成例は
+[docs/deployment-examples.ja.md](docs/deployment-examples.ja.md)、
 データプレーンの採用理由と制約は [docs/feasibility.ja.md](docs/feasibility.ja.md)、
 実装構成は [docs/architecture.ja.md](docs/architecture.ja.md) を参照してください。
 
@@ -148,6 +153,20 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 - `127.0.0.1:9444` で gRPC 管理 API（`arca.firewall.v1.Firewall/Execute`、
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
+
+### 日英文書と機能対応表（v0.49.1）
+
+- 導入、設定、運用・復旧、自動化、リファレンスの目的別ドキュメント索引を
+  [docs/README.ja.md](docs/README.ja.md)／[docs/README.md](docs/README.md) に
+  整理しました。
+- 機能ごとのサポート区分、検証環境、L0～L6 結果、HA 結果、制約を現行候補と過去測定に
+  分離して [docs/feature-matrix.ja.md](docs/feature-matrix.ja.md)／
+  [docs/feature-matrix.md](docs/feature-matrix.md) に公開し、必要な実通信試験を
+  終えていない機能を `Experimental` と明記しました。
+- CLI 対照表（`arcafwctl`・Junos SRX・`arca-router`）を
+  [docs/cli-comparison.ja.md](docs/cli-comparison.ja.md) に、検証済みの構成例を
+  [docs/deployment-examples.ja.md](docs/deployment-examples.ja.md) に公開しました。
+- バージョンを `0.49.1` に更新しました。
 
 ### 自動ビルドとリリース配布（v0.49.0）
 
@@ -1108,7 +1127,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.49.0_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.49.1_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

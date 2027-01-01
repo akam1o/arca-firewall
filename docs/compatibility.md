@@ -133,6 +133,12 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.49.1 organizes English and Japanese documentation by purpose in
+  [docs/README.md](README.md), publishes the per-feature support matrix in
+  [feature-matrix.md](feature-matrix.md), CLI comparisons in
+  [cli-comparison.md](cli-comparison.md) and validated deployment examples in
+  [deployment-examples.md](deployment-examples.md); runtime configuration and
+  CLI behavior are unchanged.
 - v0.49.0 adds CI build/install workflows for Debian 12/13, CycloneDX SBOM,
   license review and release artifact checksums/signing; runtime configuration
   and CLI behavior are unchanged.
