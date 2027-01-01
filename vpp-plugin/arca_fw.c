@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <pthread.h>
 #include <arpa/inet.h>
 
 #include <vlib/vlib.h>
@@ -193,6 +194,8 @@ typedef struct {
 #define ARCA_MAX_CGNAT 128
 #define ARCA_MAX_QOS_CLASSES 32
 #define ARCA_MAX_QOS_CLASSIFIERS 128
+#define ARCA_VERDICT_QUEUE_MAX 256
+#define ARCA_VERDICT_CACHE_MAX 1024
 
 typedef struct {
   u8 used;
@@ -247,6 +250,29 @@ typedef struct {
   char class_name[32];
   int class_idx;
 } arca_qos_classifier_t;
+
+typedef struct {
+  u8 family;
+  u8 proto;
+  u16 sport;
+  u16 dport;
+  u8 src[16];
+  u8 dst[16];
+  char rule_key[ARCA_KEY_RULE];
+} arca_verdict_key_t;
+
+typedef struct {
+  u8 used;
+  arca_verdict_key_t key;
+  u8 verdict;
+  u32 expires;
+} arca_verdict_cache_t;
+
+typedef struct {
+  arca_verdict_key_t key;
+  u8 from_zone;
+  u8 to_zone;
+} arca_verdict_pending_t;
 
 typedef struct {
   u8 from_zone; /* 0 = any */
@@ -355,6 +381,19 @@ typedef struct {
   u64 inline_drops;
   u64 inline_failures;
   u64 inline_timeouts;
+  u64 inline_queue_drops;
+  arca_verdict_pending_t verdict_queue[ARCA_VERDICT_QUEUE_MAX];
+  int verdict_q_head;
+  int verdict_q_tail;
+  int verdict_q_count;
+  arca_verdict_cache_t verdict_cache[ARCA_VERDICT_CACHE_MAX];
+  int verdict_cache_next;
+  pthread_t verdict_thread;
+  pthread_mutex_t verdict_mu;
+  pthread_cond_t verdict_cv;
+  int verdict_thread_started;
+  int verdict_stop;
+  u32 verdict_gen;
 
   arca_ipsec_local_t ipsec_local[ARCA_MAX_IPSEC_LOCAL];
   int n_ipsec_local;
@@ -1587,6 +1626,123 @@ inline_verdict_allow (u8 family, u8 proto, const u8 *src, const u8 *dst,
   return 1;
 }
 
+static void
+verdict_key_init (arca_verdict_key_t *k, u8 family, u8 proto, const u8 *src, const u8 *dst,
+                  u16 sport, u16 dport, const char *rule_key)
+{
+  memset (k, 0, sizeof (*k));
+  k->family = family;
+  k->proto = proto;
+  k->sport = sport;
+  k->dport = dport;
+  size_t len = family == 6 ? 16 : 4;
+  memcpy (k->src, src, len);
+  memcpy (k->dst, dst, len);
+  snprintf (k->rule_key, sizeof (k->rule_key), "%s", rule_key ? rule_key : "");
+}
+
+static int
+verdict_key_equal (const arca_verdict_key_t *a, const arca_verdict_key_t *b)
+{
+  size_t len = a->family == 6 ? 16 : 4;
+  return a->family == b->family && a->proto == b->proto &&
+         a->sport == b->sport && a->dport == b->dport &&
+         memcmp (a->src, b->src, len) == 0 && memcmp (a->dst, b->dst, len) == 0 &&
+         strcmp (a->rule_key, b->rule_key) == 0;
+}
+
+static void *
+arca_verdict_worker (void *arg)
+{
+  (void) arg;
+  for (;;) {
+    pthread_mutex_lock (&fw_main.verdict_mu);
+    while (fw_main.verdict_q_count == 0 && !fw_main.verdict_stop)
+      pthread_cond_wait (&fw_main.verdict_cv, &fw_main.verdict_mu);
+    if (fw_main.verdict_stop && fw_main.verdict_q_count == 0) {
+      pthread_mutex_unlock (&fw_main.verdict_mu);
+      break;
+    }
+    arca_verdict_pending_t req = fw_main.verdict_queue[fw_main.verdict_q_head];
+    fw_main.verdict_q_head = (fw_main.verdict_q_head + 1) % ARCA_VERDICT_QUEUE_MAX;
+    fw_main.verdict_q_count--;
+    u32 req_gen = fw_main.verdict_gen;
+    pthread_mutex_unlock (&fw_main.verdict_mu);
+    int allow = inline_verdict_allow (req.key.family, req.key.proto, req.key.src, req.key.dst,
+                                      req.key.sport, req.key.dport, req.from_zone, req.to_zone,
+                                      req.key.rule_key);
+    u32 ttl = (fw_main.inline_timeout_ms ? fw_main.inline_timeout_ms : 1000) / 1000;
+    if (ttl < 2)
+      ttl = 2;
+    u32 now = arca_now ();
+    pthread_mutex_lock (&fw_main.verdict_mu);
+    if (req_gen == fw_main.verdict_gen) {
+      int idx = fw_main.verdict_cache_next++ % ARCA_VERDICT_CACHE_MAX;
+      arca_verdict_cache_t *ce = &fw_main.verdict_cache[idx];
+      ce->used = 1;
+      ce->key = req.key;
+      ce->verdict = allow ? 1 : 0;
+      ce->expires = now + ttl;
+    }
+    pthread_mutex_unlock (&fw_main.verdict_mu);
+  }
+  return NULL;
+}
+
+/* Non-blocking verdict lookup/submission. Returns 1 allow, 0 drop or pending.
+   Socket I/O is performed only by the bounded worker queue, never in a VPP
+   worker or while holding a shard lock. */
+static int
+inline_verdict_async (u8 family, u8 proto, const u8 *src, const u8 *dst,
+                      u16 sport, u16 dport, u8 from_zone, u8 to_zone,
+                      const char *rule_key)
+{
+  if (!fw_main.verdict_thread_started)
+    return inline_verdict_allow (family, proto, src, dst, sport, dport, from_zone, to_zone, rule_key);
+  arca_verdict_key_t key;
+  verdict_key_init (&key, family, proto, src, dst, sport, dport, rule_key);
+  u32 now = arca_now ();
+  pthread_mutex_lock (&fw_main.verdict_mu);
+  for (int i = 0; i < ARCA_VERDICT_CACHE_MAX; i++) {
+    arca_verdict_cache_t *ce = &fw_main.verdict_cache[i];
+    if (ce->used && (ce->expires == 0 || now <= ce->expires) && verdict_key_equal (&ce->key, &key)) {
+      int v = ce->verdict;
+      pthread_mutex_unlock (&fw_main.verdict_mu);
+      inline_counter_add (&fw_main.inline_checks);
+      if (v) inline_counter_add (&fw_main.inline_allows); else inline_counter_add (&fw_main.inline_drops);
+      return v;
+    }
+  }
+  for (int i = 0; i < fw_main.verdict_q_count; i++) {
+    int idx = (fw_main.verdict_q_head + i) % ARCA_VERDICT_QUEUE_MAX;
+    if (verdict_key_equal (&fw_main.verdict_queue[idx].key, &key)) {
+      pthread_mutex_unlock (&fw_main.verdict_mu);
+      return 0;
+    }
+  }
+  if (fw_main.verdict_q_count >= ARCA_VERDICT_QUEUE_MAX) {
+    pthread_mutex_unlock (&fw_main.verdict_mu);
+    inline_counter_add (&fw_main.inline_checks);
+    inline_counter_add (&fw_main.inline_failures);
+    inline_counter_add (&fw_main.inline_queue_drops);
+    if (fw_main.inline_failure_drop) {
+      inline_counter_add (&fw_main.inline_drops);
+      return 0;
+    }
+    inline_counter_add (&fw_main.inline_allows);
+    return 1;
+  }
+  arca_verdict_pending_t *slot = &fw_main.verdict_queue[fw_main.verdict_q_tail];
+  slot->key = key;
+  slot->from_zone = from_zone;
+  slot->to_zone = to_zone;
+  fw_main.verdict_q_tail = (fw_main.verdict_q_tail + 1) % ARCA_VERDICT_QUEUE_MAX;
+  fw_main.verdict_q_count++;
+  pthread_cond_signal (&fw_main.verdict_cv);
+  pthread_mutex_unlock (&fw_main.verdict_mu);
+  return 0;
+}
+
 static int
 cidr_set_equal (const arca_cidr_set_t *a, const arca_cidr_set_t *b)
 {
@@ -2263,6 +2419,16 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
   memcpy (fw_main.inline_socket, next->inline_socket, sizeof (fw_main.inline_socket));
   fw_main.inline_timeout_ms = next->inline_timeout_ms;
   fw_main.inline_failure_drop = next->inline_failure_drop;
+  if (fw_main.verdict_thread_started) {
+    pthread_mutex_lock (&fw_main.verdict_mu);
+    fw_main.verdict_gen++;
+    memset (fw_main.verdict_cache, 0, sizeof (fw_main.verdict_cache));
+    fw_main.verdict_cache_next = 0;
+    fw_main.verdict_q_head = 0;
+    fw_main.verdict_q_tail = 0;
+    fw_main.verdict_q_count = 0;
+    pthread_mutex_unlock (&fw_main.verdict_mu);
+  }
   fw_main.session_limit = next->session_limit;
   fw_main.timeout_tcp_established = next->timeout_tcp_established;
   fw_main.timeout_tcp_unreplied = next->timeout_tcp_unreplied;
@@ -2766,7 +2932,7 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
       continue;
     }
     if (!s && rule->inspect &&
-        !inline_verdict_allow (6, proto, src, dst, sport, dport, from_zone, to_zone, rule->key)) {
+        !inline_verdict_async (6, proto, src, dst, sport, dport, from_zone, to_zone, rule->key)) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
@@ -3551,7 +3717,7 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       continue;
     }
     if ((!s || s->pending) && rule->inspect &&
-        !inline_verdict_allow (4, proto, p_src_b, p_dst_b, p_sport, p_dport, from_zone, to_zone, rule->key)) {
+        !inline_verdict_async (4, proto, p_src_b, p_dst_b, p_sport, p_dport, from_zone, to_zone, rule->key)) {
       if (s)
         fw_session_free (shard, sidx);
       nexts[i] = 0;
@@ -3883,7 +4049,7 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       continue;
     }
     if (!s && rule->inspect &&
-        !inline_verdict_allow (4, proto, src_b, dst_b, sport, dport, from_zone, to_zone, rule->key)) {
+        !inline_verdict_async (4, proto, src_b, dst_b, sport, dport, from_zone, to_zone, rule->key)) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
@@ -4066,7 +4232,7 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       continue;
     }
     if (!s && rule->inspect &&
-        !inline_verdict_allow (6, proto, src, dst, sport, dport, from_zone, to_zone, rule->key)) {
+        !inline_verdict_async (6, proto, src, dst, sport, dport, from_zone, to_zone, rule->key)) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
@@ -4843,6 +5009,9 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
                      (unsigned long long) fw_main.inline_drops,
                      (unsigned long long) fw_main.inline_failures,
                      (unsigned long long) fw_main.inline_timeouts);
+    vlib_cli_output (vm, "INLINE_QUEUE pending=%d queue_drops=%llu",
+                     fw_main.verdict_q_count,
+                     (unsigned long long) fw_main.inline_queue_drops);
     return 0;
   }
   if (unformat (input, "clear flow-blocks")) {
@@ -4899,6 +5068,10 @@ arca_fw_init (vlib_main_t *vm)
   clib_spinlock_init (&fw_main.nat_port_lock);
   clib_spinlock_init (&fw_main.event_lock);
   clib_spinlock_init (&fw_main.qos_lock);
+  pthread_mutex_init (&fw_main.verdict_mu, NULL);
+  pthread_cond_init (&fw_main.verdict_cv, NULL);
+  if (pthread_create (&fw_main.verdict_thread, NULL, arca_verdict_worker, NULL) == 0)
+    fw_main.verdict_thread_started = 1;
   fw_main.vm = vm;
   fw_main.session_limit = 100000;
   fw_main.timeout_tcp_established = 3600;

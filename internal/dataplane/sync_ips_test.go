@@ -72,3 +72,24 @@ func TestSynchronousInlineIPSPluginHooks(t *testing.T) {
 		}
 	}
 }
+
+func TestAsyncInlineVerdictIsolationPluginHooks(t *testing.T) {
+	data, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	for _, want := range []string{
+		"ARCA_VERDICT_QUEUE_MAX", "ARCA_VERDICT_CACHE_MAX",
+		"arca_verdict_worker", "pthread_create", "inline_verdict_async",
+		"inline_queue_drops", "verdict_gen", "INLINE_QUEUE pending=",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("vpp-plugin/arca_fw.c missing async verdict hook %q", want)
+		}
+	}
+	// Packet paths must use the non-blocking async lookup, not the blocking helper.
+	if strings.Contains(src, "!inline_verdict_allow (") {
+		t.Error("packet path still calls blocking inline_verdict_allow")
+	}
+}
