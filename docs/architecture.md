@@ -205,6 +205,15 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## VPP coverage and parallel baseline (v0.48.8)
+
+- `docs/vpp-coverage.md` maps routed/bridged IPv4/IPv6 nodes, shard/hash/NAT/QoS
+  locks, synchronous inline verdict I/O and unsupported features.
+- `scripts/vpp-performance-baseline.sh` records VPP metadata, `show rules`,
+  optional traffic output and baseline conditions into JSON/Markdown reports;
+  it skips cleanly without VPP. `internal/dataplane/vpp_coverage_test.go`
+  verifies plugin hooks and documentation coverage.
+
 ## Automated release validation (v0.48.7)
 
 - `scripts/release-validation.sh` records every check with mandatory flag,

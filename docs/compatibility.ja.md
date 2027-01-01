@@ -123,6 +123,8 @@ VPP プラグインの ABI は `arca_fw_plugin.so` のビルドに使用した V
   `set ipsec profile` も引き続き受け付け、VPN は同じ有効 VPP プロファイルモデルへ
   変換して `st0.0` などの interfaces 管理トンネルへバインドします。JSON/XML／
   バックアップ互換は追加のみで、PSK は表示・API・監査ログで伏せ字になります。
+- v0.48.8 では VPP 処理範囲文書、基準値収集スクリプト、ソースフック範囲テストを追加します。
+  既存の設定・実行時動作は変更しません。
 - v0.48.7 では `make release-validation` の JSON／JUnit XML／Markdown レポート出力と
   必須チェック阻止規則を追加します。既存のコマンドとスクリプトは互換です。
 - v0.48.6 では VPP／Go の QoS 対応範囲を文書化し、未マーキング IPv4／IPv6 の DSCP

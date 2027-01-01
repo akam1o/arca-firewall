@@ -185,6 +185,14 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## VPP 処理範囲と並列基準値（v0.48.8）
+
+- `docs/vpp-coverage.ja.md` はルーティング／ブリッジ別 IPv4／IPv6 ノード、シャード／
+  ハッシュ／NAT／QoS ロック、同期インライン判定 I/O、未対応機能を整理します。
+- `scripts/vpp-performance-baseline.sh` は VPP 情報、`show rules`、任意の通信出力、基準値
+  条件を JSON／Markdown レポートへ記録し、VPP がない場合はスキップします。
+  `internal/dataplane/vpp_coverage_test.go` がプラグインフックと文書範囲を確認します。
+
 ## リリース検証の自動化（v0.48.7）
 
 - `scripts/release-validation.sh` は各チェックの必須フラグ、状態（`PASS`／`FAIL`／

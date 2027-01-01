@@ -168,6 +168,19 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### VPP coverage and parallel performance baseline (v0.48.8)
+
+- Added `docs/vpp-coverage.md` / Japanese version mapping routed and bridged
+  IPv4/IPv6 processing ownership, shared locks, synchronous I/O and unsupported
+  features, plus the 0/1/2/4-worker baseline conditions and procedure.
+- Added `scripts/vpp-performance-baseline.sh` to collect live VPP baseline
+  metadata/statistics and optional traffic output on a lab host, writing JSON
+  and Markdown reports (prints `SKIP` without VPP).
+- Added `internal/dataplane/vpp_coverage_test.go` verifying plugin hooks and
+  coverage documentation; live baseline collection was not possible on the
+  local host without VPP.
+- Updated English/Japanese docs, README and roadmap; version bumped to 0.48.8.
+
 ### Automated release decisions (v0.48.7)
 
 - Extended `scripts/release-validation.sh` to aggregate mandatory and optional
@@ -1001,7 +1014,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.7_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.8_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
