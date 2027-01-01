@@ -3,6 +3,13 @@ project(arca_fw_plugin C)
 
 find_package(VPP REQUIRED)
 
+# Read-only arca_fw binary API definitions are processed by VPP's CMake API
+# generator; generated headers are consumed by arca_fw_api_handlers.c.
 add_vpp_plugin(arca_fw
-  SOURCES arca_fw.c
+  SOURCES arca_fw.c arca_fw_api_handlers.c
+  API_FILES arca_fw.api
 )
+
+if (TARGET arca_fw_plugin)
+  target_compile_definitions(arca_fw_plugin PRIVATE ARCA_FW_HAVE_GENERATED_API=1)
+endif()

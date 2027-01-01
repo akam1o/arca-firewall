@@ -38,6 +38,19 @@ type VPPBinaryStatsReply struct {
 	Sessions uint64
 }
 
+// VPPBinaryQoS is one QoS class counter snapshot matching arca_fw_qos_details.
+type VPPBinaryQoS struct {
+	Name    string
+	Packets uint64
+	Bytes   uint64
+	Drops   uint64
+}
+
+// VPPBinaryQoSReader is implemented by readers supporting QoS snapshots.
+type VPPBinaryQoSReader interface {
+	QoS(ctx context.Context) ([]VPPBinaryQoS, error)
+}
+
 // VPPRPCReader is a read-only VPPBinaryReader implemented over VPPBinaryRPC
 // (for example a GoVPP channel adapter). It only invokes read messages.
 type VPPRPCReader struct {
@@ -86,6 +99,18 @@ func (r *VPPRPCReader) Sessions(ctx context.Context) ([]Session, error) {
 		})
 	}
 	return out, nil
+}
+
+// QoS retrieves arca_fw_qos_dump via the binary API transport.
+func (r *VPPRPCReader) QoS(ctx context.Context) ([]VPPBinaryQoS, error) {
+	if r.rpc == nil {
+		return nil, fmt.Errorf("nil VPP binary RPC")
+	}
+	var dump []VPPBinaryQoS
+	if err := r.rpc.Call(ctx, "arca_fw_qos_dump", nil, &dump); err != nil {
+		return nil, err
+	}
+	return append([]VPPBinaryQoS(nil), dump...), nil
 }
 
 // Close is a no-op for the RPC transport; the GoVPP channel owns its lifecycle.

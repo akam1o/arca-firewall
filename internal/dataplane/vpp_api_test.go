@@ -80,3 +80,54 @@ func TestVPPAPIAndGoVPPCompatibleReader(t *testing.T) {
 		}
 	}
 }
+
+func TestVPPAPIHandlerBuildIntegrationAndQoSComparison(t *testing.T) {
+	cmake, err := os.ReadFile("../../vpp-plugin/CMakeLists.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cm := string(cmake)
+	for _, want := range []string{"API_FILES arca_fw.api", "arca_fw_api_handlers.c", "ARCA_FW_HAVE_GENERATED_API"} {
+		if !strings.Contains(cm, want) {
+			t.Errorf("CMakeLists missing API build integration %q", want)
+		}
+	}
+	handlers, err := os.ReadFile("../../vpp-plugin/arca_fw_api_handlers.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := string(handlers)
+	for _, want := range []string{
+		"arca_fw_stats", "arca_fw_sessions_dump", "arca_fw_qos_dump",
+		"VL_API_ARCA_FW_SESSIONS_DETAILS", "VL_API_ARCA_FW_QOS_DETAILS",
+		"VLIB_API_INIT_FUNCTION",
+	} {
+		if !strings.Contains(hs, want) {
+			t.Errorf("API handlers missing %q", want)
+		}
+	}
+	rpc := &qosRPC{}
+	reader := NewVPPRPCReader(rpc)
+	qos, err := reader.QoS(context.Background())
+	if err != nil || len(qos) != 1 || qos[0].Name != "voice" || qos[0].Drops != 2 {
+		t.Fatalf("QoS read: %+v %v", qos, err)
+	}
+	if len(rpc.calls) != 1 || rpc.calls[0] != "arca_fw_qos_dump" {
+		t.Fatalf("QoS RPC calls: %v", rpc.calls)
+	}
+	// CLI show qos equivalence.
+	cliQoS, ok := ParseVPPShowQoS("QOS voice 10 2000 2\nEND\n")
+	if !ok || len(cliQoS) != 1 || cliQoS[0] != qos[0] {
+		t.Fatalf("QoS CLI comparison: %+v %v", cliQoS, ok)
+	}
+}
+
+type qosRPC struct{ calls []string }
+
+func (q *qosRPC) Call(ctx context.Context, method string, req, resp any) error {
+	q.calls = append(q.calls, method)
+	if method == "arca_fw_qos_dump" {
+		*(resp.(*[]VPPBinaryQoS)) = []VPPBinaryQoS{{Name: "voice", Packets: 10, Bytes: 2000, Drops: 2}}
+	}
+	return nil
+}
