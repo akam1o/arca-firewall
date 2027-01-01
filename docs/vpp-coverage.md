@@ -47,6 +47,24 @@ defines the baseline measurement procedure for VPP worker counts 0, 1, 2 and 4.
   token buckets/counters, preserving aggregate class rates across workers and
   isolating unrelated classes.
 
+## Data-plane monitoring and benchmarks (v0.48.15)
+
+- The plugin distinguishes VPP workers (`vlib_num_workers()`) from session
+  shards (`ARCA_NUM_SHARDS=64`) and exposes packet counts, lock-wait counters
+  (wait count and microseconds) and IPS verdict counters via
+  `vppctl arca-fw show datapath` (single `DATAPATH` line).
+- Go `dataplane.ParseVPPShowDatapath`/`VPPDataPlane.DatapathStats` parse the
+  snapshot, and daemon Prometheus metrics expose
+  `arca_firewall_vpp_workers`, `..._vpp_session_shards`,
+  `..._vpp_packets_total`, `..._vpp_lock_waits_total`,
+  `..._vpp_lock_wait_seconds_total` and inline verdict counters; daemon verdict
+  latency metrics (`arca_firewall_suricata_verdict_latency_*`) are also
+  exported.
+- `scripts/vpp-performance-baseline.sh` rejects a benchmark run (`FAIL`,
+  non-zero exit) when the configured traffic generation command fails or its
+  output lacks a throughput/measurement value; missing VPP remains `SKIP`/
+  not-run for host-independent validation.
+
 ## Baseline conditions
 
 The proposed benchmark targets and measurement conditions are defined in

@@ -205,6 +205,14 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Data-plane monitoring and benchmarks (v0.48.15)
+
+- VPP plugin `show datapath` reports worker count, shard count, packet count,
+  lock-wait count/microseconds and inline verdict counters; Go
+  `ParseVPPShowDatapath`/`DatapathStats` and daemon Prometheus expose
+  `arca_firewall_vpp_*` metrics. Benchmark script rejects failed traffic
+  generation or missing measurements.
+
 ## Parallel QoS (v0.48.14)
 
 - `qos_apply` classifies lock-free from immutable config and locks only the

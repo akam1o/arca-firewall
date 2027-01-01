@@ -43,6 +43,20 @@
 - 分類は不変設定上でロックなし、クラス別スピンロックがトークンバケット／カウンタを
   保護し、ワーカー間の合計クラスレート維持と無関係クラスの分離を実現します。
 
+## データプレーン監視と性能測定（v0.48.15）
+
+- プラグインは VPP ワーカー数（`vlib_num_workers()`）とセッションシャード数
+  （`ARCA_NUM_SHARDS=64`）を区別し、パケット数、ロック待ち回数／マイクロ秒、IPS
+  判定カウンタを `vppctl arca-fw show datapath` の `DATAPATH` 行で公開します。
+- Go の `dataplane.ParseVPPShowDatapath`／`VPPDataPlane.DatapathStats` がスナップ
+  ショットを解析し、デーモン Prometheus メトリクスとして `arca_firewall_vpp_workers`、
+  `..._vpp_session_shards`、`..._vpp_packets_total`、`..._vpp_lock_waits_total`、
+  `..._vpp_lock_wait_seconds_total`、インライン判定カウンタ、判定遅延メトリクスを
+  公開します。
+- `scripts/vpp-performance-baseline.sh` は通信生成コマンド失敗または出力にスループット／
+  測定値がない場合に `FAIL`（非ゼロ終了）とし、VPP がない場合は `SKIP`／未実施のまま
+  とします。
+
 ## 基準値取得条件
 
 目標性能と測定条件は [ROADMAP.ja.md](../ROADMAP.ja.md) と

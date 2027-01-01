@@ -185,6 +185,14 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## データプレーン監視とベンチマーク（v0.48.15）
+
+- VPP プラグインの `show datapath` はワーカー数、シャード数、パケット数、ロック待ち
+  回数／マイクロ秒、インライン判定カウンタを報告し、Go の
+  `ParseVPPShowDatapath`／`DatapathStats` とデーモン Prometheus が
+  `arca_firewall_vpp_*` メトリクスを公開します。ベンチマークスクリプトは通信生成失敗や
+  測定値欠落を拒否します。
+
 ## QoS の並列化（v0.48.14）
 
 - `qos_apply` は不変設定からロックなしで分類し、選択クラスのみ

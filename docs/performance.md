@@ -133,6 +133,14 @@ numbers should be recorded on the same reference VM before claiming a speedup.
   (`qos_class_locks`), preserving shared aggregate class token buckets while
   avoiding global QoS lock contention across unrelated classes.
 
+## Data-plane monitoring and benchmark validation (v0.48.15)
+
+- Plugin `show datapath` reports workers vs shards, packets, lock waits,
+  lock-wait microseconds and inline verdict counters; daemon Prometheus exposes
+  these as `arca_firewall_vpp_*` metrics plus Suricata verdict latency metrics.
+- `scripts/vpp-performance-baseline.sh` fails when traffic generation fails or
+  measurements are missing.
+
 ## Lab measurements
 
 Measured on Debian 13 amd64 with the v0.12.0 package and VPP 26.10:
