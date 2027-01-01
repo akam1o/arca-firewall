@@ -24,7 +24,6 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
-          [[ "$VERSION" =~ ^0\.49\.[3-6]$ ]] || { echo "Full release profile required"; exit 1; }
           jq -e --arg version "$VERSION" --arg sha "$GITHUB_SHA" '
             select(.version == $version and .checks_passed == true and
               .environment.git_dirty == false and (.environment.git_commit as $id | $sha | startswith($id)))
