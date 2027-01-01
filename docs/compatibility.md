@@ -133,7 +133,10 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
-''- v0.48.16 adds a read-only VPP binary API adapter/monitor and CLI
+''- v0.48.17 adds first-packet buffering/forwarding resumption pipeline and
+  stale-verdict invalidation; existing configuration and failure policies
+  remain compatible.
+- v0.48.16 adds a read-only VPP binary API adapter/monitor and CLI
   comparison helpers; existing configuration and CLI behavior remain
   compatible.
 - v0.48.15 adds `show datapath`/Prometheus monitoring and stricter benchmark

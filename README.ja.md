@@ -149,6 +149,15 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### 初回パケット保持と転送再開（v0.48.17）
+
+- 非同期判定キューと上限付き初回パケットバッファを組み合わせた
+  `FirstPacketPipeline` を追加し、UDP／TCP SYN の一度だけの許可転送、拒否時の破棄、
+  キャッシュ済み転送、満杯／タイムアウト／リロード時の回収、世代リセットによる古い
+  判定の無効化を実装しました。
+- 一度だけの転送再開、拒否、キャッシュ済み転送、リロード時の古い判定処理のテストを
+  追加し、文書とバージョンを 0.48.17 に更新しました。
+
 ### 読み取り専用 VPP Binary API（v0.48.16）
 
 - 読み取り専用の `VPPBinaryReader`／`VPPBinaryMonitor` アダプター（読み取り失敗時の
@@ -1011,7 +1020,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.16_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.17_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

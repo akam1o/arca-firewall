@@ -185,6 +185,12 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## 初回パケット転送再開と古い判定（v0.48.17）
+
+- `FirstPacketPipeline` は `AsyncVerdictQueue` と `FirstPacketBuffer` を組み合わせ、
+  一度だけの許可再開、拒否破棄、満杯／タイムアウト回収、世代ベースの古い判定無効化
+  （`Reset`／`Reload`）を実現します。
+
 ## 読み取り専用 VPP Binary API（v0.48.16）
 
 - `VPPBinaryReader`／`VPPBinaryMonitor` は読み取り専用のバイナリ API 統計／セッション

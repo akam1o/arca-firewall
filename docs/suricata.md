@@ -233,6 +233,23 @@ arca-fw# commit
 - VPP plugin source starts `ARCA_VERDICT_WORKERS` (4) verdict pthreads sharing
   the bounded queue/cache; source-hook tests verify worker creation.
 
+## First-packet buffering and forwarding resumption (v0.48.17)
+
+- `FirstPacketPipeline` combines the async verdict queue with the bounded
+  first-packet buffer: pending flows hold their first UDP datagram/TCP SYN,
+  allowed verdicts resume forwarding exactly once without retransmission,
+  denied verdicts drop without forwarding, cached allows forward subsequent
+  packets immediately, and saturation/timeout/config reload reclaim buffered
+  packets.
+- `AsyncVerdictQueue.Reset` advances the verdict generation, clears cache and
+  pending requests, and discards in-flight worker results from the previous
+  generation; `FirstPacketPipeline.Reload` calls it with `FirstPacketBuffer.Clear`
+  so stale verdicts cannot resume forwarding after configuration changes.
+- Tests cover exactly-once UDP/TCP SYN allow, never-delivered deny, cached
+  forwarding, pending non-resumption, reload buffer reclamation and stale
+  in-flight verdict invalidation. The VPP plugin retains bounded buffer hooks
+  and verdict generation reset on reload.
+
 ## Inspection failure handling
 
 In `ips` mode the daemon monitors whether the configured EVE log can be opened,

@@ -205,6 +205,12 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## First-packet resumption and stale verdicts (v0.48.17)
+
+- `FirstPacketPipeline` pairs `AsyncVerdictQueue` with `FirstPacketBuffer` for
+  exactly-once allow resumption, deny drop, saturation/timeout reclamation and
+  generation-based stale verdict invalidation (`Reset`/`Reload`).
+
 ## Read-only VPP Binary API (v0.48.16)
 
 - `VPPBinaryReader`/`VPPBinaryMonitor` manage read-only binary API stats and

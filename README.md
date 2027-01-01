@@ -168,6 +168,15 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### First-packet buffering and forwarding resumption (v0.48.17)
+
+- Added `FirstPacketPipeline` combining async verdict queue and bounded
+  first-packet buffer: exactly-once allow resumption for UDP/TCP SYN, drop on
+  deny, cached forwarding, saturation/timeout/reload reclamation and stale
+  verdict invalidation via generation reset.
+- Added tests for exactly-once resumption, deny, cached forwarding and reload
+  stale-verdict handling; updated docs and version to 0.48.17.
+
 ### Read-only VPP Binary API (v0.48.16)
 
 - Added read-only `VPPBinaryReader`/`VPPBinaryMonitor` adapter with reconnect
@@ -1097,7 +1106,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.16_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.17_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
