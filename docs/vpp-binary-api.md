@@ -1,4 +1,4 @@
-# Read-only VPP Binary API (v0.48.16, updated v0.48.18 and v0.48.22)
+# Read-only VPP Binary API (v0.48.16, updated v0.48.18, v0.48.22 and v0.48.25)
 
 English | [日本語](vpp-binary-api.ja.md)
 
@@ -55,6 +55,31 @@ snapshots used by arca-firewall.
   reconnection (L3 evidence) require the Debian/VPP lab host; local validation
   covers generated-file/handler markers, fake RPC monitor reconnect tests and
   reports `SKIP` for live VPP checks.
+
+## Live handler registration and GoVPP validation (v0.48.25)
+
+- `vpp-plugin/arca_fw_api_handlers.c` now follows the VPP 26.10 plugin API
+  pattern: it includes the generated `arca_fw.api_enum.h`/`arca_fw.api_types.h`
+  and generated `arca_fw.api.c` message table, allocates the plugin message ID
+  block with `setup_message_id_table()`, and registers read-only handlers
+  `vl_api_arca_fw_stats_t_handler`, `vl_api_arca_fw_sessions_dump_t_handler`
+  and `vl_api_arca_fw_qos_dump_t_handler` using `VL_API_... + arca_fw_base_msg_id`.
+- Replies are sent to the requesting registration with `vl_api_send_msg_end`
+  after snapshotting stats, shard sessions and QoS counters under their owning
+  locks; no forwarding state is modified.
+- `VPPBinaryMonitor.QoS` adds QoS snapshot retrieval with reconnect/retry, and
+  `CompareVPPBinaryQoSWithCLI` checks content (not only class counts) against
+  `arca-fw show qos` output.
+- `scripts/vpp-binary-api-validation.sh` checks the loaded `arca_fw` plugin,
+  registered API messages (`show api message-table`) and GoVPP module before
+  running the binary/CLI comparison tests; it reports `SKIP` when VPP/GoVPP are
+  absent.
+- **Support status: Experimental.** Live VPP 26.10 L3 validation (loading the
+  generated plugin, connecting with generated GoVPP bindings over the live API
+  socket, comparing known-traffic stats/sessions/QoS with CLI and reconnecting
+  after VPP restart) is **NOT_RUN** on the local host (no VPP headers, vppctl,
+  GoVPP module or lab). Local evidence is L0 source hooks and L1/L2 Go tests.
+  Do not treat this feature as live-verified until the lab script passes.
 
 ## Verification and limitations
 

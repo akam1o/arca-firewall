@@ -168,6 +168,17 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### VPP Binary API and IPS integration status (v0.48.25)
+
+- Registered read-only VPP 26.10 binary API handlers through generated
+  `arca_fw.api.c`/`setup_message_id_table()` with plugin message ID offsets;
+  added QoS reconnect/CLI comparison and live validation scripts.
+- Distinguished pending/denied IPS verdicts, added bounded per-worker retained
+  packet slots with timestamps and timeout reclamation, and live validation
+  hooks for routed/bridged IPv4/IPv6 UDP/TCP SYN.
+- Both features are labeled **Experimental**; live L3/L4 validation is
+  `NOT_RUN` on the local host and requires the Debian/VPP lab scripts.
+
 ### Data-plane diagnostics (v0.48.24)
 
 - Added `show security flow drop-statistics`, bounded `security flow
@@ -1167,7 +1178,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.24_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.25_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

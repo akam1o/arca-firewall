@@ -1,4 +1,4 @@
-# 読み取り専用 VPP Binary API（v0.48.16、v0.48.18・v0.48.22 更新）
+# 読み取り専用 VPP Binary API（v0.48.16、v0.48.18・v0.48.22・v0.48.25 更新）
 
 [English](vpp-binary-api.md) | 日本語
 
@@ -52,6 +52,28 @@ v0.48.16 では読み取り専用の VPP Binary API 抽象を追加し、GoVPP �
   （L3 証拠）は Debian／VPP ラボホストが必要です。ローカル検証は生成ファイル／
   ハンドラマーカー、偽 RPC モニター再接続テストを確認し、ライブ VPP 検証は `SKIP` を
   報告します。
+
+## 実ハンドラ登録と GoVPP 検証（v0.48.25）
+
+- `vpp-plugin/arca_fw_api_handlers.c` は VPP 26.10 プラグイン API の方式に合わせ、
+  生成される `arca_fw.api_enum.h`／`arca_fw.api_types.h` と生成 `arca_fw.api.c` の
+  メッセージ表を取り込み、`setup_message_id_table()` でプラグインのメッセージ ID
+  ブロックを割り当て、読み取り専用ハンドラ
+  `vl_api_arca_fw_stats_t_handler`、`vl_api_arca_fw_sessions_dump_t_handler`、
+  `vl_api_arca_fw_qos_dump_t_handler` を `VL_API_... + arca_fw_base_msg_id` で登録します。
+- 応答は所有ロック下で統計、シャードセッション、QoS カウンタをスナップショットした後、
+  `vl_api_send_msg_end` で要求元登録へ送信し、転送状態を変更しません。
+- `VPPBinaryMonitor.QoS` は再接続／再試行付きの QoS スナップショット取得を追加し、
+  `CompareVPPBinaryQoSWithCLI` は `arca-fw show qos` 出力とクラス件数だけでなく内容を
+  照合します。
+- `scripts/vpp-binary-api-validation.sh` はロード済み `arca_fw` プラグイン、登録 API
+  メッセージ（`show api message-table`）、GoVPP モジュールを確認してからバイナリ／CLI
+  比較テストを実行し、VPP／GoVPP がない場合は `SKIP` を表示します。
+- **サポート区分: Experimental。** 実 VPP 26.10 の L3 検証（生成プラグインのロード、
+  生成 GoVPP バインディングによる実 API ソケット接続、既知通信の統計／セッション／
+  QoS と CLI の照合、VPP 再起動後の再接続）はローカルホストでは **NOT_RUN** です
+  （VPP ヘッダ、vppctl、GoVPP モジュール、ラボなし）。ローカル証拠は L0 ソースフックと
+  L1/L2 Go テストです。ラボスクリプトが合格するまで実通信確認済みとして扱わないでください。
 
 ## 検証と制限
 

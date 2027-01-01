@@ -30,6 +30,12 @@ show security flow traceoptions
   `ParseVPPShowDatapath`／`DatapathStats` が解析して
   `arca_firewall_vpp_worker_packets_total{worker="i"}` を公開します。
 
+## v0.48.25 の実検証状況
+
+- v0.48.25 の Binary API と IPS の実検証状況は [vpp-binary-api.ja.md](vpp-binary-api.ja.md)
+  と [suricata.ja.md](suricata.ja.md) に記録し、ローカルでは L3/L4 が `NOT_RUN` のため
+  両方とも Experimental です。
+
 ## 検証と制限
 
 - テストはトレースのスコープ正規表現、件数切り詰め、最大バイト、期限切れ、ファイル

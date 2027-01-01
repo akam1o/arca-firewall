@@ -205,6 +205,15 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## VPP Binary API and IPS integration (v0.48.25)
+
+- Generated API handlers register through `arca_fw.api.c` and
+  `setup_message_id_table()` with plugin message ID offsets; QoS monitor adds
+  reconnect/CLI comparison.
+- IPS gate distinguishes pending/denied and retains bounded per-worker packet
+  slots with timestamps and timeout reclamation. Both features remain
+  Experimental until lab L3/L4 validation passes.
+
 ## Data-plane diagnostics (v0.48.24)
 
 - `security flow traceoptions` bounds trace file/match/records/duration/max-size;

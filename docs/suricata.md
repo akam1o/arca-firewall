@@ -278,6 +278,25 @@ arca-fw# commit
 - Live L4 VPP buffer retention/reinjection validation remains lab-gated; source
   hook tests verify the gate across all four paths and bounded buffer hooks.
 
+## First-packet buffering live integration status (v0.48.25)
+
+- The VPP gate distinguishes pending (`-1`), explicit deny (`0`) and allow (`>0`):
+  denied packets are dropped without buffering/forwarding, pending packets are
+  retained in bounded per-worker slots (`arca_ips_held_t`, 64 packets / 256 KiB /
+  2 KiB per packet, timeout from `inline_timeout_ms`) with timestamps, and reload
+  clears slots with a new verdict generation.
+- `ips_buffer_release_allowed` matches the held flow and releases it once;
+  `ips_buffer_reclaim_expired_locked` reclaims timed-out slots; saturation and
+  reload counters are tracked.
+- Go pipeline tests cover routed/bridged IPv4/IPv6 UDP/TCP SYN allow-once and
+  deny-none, saturation, timeout and reload stale-verdict invalidation.
+- **Support status: Experimental.** Live VPP L4 validation (actual buffer
+  retention/reinjection on the original worker, exactly-once delivery without
+  retransmission, reclamation on saturation/timeout/config changes across
+  routed and bridged IPv4/IPv6) is **NOT_RUN** locally and requires the
+  Debian/VPP lab with `scripts/vpp-ips-live-validation.sh`. Source-hook and Go
+  model tests are not evidence of live forwarding.
+
 ## Inspection failure handling
 
 In `ips` mode the daemon monitors whether the configured EVE log can be opened,

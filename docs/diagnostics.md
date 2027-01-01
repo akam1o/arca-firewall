@@ -31,6 +31,12 @@ show security flow traceoptions
   `ParseVPPShowDatapath`/`DatapathStats` and exported as
   `arca_firewall_vpp_worker_packets_total{worker="i"}`.
 
+## v0.48.25 live-status reference
+
+- The v0.48.25 Binary API and IPS live validation status is recorded in
+  [vpp-binary-api.md](vpp-binary-api.md) and [suricata.md](suricata.md); both
+  remain Experimental with L3/L4 `NOT_RUN` locally.
+
 ## Verification and limitations
 
 - Tests cover trace scope regex filtering, record-count truncation, max-byte

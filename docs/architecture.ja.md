@@ -185,6 +185,13 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## VPP Binary API と IPS の統合（v0.48.25）
+
+- 生成 API ハンドラを `arca_fw.api.c` と `setup_message_id_table()` でプラグイン
+  メッセージ ID オフセット付きで登録し、QoS モニターに再接続／CLI 比較を追加します。
+- IPS ゲートは保留／拒否を区別し、時刻付き上限付きワーカー別保持スロットとタイムアウト
+  回収を行います。ラボの L3/L4 検証合格まで両機能は Experimental です。
+
 ## データプレーン診断（v0.48.24）
 
 - `security flow traceoptions` はファイル／match／records／duration／max-size を制限し、
