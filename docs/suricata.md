@@ -250,6 +250,20 @@ arca-fw# commit
   in-flight verdict invalidation. The VPP plugin retains bounded buffer hooks
   and verdict generation reset on reload.
 
+## Indexed verdict processing and worker failure policy (v0.48.20)
+
+- VPP plugin cached verdicts and in-flight requests are indexed by flow-key
+  hash buckets (`ARCA_VERDICT_BUCKETS` 256, `verdict_key_hash`,
+  `verdict_cache_buckets`, `verdict_pending_buckets`) with linked-list chains
+  and duplicate suppression; cache/pending entries are unlinked on reuse/reload.
+- If verdict worker startup fails (`verdict_thread_started == 0`),
+  `inline_verdict_async` applies the configured failure policy directly
+  (`drop` drops, `pass` allows) and increments checks/failures/drops/allows; it
+  never falls back to synchronous socket I/O on forwarding workers.
+- Tests verify indexed verdict/worker-failure source hooks and that a Go queue
+  with zero workers never invokes the evaluator synchronously and saturates into
+  failure policy.
+
 ## Inspection failure handling
 
 In `ips` mode the daemon monitors whether the configured EVE log can be opened,

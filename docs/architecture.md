@@ -205,6 +205,12 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Indexed IPS verdict processing (v0.48.20)
+
+- VPP plugin indexes verdict cache and pending requests by flow-key hash
+  buckets; duplicate requests are suppressed and worker startup failure applies
+  failure policy without synchronous I/O fallback.
+
 ## Data-plane counter accuracy (v0.48.19)
 
 - Plugin packet counters increment per forwarding node pass; shard lock

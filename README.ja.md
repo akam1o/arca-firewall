@@ -149,6 +149,14 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### 判定経路の索引化とワーカー障害方針（v0.48.20）
+
+- VPP の判定キャッシュと処理中要求をフローキーハッシュバケットと連結リストで索引化し、
+  重複要求を抑止して再利用／リロード時にリンク解除するようにしました。
+- ワーカー起動失敗時は転送ワーカーの同期 I/O にフォールバックせず、設定済み障害方針を
+  直接適用するようにし、ソースフックと Go のワーカー 0 テストを追加しました。
+- 文書とバージョンを 0.48.20 に更新しました。
+
 ### データプレーン統計の精度（v0.48.19）
 
 - `show datapath`／`DatapathStats`／Prometheus でノード別パケット観測数とシャード
@@ -1035,7 +1043,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.19_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.20_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
