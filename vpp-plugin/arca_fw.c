@@ -39,6 +39,8 @@
 #include <vppinfra/bihash_template.h>
 #include <vppinfra/bihash_template.c>
 
+#include "arca_fw_modules.h"
+
 VLIB_PLUGIN_REGISTER () = {
   .version = VPP_BUILD_VER,
   .description = "arca-firewall stateful firewall and NAT",
