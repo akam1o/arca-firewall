@@ -133,6 +133,9 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.48.9 isolates inline IPS verdict waits into a bounded async queue/cache
+  with generation reset on reload; existing configuration syntax and failure
+  policies remain compatible.
 - v0.48.8 adds VPP coverage documentation, a baseline collection script and
   source-hook coverage tests; existing configuration and runtime behavior are
   unchanged.

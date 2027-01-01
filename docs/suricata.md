@@ -181,6 +181,32 @@ arca-fw# commit
     replay/timestamp check and EVE watcher/reactive IPS tests. Live Suricata is
     not installed on the host-independent validation host.
 
+## Async verdict isolation from forwarding workers (v0.48.9)
+
+- The VPP plugin no longer performs synchronous verdict socket I/O in the
+  forwarding packet path or while holding shard locks. New inspected flows call
+  `inline_verdict_async`, which checks a bounded verdict cache and submits a
+  request to a bounded pending queue (`ARCA_VERDICT_QUEUE_MAX` 256) processed by
+  a dedicated pthread verdict worker.
+- Forwarding workers only take a short verdict mutex for cache/queue access.
+  While a verdict is pending, the flow is held (no session is created and
+  triggering packets are not forwarded); after the worker caches allow/drop,
+  subsequent packets use the cached verdict. Established sessions and traffic
+  not matching inspected rules are unaffected by verdict delays or outages.
+- Failure policy applies on evaluator delay/timeout, outage and queue
+  saturation: `failure-policy drop` drops (including saturation) and `pass`
+  allows on failure/outage/saturation; saturation increments
+  `inline_queue_drops` and is shown by `vppctl arca-fw show inline` as
+  `INLINE_QUEUE pending=<n> queue_drops=<n>`.
+- Configuration reload increments a verdict generation, clears the verdict
+  cache and pending queue, and discards in-flight worker results from the old
+  generation so stale verdicts cannot resume forwarding after a config change.
+- `internal/suricata.AsyncVerdictQueue` provides a Go model of the bounded
+  queue/cache with tests for delayed evaluation, outage, timeout, saturation and
+  concurrent unrelated flows; plugin source-hook tests verify the async worker,
+  queue/cache bounds, generation reset and that packet paths no longer call the
+  blocking verdict helper.
+
 ## Inspection failure handling
 
 In `ips` mode the daemon monitors whether the configured EVE log can be opened,

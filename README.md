@@ -168,6 +168,22 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Isolate IPS verdict waits from forwarding workers (v0.48.9)
+
+- Replaced blocking inline verdict socket I/O in VPP packet paths with a bounded
+  asynchronous verdict queue/cache processed by a dedicated pthread worker;
+  forwarding workers take only a short verdict mutex and no shard lock during
+  external checks.
+- Pending flows are held until a cached allow/drop verdict; established
+  sessions and non-inspected traffic remain unaffected. Failure policy applies
+  on delay, outage and queue saturation (`INLINE_QUEUE pending/queue_drops`);
+  config reload bumps a verdict generation and clears cache/queue to prevent
+  stale verdicts resuming traffic.
+- Added `internal/suricata.AsyncVerdictQueue` model/tests for delay, outage,
+  timeout, saturation and concurrent unrelated flows, plus plugin source-hook
+  tests; updated English/Japanese docs, README and roadmap; version bumped to
+  0.48.9.
+
 ### VPP coverage and parallel performance baseline (v0.48.8)
 
 - Added `docs/vpp-coverage.md` / Japanese version mapping routed and bridged
@@ -1014,7 +1030,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.8_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.9_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

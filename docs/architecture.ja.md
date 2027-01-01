@@ -185,6 +185,17 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## 非同期 IPS 判定分離（v0.48.9）
+
+- VPP パケット経路は `inline_verdict_async` を呼び、キャッシュヒットは即時返却、
+  それ以外は上限付きキュー（256）へ登録して専用 pthread ワーカーが処理します。
+  保留中フローはセッションを作成せず保留し、転送ワーカーは外部 I/O 中にシャード
+  ロックを保持せず短い判定ミューテックスだけを取得します。
+- キュー満杯は障害方針を適用して `inline_queue_drops` を増やし、設定リロードは
+  `verdict_gen` を進めてキャッシュ／キューを消去し旧世代の処理中結果を破棄します。
+  `internal/suricata.AsyncVerdictQueue` が遅延／障害／タイムアウト／満杯／並行動作を
+  モデル化・テストします。
+
 ## VPP 処理範囲と並列基準値（v0.48.8）
 
 - `docs/vpp-coverage.ja.md` はルーティング／ブリッジ別 IPv4／IPv6 ノード、シャード／

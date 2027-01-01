@@ -205,6 +205,17 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Async IPS verdict isolation (v0.48.9)
+
+- VPP packet paths call `inline_verdict_async`: cache hit returns immediately,
+  otherwise a bounded queue (256) is submitted to a dedicated pthread worker;
+  pending flows are held without creating sessions and forwarding workers take
+  only a short verdict mutex (no shard lock during external I/O).
+- Queue saturation applies failure policy and increments `inline_queue_drops`;
+  config reload bumps `verdict_gen`, clears cache/queue and discards in-flight
+  old-generation results. `internal/suricata.AsyncVerdictQueue` models and tests
+  delay/outage/timeout/saturation/concurrency behavior.
+
 ## VPP coverage and parallel baseline (v0.48.8)
 
 - `docs/vpp-coverage.md` maps routed/bridged IPv4/IPv6 nodes, shard/hash/NAT/QoS

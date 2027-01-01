@@ -149,6 +149,21 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### IPS 判定待ちと転送ワーカーの分離（v0.48.9）
+
+- VPP パケット経路のブロッキングなインライン判定ソケット I/O を、専用 pthread
+  ワーカーが処理する上限付き非同期判定キュー／キャッシュへ置き換えました。転送
+  ワーカーは短い判定ミューテックスだけを取得し、外部判定中にシャードロックを保持
+  しません。
+- 保留中フローはキャッシュされた allow／drop 判定まで保留し、確立済みセッションと
+  検査対象外通信は影響を受けません。遅延・障害・キュー満杯時は障害方針を適用し
+  （`INLINE_QUEUE pending/queue_drops`）、設定リロードは判定世代を進めてキャッシュ／
+  キューを消去し、古い判定による転送再開を防ぎます。
+- 遅延、障害、タイムアウト、満杯、並行する無関係フローのための
+  `internal/suricata.AsyncVerdictQueue` モデル／テストとプラグインソースフックテストを
+  追加し、英語・日本語文書、README、ロードマップを更新してバージョンを 0.48.9 に
+  更新しました。
+
 ### VPP 処理範囲と並列性能の棚卸し（v0.48.8）
 
 - ルーティング／ブリッジ別の IPv4／IPv6 処理主体、共有ロック、同期 I/O、未対応機能、
@@ -934,7 +949,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.8_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.9_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
