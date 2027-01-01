@@ -93,3 +93,19 @@ func TestAsyncInlineVerdictIsolationPluginHooks(t *testing.T) {
 		t.Error("packet path still calls blocking inline_verdict_allow")
 	}
 }
+
+func TestFirstPacketBufferPluginHooks(t *testing.T) {
+	data, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	for _, want := range []string{
+		"ARCA_IPS_BUFFER_MAX_PACKETS", "ARCA_IPS_BUFFER_MAX_BYTES",
+		"ips_buffer_clear", "ips_buffer_account", "ips_buffer_drops", "ips_buffer_expired",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("vpp-plugin/arca_fw.c missing first-packet buffer hook %q", want)
+		}
+	}
+}

@@ -196,6 +196,8 @@ typedef struct {
 #define ARCA_MAX_QOS_CLASSIFIERS 128
 #define ARCA_VERDICT_QUEUE_MAX 256
 #define ARCA_VERDICT_CACHE_MAX 1024
+#define ARCA_IPS_BUFFER_MAX_PACKETS 64
+#define ARCA_IPS_BUFFER_MAX_BYTES 262144
 
 typedef struct {
   u8 used;
@@ -382,6 +384,10 @@ typedef struct {
   u64 inline_failures;
   u64 inline_timeouts;
   u64 inline_queue_drops;
+  u64 ips_buffer_drops;
+  u64 ips_buffer_expired;
+  u64 ips_buffer_cleared;
+  int ips_buffer_packets;
   arca_verdict_pending_t verdict_queue[ARCA_VERDICT_QUEUE_MAX];
   int verdict_q_head;
   int verdict_q_tail;
@@ -1777,6 +1783,24 @@ inline_verdict_async (u8 family, u8 proto, const u8 *src, const u8 *dst,
   return 0;
 }
 
+static void
+ips_buffer_clear (void)
+{
+  fw_main.ips_buffer_packets = 0;
+  inline_counter_add (&fw_main.ips_buffer_cleared);
+}
+
+static int
+ips_buffer_account (int packets, int bytes)
+{
+  if (packets + 1 > ARCA_IPS_BUFFER_MAX_PACKETS || bytes > ARCA_IPS_BUFFER_MAX_BYTES) {
+    inline_counter_add (&fw_main.ips_buffer_drops);
+    return 0;
+  }
+  fw_main.ips_buffer_packets++;
+  return 1;
+}
+
 static int
 cidr_set_equal (const arca_cidr_set_t *a, const arca_cidr_set_t *b)
 {
@@ -2463,6 +2487,7 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
     fw_main.verdict_q_count = 0;
     pthread_mutex_unlock (&fw_main.verdict_mu);
   }
+  ips_buffer_clear ();
   fw_main.session_limit = next->session_limit;
   fw_main.timeout_tcp_established = next->timeout_tcp_established;
   fw_main.timeout_tcp_unreplied = next->timeout_tcp_unreplied;
