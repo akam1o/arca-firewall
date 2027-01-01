@@ -390,6 +390,9 @@ typedef struct {
   u64 inline_failures;
   u64 inline_timeouts;
   u64 inline_queue_drops;
+  u64 dp_packets;
+  u64 lock_waits;
+  u64 lock_wait_us;
   u64 ips_buffer_drops;
   u64 ips_buffer_expired;
   u64 ips_buffer_cleared;
@@ -1695,6 +1698,22 @@ inline_verdict_allow (u8 family, u8 proto, const u8 *src, const u8 *dst,
 }
 
 static void
+fw_shard_lock_timed (vlib_main_t *vm, arca_shard_t *sh)
+{
+  f64 t0 = vlib_time_now (vm);
+  clib_spinlock_lock (&sh->lock);
+  f64 t1 = vlib_time_now (vm);
+  __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
+  if (t1 > t0) {
+    u64 us = (u64) ((t1 - t0) * 1000000.0);
+    if (us > 0) {
+      __atomic_add_fetch (&fw_main.lock_waits, 1, __ATOMIC_RELAXED);
+      __atomic_add_fetch (&fw_main.lock_wait_us, us, __ATOMIC_RELAXED);
+    }
+  }
+}
+
+static void
 verdict_key_init (arca_verdict_key_t *k, u8 family, u8 proto, const u8 *src, const u8 *dst,
                   u16 sport, u16 dport, const char *rule_key)
 {
@@ -2835,7 +2854,7 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
     }
     int shard = (int) shard_for_packet (6, proto, src, dst, sport, dport);
     arca_shard_t *sh = &fw_main.shards[shard];
-    clib_spinlock_lock (&sh->lock);
+    fw_shard_lock_timed (vm, sh);
     if (sh->last_cleanup != now)
       fw_sessions_cleanup_step (shard, now, ARCA_CLEANUP_BATCH);
     if (fw_main.lease_active && now > fw_main.lease_until) {
@@ -2872,7 +2891,7 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
         clib_spinlock_unlock (&sh->lock);
         shard = owner_sh;
         sh = &fw_main.shards[shard];
-        clib_spinlock_lock (&sh->lock);
+        fw_shard_lock_timed (vm, sh);
       }
       arca_session_t *s = &sh->sessions[sidx];
       if (s->used && s->gen == gen && s->family == 6 && !fw_session_expired (s, now)) {
@@ -2948,7 +2967,7 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
       continue; /* locally terminated/encapsulated IPv6 IPsec or ESP-in-UDP */
     int shard = (int) shard_for_packet (6, proto, src, dst, sport, dport);
     arca_shard_t *sh = &fw_main.shards[shard];
-    clib_spinlock_lock (&sh->lock);
+    fw_shard_lock_timed (vm, sh);
     if (sh->last_cleanup != now)
       fw_sessions_cleanup_step (shard, now, ARCA_CLEANUP_BATCH);
     if (fw_main.lease_active && now > fw_main.lease_until) {
@@ -2974,7 +2993,7 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
         clib_spinlock_unlock (&sh->lock);
         shard = owner_sh;
         sh = &fw_main.shards[shard];
-        clib_spinlock_lock (&sh->lock);
+        fw_shard_lock_timed (vm, sh);
       }
       arca_session_t *cand = &sh->sessions[sidx];
       if (cand->used && cand->gen == gen && cand->family == 6 && !fw_session_expired (cand, now)) {
@@ -3544,7 +3563,7 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
     }
     int shard = (int) shard_for_packet (4, proto, src_b, dst_b, sport, dport);
     arca_shard_t *sh = &fw_main.shards[shard];
-    clib_spinlock_lock (&sh->lock);
+    fw_shard_lock_timed (vm, sh);
     if (fw_main.lease_active && now > fw_main.lease_until) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
@@ -3579,7 +3598,7 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
         clib_spinlock_unlock (&sh->lock);
         shard = owner_sh;
         sh = &fw_main.shards[shard];
-        clib_spinlock_lock (&sh->lock);
+        fw_shard_lock_timed (vm, sh);
       }
       arca_session_t *cand = &sh->sessions[sidx];
       if (cand->used && cand->gen == gen && !fw_session_expired (cand, now)) {
@@ -3721,7 +3740,7 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       continue;
     int shard = (int) shard_for_packet (4, proto, ipsec_src_b, ipsec_dst_b, cur_sport, cur_dport);
     arca_shard_t *sh = &fw_main.shards[shard];
-    clib_spinlock_lock (&sh->lock);
+    fw_shard_lock_timed (vm, sh);
     if (fw_main.lease_active && now > fw_main.lease_until) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
@@ -3744,7 +3763,7 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
         clib_spinlock_unlock (&sh->lock);
         shard = owner_sh;
         sh = &fw_main.shards[shard];
-        clib_spinlock_lock (&sh->lock);
+        fw_shard_lock_timed (vm, sh);
       }
       arca_session_t *cand = &sh->sessions[sidx];
       if (cand->used && cand->gen == gen && !fw_session_expired (cand, now)) {
@@ -4068,7 +4087,7 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
     u32_to_bytes (dst, dst_b);
     int shard = (int) shard_for_packet (4, proto, src_b, dst_b, sport, dport);
     arca_shard_t *sh = &fw_main.shards[shard];
-    clib_spinlock_lock (&sh->lock);
+    fw_shard_lock_timed (vm, sh);
     if (fw_main.lease_active && now > fw_main.lease_until) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
@@ -4104,7 +4123,7 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
         clib_spinlock_unlock (&sh->lock);
         shard = owner_sh;
         sh = &fw_main.shards[shard];
-        clib_spinlock_lock (&sh->lock);
+        fw_shard_lock_timed (vm, sh);
       }
       arca_session_t *cand = &sh->sessions[sidx];
       if (cand->used && cand->gen == gen && cand->family == 4 && !fw_session_expired (cand, now)) {
@@ -4251,7 +4270,7 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       continue; /* allow ICMPv6 errors and ND (RS/RA/NS/NA) for transparent bridging */
     int shard = (int) shard_for_packet (6, proto, src, dst, sport, dport);
     arca_shard_t *sh = &fw_main.shards[shard];
-    clib_spinlock_lock (&sh->lock);
+    fw_shard_lock_timed (vm, sh);
     if (fw_main.lease_active && now > fw_main.lease_until) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
@@ -4287,7 +4306,7 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
         clib_spinlock_unlock (&sh->lock);
         shard = owner_sh;
         sh = &fw_main.shards[shard];
-        clib_spinlock_lock (&sh->lock);
+        fw_shard_lock_timed (vm, sh);
       }
       arca_session_t *cand = &sh->sessions[sidx];
       if (cand->used && cand->gen == gen && cand->family == 6 && !fw_session_expired (cand, now)) {
@@ -5112,6 +5131,21 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     vlib_cli_output (vm, "INSPECTION %s", drop ? "drop" : "pass");
     return 0;
   }
+  if (unformat (input, "show datapath")) {
+    u32 workers = vlib_num_workers ();
+    vlib_cli_output (vm, "DATAPATH workers=%u shards=%d packets=%llu lock_waits=%llu lock_wait_us=%llu inline_checks=%llu inline_allows=%llu inline_drops=%llu inline_failures=%llu inline_timeouts=%llu inline_queue_drops=%llu",
+                     workers, ARCA_NUM_SHARDS,
+                     (unsigned long long) __atomic_load_n (&fw_main.dp_packets, __ATOMIC_RELAXED),
+                     (unsigned long long) __atomic_load_n (&fw_main.lock_waits, __ATOMIC_RELAXED),
+                     (unsigned long long) __atomic_load_n (&fw_main.lock_wait_us, __ATOMIC_RELAXED),
+                     (unsigned long long) __atomic_load_n (&fw_main.inline_checks, __ATOMIC_RELAXED),
+                     (unsigned long long) __atomic_load_n (&fw_main.inline_allows, __ATOMIC_RELAXED),
+                     (unsigned long long) __atomic_load_n (&fw_main.inline_drops, __ATOMIC_RELAXED),
+                     (unsigned long long) __atomic_load_n (&fw_main.inline_failures, __ATOMIC_RELAXED),
+                     (unsigned long long) __atomic_load_n (&fw_main.inline_timeouts, __ATOMIC_RELAXED),
+                     (unsigned long long) __atomic_load_n (&fw_main.inline_queue_drops, __ATOMIC_RELAXED));
+    return 0;
+  }
   if (unformat (input, "show inline")) {
     vlib_cli_output (vm, "INLINE socket=%s timeout_ms=%u failure=%s checks=%llu allows=%llu drops=%llu failures=%llu timeouts=%llu",
                      fw_main.inline_socket[0] ? fw_main.inline_socket : "-",
@@ -5163,7 +5197,7 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     vlib_cli_output (vm, "PONG");
     return 0;
   }
-  return clib_error_return (0, "usage: arca-fw load <file> | update <file> | show rules | show sessions | show qos | clear sessions | lease off|<secs> | export sessions | import sessions <file> | block <ip-or-cidr> | unblock <ip-or-cidr> | clear blocks | show blocks | block-flow <proto> <src> <sport> <dst> <dport> | clear flow-blocks | show flow-blocks | inspection drop|pass | show inspection | show inline | ping");
+  return clib_error_return (0, "usage: arca-fw load <file> | update <file> | show rules | show sessions | show qos | show datapath | clear sessions | lease off|<secs> | export sessions | import sessions <file> | block <ip-or-cidr> | unblock <ip-or-cidr> | clear blocks | show blocks | block-flow <proto> <src> <sport> <dst> <dport> | clear flow-blocks | show flow-blocks | inspection drop|pass | show inspection | show inline | ping");
 }
 
 VLIB_CLI_COMMAND (arca_fw_cli_command, static) = {

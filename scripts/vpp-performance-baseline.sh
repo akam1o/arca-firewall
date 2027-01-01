@@ -36,7 +36,17 @@ if command -v "$VPPCTL" >/dev/null 2>&1; then
       STATUS="PASS"
       REASON=""
       if [ -n "${ARCA_BASELINE_TRAFFIC_CMD:-}" ]; then
-        TRAFFIC_OUT="$(bash -c "$ARCA_BASELINE_TRAFFIC_CMD" 2>&1 || true)"
+        if ! TRAFFIC_TMP="$(bash -c "$ARCA_BASELINE_TRAFFIC_CMD" 2>&1)"; then
+          STATUS="FAIL"
+          REASON="traffic generation command failed"
+          TRAFFIC_OUT="$TRAFFIC_TMP"
+        else
+          TRAFFIC_OUT="$TRAFFIC_TMP"
+          if ! printf '%s\n' "$TRAFFIC_OUT" | grep -Eqi 'bits_per_second|throughput|Mbits/sec|Gbits/sec|packets_per_second|measurement'; then
+            STATUS="FAIL"
+            REASON="traffic measurement missing from command output"
+          fi
+        fi
       fi
     else
       STATUS="SKIP"
@@ -48,6 +58,9 @@ if command -v "$VPPCTL" >/dev/null 2>&1; then
   fi
 fi
 echo "${STATUS}: vpp-performance-baseline label=${LABEL} reason=${REASON}"
+if [ "$STATUS" = "FAIL" ]; then
+  exit 1
+fi
 if [ "$STATUS" = "PASS" ]; then
   echo "$RULES" | head -20
 fi

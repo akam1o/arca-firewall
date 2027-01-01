@@ -1287,6 +1287,30 @@ func (e *Engine) Metrics() (string, error) {
 	fmt.Fprintf(&b, "arca_firewall_sessions_active %d\n", stats.Count)
 	b.WriteString("# TYPE arca_firewall_sessions_limit gauge\n")
 	fmt.Fprintf(&b, "arca_firewall_sessions_limit %d\n", stats.Max)
+	if ds, ok := e.DP.(interface {
+		DatapathStats() (dataplane.DatapathStats, error)
+	}); ok {
+		if st, err := ds.DatapathStats(); err == nil {
+			b.WriteString("# TYPE arca_firewall_vpp_workers gauge\n")
+			fmt.Fprintf(&b, "arca_firewall_vpp_workers %d\n", st.Workers)
+			b.WriteString("# TYPE arca_firewall_vpp_session_shards gauge\n")
+			fmt.Fprintf(&b, "arca_firewall_vpp_session_shards %d\n", st.Shards)
+			b.WriteString("# TYPE arca_firewall_vpp_packets_total counter\n")
+			fmt.Fprintf(&b, "arca_firewall_vpp_packets_total %d\n", st.Packets)
+			b.WriteString("# TYPE arca_firewall_vpp_lock_waits_total counter\n")
+			fmt.Fprintf(&b, "arca_firewall_vpp_lock_waits_total %d\n", st.LockWaits)
+			b.WriteString("# TYPE arca_firewall_vpp_lock_wait_seconds_total counter\n")
+			fmt.Fprintf(&b, "arca_firewall_vpp_lock_wait_seconds_total %.6f\n", float64(st.LockWaitMicros)/1e6)
+			b.WriteString("# TYPE arca_firewall_vpp_inline_checks_total counter\n")
+			fmt.Fprintf(&b, "arca_firewall_vpp_inline_checks_total %d\n", st.InlineChecks)
+			b.WriteString("# TYPE arca_firewall_vpp_inline_allows_total counter\n")
+			fmt.Fprintf(&b, "arca_firewall_vpp_inline_allows_total %d\n", st.InlineAllows)
+			b.WriteString("# TYPE arca_firewall_vpp_inline_drops_total counter\n")
+			fmt.Fprintf(&b, "arca_firewall_vpp_inline_drops_total %d\n", st.InlineDrops)
+			b.WriteString("# TYPE arca_firewall_vpp_inline_queue_drops_total counter\n")
+			fmt.Fprintf(&b, "arca_firewall_vpp_inline_queue_drops_total %d\n", st.InlineQueueDrops)
+		}
+	}
 	b.WriteString("# TYPE arca_firewall_ipsec_profiles gauge\n")
 	fmt.Fprintf(&b, "arca_firewall_ipsec_profiles %d\n", len(cfg.EffectiveIPsecProfiles()))
 	wireguardIfaces := cfg.ActiveWireGuardInterfaces()
