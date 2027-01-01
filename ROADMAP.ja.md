@@ -88,7 +88,7 @@ v0.48.24 で新機能の追加を一区切りとし、v0.48.25～26 で既存機
 
 | 段階 | 開発範囲 | 完了条件 |
 | --- | --- | --- |
-| v0.49.2 | Debian 12/13・VPP 結合試験 | 両 OS で HA、VPN、経路切り替え、DHCP、QoS、IPS、Web UI、Terraform、Ansible を実行し、環境・手順・判定結果を v0.48.7 の報告書に集約する。サポート対象の実通信試験はリリース時に必須とする |
+| v0.49.2 | Debian 12/13・VPP 結合試験と VPP 残課題 | 両 OS で HA、VPN、経路切り替え、DHCP、QoS、IPS、Web UI、Terraform、Ansible を実行し、下記の VPP 残課題（IPS 保持パケットの C 側実再投入、`vppctl` から Binary API への移行、設定リロードのダブルバッファ化）を完了する。環境・手順・判定結果を v0.48.7 の報告書に集約し、サポート対象の実通信試験をリリース時必須とする |
 | v0.49.3 | 管理経路間の整合性 | CLI・Web UI・NETCONF・REST・gRPC・gNMI の共通設定を相互に照合する。RBAC、共有ロック、確定待ち中の競合、IaC 再適用時の冪等性、バックアップ復元後のルール順序と参照関係を検証する |
 | v0.49.4 | 装置ごとの機能・依存関係診断 | `show system capabilities` と Web UI で利用可否と理由を表示する。必要な VPP プラグイン、FRR、IPS 判定器が利用できない場合に `commit check` が該当設定と不足条件を示すことを確認する |
 | v0.49.5 | 設定と稼働状態の差分検知 | `show system configuration-drift` で適用すべき設定と VPP・FRR・nftables の管理対象を照合し、件数が同じでも内容の差を検出する。差分確認と権限検査を経た `request system reconcile` の結果を監査ログに残す |
@@ -116,6 +116,16 @@ v0.49.1 の機能対応表と検証報告書に、対象バージョン、環境
 - **v0.49.0:** CI で Binary API と Go バインディングを生成し、ビルドしたプラグインを VPP にロードして API 登録と実際の統計取得を確認する。モック試験の成功やソケットの存在だけでは合格としない。
 - **v0.49.1:** 機能対応表で現行仕様と過去の測定結果を分ける。必要な実通信試験を終えていない機能は安定版のサポート範囲から外し、提供する場合は `Experimental` と明記する。
 - **v0.49.2:** Debian 12/13 でクライアント、HA ペア、Witness、上流ルーター、サーバーを含むラボを再構築できるようにする。構成、起動・試験・撤去手順を公開し、v0.48.24 の診断と v0.48.25 の実接続・実通信試験を配布候補で再実施する。
+
+### v0.49.2 の VPP データプレーン・コントロールプレーン残課題
+
+v0.49.1 時点で完了済みの項目（`vpp-plugin/arca_fw.c`、`arca_fw_api_handlers.c`、`arca_fw_snapshot.h`）: 全 6 ノードの `nexts_buf[VLIB_FRAME_SIZE]` スタック化、キャッシュライン整列した `arca_shard_t` とワーカー別 `arca_worker_stats_t`、`fw_shard_lock_timed` の `clib_spinlock_trylock` 高速経路、`hash_lookup` の `clib_bihash` ロックフリー化と `fw_owner_shard_hint4`/`6`、2 パケット先プリフェッチ、`n_blocks_active`/`n_flow_blocks_active` による空ブロック表バイパス、非 NAT セッションの `fw_session_add_keys`/`del_keys` 重複削減、動的ブロック表専用の `clib_rwlock_t block_lock`、ワーカー別イベントリング（`arca_worker_events_t`）、カーソル式 `arca_fw_api_snapshot_qos`、`inline_verdict_async` の `pthread_mutex_trylock` 非ブロッキング化、`ips_buffer_lock` 外での `vlib_buffer_contents` コピー。
+
+v0.49.2 では Debian 12/13 ラボ試験と並行して、次の 3 件を完了する。
+
+1. **IPS 保持パケットの C 側実再投入とロックフリー受け渡し（`vpp-plugin/arca_fw.c`）:** 保持スロット（`arca_ips_held_t`）から `vlib_buffer_alloc` でバッファを復元し、`vlib_put_frame_to_node` または `vlib_frame_queue` で元の転送ワーカー（`h->worker`）へ実再投入する処理を実装する。あわせて共有 `ips_buffer_lock`／`verdict_mu` の競合をワーカー別ロックフリーリングまたはワーカー別スロットへ分離する。**完了条件（L4）:** Debian 12/13・VPP 26.10 で `scripts/vpp-ips-live-validation.sh` に合格し、IPv4／IPv6 のルーティング・透過ブリッジで単発 UDP と初回 TCP SYN が許可時に再送なしで一度だけ届き、拒否時は届かず、満杯・期限切れ・リロード時の回収と古い判定の無効化が成立すること。
+2. **コントロールプレーンの `vppctl` から Binary API への移行（`internal/dataplane/vpp.go`、`vpp-plugin/arca_fw.api`、`vpp-plugin/arca_fw_api_handlers.c`）:** 読み取り専用 `arca_fw.api`（GoVPP）を `VPPDataPlane` の統計・セッション・QoS 取得の本番経路に昇格させ（VPP 再起動後の自動再接続を含む）、高頻度な操作（HA リース更新、セッション差分同期、動的ブロック追加・削除）を Binary API RPC へ移行して `exec.Command("vppctl", ...)` の fork/exec 負荷と VPP メインスレッドの CLI 占有を解消する。**完了条件（L3）:** 実通信下で GoVPP 読み取りと CLI スナップショットが一致して VPP 再起動後に再接続でき、Debian 12/13 で高頻度な HA／ブロック更新が CLI 互換を保ったまま Binary API 経由で完了すること。
+3. **設定リロードの停止時間短縮（`vpp-plugin/arca_fw.c`）:** `update` 時の `lock_all_shards()`（ルール／NAT／PBR／CGNAT 配列の書き換え中に全 64 シャードを停止）を、不変スナップショットのダブルバッファと世代ポインタ切替（または最小限の `vlib_worker_thread_barrier_sync` によるポインタ入替）へ置き換える。**完了条件（L4）:** Debian 12/13 でワーカー数 0／1／2／4 の並行 `commit` 中のパケット損失と p99 遅延を v0.48.10 基準と比較記録し、影響を受けない既存セッション、NAT ポート所有、変更のないルール／NAT カウンタが維持されること。
 
 ### VPP とマルチワーカーの受け入れ条件
 
