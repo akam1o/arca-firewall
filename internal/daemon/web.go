@@ -455,6 +455,9 @@ func (e *Engine) WebApply(owner, author, content string) (string, error) {
 		e.appendAuditLocked(author, "load merge", "error", err.Error())
 		return "", err
 	}
+	if err := e.checkPendingEditLocked(); err != nil {
+		return "", err
+	}
 	next := e.Candidate.Clone()
 	if err := next.ApplyConfigContent(content); err != nil {
 		e.appendAuditLocked(author, "load merge", "error", redactSecrets(content)+": "+err.Error())
@@ -488,7 +491,7 @@ func (e *Engine) WebCheck(owner, author, expectedHash string) (string, error) {
 		e.appendAuditLocked(author, "validate", "error", err.Error())
 		return "", err
 	}
-	if err := e.Candidate.Validate(); err != nil {
+	if err := e.validateCommitLocked(e.Candidate); err != nil {
 		msg := fmt.Sprintf("configuration check failed: %v", err)
 		e.appendAuditLocked(author, "validate", "error", msg)
 		return "", fmt.Errorf("%s", msg)

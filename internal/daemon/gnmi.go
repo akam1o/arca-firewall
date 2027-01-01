@@ -25,6 +25,9 @@ func (e *Engine) GNMIApply(author string, mutate func(*config.Config) error, com
 		e.appendAuditLocked(author, "commit", "error", err.Error())
 		return false, "", 0, err
 	}
+	if err := e.checkDirectWriteLocked(author); err != nil {
+		return false, "", 0, err
+	}
 	next := e.Committed.Clone()
 	if mutate != nil {
 		if err := mutate(&next); err != nil {
@@ -34,13 +37,13 @@ func (e *Engine) GNMIApply(author string, mutate func(*config.Config) error, com
 	}
 	next.EnsureDefaults()
 	next.Normalize()
-	if err := next.Validate(); err != nil {
+	if err := e.validateCommitLocked(next); err != nil {
 		msg := fmt.Sprintf("configuration check failed: %v", err)
 		e.appendAuditLocked(author, "commit", "error", "gNMI set: "+msg)
 		return false, "", 0, fmt.Errorf("%s", msg)
 	}
 	currentHash := candidateHashLocked(e.Committed)
-	if sameConfig(e.Committed, next) && e.Pending == nil {
+	if sameConfig(e.Committed, next) {
 		e.appendAuditLocked(author, "commit", "ok", "gNMI set no changes")
 		if err := e.persistLocked(); err != nil {
 			e.Logger.Printf("persist gNMI audit: %v", err)
@@ -48,6 +51,7 @@ func (e *Engine) GNMIApply(author string, mutate func(*config.Config) error, com
 		return false, currentHash, e.currentRevisionLocked(), nil
 	}
 	previousActive := e.activeConfigLocked()
+	e.resolveConfigDNS(&next, previousActive.DNSResolved)
 	if err := e.applyWithRestore(next, previousActive); err != nil {
 		e.appendAuditLocked(author, "commit", "error", "gNMI set: "+err.Error())
 		return false, "", 0, err
@@ -55,11 +59,6 @@ func (e *Engine) GNMIApply(author string, mutate func(*config.Config) error, com
 	e.Committed = next.Clone()
 	e.externalIdentities = map[string]externalIdentity{}
 	e.Candidate = next.Clone()
-	if e.timer != nil {
-		e.timer.Stop()
-		e.timer = nil
-	}
-	e.Pending = nil
 	e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
 	e.configureTelemetryLocked()
 	e.syncRuntimeLocked()

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run as root on a dedicated Linux test VM. Arguments: plugin .so, Go test binary.
+# Run as root on a dedicated Linux test VM. Arguments: plugin .so, Go test binary
+# (or the arca-firewalld executable with VPP_TEST_MANAGEMENT=1).
 set -euo pipefail
 [[ $# == 2 && $EUID == 0 ]] || { echo "usage: sudo $0 PLUGIN TEST_BINARY" >&2; exit 2; }
 if [[ ${ARCA_PRIVATE_PID:-} != 1 || $$ != 1 ]]; then
@@ -155,6 +156,17 @@ for i in 1 2; do
 done
 export ARCA_TEST_TRAFFIC_DIR="$dir" ARCA_TEST_VPP_DIR="$dir"
 export ARCA_TEST_VPP_PID="$pid"
+if [[ ${VPP_TEST_MANAGEMENT:-0} == 1 ]]; then
+  [[ $VPP_TEST_BRIDGE == 0 && $VPP_TEST_VLAN == 0 ]] || exit 2
+  ip link set lo up
+  mkdir -p /run/vpp
+  ln -s "$dir/api.sock" /run/vpp/api.sock
+  ln -s "$dir/cli.sock" /run/vpp/cli.sock
+  if [[ -d /etc/arca-firewall ]]; then mount -t tmpfs tmpfs /etc/arca-firewall; fi
+  if [[ -d /var/lib/arca-firewall ]]; then mount -t tmpfs tmpfs /var/lib/arca-firewall; fi
+  python3 "$(dirname "$(realpath "$0")")/management-live.py" "$2"
+  exit
+fi
 if [[ -n ${VPP_TEST_SHARED_PAIR:-} ]]; then
   [[ $VPP_TEST_BRIDGE == 0 ]] || exit 2
   python3 "$(dirname "$(realpath "$0")")/vpp-shared-pair.py" "$VPP_TEST_SHARED_PAIR"

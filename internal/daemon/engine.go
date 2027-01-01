@@ -792,17 +792,6 @@ func (e *Engine) GetDatastore(name string) (config.Config, error) {
 	}
 }
 
-// GetDatastoreForEdit returns the candidate for a partial edit after checking
-// the shared configuration lock.
-func (e *Engine) GetDatastoreForEdit(owner string) (config.Config, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if err := e.checkLockLocked(owner); err != nil {
-		return config.Config{}, err
-	}
-	return e.Candidate.Clone(), nil
-}
-
 // AcquireLock takes the shared configuration lock for owner.
 func (e *Engine) AcquireLock(owner string) error {
 	e.mu.Lock()
@@ -881,6 +870,34 @@ func (e *Engine) SetCandidate(owner string, cfg config.Config) error {
 	if err := e.checkLockLocked(owner); err != nil {
 		return err
 	}
+	if err := e.checkPendingEditLocked(); err != nil {
+		return err
+	}
+	return e.setCandidateLocked(cfg)
+}
+
+// EditCandidateAs keeps NETCONF read-modify-write under one lock. A concurrent
+// edit must not disappear between reading the base and storing the merged tree.
+func (e *Engine) EditCandidateAs(owner, author string, edit func(config.Config) (config.Config, error)) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.authorizeLocked(author, "set"); err != nil {
+		return err
+	}
+	if err := e.checkLockLocked(owner); err != nil {
+		return err
+	}
+	if err := e.checkPendingEditLocked(); err != nil {
+		return err
+	}
+	cfg, err := edit(e.Candidate.Clone())
+	if err != nil {
+		return err
+	}
+	return e.setCandidateLocked(cfg)
+}
+
+func (e *Engine) setCandidateLocked(cfg config.Config) error {
 	cfg.EnsureDefaults()
 	cfg.Normalize()
 	if err := cfg.Validate(); err != nil {
@@ -894,7 +911,17 @@ func (e *Engine) SetCandidate(owner string, cfg config.Config) error {
 func (e *Engine) ValidateCandidate() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.Candidate.Validate()
+	return e.validateCommitLocked(e.Candidate)
+}
+
+func (e *Engine) validateCommitLocked(cfg config.Config) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if err := e.validateInlineEvaluatorLocked(cfg); err != nil {
+		return err
+	}
+	return e.validatePKILocked(cfg)
 }
 
 // Commit applies and commits the candidate configuration.
@@ -953,6 +980,9 @@ func (e *Engine) DiscardCandidate(owner string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := e.checkLockLocked(owner); err != nil {
+		return err
+	}
+	if err := e.checkPendingEditLocked(); err != nil {
 		return err
 	}
 	e.Candidate = e.Committed.Clone()
@@ -1181,6 +1211,9 @@ func (e *Engine) RestoreForAuthor(owner, author, content string) (string, error)
 		e.appendAuditLocked(author, "restore", "error", err.Error())
 		return "", err
 	}
+	if err := e.checkPendingEditLocked(); err != nil {
+		return "", err
+	}
 	var bundle backupBundle
 	if err := json.Unmarshal([]byte(content), &bundle); err != nil {
 		return "", fmt.Errorf("parse backup: %w", err)
@@ -1218,10 +1251,11 @@ func (e *Engine) RestoreForAuthor(owner, author, content string) (string, error)
 	if !checksumOK {
 		return "", fmt.Errorf("backup checksum mismatch")
 	}
-	if err := cfg.Validate(); err != nil {
+	if err := e.validateCommitLocked(cfg); err != nil {
 		return "", fmt.Errorf("backup configuration invalid: %w", err)
 	}
 	previousActive := e.activeConfigLocked()
+	e.resolveConfigDNS(&cfg, previousActive.DNSResolved)
 	if err := e.applyWithRestore(cfg, previousActive); err != nil {
 		return "", err
 	}
@@ -1580,6 +1614,9 @@ func (e *Engine) LoadForAuthor(owner, author, line, content string) (string, err
 		e.appendAuditLocked(author, "load", "error", err.Error())
 		return "", err
 	}
+	if err := e.checkPendingEditLocked(); err != nil {
+		return "", err
+	}
 	var next config.Config
 	switch action {
 	case "set", "merge":
@@ -1668,6 +1705,12 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 		}
 		e.appendAuditLocked(author, action, outcome, detail)
 	}()
+	switch action {
+	case "set", "delete", "activate", "deactivate", "insert", "rename":
+		if err := e.checkPendingEditLocked(); err != nil {
+			return "", err
+		}
+	}
 	switch tokens[0] {
 	case "help":
 		return helpText, nil
@@ -3406,6 +3449,13 @@ func (e *Engine) validateInlineEvaluatorLocked(cfg config.Config) error {
 	return nil
 }
 
+func (e *Engine) checkPendingEditLocked() error {
+	if e.Pending != nil {
+		return fmt.Errorf("configuration conflict: confirmed commit pending; confirm or roll back first")
+	}
+	return nil
+}
+
 func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 	comment := ""
 	if len(tokens) >= 2 {
@@ -3415,6 +3465,11 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		}
 		tokens = append([]string(nil), tokens...)
 		tokens[1] = sub
+		if sub == "confirmed" {
+			if err := e.checkPendingEditLocked(); err != nil {
+				return "", err
+			}
+		}
 		switch sub {
 		case "and-quit":
 			if len(tokens) != 2 {
@@ -3436,13 +3491,7 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		if len(tokens) > 3 {
 			return "", fmt.Errorf("usage: commit check [detail]")
 		}
-		if err := e.Candidate.Validate(); err != nil {
-			return "", fmt.Errorf("configuration check failed: %w", err)
-		}
-		if err := e.validateInlineEvaluatorLocked(e.Candidate); err != nil {
-			return "", fmt.Errorf("configuration check failed: %w", err)
-		}
-		if err := e.validatePKILocked(e.Candidate); err != nil {
+		if err := e.validateCommitLocked(e.Candidate); err != nil {
 			return "", fmt.Errorf("configuration check failed: %w", err)
 		}
 		if len(tokens) == 3 && tokens[2] == "detail" {
@@ -3482,13 +3531,7 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 				return "", fmt.Errorf("commit confirmed minutes must be a positive integer")
 			}
 		}
-		if err := e.Candidate.Validate(); err != nil {
-			return "", fmt.Errorf("configuration check failed: %w", err)
-		}
-		if err := e.validateInlineEvaluatorLocked(e.Candidate); err != nil {
-			return "", fmt.Errorf("configuration check failed: %w", err)
-		}
-		if err := e.validatePKILocked(e.Candidate); err != nil {
+		if err := e.validateCommitLocked(e.Candidate); err != nil {
 			return "", fmt.Errorf("configuration check failed: %w", err)
 		}
 		previousActive := e.activeConfigLocked()
@@ -3519,13 +3562,7 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 	if len(tokens) != 1 {
 		return "", fmt.Errorf("usage: commit | commit check | commit confirmed [minutes]")
 	}
-	if err := e.Candidate.Validate(); err != nil {
-		return "", fmt.Errorf("configuration check failed: %w", err)
-	}
-	if err := e.validateInlineEvaluatorLocked(e.Candidate); err != nil {
-		return "", fmt.Errorf("configuration check failed: %w", err)
-	}
-	if err := e.validatePKILocked(e.Candidate); err != nil {
+	if err := e.validateCommitLocked(e.Candidate); err != nil {
 		return "", fmt.Errorf("configuration check failed: %w", err)
 	}
 	previousActive := e.activeConfigLocked()
@@ -3559,6 +3596,11 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 }
 
 func (e *Engine) rollbackCommandLocked(tokens []string) (string, error) {
+	if len(tokens) > 1 {
+		if err := e.checkPendingEditLocked(); err != nil {
+			return "", err
+		}
+	}
 	if len(tokens) == 2 && strings.EqualFold(tokens[1], "rescue") {
 		return e.rescueRollbackLocked()
 	}

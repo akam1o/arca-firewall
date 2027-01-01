@@ -77,7 +77,7 @@ func (e *Engine) RESTValidate(author string, cfg config.Config) (restapi.Validat
 	if changed {
 		res.Diff = redactSecrets(config.Diff(e.Committed, cfg))
 	}
-	if err := cfg.Validate(); err != nil {
+	if err := e.validateCommitLocked(cfg); err != nil {
 		res.Valid = false
 		res.Error = err.Error()
 		e.appendAuditLocked(author, "validate", "error", "REST validate: "+err.Error())
@@ -86,6 +86,24 @@ func (e *Engine) RESTValidate(author string, cfg config.Config) (restapi.Validat
 	res.Valid = true
 	e.appendAuditLocked(author, "validate", "ok", "REST validate")
 	return res, nil
+}
+
+// Direct writes replace both datastores. They never own a candidate session.
+// Hold e.mu through the check, mutation and apply.
+func (e *Engine) checkDirectWriteLocked(author string) error {
+	err := e.checkPendingEditLocked()
+	if err == nil {
+		switch {
+		case e.lockOwner != "":
+			err = fmt.Errorf("configuration conflict: configuration is locked by %s", e.lockOwner)
+		case !sameConfig(e.Committed, e.Candidate):
+			err = fmt.Errorf("configuration conflict: uncommitted candidate changes")
+		}
+	}
+	if err != nil {
+		e.appendAuditLocked(author, "commit", "error", err.Error())
+	}
+	return err
 }
 
 // RESTApply idempotently applies a full configuration for the REST API. If the
@@ -106,12 +124,15 @@ func (e *Engine) RESTApply(author string, cfg config.Config, comment string) (re
 		e.appendAuditLocked(author, "commit", "error", err.Error())
 		return restapi.ApplyResult{}, err
 	}
-	if err := cfg.Validate(); err != nil {
+	if err := e.validateCommitLocked(cfg); err != nil {
 		msg := fmt.Sprintf("configuration check failed: %v", err)
 		e.appendAuditLocked(author, "commit", "error", "REST apply: "+msg)
 		return restapi.ApplyResult{}, fmt.Errorf("%s", msg)
 	}
-	if sameConfig(e.Committed, cfg) && e.Pending == nil {
+	if err := e.checkDirectWriteLocked(author); err != nil {
+		return restapi.ApplyResult{}, err
+	}
+	if sameConfig(e.Committed, cfg) {
 		hash := candidateHashLocked(cfg)
 		e.appendAuditLocked(author, "commit", "ok", "REST apply no changes")
 		if err := e.persistLocked(); err != nil {
@@ -124,6 +145,7 @@ func (e *Engine) RESTApply(author string, cfg config.Config, comment string) (re
 	}
 	diff := redactSecrets(config.Diff(e.Committed, cfg))
 	previousActive := e.activeConfigLocked()
+	e.resolveConfigDNS(&cfg, previousActive.DNSResolved)
 	if err := e.applyWithRestore(cfg, previousActive); err != nil {
 		e.appendAuditLocked(author, "commit", "error", "REST apply: "+err.Error())
 		return restapi.ApplyResult{}, err
@@ -131,11 +153,6 @@ func (e *Engine) RESTApply(author string, cfg config.Config, comment string) (re
 	e.Committed = cfg.Clone()
 	e.externalIdentities = map[string]externalIdentity{}
 	e.Candidate = cfg.Clone()
-	if e.timer != nil {
-		e.timer.Stop()
-		e.timer = nil
-	}
-	e.Pending = nil
 	e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
 	e.configureTelemetryLocked()
 	e.syncRuntimeLocked()
@@ -197,6 +214,9 @@ func (e *Engine) RESTPartialApply(author, expectedHash string, mutate func(*conf
 		e.appendAuditLocked(author, "commit", "error", err.Error())
 		return restapi.ApplyResult{}, err
 	}
+	if err := e.checkDirectWriteLocked(author); err != nil {
+		return restapi.ApplyResult{}, err
+	}
 	currentHash := candidateHashLocked(e.Committed)
 	if expectedHash != "" && expectedHash != currentHash {
 		err := fmt.Errorf("configuration conflict: expected hash %s, current hash %s", expectedHash, currentHash)
@@ -212,12 +232,12 @@ func (e *Engine) RESTPartialApply(author, expectedHash string, mutate func(*conf
 	}
 	next.EnsureDefaults()
 	next.Normalize()
-	if err := next.Validate(); err != nil {
+	if err := e.validateCommitLocked(next); err != nil {
 		msg := fmt.Sprintf("configuration check failed: %v", err)
 		e.appendAuditLocked(author, "commit", "error", "REST partial apply: "+msg)
 		return restapi.ApplyResult{}, fmt.Errorf("%s", msg)
 	}
-	if sameConfig(e.Committed, next) && e.Pending == nil {
+	if sameConfig(e.Committed, next) {
 		e.appendAuditLocked(author, "commit", "ok", "REST partial apply no changes")
 		if err := e.persistLocked(); err != nil {
 			e.Logger.Printf("persist REST audit: %v", err)
@@ -229,6 +249,7 @@ func (e *Engine) RESTPartialApply(author, expectedHash string, mutate func(*conf
 	}
 	diff := redactSecrets(config.Diff(e.Committed, next))
 	previousActive := e.activeConfigLocked()
+	e.resolveConfigDNS(&next, previousActive.DNSResolved)
 	if err := e.applyWithRestore(next, previousActive); err != nil {
 		e.appendAuditLocked(author, "commit", "error", "REST partial apply: "+err.Error())
 		return restapi.ApplyResult{}, err
@@ -236,11 +257,6 @@ func (e *Engine) RESTPartialApply(author, expectedHash string, mutate func(*conf
 	e.Committed = next.Clone()
 	e.externalIdentities = map[string]externalIdentity{}
 	e.Candidate = next.Clone()
-	if e.timer != nil {
-		e.timer.Stop()
-		e.timer = nil
-	}
-	e.Pending = nil
 	e.lastDynamicSig = dynamicSignature(e.activeConfigLocked(), e.now())
 	e.configureTelemetryLocked()
 	e.syncRuntimeLocked()

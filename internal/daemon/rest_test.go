@@ -97,6 +97,12 @@ func TestRESTApplyIdempotentInvalidAndFailureSafe(t *testing.T) {
 	// Valid update applies and appends a revision.
 	next := e.Committed.Clone()
 	next.Hostname = "rest-applied"
+	if _, err := e.RESTApply("admin", next, "terraform apply"); err == nil || !strings.Contains(err.Error(), "uncommitted") {
+		t.Fatalf("expected conflict with candidate-only: %v", err)
+	}
+	if err := e.DiscardCandidate("test"); err != nil {
+		t.Fatal(err)
+	}
 	res, err = e.RESTApply("admin", next, "terraform apply")
 	if err != nil {
 		t.Fatal(err)

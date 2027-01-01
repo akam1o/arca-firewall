@@ -35,8 +35,16 @@ type fakeEngine struct {
 func newFakeEngine(c config.Config) *fakeEngine {
 	return &fakeEngine{running: c.Clone(), candidate: c.Clone()}
 }
-func (f *fakeEngine) GetDatastoreForEdit(owner string) (config.Config, error) {
-	return f.GetDatastore("candidate")
+func (f *fakeEngine) EditCandidateAs(owner, author string, edit func(config.Config) (config.Config, error)) error {
+	base, err := f.GetDatastore("candidate")
+	if err != nil {
+		return err
+	}
+	cfg, err := edit(base)
+	if err != nil {
+		return err
+	}
+	return f.SetCandidate(owner, cfg)
 }
 func (f *fakeEngine) GetDatastore(name string) (config.Config, error) {
 	f.mu.Lock()

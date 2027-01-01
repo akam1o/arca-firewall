@@ -10,7 +10,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${1:-${VERSION:-0.49.3}}"
+VERSION="${1:-${VERSION:-0.49.4}}"
 DEB_VERSION="$VERSION"
 if [[ -n ${DEBIAN_MAJOR:-} ]]; then
   [[ $DEBIAN_MAJOR =~ ^[0-9]+$ ]] || exit 2

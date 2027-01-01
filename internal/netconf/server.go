@@ -30,8 +30,7 @@ const BaseNamespace = "urn:ietf:params:xml:ns:netconf:base:1.0"
 // Engine is the daemon interface used by the NETCONF server.
 type Engine interface {
 	GetDatastore(name string) (config.Config, error)
-	GetDatastoreForEdit(owner string) (config.Config, error)
-	SetCandidate(owner string, cfg config.Config) error
+	EditCandidateAs(owner, author string, edit func(config.Config) (config.Config, error)) error
 	ValidateCandidate() error
 	Commit(owner string) error
 	CommitConfirmed(owner string, minutes int) error
@@ -570,34 +569,25 @@ func (s *Server) handleRPC(owner, user, msg string) (string, bool) {
 		if defaultOp != "" && defaultOp != "merge" && defaultOp != "replace" && defaultOp != "none" {
 			return rpcError(id, "protocol", "bad-element", "unsupported default-operation "+req.EditConfig.DefaultOperation), false
 		}
-		var cfg config.Config
 		partial := HasPartialOperations(raw) || (defaultOp != "" && defaultOp != "replace")
-		if partial {
-			base, err := s.engine.GetDatastoreForEdit(owner)
-			if err != nil {
-				return rpcOpError(id, err), false
+		err = s.engine.EditCandidateAs(owner, user, func(base config.Config) (config.Config, error) {
+			if partial {
+				return ApplyPartialEdit(base, []byte(raw), defaultOp)
 			}
-			cfg, err = ApplyPartialEdit(base, []byte(raw), defaultOp)
-			if err != nil {
-				s.engine.RecordAudit(user, "set", "netconf edit-config", err)
-				if strings.Contains(err.Error(), "locked by") {
-					return rpcError(id, "protocol", "lock-denied", err.Error()), false
-				}
-				if strings.Contains(err.Error(), "conflict") {
-					return rpcError(id, "application", "data-exists", err.Error()), false
-				}
-				return rpcError(id, "application", "invalid-value", err.Error()), false
-			}
-		} else {
 			var xcfg XMLConfig
 			if err := xml.Unmarshal([]byte(raw), &xcfg); err != nil {
-				s.engine.RecordAudit(user, "set", "netconf edit-config", err)
-				return rpcError(id, "application", "invalid-value", err.Error()), false
+				return config.Config{}, err
 			}
-			cfg = ConfigFromXML(xcfg)
-		}
-		if err := s.engine.SetCandidate(owner, cfg); err != nil {
+			return ConfigFromXML(xcfg), nil
+		})
+		if err != nil {
 			s.engine.RecordAudit(user, "set", "netconf edit-config", err)
+			if strings.Contains(err.Error(), "configuration conflict:") {
+				return rpcOpError(id, err), false
+			}
+			if strings.Contains(err.Error(), "conflict") && partial {
+				return rpcError(id, "application", "data-exists", err.Error()), false
+			}
 			if strings.Contains(err.Error(), "locked by") {
 				return rpcError(id, "protocol", "lock-denied", err.Error()), false
 			}

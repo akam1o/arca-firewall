@@ -460,6 +460,12 @@ func (s *Server) Set(ctx context.Context, req *gnmi.SetRequest) (*gnmi.SetRespon
 		return nil
 	}, "gNMI set")
 	if err != nil {
+		if strings.Contains(err.Error(), "permission denied") {
+			return nil, status.Error(codes.PermissionDenied, err.Error())
+		}
+		if strings.Contains(err.Error(), "configuration conflict") {
+			return nil, status.Error(codes.Aborted, err.Error())
+		}
 		if strings.Contains(err.Error(), "configuration check failed") || strings.Contains(err.Error(), "parse") || strings.Contains(err.Error(), "unsupported") || strings.Contains(err.Error(), "must") {
 			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
