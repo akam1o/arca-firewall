@@ -47,6 +47,9 @@ jobs:
       matrix:
         debian: [bookworm, trixie]
     container: debian:${{ matrix.debian }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Install VPP 26.10 and build tools
         shell: bash

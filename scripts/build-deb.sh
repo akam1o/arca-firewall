@@ -45,9 +45,9 @@ mkdir -p "$STAGE/DEBIAN" \
   "$STAGE/usr/share/doc/arca-firewall" \
   "$STAGE/etc/arca-firewall"
 
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GO" build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$STAGE/usr/bin/arca-firewalld" "$ROOT/cmd/arca-firewalld"
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GO" build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$STAGE/usr/bin/arcafwctl" "$ROOT/cmd/arcafwctl"
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GO" build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$STAGE/usr/bin/arcafw-witness" "$ROOT/cmd/arcafw-witness"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GO" build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$STAGE/usr/bin/arca-firewalld" "$ROOT/cmd/arca-firewalld"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GO" build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$STAGE/usr/bin/arcafwctl" "$ROOT/cmd/arcafwctl"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GO" build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$STAGE/usr/bin/arcafw-witness" "$ROOT/cmd/arcafw-witness"
 install -m755 "$PLUGIN_SO" "$STAGE/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so"
 install -m755 "$ROOT/packaging/scripts/arca-firewall-vpp-ifaces.sh" "$STAGE/usr/lib/arca-firewall/vpp-ifaces.sh"
 install -m644 "$ROOT/packaging/systemd/arca-firewalld.service" "$STAGE/usr/lib/systemd/system/arca-firewalld.service"
