@@ -149,6 +149,14 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### IPS 初回パケット保持の VPP 統合（v0.48.23）
+
+- IPv4／IPv6 のルーティング／ブリッジ検査経路が上限付きバッファの保存／解放／回収を
+  行う初回パケットゲートを呼び、許可判定で元のワーカーから一度だけ転送再開するように
+  しました。
+- ルーティング／ブリッジ IPv4／IPv6 の UDP／TCP SYN パイプラインテストとプラグイン
+  ソースフックテストを追加し、文書とバージョンを 0.48.23 に更新しました。
+
 ### 読み取り専用 VPP Binary API の実接続（v0.48.22）
 
 - CMake に `arca_fw.api` 生成と `arca_fw_api_handlers.c` コンパイルを統合し
@@ -1060,7 +1068,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.22_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.23_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

@@ -205,6 +205,11 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## VPP first-packet gate (v0.48.23)
+
+- Routed/bridged IPv4/IPv6 paths call `ips_first_packet_gate` with bounded
+  first-packet store/release/reclaim accounting and original-worker resumption.
+
 ## Live read-only VPP Binary API build (v0.48.22)
 
 - CMake generates `arca_fw.api` bindings and compiles read-only API handlers;

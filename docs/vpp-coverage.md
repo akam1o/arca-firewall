@@ -92,6 +92,12 @@ defines the baseline measurement procedure for VPP worker counts 0, 1, 2 and 4.
   `arca_fw.c` includes `arca_fw_modules.h` while remaining a single translation
   unit for ABI compatibility.
 
+## VPP first-packet buffering integration (v0.48.23)
+
+- Routed and bridged IPv4/IPv6 inspection paths use `ips_first_packet_gate` and
+  bounded first-packet buffer accounting; Go pipeline tests cover allow/deny
+  exactly-once behavior across all four path types.
+
 ## Baseline conditions
 
 The proposed benchmark targets and measurement conditions are defined in

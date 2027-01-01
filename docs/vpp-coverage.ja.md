@@ -81,6 +81,12 @@
   バッファ所有を [vpp-modules.ja.md](vpp-modules.ja.md) に文書化し、`arca_fw.c` は
   ABI 互換のため単一翻訳単位を維持しつつ `arca_fw_modules.h` を読み込みます。
 
+## VPP 初回パケット保持の統合（v0.48.23）
+
+- ルーティング／ブリッジの IPv4／IPv6 検査経路が `ips_first_packet_gate` と上限付き
+  初回パケットバッファ集計を使用し、Go パイプラインテストが 4 経路の許可／拒否の
+  一度だけ動作を確認します。
+
 ## 基準値取得条件
 
 目標性能と測定条件は [ROADMAP.ja.md](../ROADMAP.ja.md) と

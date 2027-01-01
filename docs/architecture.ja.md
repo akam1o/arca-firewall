@@ -185,6 +185,11 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## VPP 初回パケットゲート（v0.48.23）
+
+- ルーティング／ブリッジ IPv4／IPv6 経路が上限付き初回パケット保存／解放／回収を
+  行う `ips_first_packet_gate` を呼び、元ワーカーで転送を再開します。
+
 ## 読み取り専用 VPP Binary API ビルド統合（v0.48.22）
 
 - CMake が `arca_fw.api` バインディングを生成して読み取り専用 API ハンドラをコンパイルし、

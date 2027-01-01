@@ -168,6 +168,14 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### First-packet buffering in VPP for IPS (v0.48.23)
+
+- Routed and bridged IPv4/IPv6 inspection paths now call the first-packet gate
+  with bounded buffer store/release/reclaim accounting and original-worker
+  exactly-once resumption on allowed verdicts.
+- Added routed/bridged IPv4/IPv6 UDP/TCP SYN pipeline tests and plugin
+  source-hook tests; updated docs and version to 0.48.23.
+
 ### Live read-only VPP Binary API (v0.48.22)
 
 - Integrated `arca_fw.api` generation and `arca_fw_api_handlers.c` compilation
@@ -1151,7 +1159,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.22_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.23_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

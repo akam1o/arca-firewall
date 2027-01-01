@@ -264,6 +264,20 @@ arca-fw# commit
   with zero workers never invokes the evaluator synchronously and saturates into
   failure policy.
 
+## VPP first-packet buffering integration (v0.48.23)
+
+- All four routed/bridged IPv4/IPv6 inspection paths call
+  `ips_first_packet_gate`, which uses the async verdict cache/queue and bounded
+  first-packet buffer accounting (`ips_buffer_store`,
+  `ips_buffer_release_allowed`, `ips_buffer_reclaim`, `ips_buffer_resumed`).
+  Allowed cached verdicts resume the held packet on the original worker exactly
+  once; denied/pending packets are not forwarded.
+- Go pipeline tests cover routed/bridged IPv4/IPv6 UDP datagram and initial TCP
+  SYN allow/deny combinations (exactly-once delivery or never-delivered),
+  saturation/timeout reclamation and reload stale-verdict invalidation.
+- Live L4 VPP buffer retention/reinjection validation remains lab-gated; source
+  hook tests verify the gate across all four paths and bounded buffer hooks.
+
 ## Inspection failure handling
 
 In `ips` mode the daemon monitors whether the configured EVE log can be opened,
