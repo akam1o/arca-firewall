@@ -329,6 +329,7 @@ typedef struct {
 } arca_event_t;
 
 typedef struct {
+  CLIB_CACHE_LINE_ALIGN_MARK (cacheline0);
   clib_spinlock_t lock;
   arca_session_t *sessions;
   int max_sessions;
@@ -346,6 +347,14 @@ typedef struct {
   u32 cleanup_cursor;
   u32 last_cleanup;
 } arca_shard_t;
+
+typedef struct {
+  CLIB_CACHE_LINE_ALIGN_MARK (cacheline0);
+  u64 dp_packets;
+  u64 lock_acquisitions;
+  u64 lock_waits;
+  u64 lock_wait_us;
+} arca_worker_stats_t;
 
 typedef struct {
   u32 ip;
@@ -407,6 +416,8 @@ typedef struct {
 
   arca_block_t blocks[ARCA_MAX_BLOCKS];
   arca_flow_block_t flow_blocks[ARCA_MAX_FLOW_BLOCKS];
+  u32 n_blocks_active;
+  u32 n_flow_blocks_active;
   u8 inspection_drop;
   char inline_socket[256];
   u32 inline_timeout_ms;
@@ -422,6 +433,7 @@ typedef struct {
   u64 lock_acquisitions;
   u64 lock_waits;
   u64 lock_wait_us;
+  arca_worker_stats_t worker_stats[ARCA_MAX_WORKERS];
   u64 ips_buffer_drops;
   u64 ips_buffer_expired;
   u64 ips_buffer_cleared;
@@ -583,6 +595,8 @@ prefix_match (const u8 *a, const u8 *b, u8 prefix)
 static int
 block_lookup (u8 family, const u8 *ip)
 {
+  if (__atomic_load_n (&fw_main.n_blocks_active, __ATOMIC_RELAXED) == 0)
+    return 0;
   for (int i = 0; i < ARCA_MAX_BLOCKS; i++) {
     arca_block_t *b = &fw_main.blocks[i];
     if (b->used && b->family == family && prefix_match (b->addr, ip, b->prefix))
@@ -667,6 +681,7 @@ block_add (const char *text)
   }
   fw_main.blocks[free_idx] = nb;
   fw_main.blocks[free_idx].used = 1;
+  __atomic_add_fetch (&fw_main.n_blocks_active, 1, __ATOMIC_RELAXED);
   unlock_all_shards ();
   return 0;
 }
@@ -682,6 +697,8 @@ block_del (const char *text)
     arca_block_t *b = &fw_main.blocks[i];
     if (b->used && block_same (b, &nb)) {
       b->used = 0;
+      if (fw_main.n_blocks_active > 0)
+        __atomic_sub_fetch (&fw_main.n_blocks_active, 1, __ATOMIC_RELAXED);
       break;
     }
   }
@@ -694,6 +711,7 @@ block_clear (void)
 {
   lock_all_shards ();
   memset (fw_main.blocks, 0, sizeof (fw_main.blocks));
+  __atomic_store_n (&fw_main.n_blocks_active, 0, __ATOMIC_RELAXED);
   unlock_all_shards ();
 }
 
@@ -730,6 +748,8 @@ show_blocks (vlib_main_t *vm)
 static int
 flow_block_lookup (u8 family, u8 proto, const u8 *src, const u8 *dst, u16 sport, u16 dport)
 {
+  if (__atomic_load_n (&fw_main.n_flow_blocks_active, __ATOMIC_RELAXED) == 0)
+    return 0;
   int len = family == 6 ? 16 : 4;
   for (int i = 0; i < ARCA_MAX_FLOW_BLOCKS; i++) {
     arca_flow_block_t *b = &fw_main.flow_blocks[i];
@@ -789,6 +809,7 @@ flow_block_add (const char *proto_text, const char *src_text, u16 sport,
   }
   fw_main.flow_blocks[free_idx] = nb;
   fw_main.flow_blocks[free_idx].used = 1;
+  __atomic_add_fetch (&fw_main.n_flow_blocks_active, 1, __ATOMIC_RELAXED);
   unlock_all_shards ();
   return 0;
 }
@@ -798,6 +819,7 @@ flow_block_clear (void)
 {
   lock_all_shards ();
   memset (fw_main.flow_blocks, 0, sizeof (fw_main.flow_blocks));
+  __atomic_store_n (&fw_main.n_flow_blocks_active, 0, __ATOMIC_RELAXED);
   unlock_all_shards ();
 }
 
@@ -1194,13 +1216,41 @@ hash_lookup (const arca_key_t *k, u64 *value)
     return 0;
   clib_bihash_kv_40_8_t kv;
   key_to_kv (k, &kv);
-  u32 stripe = hash_stripe (k);
-  clib_spinlock_lock (&fw_main.hash_locks[stripe]);
+  /* VPP bihash supports concurrent lock-free readers; hash_add/hash_del
+     serialize writers per stripe under hash_locks[stripe]. */
   int found = clib_bihash_search_40_8 (&fw_main.session_hash, &kv, &kv) == 0;
   if (found)
     *value = kv.value;
-  clib_spinlock_unlock (&fw_main.hash_locks[stripe]);
   return found;
+}
+
+static int
+fw_owner_shard_hint4 (u32 rx, u32 src, u32 dst, u16 sport, u16 dport, u8 proto,
+                      const u8 *src_b, const u8 *dst_b)
+{
+  u16 vrf = rx < ARCA_MAX_IFACES ? __atomic_load_n (&fw_main.vrf_by_iface[rx], __ATOMIC_RELAXED) : 0;
+  arca_key_t hk;
+  make_key4 (src, dst, sport, dport, proto, vrf, &hk);
+  u64 hval = 0;
+  int owner_sh = -1, sidx = -1;
+  u32 gen = 0;
+  if (hash_lookup (&hk, &hval) && unpack_session_val (hval, &owner_sh, &sidx, &gen))
+    return owner_sh;
+  return (int) shard_for_packet (4, proto, src_b, dst_b, sport, dport);
+}
+
+static int
+fw_owner_shard_hint6 (u32 rx, const u8 *src, const u8 *dst, u16 sport, u16 dport, u8 proto)
+{
+  u16 vrf = rx < ARCA_MAX_IFACES ? __atomic_load_n (&fw_main.vrf_by_iface[rx], __ATOMIC_RELAXED) : 0;
+  arca_key_t hk;
+  make_key6 (src, dst, sport, dport, proto, vrf, &hk);
+  u64 hval = 0;
+  int owner_sh = -1, sidx = -1;
+  u32 gen = 0;
+  if (hash_lookup (&hk, &hval) && unpack_session_val (hval, &owner_sh, &sidx, &gen))
+    return owner_sh;
+  return (int) shard_for_packet (6, proto, src, dst, sport, dport);
 }
 
 static void
@@ -1737,18 +1787,48 @@ inline_verdict_allow (u8 family, u8 proto, const u8 *src, const u8 *dst,
 }
 
 static void
+fw_collect_worker_stats (u64 *packets, u64 *lock_acq, u64 *lock_waits, u64 *lock_wait_us)
+{
+  u64 p = __atomic_load_n (&fw_main.dp_packets, __ATOMIC_RELAXED);
+  u64 a = __atomic_load_n (&fw_main.lock_acquisitions, __ATOMIC_RELAXED);
+  u64 w = __atomic_load_n (&fw_main.lock_waits, __ATOMIC_RELAXED);
+  u64 u = __atomic_load_n (&fw_main.lock_wait_us, __ATOMIC_RELAXED);
+  for (u32 wi = 0; wi < ARCA_MAX_WORKERS; wi++) {
+    p += __atomic_load_n (&fw_main.worker_stats[wi].dp_packets, __ATOMIC_RELAXED);
+    a += __atomic_load_n (&fw_main.worker_stats[wi].lock_acquisitions, __ATOMIC_RELAXED);
+    w += __atomic_load_n (&fw_main.worker_stats[wi].lock_waits, __ATOMIC_RELAXED);
+    u += __atomic_load_n (&fw_main.worker_stats[wi].lock_wait_us, __ATOMIC_RELAXED);
+  }
+  if (packets)
+    *packets = p;
+  if (lock_acq)
+    *lock_acq = a;
+  if (lock_waits)
+    *lock_waits = w;
+  if (lock_wait_us)
+    *lock_wait_us = u;
+}
+
+static void
 fw_shard_lock_timed (vlib_main_t *vm, arca_shard_t *sh)
 {
+  u32 widx = vlib_get_thread_index ();
+  if (widx >= ARCA_MAX_WORKERS)
+    widx = 0;
+  arca_worker_stats_t *ws = &fw_main.worker_stats[widx];
+  if (clib_spinlock_trylock (&sh->lock)) {
+    ws->lock_acquisitions++;
+    return;
+  }
   f64 t0 = vlib_time_now (vm);
   clib_spinlock_lock (&sh->lock);
   f64 t1 = vlib_time_now (vm);
-  __atomic_add_fetch (&fw_main.lock_acquisitions, 1, __ATOMIC_RELAXED);
+  ws->lock_acquisitions++;
+  ws->lock_waits++;
   if (t1 > t0) {
     u64 us = (u64) ((t1 - t0) * 1000000.0);
-    if (us > 0) {
-      __atomic_add_fetch (&fw_main.lock_waits, 1, __ATOMIC_RELAXED);
-      __atomic_add_fetch (&fw_main.lock_wait_us, us, __ATOMIC_RELAXED);
-    }
+    if (us > 0)
+      ws->lock_wait_us += us;
   }
 }
 
@@ -3122,17 +3202,22 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
 {
   u32 n = frame->n_vectors;
   u32 *from = vlib_frame_vector_args (frame);
-  u16 *nexts = clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
+  u16 nexts_buf[VLIB_FRAME_SIZE];
+  u16 *nexts = n <= VLIB_FRAME_SIZE ? nexts_buf : clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
   u32 now = arca_now ();
+  {
+    u32 widx = vlib_get_thread_index ();
+    if (widx >= ARCA_MAX_WORKERS)
+      widx = 0;
+    fw_main.worker_stats[widx].dp_packets += n;
+  }
   for (u32 i = 0; i < n; i++) {
-    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
-    __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
-    {
-      u32 widx = vlib_get_thread_index ();
-      if (widx >= ARCA_MAX_WORKERS)
-        widx = 0;
-      __atomic_add_fetch (&fw_main.worker_packets[widx], 1, __ATOMIC_RELAXED);
+    if (i + 2 < n) {
+      vlib_buffer_t *pb = vlib_get_buffer (vm, from[i + 2]);
+      vlib_prefetch_buffer_header (pb, LOAD);
+      vlib_prefetch_buffer_data (pb, LOAD);
     }
+    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     vnet_feature_next_u16 (&nexts[i], b);
     ip6_header_t *ip6;
     u8 proto, src[16], dst[16];
@@ -3145,7 +3230,7 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
       nexts[i] = 0;
       continue;
     }
-    int shard = (int) shard_for_packet (6, proto, src, dst, sport, dport);
+    int shard = fw_owner_shard_hint6 (vnet_buffer (b)->sw_if_index[VLIB_RX], src, dst, sport, dport, proto);
     arca_shard_t *sh = &fw_main.shards[shard];
     fw_shard_lock_timed (vm, sh);
     if (sh->last_cleanup != now)
@@ -3217,7 +3302,8 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
     clib_spinlock_unlock (&sh->lock);
   }
   vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
-  clib_mem_free (nexts);
+  if (nexts != nexts_buf)
+    clib_mem_free (nexts);
   return n;
 }
 
@@ -3231,17 +3317,22 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
 {
   u32 n = frame->n_vectors;
   u32 *from = vlib_frame_vector_args (frame);
-  u16 *nexts = clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
+  u16 nexts_buf[VLIB_FRAME_SIZE];
+  u16 *nexts = n <= VLIB_FRAME_SIZE ? nexts_buf : clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
   u32 now = arca_now ();
+  {
+    u32 widx = vlib_get_thread_index ();
+    if (widx >= ARCA_MAX_WORKERS)
+      widx = 0;
+    fw_main.worker_stats[widx].dp_packets += n;
+  }
   for (u32 i = 0; i < n; i++) {
-    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
-    __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
-    {
-      u32 widx = vlib_get_thread_index ();
-      if (widx >= ARCA_MAX_WORKERS)
-        widx = 0;
-      __atomic_add_fetch (&fw_main.worker_packets[widx], 1, __ATOMIC_RELAXED);
+    if (i + 2 < n) {
+      vlib_buffer_t *pb = vlib_get_buffer (vm, from[i + 2]);
+      vlib_prefetch_buffer_header (pb, LOAD);
+      vlib_prefetch_buffer_data (pb, LOAD);
     }
+    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
@@ -3265,7 +3356,7 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     if ((proto == 50 || (proto == 17 && (sport == 4500 || dport == 4500))) &&
         is_local_ipsec (6, src, dst))
       continue; /* locally terminated/encapsulated IPv6 IPsec or ESP-in-UDP */
-    int shard = (int) shard_for_packet (6, proto, src, dst, sport, dport);
+    int shard = fw_owner_shard_hint6 (rx, src, dst, sport, dport, proto);
     arca_shard_t *sh = &fw_main.shards[shard];
     fw_shard_lock_timed (vm, sh);
     if (sh->last_cleanup != now)
@@ -3446,7 +3537,8 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     clib_spinlock_unlock (&sh->lock);
   }
   vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
-  clib_mem_free (nexts);
+  if (nexts != nexts_buf)
+    clib_mem_free (nexts);
   return n;
 }
 
@@ -3839,17 +3931,22 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
 {
   u32 n = frame->n_vectors;
   u32 *from = vlib_frame_vector_args (frame);
-  u16 *nexts = clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
+  u16 nexts_buf[VLIB_FRAME_SIZE];
+  u16 *nexts = n <= VLIB_FRAME_SIZE ? nexts_buf : clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
   u32 now = arca_now ();
+  {
+    u32 widx = vlib_get_thread_index ();
+    if (widx >= ARCA_MAX_WORKERS)
+      widx = 0;
+    fw_main.worker_stats[widx].dp_packets += n;
+  }
   for (u32 i = 0; i < n; i++) {
-    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
-    __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
-    {
-      u32 widx = vlib_get_thread_index ();
-      if (widx >= ARCA_MAX_WORKERS)
-        widx = 0;
-      __atomic_add_fetch (&fw_main.worker_packets[widx], 1, __ATOMIC_RELAXED);
+    if (i + 2 < n) {
+      vlib_buffer_t *pb = vlib_get_buffer (vm, from[i + 2]);
+      vlib_prefetch_buffer_header (pb, LOAD);
+      vlib_prefetch_buffer_data (pb, LOAD);
     }
+    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     vnet_feature_next_u16 (&nexts[i], b);
     ip4_header_t *ip4;
     u8 proto;
@@ -3868,7 +3965,7 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
       nexts[i] = 0;
       continue;
     }
-    int shard = (int) shard_for_packet (4, proto, src_b, dst_b, sport, dport);
+    int shard = fw_owner_shard_hint4 (vnet_buffer (b)->sw_if_index[VLIB_RX], src, dst, sport, dport, proto, src_b, dst_b);
     arca_shard_t *sh = &fw_main.shards[shard];
     fw_shard_lock_timed (vm, sh);
     if (fw_main.lease_active && now > fw_main.lease_until) {
@@ -4002,7 +4099,8 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
     clib_spinlock_unlock (&sh->lock);
   }
   vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
-  clib_mem_free (nexts);
+  if (nexts != nexts_buf)
+    clib_mem_free (nexts);
   return n;
 }
 
@@ -4016,17 +4114,22 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
 {
   u32 n = frame->n_vectors;
   u32 *from = vlib_frame_vector_args (frame);
-  u16 *nexts = clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
+  u16 nexts_buf[VLIB_FRAME_SIZE];
+  u16 *nexts = n <= VLIB_FRAME_SIZE ? nexts_buf : clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
   u32 now = arca_now ();
+  {
+    u32 widx = vlib_get_thread_index ();
+    if (widx >= ARCA_MAX_WORKERS)
+      widx = 0;
+    fw_main.worker_stats[widx].dp_packets += n;
+  }
   for (u32 i = 0; i < n; i++) {
-    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
-    __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
-    {
-      u32 widx = vlib_get_thread_index ();
-      if (widx >= ARCA_MAX_WORKERS)
-        widx = 0;
-      __atomic_add_fetch (&fw_main.worker_packets[widx], 1, __ATOMIC_RELAXED);
+    if (i + 2 < n) {
+      vlib_buffer_t *pb = vlib_get_buffer (vm, from[i + 2]);
+      vlib_prefetch_buffer_header (pb, LOAD);
+      vlib_prefetch_buffer_data (pb, LOAD);
     }
+    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
@@ -4052,7 +4155,7 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
     if ((proto == 50 || (proto == 17 && (cur_sport == 4500 || cur_dport == 4500))) &&
         is_local_ipsec (4, ipsec_src_b, ipsec_dst_b))
       continue;
-    int shard = (int) shard_for_packet (4, proto, ipsec_src_b, ipsec_dst_b, cur_sport, cur_dport);
+    int shard = fw_owner_shard_hint4 (rx, cur_src, cur_dst, cur_sport, cur_dport, proto, ipsec_src_b, ipsec_dst_b);
     arca_shard_t *sh = &fw_main.shards[shard];
     fw_shard_lock_timed (vm, sh);
     if (fw_main.lease_active && now > fw_main.lease_until) {
@@ -4296,7 +4399,8 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
     clib_spinlock_unlock (&sh->lock);
   }
   vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
-  clib_mem_free (nexts);
+  if (nexts != nexts_buf)
+    clib_mem_free (nexts);
   return n;
 }
 
@@ -4370,17 +4474,22 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
 {
   u32 n = frame->n_vectors;
   u32 *from = vlib_frame_vector_args (frame);
-  u16 *nexts = clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
+  u16 nexts_buf[VLIB_FRAME_SIZE];
+  u16 *nexts = n <= VLIB_FRAME_SIZE ? nexts_buf : clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
   u32 now = arca_now ();
+  {
+    u32 widx = vlib_get_thread_index ();
+    if (widx >= ARCA_MAX_WORKERS)
+      widx = 0;
+    fw_main.worker_stats[widx].dp_packets += n;
+  }
   for (u32 i = 0; i < n; i++) {
-    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
-    __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
-    {
-      u32 widx = vlib_get_thread_index ();
-      if (widx >= ARCA_MAX_WORKERS)
-        widx = 0;
-      __atomic_add_fetch (&fw_main.worker_packets[widx], 1, __ATOMIC_RELAXED);
+    if (i + 2 < n) {
+      vlib_buffer_t *pb = vlib_get_buffer (vm, from[i + 2]);
+      vlib_prefetch_buffer_header (pb, LOAD);
+      vlib_prefetch_buffer_data (pb, LOAD);
     }
+    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
@@ -4406,7 +4515,7 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
     u8 src_b[4], dst_b[4];
     u32_to_bytes (src, src_b);
     u32_to_bytes (dst, dst_b);
-    int shard = (int) shard_for_packet (4, proto, src_b, dst_b, sport, dport);
+    int shard = fw_owner_shard_hint4 (rx, src, dst, sport, dport, proto, src_b, dst_b);
     arca_shard_t *sh = &fw_main.shards[shard];
     fw_shard_lock_timed (vm, sh);
     if (fw_main.lease_active && now > fw_main.lease_until) {
@@ -4552,7 +4661,8 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
     clib_spinlock_unlock (&sh->lock);
   }
   vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
-  clib_mem_free (nexts);
+  if (nexts != nexts_buf)
+    clib_mem_free (nexts);
   return n;
 }
 
@@ -4561,17 +4671,22 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
 {
   u32 n = frame->n_vectors;
   u32 *from = vlib_frame_vector_args (frame);
-  u16 *nexts = clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
+  u16 nexts_buf[VLIB_FRAME_SIZE];
+  u16 *nexts = n <= VLIB_FRAME_SIZE ? nexts_buf : clib_mem_alloc (VLIB_BUFFER_ENQUEUE_MIN_SIZE (n) * sizeof (u16));
   u32 now = arca_now ();
+  {
+    u32 widx = vlib_get_thread_index ();
+    if (widx >= ARCA_MAX_WORKERS)
+      widx = 0;
+    fw_main.worker_stats[widx].dp_packets += n;
+  }
   for (u32 i = 0; i < n; i++) {
-    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
-    __atomic_add_fetch (&fw_main.dp_packets, 1, __ATOMIC_RELAXED);
-    {
-      u32 widx = vlib_get_thread_index ();
-      if (widx >= ARCA_MAX_WORKERS)
-        widx = 0;
-      __atomic_add_fetch (&fw_main.worker_packets[widx], 1, __ATOMIC_RELAXED);
+    if (i + 2 < n) {
+      vlib_buffer_t *pb = vlib_get_buffer (vm, from[i + 2]);
+      vlib_prefetch_buffer_header (pb, LOAD);
+      vlib_prefetch_buffer_data (pb, LOAD);
     }
+    vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
@@ -4596,7 +4711,7 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
     if (proto == 58 && ((icmp_type >= 1 && icmp_type <= 4) ||
                         (icmp_type >= 133 && icmp_type <= 136)))
       continue; /* allow ICMPv6 errors and ND (RS/RA/NS/NA) for transparent bridging */
-    int shard = (int) shard_for_packet (6, proto, src, dst, sport, dport);
+    int shard = fw_owner_shard_hint6 (rx, src, dst, sport, dport, proto);
     arca_shard_t *sh = &fw_main.shards[shard];
     fw_shard_lock_timed (vm, sh);
     if (fw_main.lease_active && now > fw_main.lease_until) {
@@ -4744,7 +4859,8 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
     clib_spinlock_unlock (&sh->lock);
   }
   vlib_buffer_enqueue_to_next (vm, node, from, nexts, n);
-  clib_mem_free (nexts);
+  if (nexts != nexts_buf)
+    clib_mem_free (nexts);
   return n;
 }
 
@@ -4804,7 +4920,9 @@ arca_fw_api_snapshot_stats (arca_fw_api_stats_snapshot_t *out)
   memset (out, 0, sizeof (*out));
   out->workers = vlib_num_workers ();
   out->shards = ARCA_NUM_SHARDS;
-  out->packets = __atomic_load_n (&fw_main.dp_packets, __ATOMIC_RELAXED);
+  u64 dp_pkts = 0;
+  fw_collect_worker_stats (&dp_pkts, NULL, NULL, NULL);
+  out->packets = dp_pkts;
   out->sessions = (unsigned long long) __atomic_load_n (&fw_main.active_sessions, __ATOMIC_RELAXED);
   out->drops = __atomic_load_n (&fw_main.default_drops, __ATOMIC_RELAXED) +
                __atomic_load_n (&fw_main.session_limit_drops, __ATOMIC_RELAXED) +
@@ -5547,12 +5665,14 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   }
   if (unformat (input, "show datapath")) {
     u32 workers = vlib_num_workers ();
+    u64 dp_pkts = 0, lock_acq = 0, lock_waits = 0, lock_wait_us = 0;
+    fw_collect_worker_stats (&dp_pkts, &lock_acq, &lock_waits, &lock_wait_us);
     vlib_cli_output (vm, "DATAPATH workers=%u shards=%d packets=%llu lock_acquisitions=%llu lock_waits=%llu lock_wait_us=%llu inline_checks=%llu inline_allows=%llu inline_drops=%llu inline_failures=%llu inline_timeouts=%llu inline_queue_drops=%llu",
                      workers, ARCA_NUM_SHARDS,
-                     (unsigned long long) __atomic_load_n (&fw_main.dp_packets, __ATOMIC_RELAXED),
-                     (unsigned long long) __atomic_load_n (&fw_main.lock_acquisitions, __ATOMIC_RELAXED),
-                     (unsigned long long) __atomic_load_n (&fw_main.lock_waits, __ATOMIC_RELAXED),
-                     (unsigned long long) __atomic_load_n (&fw_main.lock_wait_us, __ATOMIC_RELAXED),
+                     (unsigned long long) dp_pkts,
+                     (unsigned long long) lock_acq,
+                     (unsigned long long) lock_waits,
+                     (unsigned long long) lock_wait_us,
                      (unsigned long long) __atomic_load_n (&fw_main.inline_checks, __ATOMIC_RELAXED),
                      (unsigned long long) __atomic_load_n (&fw_main.inline_allows, __ATOMIC_RELAXED),
                      (unsigned long long) __atomic_load_n (&fw_main.inline_drops, __ATOMIC_RELAXED),
@@ -5560,7 +5680,8 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
                      (unsigned long long) __atomic_load_n (&fw_main.inline_timeouts, __ATOMIC_RELAXED),
                      (unsigned long long) __atomic_load_n (&fw_main.inline_queue_drops, __ATOMIC_RELAXED));
     for (u32 wi = 0; wi < ARCA_MAX_WORKERS; wi++) {
-      u64 wp = __atomic_load_n (&fw_main.worker_packets[wi], __ATOMIC_RELAXED);
+      u64 wp = __atomic_load_n (&fw_main.worker_packets[wi], __ATOMIC_RELAXED) +
+               __atomic_load_n (&fw_main.worker_stats[wi].dp_packets, __ATOMIC_RELAXED);
       if (wp > 0)
         vlib_cli_output (vm, "WORKER %u packets=%llu", wi, (unsigned long long) wp);
     }

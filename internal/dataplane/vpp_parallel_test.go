@@ -65,3 +65,40 @@ func TestParallelQoSPerClassLocksPluginHooks(t *testing.T) {
 		t.Error("qos_apply still takes global qos_lock")
 	}
 }
+
+func TestVPPFastPathLockContentionAndPerWorkerOptimizations(t *testing.T) {
+	data, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	for _, want := range []string{
+		"CLIB_CACHE_LINE_ALIGN_MARK (cacheline0)",
+		"arca_worker_stats_t",
+		"fw_collect_worker_stats",
+		"clib_spinlock_trylock (&sh->lock)",
+		"u16 nexts_buf[VLIB_FRAME_SIZE]",
+		"vlib_prefetch_buffer_header (pb, LOAD)",
+		"vlib_prefetch_buffer_data (pb, LOAD)",
+		"fw_owner_shard_hint4",
+		"fw_owner_shard_hint6",
+		"n_blocks_active",
+		"n_flow_blocks_active",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("vpp-plugin/arca_fw.c missing fast-path optimization %q", want)
+		}
+	}
+	// hash_lookup must use VPP bihash lock-free search without taking hash_locks.
+	start := strings.Index(src, "hash_lookup (const arca_key_t *k, u64 *value)")
+	if start < 0 {
+		t.Fatal("hash_lookup not found")
+	}
+	end := strings.Index(src[start:], "\n}\n")
+	if end < 0 {
+		t.Fatal("hash_lookup end not found")
+	}
+	if strings.Contains(src[start:start+end], "clib_spinlock_lock") {
+		t.Error("hash_lookup should be lock-free via clib_bihash_search_40_8")
+	}
+}
