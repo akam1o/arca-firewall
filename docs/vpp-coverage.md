@@ -65,6 +65,13 @@ defines the baseline measurement procedure for VPP worker counts 0, 1, 2 and 4.
   output lacks a throughput/measurement value; missing VPP remains `SKIP`/
   not-run for host-independent validation.
 
+## Read-only VPP Binary API (v0.48.16)
+
+- Added `VPPBinaryReader`/`VPPBinaryMonitor`/`CompareVPPBinaryWithCLI` and
+  `CLIStatsFromVPPOutput` for read-only binary API stats/session comparison
+  with VPP CLI, including reconnect-on-restart handling; see
+  [vpp-binary-api.md](vpp-binary-api.md).
+
 ## Baseline conditions
 
 The proposed benchmark targets and measurement conditions are defined in

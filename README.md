@@ -168,6 +168,16 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Read-only VPP Binary API (v0.48.16)
+
+- Added read-only `VPPBinaryReader`/`VPPBinaryMonitor` adapter with reconnect
+  on read failure, binary-vs-CLI stats/session comparison (including content
+  mismatch detection when counts match) and CLI snapshot conversion.
+- Added tests for equivalence, concurrent bulk reads with simulated forwarding
+  and reconnect after simulated VPP restart; added
+  `scripts/vpp-binary-api-validation.sh` (`SKIP` without GoVPP/VPP) and docs;
+  version bumped to 0.48.16.
+
 ### Data-plane monitoring and benchmarks (v0.48.15)
 
 - Added `vppctl arca-fw show datapath` reporting workers vs session shards,
@@ -1087,7 +1097,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.15_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.16_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

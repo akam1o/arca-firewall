@@ -57,6 +57,13 @@
   測定値がない場合に `FAIL`（非ゼロ終了）とし、VPP がない場合は `SKIP`／未実施のまま
   とします。
 
+## 読み取り専用 VPP Binary API（v0.48.16）
+
+- VPP CLI との統計／セッション比較、再起動時再接続のための
+  `VPPBinaryReader`／`VPPBinaryMonitor`／`CompareVPPBinaryWithCLI`／
+  `CLIStatsFromVPPOutput` を追加しました。[vpp-binary-api.ja.md](vpp-binary-api.ja.md)
+  を参照してください。
+
 ## 基準値取得条件
 
 目標性能と測定条件は [ROADMAP.ja.md](../ROADMAP.ja.md) と

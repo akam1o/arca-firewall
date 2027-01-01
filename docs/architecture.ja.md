@@ -185,6 +185,12 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## 読み取り専用 VPP Binary API（v0.48.16）
+
+- `VPPBinaryReader`／`VPPBinaryMonitor` は読み取り専用のバイナリ API 統計／セッション
+  取得と再起動時再接続を管理し、`CompareVPPBinaryWithCLI` と
+  `CLIStatsFromVPPOutput` がバイナリ結果を VPP CLI スナップショットと比較します。
+
 ## データプレーン監視とベンチマーク（v0.48.15）
 
 - VPP プラグインの `show datapath` はワーカー数、シャード数、パケット数、ロック待ち

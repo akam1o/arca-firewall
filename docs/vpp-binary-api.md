@@ -1,0 +1,34 @@
+# Read-only VPP Binary API (v0.48.16)
+
+English | [日本語](vpp-binary-api.ja.md)
+
+v0.48.16 adds a read-only VPP binary API abstraction so statistics and sessions
+can be retrieved through a GoVPP-backed reader and compared with the VPP CLI
+snapshots used by arca-firewall.
+
+## Adapter and monitor
+
+- `dataplane.VPPBinaryReader` defines read-only `Stats(ctx)` and
+  `Sessions(ctx)` operations plus `Close()`. A GoVPP-backed implementation can
+  be injected without changing the data plane or configuration engine.
+- `dataplane.VPPBinaryMonitor` owns a reader created by
+  `VPPBinaryFactory`, serializes bulk reads, counts read errors and reconnects
+  once (closing the old reader and creating a new one) when a read fails, which
+  models VPP restart/socket replacement.
+- `CompareVPPBinaryWithCLI` compares binary stats (`Workers`, `Shards`,
+  `Packets`, `Drops`, `Sessions`) and normalized session lists against CLI
+  results. Session comparison checks content, not just counts.
+- `CLIStatsFromVPPOutput` derives comparable stats/sessions from
+  `arca-fw show datapath`, `show rules` and `show sessions` output.
+
+## Verification and limitations
+
+- Tests verify binary/CLI equivalence (including mismatch detection when counts
+  match but session content differs), concurrent bulk reads alongside a
+  simulated forwarding loop, and reconnection after a simulated VPP restart
+  (old reader closed, new reader created, reconnect/error counters updated).
+- `scripts/vpp-binary-api-validation.sh` checks for the GoVPP module and a VPP
+  API socket; it prints `SKIP` on hosts without GoVPP/VPP. The GoVPP module is
+  not vendored in this repository, so the actual GoVPP adapter must be supplied
+  by the lab/integration build; the local v0.48.16 validation host has neither
+  GoVPP nor a running VPP.

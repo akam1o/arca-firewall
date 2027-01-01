@@ -205,6 +205,12 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Read-only VPP Binary API (v0.48.16)
+
+- `VPPBinaryReader`/`VPPBinaryMonitor` manage read-only binary API stats and
+  session reads with reconnect-on-restart; `CompareVPPBinaryWithCLI` and
+  `CLIStatsFromVPPOutput` compare binary results with VPP CLI snapshots.
+
 ## Data-plane monitoring and benchmarks (v0.48.15)
 
 - VPP plugin `show datapath` reports worker count, shard count, packet count,
