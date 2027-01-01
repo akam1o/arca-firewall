@@ -185,6 +185,15 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## セッション・NAT・QoS の並列処理（v0.48.10）
+
+- セッションインデックス操作はフローキーで選択する 64 本のストライプ `hash_locks`、
+  NAT ポート所有は IP／プロトコル／VRF で選択する 64 本の `nat_port_locks` と回転する
+  原子的割り当てヒントを使用します。
+- `qos_enabled` により QoS 未設定時はパケット経路と `qos_apply` で分類／ロックを省略し、
+  有効時は `qos_lock` 共有のクラス別トークンバケットでワーカー間の合計レートを維持します。
+  並行設定更新／統計参照テストがエンジン同期を確認します。
+
 ## 非同期 IPS 判定分離（v0.48.9）
 
 - VPP パケット経路は `inline_verdict_async` を呼び、キャッシュヒットは即時返却、

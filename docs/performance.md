@@ -101,6 +101,18 @@ numbers should be recorded on the same reference VM before claiming a speedup.
      the same conditions; new host numbers are not claimed from the local
      development host.
 
+## Parallel session, NAT and QoS processing (v0.48.10)
+
+- Session index operations use striped hash locks (64) instead of a single
+  global lock; NAT port ownership uses striped locks plus an atomic rotating
+  allocation hint; QoS classification/locking is skipped when QoS is disabled
+  and shared class token buckets preserve aggregate rates across workers when
+  enabled. Configuration reload still takes all shard locks in fixed order.
+- `internal/daemon/concurrency_test.go` exercises concurrent commits/rollbacks
+  with session, Suricata and Prometheus metric reads. Lab worker-count
+  measurements (0/1/2/4) are collected with `scripts/vpp-performance-baseline.sh`
+  on Debian/VPP hosts.
+
 ## Lab measurements
 
 Measured on Debian 13 amd64 with the v0.12.0 package and VPP 26.10:

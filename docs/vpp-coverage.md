@@ -1,4 +1,4 @@
-# VPP coverage and parallel performance baseline (v0.48.8)
+# VPP coverage and parallel performance baseline (v0.48.8, updated v0.48.10)
 
 English | [日本語](vpp-coverage.ja.md)
 
@@ -18,6 +18,22 @@ defines the baseline measurement procedure for VPP worker counts 0, 1, 2 and 4.
 | Configuration/CLI | `arca-fw load/update/show/...` | Main thread/CLI | `fw_main.lock`; reload locks all 64 shards in fixed order; `show rules` snapshots one shard at a time; `show sessions`/export per-shard locks | CLI operations pause packet processing while holding locks; `show sessions` may allocate/copy session arrays | Statistics reads can contend with commits; no per-shard counter CLI breakdown |
 | Shared state | `session_hash`, `nat_port_hash`, event log, dynamic blocks, QoS classes | Cross-worker shared plugin state | `hash_lock` (short), `nat_port_lock` (new SNAT), `event_lock`, `qos_lock`, `fw_main.lock` | Inline verdict socket I/O | QoS class token buckets are shared under `qos_lock`, preserving aggregate class rate across workers; disabled QoS currently still calls `qos_apply` (v0.48.10 optimizes) |
 | External services | Suricata EVE tailer/verdict server, DHCP/IPv6/RA runtime, PKI reload, FRR/routing | Go daemon control plane (not VPP worker) | Engine mutex; daemon socket RPC | EVE polling 500 ms; verdict Unix socket handled in daemon goroutine; DHCP/PKI/routing use Go runtime | VPP plugin does not embed Suricata, DHCP, RA or certificate management |
+
+## Parallel session, NAT and QoS processing (v0.48.10)
+
+- Session index lookups/add/delete use 64 striped `hash_locks` keyed by a hash of
+  the flow key instead of a single global `hash_lock`; different flows no longer
+  serialize on one lock.
+- NAT port ownership uses 64 striped `nat_port_locks` keyed by translated
+  IP/protocol/VRF plus an atomic rotating start hint, reducing contention for
+  different pools while preserving unique port allocation within a pool/VRF.
+- QoS classification/locking is bypassed when no classes/classifiers are
+  configured (`qos_enabled` flag checked before `qos_apply` and inside it). When
+  enabled, class token buckets remain shared under `qos_lock`, preserving
+  aggregate per-class rates across workers.
+- Configuration reload still acquires all shard locks in fixed order for a
+  consistent view; statistics reads use per-shard snapshots. Tests exercise
+  concurrent config commits/rollbacks and session/Suricata/metrics reads.
 
 ## Baseline conditions
 

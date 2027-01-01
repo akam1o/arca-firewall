@@ -168,6 +168,19 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Parallel session, NAT and QoS processing (v0.48.10)
+
+- Replaced global session hash locking with 64 striped hash locks keyed by flow
+  key, and NAT port ownership locking with striped locks keyed by translated
+  IP/protocol/VRF plus an atomic rotating allocation hint.
+- Bypassed QoS classification/locking when QoS is disabled (`qos_enabled` flag)
+  and kept shared class token buckets to preserve aggregate per-class rates
+  across workers when enabled.
+- Added plugin parallel-processing source-hook tests and concurrent
+  commit/rollback + session/Suricata/metrics read tests; updated English/Japanese
+  VPP coverage/performance, architecture, compatibility, README and roadmap docs;
+  version bumped to 0.48.10.
+
 ### Isolate IPS verdict waits from forwarding workers (v0.48.9)
 
 - Replaced blocking inline verdict socket I/O in VPP packet paths with a bounded
@@ -1030,7 +1043,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.9_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.10_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

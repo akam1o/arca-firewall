@@ -205,6 +205,16 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Parallel session/NAT/QoS processing (v0.48.10)
+
+- Session index operations use 64 striped hash locks (`hash_locks`) keyed by
+  flow key; NAT port ownership uses 64 striped `nat_port_locks` keyed by
+  IP/protocol/VRF and a rotating atomic allocation hint.
+- `qos_enabled` lets packet paths and `qos_apply` bypass classification/locking
+  when QoS is unconfigured; when enabled, shared class token buckets under
+  `qos_lock` preserve aggregate rates across workers. Concurrent config and
+  statistics read tests cover engine synchronization.
+
 ## Async IPS verdict isolation (v0.48.9)
 
 - VPP packet paths call `inline_verdict_async`: cache hit returns immediately,
