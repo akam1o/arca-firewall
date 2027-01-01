@@ -168,6 +168,14 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Parallel QoS (v0.48.14)
+
+- Separated QoS classification (lock-free on immutable config) from per-class
+  rate control with `qos_class_locks`, preserving aggregate class token-bucket
+  limits across workers while isolating unrelated classes.
+- Added concurrent Go QoS tests and plugin source-hook tests; updated docs and
+  version to 0.48.14.
+
 ### Policy/NAT lookup and incremental session expiry (v0.48.13)
 
 - Added per-zone-pair rule candidate index in the VPP plugin to narrow
@@ -1069,7 +1077,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.13_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.14_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

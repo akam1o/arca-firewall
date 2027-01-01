@@ -205,6 +205,13 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Parallel QoS (v0.48.14)
+
+- `qos_apply` classifies lock-free from immutable config and locks only the
+  selected class (`qos_class_locks[idx]`) for token-bucket police/rate and
+  counters; shared per-class buckets preserve aggregate rates across workers
+  while unrelated classes do not contend.
+
 ## Policy/NAT lookup and incremental expiry (v0.48.13)
 
 - VPP config load builds `pair_rule_head`/`rule_next` per-zone-pair candidate

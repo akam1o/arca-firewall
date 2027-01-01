@@ -127,6 +127,12 @@ numbers should be recorded on the same reference VM before claiming a speedup.
   remain equivalent after adding many non-matching rules; source-hook tests
   verify the rule index and incremental expiry hooks.
 
+## Parallel QoS (v0.48.14)
+
+- VPP QoS classification is lock-free and rate control uses per-class locks
+  (`qos_class_locks`), preserving shared aggregate class token buckets while
+  avoiding global QoS lock contention across unrelated classes.
+
 ## Lab measurements
 
 Measured on Debian 13 amd64 with the v0.12.0 package and VPP 26.10:

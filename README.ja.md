@@ -149,6 +149,13 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### QoS の並列化（v0.48.14）
+
+- QoS 分類（不変設定上でロックなし）とクラス別レート制御（`qos_class_locks`）を分離し、
+  ワーカー間の合計クラストークンバケット上限を維持しつつ無関係クラスを分離しました。
+- Go QoS 並行テストとプラグインソースフックテストを追加し、文書とバージョンを
+  0.48.14 に更新しました。
+
 ### ポリシー・NAT 検索とセッション期限管理（v0.48.13）
 
 - VPP プラグインにゾーンペア別ルール候補インデックスを追加し、ルール順序を維持しつつ
@@ -985,7 +992,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.13_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.14_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

@@ -185,6 +185,12 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## QoS の並列化（v0.48.14）
+
+- `qos_apply` は不変設定からロックなしで分類し、選択クラスのみ
+  `qos_class_locks[idx]` でトークンバケットのポリシング／レートとカウンタを保護します。
+  クラス別共有バケットでワーカー間の合計レートを維持し、無関係クラスは競合しません。
+
 ## ポリシー・NAT 検索と段階的期限回収（v0.48.13）
 
 - VPP 設定ロード時にゾーンペア別候補リスト `pair_rule_head`／`rule_next` を構築し、

@@ -41,6 +41,12 @@ defines the baseline measurement procedure for VPP worker counts 0, 1, 2 and 4.
   per-shard cleanup cursor reclaims expired sessions in bounded batches during
   packet processing.
 
+## Parallel QoS (v0.48.14)
+
+- Classification runs lock-free on immutable config; per-class spinlocks protect
+  token buckets/counters, preserving aggregate class rates across workers and
+  isolating unrelated classes.
+
 ## Baseline conditions
 
 The proposed benchmark targets and measurement conditions are defined in

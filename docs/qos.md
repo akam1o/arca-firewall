@@ -95,6 +95,21 @@ configuration without changing runtime state.
   preserves its original DSCP (0 or pre-marked). Existing congestion tests
   measure per-class throughput, drops and latency for the Go queue model.
 
+## Parallel QoS (v0.48.14)
+
+- VPP `qos_apply` separates classification from rate control: classification
+  reads immutable configuration without a global QoS lock (reload holds all
+  shard locks), DSCP rewriting is local, and each forwarding class has its own
+  `qos_class_locks[idx]` spinlock protecting token buckets and counters.
+  Aggregate per-class rates are preserved across workers because the token
+  bucket is shared per class; unrelated classes no longer contend on one global
+  lock.
+- `vppctl arca-fw show qos` snapshots counters per class under its class lock.
+- Tests cover concurrent Go engine classification/processing and verify
+  unrelated class throughput/drops are unaffected by another class's shaping;
+  plugin source-hook tests verify per-class locks and absence of global QoS
+  locking in `qos_apply`.
+
 ## Test coverage and limitations
 
 - `internal/qos` tests verify under congestion: bulk shaping near the configured
