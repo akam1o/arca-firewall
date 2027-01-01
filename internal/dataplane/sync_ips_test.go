@@ -152,3 +152,23 @@ func TestVerdictIndexingAndWorkerFailurePolicyPluginHooks(t *testing.T) {
 		t.Error("inline_verdict_async still falls back to synchronous socket I/O")
 	}
 }
+
+func TestFirstPacketBufferVPPLivePathHooks(t *testing.T) {
+	data, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	for _, want := range []string{
+		"ips_first_packet_gate", "ips_buffer_store", "ips_buffer_release_allowed",
+		"ips_buffer_reclaim", "ips_buffer_resumed",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("vpp plugin missing live first-packet buffer hook %q", want)
+		}
+	}
+	// All four routed/bridged IPv4/IPv6 inspection paths use the gate.
+	if n := strings.Count(src, "!ips_first_packet_gate (vm, b, "); n != 4 {
+		t.Errorf("expected 4 routed/bridged gate call sites, got %d", n)
+	}
+}

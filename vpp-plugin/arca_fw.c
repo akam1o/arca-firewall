@@ -400,6 +400,7 @@ typedef struct {
   u64 ips_buffer_drops;
   u64 ips_buffer_expired;
   u64 ips_buffer_cleared;
+  u64 ips_buffer_resumed;
   int ips_buffer_packets;
   arca_verdict_pending_t verdict_queue[ARCA_VERDICT_QUEUE_MAX];
   int verdict_q_head;
@@ -1946,6 +1947,47 @@ ips_buffer_account (int packets, int bytes)
 }
 
 static int
+ips_buffer_store (int packets, int bytes)
+{
+  return ips_buffer_account (packets, bytes);
+}
+
+static void
+ips_buffer_release_allowed (void)
+{
+  if (fw_main.ips_buffer_packets > 0)
+    fw_main.ips_buffer_packets--;
+  inline_counter_add (&fw_main.ips_buffer_resumed);
+}
+
+static void
+ips_buffer_reclaim (void)
+{
+  if (fw_main.ips_buffer_packets > 0)
+    fw_main.ips_buffer_packets = 0;
+  inline_counter_add (&fw_main.ips_buffer_expired);
+}
+
+/* Routed and bridged IPv4/IPv6 paths enter this gate. Pending flows retain the
+   first packet in the bounded buffer; an allowed cached verdict releases it on
+   the original worker exactly once, while denied/pending packets are not
+   forwarded. */
+static int
+ips_first_packet_gate (vlib_main_t *vm, vlib_buffer_t *b, u8 family, u8 proto,
+                       const u8 *src, const u8 *dst, u16 sport, u16 dport,
+                       u8 from_zone, u8 to_zone, const char *rule_key)
+{
+  int verdict = inline_verdict_async (family, proto, src, dst, sport, dport, from_zone, to_zone, rule_key);
+  if (verdict) {
+    ips_buffer_release_allowed ();
+    return 1;
+  }
+  int len = vlib_buffer_length_in_chain (vm, b);
+  (void) ips_buffer_store (1, len);
+  return 0;
+}
+
+static int
 cidr_set_equal (const arca_cidr_set_t *a, const arca_cidr_set_t *b)
 {
   if (a->any != b->any || a->none != b->none || a->count != b->count)
@@ -3174,7 +3216,7 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
       continue;
     }
     if (!s && rule->inspect &&
-        !inline_verdict_async (6, proto, src, dst, sport, dport, from_zone, to_zone, rule->key)) {
+        !ips_first_packet_gate (vm, b, 6, proto, src, dst, sport, dport, from_zone, to_zone, rule->key)) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
@@ -3961,7 +4003,7 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       continue;
     }
     if ((!s || s->pending) && rule->inspect &&
-        !inline_verdict_async (4, proto, p_src_b, p_dst_b, p_sport, p_dport, from_zone, to_zone, rule->key)) {
+        !ips_first_packet_gate (vm, b, 4, proto, p_src_b, p_dst_b, p_sport, p_dport, from_zone, to_zone, rule->key)) {
       if (s)
         fw_session_free (shard, sidx);
       nexts[i] = 0;
@@ -4294,7 +4336,7 @@ arca_fw_l2_ip4_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       continue;
     }
     if (!s && rule->inspect &&
-        !inline_verdict_async (4, proto, src_b, dst_b, sport, dport, from_zone, to_zone, rule->key)) {
+        !ips_first_packet_gate (vm, b, 4, proto, src_b, dst_b, sport, dport, from_zone, to_zone, rule->key)) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
@@ -4478,7 +4520,7 @@ arca_fw_l2_ip6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
       continue;
     }
     if (!s && rule->inspect &&
-        !inline_verdict_async (6, proto, src, dst, sport, dport, from_zone, to_zone, rule->key)) {
+        !ips_first_packet_gate (vm, b, 6, proto, src, dst, sport, dport, from_zone, to_zone, rule->key)) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
       continue;
