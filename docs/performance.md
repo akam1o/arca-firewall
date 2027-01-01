@@ -147,6 +147,12 @@ numbers should be recorded on the same reference VM before claiming a speedup.
   lock acquisitions (`lock_acquisitions`) and contended waits (`lock_waits`),
   allowing reconciliation with known traffic counts across nodes/shards.
 
+## Per-worker counters and diagnostics (v0.48.24)
+
+- VPP plugin reports per-worker packet observations (`WORKER <i> packets=<n>`)
+  and daemon exposes flow drop statistics and bounded traceoptions; Prometheus
+  exports `arca_firewall_vpp_worker_packets_total{worker="i"}`.
+
 ## Lab measurements
 
 Measured on Debian 13 amd64 with the v0.12.0 package and VPP 26.10:

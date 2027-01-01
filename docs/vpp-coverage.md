@@ -98,6 +98,12 @@ defines the baseline measurement procedure for VPP worker counts 0, 1, 2 and 4.
   bounded first-packet buffer accounting; Go pipeline tests cover allow/deny
   exactly-once behavior across all four path types.
 
+## Data-plane diagnostics (v0.48.24)
+
+- Added `show security flow drop-statistics`, bounded `security flow
+  traceoptions` and per-worker packet counters (`WORKER` lines in `show
+  datapath` and Prometheus); see [diagnostics.md](diagnostics.md).
+
 ## Baseline conditions
 
 The proposed benchmark targets and measurement conditions are defined in

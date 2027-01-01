@@ -87,6 +87,12 @@
   初回パケットバッファ集計を使用し、Go パイプラインテストが 4 経路の許可／拒否の
   一度だけ動作を確認します。
 
+## データプレーン診断（v0.48.24）
+
+- `show security flow drop-statistics`、上限付き `security flow traceoptions`、
+  ワーカー別パケットカウンタ（`show datapath` の `WORKER` 行と Prometheus）を追加しました。
+  [diagnostics.ja.md](diagnostics.ja.md) を参照してください。
+
 ## 基準値取得条件
 
 目標性能と測定条件は [ROADMAP.ja.md](../ROADMAP.ja.md) と

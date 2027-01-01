@@ -133,7 +133,9 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
-''- v0.48.23 integrates bounded first-packet gate accounting across routed and
+''- v0.48.24 adds flow drop statistics, bounded flow traceoptions and per-worker
+  counters; existing configuration/CLI behavior remains compatible.
+- v0.48.23 integrates bounded first-packet gate accounting across routed and
   bridged IPv4/IPv6 inspection paths; existing configuration remains compatible.
 - v0.48.22 integrates read-only API generation/handlers into CMake and adds
   QoS binary/CLI comparison helpers; existing configuration remains compatible.

@@ -133,6 +133,12 @@ v0.29 の数値を測定して記録してください。
   （`lock_acquisitions`）、競合待ち（`lock_waits`）を分離し、既知の通信数と
   ノード／シャードをまたいで照合できます。
 
+## ワーカー別カウンタと診断（v0.48.24）
+
+- VPP プラグインはワーカー別パケット観測数（`WORKER <i> packets=<n>`）を報告し、
+  デーモンはフロー破棄統計と上限付き traceoptions を提供、Prometheus は
+  `arca_firewall_vpp_worker_packets_total{worker="i"}` を公開します。
+
 ## ラボ測定結果
 
 Debian 13 amd64、v0.12.0 パッケージ、VPP 26.10 で測定しました。

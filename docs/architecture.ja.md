@@ -185,6 +185,13 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## データプレーン診断（v0.48.24）
+
+- `security flow traceoptions` はファイル／match／records／duration／max-size を制限し、
+  `show security flow drop-statistics` は破棄／NAT／ゾーン／ワーカーカウンタを表示します。
+  VPP プラグインはワーカー別パケット観測数を記録し `show datapath` と Prometheus で
+  公開します。
+
 ## VPP 初回パケットゲート（v0.48.23）
 
 - ルーティング／ブリッジ IPv4／IPv6 経路が上限付き初回パケット保存／解放／回収を

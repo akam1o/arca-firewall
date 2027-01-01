@@ -205,6 +205,13 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Data-plane diagnostics (v0.48.24)
+
+- `security flow traceoptions` bounds trace file/match/records/duration/max-size;
+  `show security flow drop-statistics` reports drop/NAT/zone/worker counters;
+  VPP plugin tracks per-worker packet observations exposed in `show datapath`
+  and Prometheus.
+
 ## VPP first-packet gate (v0.48.23)
 
 - Routed/bridged IPv4/IPv6 paths call `ips_first_packet_gate` with bounded
