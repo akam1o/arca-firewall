@@ -2,6 +2,8 @@
 
 English | [日本語](README.ja.md)
 
+[Management consistency: conflict handling and Debian 12/13 results](management-consistency.md)
+
 This index organizes all arca-firewall guides by task: installation,
 configuration, operations and recovery, automation, and reference. For current
 per-feature support status, evidence levels (L0–L6) and limitations, see the

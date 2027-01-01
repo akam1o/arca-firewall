@@ -2,6 +2,8 @@
 
 English | [日本語](gnmi.ja.md)
 
+Since v0.49.4, Set returns `Aborted` for [configuration conflicts](management-consistency.md) and `PermissionDenied` for RBAC denial. Read the current configuration again before retrying.
+
 v0.39 adds a gNMI server over gRPC for reading and updating the arca-firewall
 configuration using OpenConfig-style paths. It is enabled by `--gnmi-addr`
 (default `127.0.0.1:9339`; pass an empty value to disable) and uses the same

@@ -2,6 +2,8 @@
 
 [English](cli-consistency.md) | 日本語
 
+v0.49.4 以降の[確定待ち中の操作](management-consistency.ja.md)：`commit` で確定、引数なしの `rollback` で取り消します。確定待ち中の `rollback 0` は拒否されます。
+
 v0.48.4 では arca-router との共通 CLI 動作を記録し、階層移動、候補編集、設定の
 往復、ロールバックを検証します。ローカルの arca-router チェックアウトで共通 CLI
 テスト（`cmd/arca`: `TestInteractiveEditPaths`、`TestInteractiveCompletionAndHelp`、

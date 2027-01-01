@@ -2,6 +2,8 @@
 
 [English](README.md) | 日本語
 
+[管理経路間の整合性：競合の解消と Debian 12/13 の検証結果](management-consistency.ja.md)
+
 arca-firewall の全ガイドを、導入、設定、運用・復旧、自動化、リファレンスの 5 つの目的別に整理した索引である。機能ごとの現行サポート区分、検証区分（L0～L6）、制約は[機能対応表（v0.49.1）](feature-matrix.ja.md)に記載している。
 
 ## 最初に読む文書

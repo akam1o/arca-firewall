@@ -92,8 +92,10 @@ raw JSON config:
 - If applying a valid configuration fails in the data plane, the previous
   configuration is restored using the same fail-safe path as `commit`; the
   committed configuration and revision are not updated.
-- A valid changed update applies atomically, clears any pending confirmed
-  commit, records a revision with the authenticated username and comment, and
+- Since v0.49.4, a shared lock, uncommitted candidate edits or a pending confirmed
+  commit block direct writes (HTTP 409), including identical reapplication.
+  Resolve the [configuration conflict](management-consistency.md) before retrying.
+- A valid changed update applies atomically, records a revision with the authenticated username and comment, and
   returns `{"changed":true,"hash":"...","revision":N,"message":"configuration applied","diff":"..."}`
   (diff redacted).
 - Actions and failures are recorded in the audit log (`commit`/`validate`

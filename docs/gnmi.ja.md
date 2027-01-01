@@ -2,6 +2,8 @@
 
 [English](gnmi.md) | 日本語
 
+v0.49.4 以降、Set は[設定競合](management-consistency.ja.md)で `Aborted`、RBAC 拒否で `PermissionDenied` を返します。再試行前に現在の設定を再取得してください。
+
 v0.39 では、OpenConfig 風のパスで arca-firewall 設定を読み書きする gRPC 上の
 gNMI サーバを追加しました。`--gnmi-addr`（既定 `127.0.0.1:9339`、空で無効）で
 有効化し、外部認証設定時は gRPC API と共通の RBAC／認証サービスを使用します。

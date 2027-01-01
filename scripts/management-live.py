@@ -47,10 +47,19 @@ def rest(data=None, expected=200, user="admin"):
         return result
 
 
+def policy_hits():
+    rules = subprocess.check_output(["vppctl", "-s", root / "cli.sock", "arca-fw", "show", "rules"], text=True)
+    hits = {r[1]: int(r[2]) for r in map(str.split, rules.splitlines()) if r and r[0] == "RULE"}
+    return hits["trust|untrust|allow-web"], hits["trust|untrust|deny-dns"]
+
+
 def probe(label, want):
+    # Explicit deny increments the matched rule, not VPP's generic error counter.
+    before, fallback = policy_hits()
     count = int(subprocess.check_output([sys.executable, udp, "192.0.1.2", "192.0.2.2", "41000", label], timeout=5))
-    print(f"{label}: sent=1 received={count} expected={want}", flush=True)
-    if count != want:
+    after, other = policy_hits()
+    print(f"{label}: sent=1 received={count} first_hits={after-before} fallback_hits={other-fallback} expected_rx={want}", flush=True)
+    if count != want or other != fallback or (not want and after - before != 1):
         raise RuntimeError("unexpected UDP delivery")
 
 

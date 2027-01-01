@@ -172,7 +172,12 @@ plane decision and limitations, and
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
-### VPP and HA improvements (v0.49.3 candidate)
+### Management consistency (v0.49.4 candidate)
+
+- REST and gNMI writes now report conflicts while the shared lock is held, candidate edits exist or a confirmed commit is pending. See [conflict handling](docs/management-consistency.md) before retrying automation.
+- NETCONF partial edits are atomic. Management paths now share inline IPS evaluator and PKI validation.
+
+### VPP and HA improvements (v0.49.3)
 
 - Added GoVPP statistics and incremental synchronization, double-buffered configuration and IPS first-packet buffering and reinjection.
 - With VPP on Debian 12 and [TRex on a separate VM](docs/vpp-binary-api.md), V2 delivered all 11,520,000 packets across 12 trials at 128k and 256k pps, both with and without configuration changes.
@@ -1222,13 +1227,14 @@ Requirements:
 make test
 make build          # bin/arca-firewalld, bin/arcafwctl and bin/arcafw-witness (linux/amd64)
 make vpp-plugin     # build/vpp-plugin/vpp_plugins/arca_fw_plugin.so (on a host with VPP dev headers)
-make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP dev headers and dpkg-deb)
+DEBIAN_MAJOR=$(. /etc/os-release; echo "$VERSION_ID") make deb  # requires VPP dev headers and dpkg-deb
 ```
 
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.49.3_amd64.deb
+. /etc/os-release
+sudo dpkg -i "dist/arca-firewall_0.49.4-1.debian${VERSION_ID}_amd64.deb"
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

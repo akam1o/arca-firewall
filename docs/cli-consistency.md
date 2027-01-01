@@ -2,6 +2,8 @@
 
 English | [日本語](cli-consistency.ja.md)
 
+Since v0.49.4, [while confirmation is pending](management-consistency.md), use `commit` to confirm or plain `rollback` to cancel. `rollback 0` is rejected during this interval.
+
 v0.48.4 records the shared CLI behavior with arca-router and verifies
 navigation, candidate editing, configuration round trips and rollback. The
 shared arca-router CLI tests were run against the local arca-router checkout
