@@ -64,6 +64,17 @@
   `CLIStatsFromVPPOutput` を追加しました。[vpp-binary-api.ja.md](vpp-binary-api.ja.md)
   を参照してください。
 
+## データプレーン統計の精度（v0.48.19）
+
+- `show datapath` はパケット観測数とロック取得・競合を分離しました。`packets` は
+  各転送ノード（ルーティング IPv4／IPv6 の prerouting/postrouting、ブリッジ L2
+  IPv4／IPv6）でパケットごとに 1 回増え、`lock_acquisitions` はシャードロック取得
+  ごと、`lock_waits`／`lock_wait_us` は競合した取得のみを記録します。複数ノードを
+  通過する通信や所有シャード切替を含めてパケット数とロック数を照合できます。
+- Go の `DatapathStats`／`ParseVPPShowDatapath` と Prometheus は
+  `lock_acquisitions`／`arca_firewall_vpp_lock_acquisitions_total` を `packets`／
+  `lock_waits` と分けて公開し、テストは既知のパケット／ロック数を照合します。
+
 ## 基準値取得条件
 
 目標性能と測定条件は [ROADMAP.ja.md](../ROADMAP.ja.md) と

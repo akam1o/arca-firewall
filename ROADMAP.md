@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.48.18
+## Status at v0.48.19
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -45,6 +45,7 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - Read-only VPP binary API adapter adds stats/session comparison with CLI, reconnect-on-restart monitor, bulk-read/forwarding tests and a lab validation script; see [docs/vpp-binary-api.md](docs/vpp-binary-api.md) (v0.48.16).
 - IPS first-packet buffering and forwarding resumption combine async verdict queue with bounded buffer, exactly-once allow resumption, deny drop, reclamation and stale verdict invalidation on reload; see [docs/suricata.md](docs/suricata.md) (v0.48.17).
 - Live GoVPP integration adds read-only `arca_fw.api` definitions, handler skeleton and GoVPP-compatible RPC reader adapter with API/RPC/session tests; live VPP 26.10 GoVPP validation remains lab-gated; see [docs/vpp-binary-api.md](docs/vpp-binary-api.md) (v0.48.18).
+- Data-plane counter accuracy separates per-node packet observations from shard lock acquisitions/contention in `show datapath`, Go parser and Prometheus, with reconciliation tests; see [docs/vpp-coverage.md](docs/vpp-coverage.md) (v0.48.19).
 - Multi-WAN links with health probes and policy-based routing reroute new flows according to link health and ordered policies, update the main default route, retain per-WAN table routes for pinned sessions, and document established-session, return-path and SNAT behavior; see [docs/routing.md](docs/routing.md) (v0.34).
 - A transparent bridge firewall places zone-assigned VPP interfaces in L2 bridge domains without changing host addresses or gateways, enforces zone policies and stateful sessions on bridged IPv4/IPv6 traffic, keeps VLAN subinterfaces isolated per bridge domain, and passes ARP plus IPv6 ND/ICMPv6 errors; see [docs/network.md](docs/network.md) (v0.33).
 - A read-only SNMPv3/USM agent exposes identity, HA, session, drop, NAT and configuration counters matching CLI/Prometheus data; scoped, size-limited PCAP capture and sanitized support bundles (excluding secrets and captures by default) are available; see [docs/telemetry.md](docs/telemetry.md) (v0.32).
@@ -68,13 +69,12 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - The VPP plugin splits sessions, NAT port state, rule/NAT counters and zone/screen protection into 64 lock-protected shards, preserving bidirectional session ownership via a generation-checked global session index and unique SNAT ports via a global NAT-port ownership hash; configuration reloads/CLI acquire all shard locks in order and `show rules` aggregates shard counters; see [docs/performance.md](docs/performance.md) (v0.29).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.48.19
+## Proposed milestones from v0.48.20
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.48.19 | Data plane counter accuracy | Separate packet counts from lock acquisitions and contention. Reconcile per-worker forwarding and drop totals with known traffic counts, including packets crossing multiple nodes or shards. |
 | v0.48.20 | IPS verdict processing | Index cached verdicts and in-flight requests in VPP and suppress duplicate requests. Verify that verdict worker startup failure triggers the configured failure policy without falling back to synchronous I/O on forwarding workers. |
 | v0.48.21 | Modular VPP plugin | Incrementally separate packet processing, sessions, NAT, QoS, IPS, statistics and API handling. Document lock and buffer ownership. Compare decisions, translations and forwarding performance before and after the split. |
 | v0.49.0 | Automated builds and distribution | Run Go tests and race detection, build the VPP plugin and build and install Debian 12/13 packages in CI. Review licensing terms including dependencies and verify the GitHub Releases workflow with signatures, checksums, an SBOM and validation reports. |

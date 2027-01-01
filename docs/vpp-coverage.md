@@ -72,6 +72,19 @@ defines the baseline measurement procedure for VPP worker counts 0, 1, 2 and 4.
   with VPP CLI, including reconnect-on-restart handling; see
   [vpp-binary-api.md](vpp-binary-api.md).
 
+## Data-plane counter accuracy (v0.48.19)
+
+- `show datapath` now separates packet observations from lock acquisitions and
+  contention: `packets` increments once per packet per forwarding node (routed
+  IPv4/IPv6 prerouting/postrouting and bridged L2 IPv4/IPv6), while
+  `lock_acquisitions` increments per shard-lock acquisition and `lock_waits`/
+  `lock_wait_us` count only contended acquisitions. Packets crossing multiple
+  nodes or switching owner shards therefore have reconcilable packet vs lock
+  counts.
+- Go `DatapathStats`/`ParseVPPShowDatapath` and Prometheus expose
+  `lock_acquisitions`/`arca_firewall_vpp_lock_acquisitions_total` separately
+  from `packets` and `lock_waits`; tests reconcile known packet/lock counts.
+
 ## Baseline conditions
 
 The proposed benchmark targets and measurement conditions are defined in

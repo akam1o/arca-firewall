@@ -133,7 +133,9 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
-''- v0.48.18 adds read-only `arca_fw.api` definitions, handler skeleton and a
+''- v0.48.19 separates packet observations from lock acquisitions in monitoring
+  counters; existing configuration and CLI behavior remain compatible.
+- v0.48.18 adds read-only `arca_fw.api` definitions, handler skeleton and a
   GoVPP-compatible RPC reader adapter; existing configuration remains
   compatible.
 - v0.48.17 adds first-packet buffering/forwarding resumption pipeline and

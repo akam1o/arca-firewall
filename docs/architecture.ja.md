@@ -185,6 +185,11 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## データプレーン統計の精度（v0.48.19）
+
+- プラグインのパケットカウンタは各転送ノード通過ごとに増加し、シャードロック取得数／
+  競合は別カウンタとして `show datapath`、Go `DatapathStats`、Prometheus で公開します。
+
 ## GoVPP と実 VPP の接続（v0.48.18）
 
 - `vpp-plugin/arca_fw.api` は読み取り専用の統計／セッション／QoS メッセージを定義し、

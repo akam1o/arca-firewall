@@ -141,6 +141,12 @@ numbers should be recorded on the same reference VM before claiming a speedup.
 - `scripts/vpp-performance-baseline.sh` fails when traffic generation fails or
   measurements are missing.
 
+## Data-plane counter accuracy (v0.48.19)
+
+- Plugin counters separate per-node packet observations (`packets`) from shard
+  lock acquisitions (`lock_acquisitions`) and contended waits (`lock_waits`),
+  allowing reconciliation with known traffic counts across nodes/shards.
+
 ## Lab measurements
 
 Measured on Debian 13 amd64 with the v0.12.0 package and VPP 26.10:

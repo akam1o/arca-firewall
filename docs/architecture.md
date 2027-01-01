@@ -205,6 +205,12 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Data-plane counter accuracy (v0.48.19)
+
+- Plugin packet counters increment per forwarding node pass; shard lock
+  acquisitions/contention are separate counters exposed through `show datapath`,
+  Go `DatapathStats` and Prometheus.
+
 ## Live GoVPP integration (v0.48.18)
 
 - `vpp-plugin/arca_fw.api` defines read-only stats/session/QoS messages;
