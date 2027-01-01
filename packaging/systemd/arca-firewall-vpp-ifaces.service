@@ -6,6 +6,7 @@ Wants=vpp.service
 PartOf=vpp.service
 
 [Service]
+EnvironmentFile=-/etc/arca-firewall/vpp.env
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/lib/arca-firewall/vpp-ifaces.sh

@@ -3,7 +3,10 @@ package dataplane
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
+	"math"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +23,11 @@ import (
 // plugin, and management (to-zone local) policies through the Linux nftables
 // management plane.
 type VPPDataPlane struct {
+	binary               *VPPBinaryMonitor
+	lease                *writeSocket
+	blocks               *writeSocket
+	flows                *writeSocket
+	delta                *writeSocket
 	VppctlPath           string
 	VtyshPath            string
 	NftPath              string
@@ -40,6 +48,11 @@ type VPPDataPlane struct {
 // NewVPPDataPlane returns the production VPP + Linux management data plane.
 func NewVPPDataPlane() *VPPDataPlane {
 	return &VPPDataPlane{
+		binary:               NewVPPSocketMonitor("/run/vpp/api.sock"),
+		lease:                &writeSocket{path: "/run/vpp/api.sock"},
+		blocks:               &writeSocket{path: "/run/vpp/api.sock"},
+		flows:                &writeSocket{path: "/run/vpp/api.sock"},
+		delta:                &writeSocket{path: "/run/vpp/api.sock"},
 		VppctlPath:           "vppctl",
 		VtyshPath:            "vtysh",
 		NftPath:              "nft",
@@ -47,6 +60,25 @@ func NewVPPDataPlane() *VPPDataPlane {
 		ConfigPath:           "/run/arca-firewall/vpp.conf",
 		FailClosedConfigPath: "/run/arca-firewall/vpp-failclosed.conf",
 	}
+}
+
+func (d *VPPDataPlane) Close() error {
+	if d.flows != nil {
+		d.flows.close()
+	}
+	if d.delta != nil {
+		d.delta.close()
+	}
+	if d.blocks != nil {
+		d.blocks.close()
+	}
+	if d.lease != nil {
+		d.lease.close()
+	}
+	if d.binary != nil {
+		return d.binary.Close()
+	}
+	return nil
 }
 
 func (d *VPPDataPlane) run(name string, args ...string) ([]byte, error) {
@@ -241,16 +273,22 @@ func boolInt(v bool) int {
 
 func cidrCSV(addr, book string, books map[string][]string) string {
 	if addr != "" {
-		return addr
+		return vppPrefix(addr)
 	}
 	if book != "" {
-		entries := books[book]
-		if len(entries) == 0 {
-			return "none"
-		}
-		return strings.Join(entries, ",")
+		return constraintCSV(books[book], true)
 	}
 	return "any"
+}
+
+// A CLI host literal must render identically before and after Config.Normalize
+// on daemon restart. Translation targets remain plain addresses.
+func vppPrefix(s string) string {
+	if a, err := netip.ParseAddr(s); err == nil {
+		a = a.Unmap()
+		return netip.PrefixFrom(a, a.BitLen()).String()
+	}
+	return s
 }
 
 func constraintCSV(entries []string, constrained bool) string {
@@ -260,7 +298,11 @@ func constraintCSV(entries []string, constrained bool) string {
 	if len(entries) == 0 {
 		return "none"
 	}
-	return strings.Join(entries, ",")
+	prefixes := make([]string, len(entries))
+	for i, s := range entries {
+		prefixes[i] = vppPrefix(s)
+	}
+	return strings.Join(prefixes, ",")
 }
 
 func renderQoSLines(b *strings.Builder, cfg config.Config) {
@@ -737,6 +779,13 @@ func (d *VPPDataPlane) Counters() (map[string]uint64, error) {
 
 // ConntrackStats returns VPP session table usage and NAT failure counters.
 func (d *VPPDataPlane) ConntrackStats() (ConntrackStats, error) {
+	if d.binary != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if st, err := d.binary.Stats(ctx); err == nil {
+			return ConntrackStats{Count: int(st.Sessions), Max: st.SessionLimit, InsertFailed: st.NATFailures, Drop: st.SessionLimitDrops + st.NATFailures}, nil
+		}
+	}
 	out, err := d.run(d.VppctlPath, "arca-fw", "show", "rules")
 	if err != nil {
 		return ConntrackStats{}, err
@@ -754,13 +803,27 @@ func (d *VPPDataPlane) ConntrackStats() (ConntrackStats, error) {
 	}, nil
 }
 
-// Sessions returns VPP plugin sessions plus Linux management-plane sessions.
-func (d *VPPDataPlane) Sessions(cfg config.Config) ([]Session, error) {
+func (d *VPPDataPlane) transitSessions() ([]Session, error) {
+	if d.binary != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if rows, err := d.binary.Sessions(ctx); err == nil {
+			return rows, nil
+		}
+	}
 	out, err := d.run(d.VppctlPath, "arca-fw", "show", "sessions")
 	if err != nil {
 		return nil, err
 	}
-	sessions := parseVPPSessions(string(out))
+	return parseVPPSessions(string(out)), nil
+}
+
+// Sessions returns VPP plugin sessions plus Linux management-plane sessions.
+func (d *VPPDataPlane) Sessions(cfg config.Config) ([]Session, error) {
+	sessions, err := d.transitSessions()
+	if err != nil {
+		return nil, err
+	}
 	if ctOut, err := d.run(d.ConntrackPath, "-L"); err == nil {
 		sessions = append(sessions, parseLocalConntrack(string(ctOut), localPermitMarks(cfg))...)
 	}
@@ -871,8 +934,16 @@ func parseVPPEvents(output string) []SessionEvent {
 // SyncSessions applies an incremental session delta (SYNC upserts and DEL
 // removals) without replacing unrelated sessions.
 func (d *VPPDataPlane) SyncSessions(text string) error {
-	if strings.TrimSpace(text) == "" {
-		text = "END\n"
+	rows, err := parseSessionDeltas(text)
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	if d.delta != nil {
+		d.delta.mu.Lock()
+		defer d.delta.mu.Unlock()
+		if sent, err := d.delta.syncLocked(rows); sent {
+			return err
+		}
 	}
 	tmp, err := os.CreateTemp("", "arca-fw-session-delta-*.txt")
 	if err != nil {
@@ -898,9 +969,17 @@ func (d *VPPDataPlane) SyncSessions(text string) error {
 }
 
 // SetLease sets the data plane lease deadline used for HA fencing. Seconds
-// <= 0 makes the lease active but expired (drop forwarding immediately).
+// equal to zero makes the lease active but expired.
 // A negative value disables lease enforcement entirely (standalone mode).
 func (d *VPPDataPlane) SetLease(seconds int) error {
+	if seconds > math.MaxInt32 {
+		return fmt.Errorf("VPP lease exceeds signed 32-bit seconds: %d", seconds)
+	}
+	if d.lease != nil {
+		if attempted, err := d.lease.setLease(int32(max(seconds, -1))); attempted {
+			return err
+		}
+	}
 	arg := strconv.Itoa(seconds)
 	if seconds < 0 {
 		arg = "off"

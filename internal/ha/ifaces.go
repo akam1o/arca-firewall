@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+
+	"github.com/akam1o/arca-firewall/internal/dataplane"
 )
 
 // InterfaceSpec describes one VPP host interface and its addresses.
@@ -173,7 +175,7 @@ func (c *VPPInterfaceController) Promote() error {
 			continue
 		}
 		_, _ = c.run("ip", "link", "set", s.LinuxIf, "up")
-		createArgs := []string{"create", "host-interface", "name", s.LinuxIf}
+		createArgs := dataplane.HostInterfaceArgs(s.LinuxIf)
 		if s.RxQueues > 0 {
 			createArgs = append(createArgs, "num-rx-queues", strconv.Itoa(s.RxQueues))
 		}

@@ -335,10 +335,12 @@ func TestManagerIncrementalSyncAndFullResync(t *testing.T) {
 	fail = false
 	mu.Unlock()
 	m.sendSync()
+	dp.exported = snapA
+	m.sendSync()
 	mu.Lock()
 	defer mu.Unlock()
-	if len(payloads) < 6 {
-		t.Fatalf("expected at least 6 successful payloads, got %d", len(payloads))
+	if len(payloads) < 7 {
+		t.Fatalf("expected at least 7 successful payloads, got %d", len(payloads))
 	}
 	if !payloads[0].Full || payloads[0].Config == nil || !strings.Contains(payloads[0].Sessions, "10.0.0.1") {
 		t.Fatalf("initial sync not full: %+v", payloads[0])
@@ -357,6 +359,9 @@ func TestManagerIncrementalSyncAndFullResync(t *testing.T) {
 	}
 	if !payloads[5].Full || payloads[5].Config == nil || !strings.Contains(payloads[5].Sessions, "10.0.0.3") {
 		t.Fatalf("failed sync did not trigger full resync: %+v", payloads[5])
+	}
+	if !strings.HasPrefix(payloads[6].SessionsDelta, "DEL tcp 10.0.0.3 2000 10.0.0.4 80 0\nSYNC tcp 10.0.0.1 ") {
+		t.Fatalf("retired NAT bindings must be released before upserts: %+v", payloads[6])
 	}
 }
 

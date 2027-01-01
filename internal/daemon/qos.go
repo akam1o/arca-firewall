@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/akam1o/arca-firewall/internal/dataplane"
 	"github.com/akam1o/arca-firewall/internal/qos"
 )
 
@@ -97,6 +98,27 @@ func (e *Engine) showQoSLocked() (string, error) {
 			fmt.Fprintf(&b, " dscp=%d", *cl.DSCP)
 		}
 		fmt.Fprintf(&b, " forwarding-class=%s\n", cl.ForwardingClass)
+	}
+	if reader, ok := e.DP.(interface {
+		QoSCounters() ([]dataplane.VPPBinaryQoS, error)
+	}); ok {
+		// Configuration rendering is complete. Keep HA renewals independent
+		// of the socket read and any CLI fallback.
+		e.mu.Unlock()
+		defer e.mu.Lock()
+		rows, err := reader.QoSCounters()
+		switch {
+		case err != nil:
+			b.WriteString("  VPP class counters: unavailable\n")
+		case len(rows) == 0:
+			b.WriteString("  VPP class counters: no installed classes\n")
+		default:
+			b.WriteString("  VPP class counters:\n")
+			sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
+			for _, row := range rows {
+				fmt.Fprintf(&b, "    %s packets=%d bytes=%d drops=%d\n", row.Name, row.Packets, row.Bytes, row.Drops)
+			}
+		}
 	}
 	return b.String(), nil
 }

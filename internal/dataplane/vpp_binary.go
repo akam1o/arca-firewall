@@ -11,11 +11,14 @@ import (
 // VPPBinaryStats is the read-only statistics snapshot retrieved through a VPP
 // binary API reader (for example a GoVPP adapter).
 type VPPBinaryStats struct {
-	Workers  int
-	Shards   int
-	Packets  uint64
-	Drops    uint64
-	Sessions uint64
+	Workers           int
+	Shards            int
+	Packets           uint64
+	Drops             uint64
+	Sessions          uint64
+	SessionLimit      int
+	SessionLimitDrops uint64
+	NATFailures       uint64
 }
 
 // VPPBinaryReader is a read-only VPP binary API adapter. A GoVPP-backed
@@ -212,7 +215,7 @@ func CompareVPPBinaryWithCLI(binaryStats VPPBinaryStats, binarySessions []Sessio
 func sessionListKey(sessions []Session) string {
 	keys := make([]string, 0, len(sessions))
 	for _, s := range sessions {
-		keys = append(keys, strings.Join([]string{s.Protocol, s.Src, s.SrcPort, s.Dst, s.DstPort, s.TransSrc, s.TransSrcPort, s.TransDst, s.TransDstPort, s.Rule}, "|"))
+		keys = append(keys, strings.Join([]string{s.Protocol, s.Src, s.SrcPort, s.Dst, s.DstPort, s.TransSrc, s.TransSrcPort, s.TransDst, s.TransDstPort, s.Rule, fmt.Sprint(s.Packets), fmt.Sprint(s.Bytes)}, "|"))
 	}
 	sort.Strings(keys)
 	return strings.Join(keys, "\n")
@@ -231,8 +234,9 @@ func CLIStatsFromVPPOutput(datapathOutput, rulesOutput, sessionsOutput string) (
 	}
 	stats := VPPBinaryStats{
 		Workers: ds.Workers, Shards: ds.Shards, Packets: ds.Packets,
-		Drops:    counters[DefaultDropComment] + st.SessionLimitDrops + st.NATFailures,
-		Sessions: uint64(st.ActiveSessions),
+		Drops:        counters[DefaultDropComment] + st.SessionLimitDrops + st.NATFailures,
+		Sessions:     uint64(st.ActiveSessions),
+		SessionLimit: st.SessionLimit, SessionLimitDrops: st.SessionLimitDrops, NATFailures: st.NATFailures,
 	}
 	return stats, parseVPPSessions(sessionsOutput), true
 }

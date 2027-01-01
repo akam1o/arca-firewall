@@ -2,7 +2,61 @@
 
 [English](suricata.md) | 日本語
 
-**IPS 初回配送は Experimental（L4: NOT_RUN）。** 保持データのコピーは VPP のバッファチェーンをたどる。判定完了を契機に元ワーカーで保持パケットを再送なしで転送する経路は未完成。
+**v0.49.2 IPS 初回配送は Experimental。** 元の VPP ワーカーがバッファチェーンのコピーを保持し、許可時に検査ノードへ再投入します。連続負荷、HA 切り替えは NOT_RUN です。
+
+### リアクティブ IPS の実キャプチャ（L4 PASS、Experimental）
+
+```sh
+sudo env VPP_TEST_WORKERS=2 VPP_TEST_SURICATA=/usr/bin/suricata bash scripts/vpp-ips-live-validation.sh --sensor ./arca_fw_plugin.so ./af.test ./daemon.test
+```
+
+`0fc36aa`＋作業差分、VPP `26.10.0-58~g939f95e2d`、プラグイン SHA-256 `e46d99946981eda6f9e4d5e4b22a8e0d4ad9fe2595ac6b8fb7e6ab567dabee41`。Suricata 7.0.10 が `peer2/eth0` でリアルタイムに受信。Debian 12（0/1/2/4 ワーカー）・13（0/1/2）のルーティングとタグなしブリッジで IPv4/IPv6 UDP を検証しました。検知の契機となる 28 件は全件届き、EVE アラート 28 件（SID 9900002）が発生。フロー遮断反映後の配送は同一フロー 0/28、別ポート 28/28、3 秒の期限後は同一フロー 28/28 でした。各試験のセッション 4 件は CLI と Binary API で一致しました。
+
+修正前の `2b8d917e` は `block-flow` を `block` と解釈し、遮断表が空でした。`arca-fw show flow-blocks` と `arca-fw show datapath` の `flow_block_drops`（各試験 2 件、既定拒否とは別集計）で確認できます。デーモンは `+0000` 形式の EVE 時刻に対応し、VPP 応答までを計測します。ラボでは `PollOnce` と `ExpireSuricataBlocks` を直接呼ぶため、遅延には試験側の待ち時間が含まれます。実センサーによる TCP 検知、プロセス停止検知、インラインのペイロード判定は未検証です。
+
+#### 遮断表の更新失敗と再試行
+
+`show security suricata` の `Block sync pending: sources=false flows=true` はフロー遮断表の反映待ちを示します。表示件数はデーモンの管理値です。監視処理（通常 1 秒周期）は期限切れを除いてから、失敗した表だけを再送します。[API 2.4.0](vpp-binary-api.ja.md) は検証失敗時に旧表を維持します。新規遮断や解除は再試行まで遅れます。旧版の CLI 経路は全消去後に再登録するため、既存の遮断も一時的に失われ得ます。
+
+上記 `sudo env` に `VPP_TEST_BLOCK_RETRY=1` を追加し、追加と期限解除の際に各 1 回、不正な 2 件目を含む要求を送ります。API 2.4.0（`4464a957`）で上記 7 構成のルーティングとブリッジを検証（L4 PASS）。拒否応答は適用 0 件。再試行前の既存フロー 0/28 件配送、反映後の同一フロー 0/28 件配送、検知用・別ポート・解除後は各 28/28 件配送。監視処理を直接呼ぶため再試行間隔は未測定です。送信元表の再試行は `go test ./internal/daemon -run TestBlockRetry`（L2）で確認しました。
+
+### デーモン判定経路の結合試験（L4 PASS、Experimental）
+
+```sh
+sudo env VPP_TEST_WORKERS=2 bash scripts/vpp-ips-live-validation.sh --engine ./arca_fw_plugin.so ./af.test ./daemon.test
+```
+
+[実通信ラボのバイナリ](vpp-binary-api.ja.md)と `scripts/vpp-ips-command.py` を使います。デーモン試験プロセスで CLI から `then permit inspect` と `failure-policy drop` をコミットし、別プロセスで保存設定を読み込み、本番の Unix ソケットサーバーとコマンド評価器を起動します。専用 VPP には生成設定をそのままロードします。ホスト管理にはモックを使用します。外部コマンドはフローの JSON を検査し、判定を模擬する Python スクリプトです。
+
+`0fc36aa`＋作業差分、VPP `26.10.0-58~g939f95e2d`、プラグイン `2b8d917e`、Debian 12（0/1/2/4 ワーカー）・13（0/1/2）。ルーティングとタグなしブリッジの各経路で IPv4/IPv6 UDP と初回 SYN を送信。`show security suricata` は要求 16、許可 4、拒否 12（明示拒否 4、コマンド異常終了 4、150 ms のタイムアウト 4）。VPP は再投入 4、拒否 8、期限切れ 4、保持残り 0。検査対象外の UDP 2 件は判定要求なしで通過し、CLI と Binary API はセッション 6 件で一致しました。計 252 試行で期待値と一致しました。
+
+### EVE ログの障害と復旧（L4 PASS）
+
+上記 `sudo env` に `VPP_TEST_SURICATA=/usr/bin/suricata` を追加します。上記 7 構成では一時ディレクトリに Suricata 7.0.10 を展開し、`VPP_TEST_SURICATA_LIB` にライブラリのディレクトリを指定しました。配送済みの IPv4 UDP 1 件を PCAP に保存し、Suricata でオフライン解析します。旧ログに未完の行が残っていても、置換後の EVE からアラート（SID 9900001）を 1 件だけ取り込むことを確認しました。
+
+`failure-policy drop` では EVE が利用不能になると、検査対象外のポリシーも含めて全体を遮断します。最初の VPP 書き込みを意図的に失敗させ、次の監視で障害件数を増やさず再試行しました。ルーティング・透過ブリッジ計 14 回の IPv4/IPv6 UDP 配送は、ログ消失前 28/28、再試行後 0/28、復旧後 28/28 でした。試験では `PollOnce` を直接呼び出します。センサー停止後も読み取り可能な通常ファイルが残る場合があり、ファイルの可用性だけではプロセスの稼働を判定できません。
+
+### 試験アダプターによる検証
+
+判定用の 4 スレッドに各 64 要求枠と 256 キャッシュ枠（64 バケット×4）を割り当てます。転送ワーカーは原子操作で枠を予約し、競合時は後で再試行します。公開後はソケットスレッドだけが枠を解放し、待機にはセマフォを使います。設定変更前の要求は世代番号で除外し、処理中の枠は応答か期限切れまで残ります。`INLINE_QUEUE pending` は応答待ちも含みます。同じスレッドの遅い応答は後続の要求に影響し、担当キューが満杯になると障害時ポリシーが適用されます。
+
+**判定キュー検証（L4 PASS）:** 下記と同じコマンド・7 構成、プラグイン SHA-256 `98ccdac2cf2d806c67cdc03c3bbab0ab3e1d1d7059bd1ac9cf3b02d22dabffd8`。Debian 13・VPP 2 ワーカーで同一フローの IPv4 UDP 32 件に対する同時要求数は変更前（`32297bb3`）4 件、変更後 1 件。全 7 構成の両経路で同じ連続送信は要求 1 件、担当が異なる 4 フローは同時要求 4 件、拒否時の配送 0 件でした。更新前の許可応答が届く前に新世代の要求を投入し、新しい拒否判定が有効なことも確認しました。DNAT を含む配送 140 ケースに合格。負荷が偏る場合の処理性能と遅延は未測定です。
+
+**IPv4 DNAT 追加検証（L4 PASS）:** 仮セッション解放前に元の宛先・ポート、シャード、PBR テーブル、NAT 名をワーカーに保存します。判定先には変換後の宛先を渡します。プラグイン SHA-256 `32297bb3ef50aaa28eb3b41d3cad011ba6d085ae3ad068f0d3816ba4ddd3b3f9` で下記コマンドを全 7 構成で実行し、従来の 16 ケースと両経路の回収試験に加え、各構成でルーティング DNAT 4 ケースに合格しました。`198.51.100.40:41004` → `192.0.2.2:41005` で許可 UDP は公開側アドレスからの応答 1 回、許可 SYN は 1 回配送・接続・正常切断を確認。拒否した 2 件は未配送。CLI と API で残存 DNAT は許可 UDP の 1 件のみ、NAT 失敗 0 件でした。同じマッピングの並行再利用は未検証です。
+
+L4 PASS：`0fc36aa`＋作業差分、VPP `26.10.0-58~g939f95e2d`、プラグイン SHA-256 `3fe87e63664c9e5b6c5c9f9ff2c6c48c8687c4bc48434a8ba8c0f46b908d878d`。[実通信ラボのバイナリ](vpp-binary-api.ja.md)を使い、リポジトリ直下で実行します。
+
+```sh
+sudo env VPP_TEST_WORKERS=2 VPP_TEST_IPS_LIFECYCLE=1 VPP_TEST_IPS_FAILURE=1 bash scripts/vpp-ips-live-validation.sh --isolated ./arca_fw_plugin.so ./af.test ./daemon.test
+```
+
+**障害時ポリシー（L4 PASS、Experimental）:** `0fc36aa`＋作業差分、プラグイン SHA-256 `2b8d917e27bedbbe56afad280850c78746c0144af03d18286d3cb2f96a5ddff2`。修正前の `9f31c1ca` では Debian 13・2 ワーカーで `pass` でもルーティング IPv4 UDP がタイムアウト時に破棄されました。修正後は保持したコピーにタイムアウト判定を一度だけ適用します。`IPS_BUFFER expired` は両設定の期限切れを含み、`pass` で再投入した場合は `resumed` も増加します。保持期限は `inspection-timeout` の下限 10 ms まで設定に従います。
+
+全 7 構成でルーティング・透過ブリッジの IPv4/IPv6 UDP と初回 TCP SYN を 120 ms で検証し、IPv4 UDP では 50 ms のタイムアウトも確認しました。`pass` はタイムアウト 70 件、応答前切断 56 件を各 1 回配送、`drop` は同じ 126 件を未配送。明示拒否は両設定合計 112 件すべて未配送でした。計 364 ケースは試験アダプターと `arca-fw update` による設定変更で検証し、実 Suricata の停止と過負荷は未検証です。
+
+**判定期限の回帰試験（L4 PASS）:** キュー待ち、接続、送信、分割応答の受信でパケット保持期限を共有し、期限切れの結果はキャッシュに登録しません。Debian 13・VPP 2 ワーカーの `98ccdac2` では保持期限 500 ms に対してキュー待ち 300 ms、応答待ち 300 ms で後続の IPv4 UDP に古い許可が使われました。`9f31c1cacd8e78a6ebeb3228ec3393cb28943f0582dc2ceca2877c5685fdbdac` と上記コマンドで全 7 構成のルーティング・透過ブリッジを検証。遅延許可と部分応答の両方で後続パケットに新規判定が発生し、拒否時の配送 0 件を確認しました（計 28 ケース）。`INLINE_FAILURE drop` を使用し、障害時の許可設定は未検証です。
+
+生成設定に試験ルールを追記し、Unix ソケットで遅延応答する試験用アダプターを使用。Debian 12（0/1/2/4 ワーカー）と 13（0/1/2）で各 16 ケースに合格しました。ルーティング・タグなしブリッジの IPv4/IPv6 で、単発 UDP と初回 SYN は許可時に各 1 回配送、拒否時に未配送。各経路の `arca-fw show inline` は再投入 4、拒否 4、保持 0。CLI と Binary API のスナップショットも一致しました。報告の損失数は送受信数の差です。各 OS の最大試験構成（4・2 ワーカー）では両経路の IPv4 UDP で設定更新（1 件回収、旧許可を無効化）、満杯（64 件保持、1 件破棄）、期限切れ（64 件回収、残り 0 バイト）も確認しました。
 
 `scripts/vpp-ips-live-validation.sh` の `ARCA_VPP_IPS_TEST_CMD` は標準出力に JSON 配列を返す。例の 1 行は `{"family":"ipv4","mode":"routed","packet":"udp","verdict":"allow","sent":1,"received":1,"dropped":0}`。`ipv4/ipv6` × `routed/bridged` × `udp/syn` × `allow/deny` の全 16 組を各 1 回計測し、拒否時は受信 0・破棄 1 とする。回収・期限切れは別試験。
 
@@ -179,7 +233,7 @@ arca-fw# commit
   行わなくなりました。新規検査フローは `inline_verdict_async` を呼び、上限付き判定
   キャッシュを確認して上限付き保留キュー（`ARCA_VERDICT_QUEUE_MAX` 256）へ要求を
   登録し、専用 pthread 判定ワーカーが処理します。
-- 転送ワーカーはキャッシュ／キュー参照の短い判定ミューテックスだけを取得します。
+- 転送ワーカーは判定用ミューテックスを取得せず、読み取りの前後で枠の世代を照合します。
   判定保留中はフローを保留し（セッションを作成せずトリガーパケットを転送しない）、
   ワーカーが allow／drop をキャッシュした後に後続パケットがその判定を使用します。
   確立済みセッションと検査対象外通信は判定遅延や障害の影響を受けません。
@@ -208,6 +262,8 @@ arca-fw# commit
 
 ## IPS 判定の並列化（v0.48.12）
 
+- v0.49.2 の Go モデルでは容量と `QueueDepth` に現世代の待機中・評価中の両方を含めます。評価中も同一フローは保留を返し、満杯時の別フローには障害方針を適用します。リロード前の応答は、同じフローの新世代の枠を解放しません。
+- `0fc36aa`＋作業差分、macOS arm64、L2：`go test -race -count=100 -timeout=45s -run 'TestAsyncVerdictQueue|TestFirstPacketPipelineResumption' ./internal/suricata` に合格。評価開始を待ってから飽和・重複・世代切替を確認します。VPP の C 実装はこの試験の対象外です。
 - `AsyncVerdictQueue` は複数判定ワーカー（`NewAsyncVerdictQueueWithWorkers`）に対応し、
   保留要求をフローキーで索引化して重複要求を抑止し、キャッシュ参照とワーカー実行を
   分離します。`Submit` は外部 I/O でブロックしません。

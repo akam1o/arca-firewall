@@ -71,6 +71,17 @@ classes (queue, priority, marking, shaper, policer, queue limit) and
 classifiers. `Engine.RunQoSSimulation` runs packets against the active
 configuration without changing runtime state.
 
+In v0.49.2 (Experimental) both commands append live VPP counters by class. In configuration mode use `run show security qos`.
+
+```text
+  VPP class counters:
+    gold packets=16 bytes=736 drops=0
+```
+
+`packets` and `bytes` count traffic that passed VPP QoS, including traffic later denied by firewall policy. `drops` counts class rate-limit and policing drops. These totals cover installed classes, including implicit defaults, and differ in scope from SRX per-interface transmit queue statistics. Configuration and counters are separate snapshots.
+
+If the Binary API is unavailable, the daemon tries `vppctl arca-fw show qos`. `unavailable` indicates both reads failed. `no installed classes` means VPP returned an empty list. See the [Debian 12/13 live traffic checks](vpp-binary-api.md).
+
 ## Live QoS measurements and support boundaries (v0.48.6)
 
 ### VPP vs Go engine support

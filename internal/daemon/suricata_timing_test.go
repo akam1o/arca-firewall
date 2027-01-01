@@ -88,6 +88,13 @@ func TestSuricataBlockingAndVerdictTimingMetrics(t *testing.T) {
 			t.Errorf("metrics missing %q", want)
 		}
 	}
+	alert.Timestamp = "2026-12-30T08:59:59.750000+0900"
+	if err := e.HandleSuricataAlert(alert); err != nil {
+		t.Fatal(err)
+	}
+	if e.SuricataBlockLatencyCount != 2 || e.SuricataBlockLatencyLastMs != 250 {
+		t.Fatalf("EVE offset: last=%.3f count=%d", e.SuricataBlockLatencyLastMs, e.SuricataBlockLatencyCount)
+	}
 	// Failure policy drop makes inspection health failure visible and applies drop gate.
 	e.SetSuricataInspectionHealth(false, "eve log not found")
 	if !e.SuricataInspectionOK && !e.suricataPolicyDrop {

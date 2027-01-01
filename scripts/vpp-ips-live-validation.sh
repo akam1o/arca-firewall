@@ -14,6 +14,43 @@
 #   ARCA_VPP_API_SOCKET     VPP API socket (default: /run/vpp/api.sock)
 #   ARCA_VPP_IPS_TEST_CMD   command executing the lab traffic test (required)
 set -euo pipefail
+export VPP_TEST_IPS_SENSOR=0
+if [[ ${1:-} == --sensor ]]; then
+  [[ $# == 4 ]] || { echo 'usage: --sensor PLUGIN AF_TEST DAEMON_TEST' >&2; exit 2; }
+  root=$(dirname "$(realpath "$0")")
+  export VPP_TEST_SURICATA=${VPP_TEST_SURICATA:-/usr/bin/suricata}
+  for bridge in 0 1; do
+    VPP_TEST_IPS_SENSOR=1 VPP_TEST_IPS_ENGINE=0 VPP_TEST_BRIDGE=$bridge VPP_TEST_VLAN=0 VPP_TEST_DAEMON="$4" \
+      bash "$root/vpp-api-traffic.sh" "$2" "$3"
+  done
+  echo "PASS: Suricata live capture and reactive flow blocking"
+  exit 0
+fi
+if [[ ${1:-} == --engine ]]; then
+  [[ $# == 4 ]] || { echo 'usage: --engine PLUGIN AF_TEST DAEMON_TEST' >&2; exit 2; }
+  root=$(dirname "$(realpath "$0")")
+  for bridge in 0 1; do
+    VPP_TEST_IPS_ENGINE=1 VPP_TEST_BRIDGE=$bridge VPP_TEST_VLAN=0 VPP_TEST_DAEMON="$4" \
+      bash "$root/vpp-api-traffic.sh" "$2" "$3"
+  done
+  echo "PASS: VPP and daemon inline verdicts (32 inspected, 4 uninspected)"
+  exit 0
+fi
+if [[ ${1:-} == --isolated ]]; then
+  [[ $# == 4 ]] || { echo 'usage: --isolated PLUGIN AF_TEST DAEMON_TEST' >&2; exit 2; }
+  root=$(dirname "$(realpath "$0")")
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
+  for bridge in 0 1; do
+    VPP_TEST_IPS=1 VPP_TEST_IPS_ENGINE=0 VPP_TEST_BRIDGE=$bridge VPP_TEST_VLAN=0 VPP_TEST_DAEMON="$4" \
+      bash "$root/vpp-api-traffic.sh" "$2" "$3" | tee "$tmp/$bridge.log"
+  done
+  sed -n 's/^IPS_RESULT //p' "$tmp/"*.log | python3 -c \
+    'import json,sys; json.dump([json.loads(line) for line in sys.stdin],sys.stdout)' >"$tmp/result"
+  python3 "$root/check-ips-delivery.py" "$tmp/result"
+  echo "PASS: vpp-ips-live-validation (16 first-packet delivery cases)"
+  exit 0
+fi
 VPPCTL="${VPPCTL:-vppctl}"
 VPP_SOCKET="${ARCA_VPP_API_SOCKET:-/run/vpp/api.sock}"
 if ! command -v "$VPPCTL" >/dev/null 2>&1; then

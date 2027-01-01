@@ -2,12 +2,22 @@ package dataplane
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/akam1o/arca-firewall/internal/config"
 )
+
+// HostInterfaceArgs keeps creation during reconciliation and HA promotion in sync.
+func HostInterfaceArgs(linux string) []string {
+	args := []string{"create", "host-interface"}
+	if os.Getenv("ARCA_VPP_AF_PACKET") == "v2" {
+		args = append(args, "v2")
+	}
+	return append(args, "name", linux)
+}
 
 type interfacePlan struct {
 	Name        string
@@ -395,7 +405,7 @@ func (d *VPPDataPlane) reconcileInterfacesWithPrevious(cfg, previous config.Conf
 				continue
 			}
 			_, _ = d.run("ip", "link", "set", linux, "up")
-			if err := d.vppCommand("create", "host-interface", "name", linux); err != nil && !benignVPPError(err) {
+			if err := d.vppCommand(HostInterfaceArgs(linux)...); err != nil && !benignVPPError(err) {
 				return fmt.Errorf("create host-interface %s: %w", linux, err)
 			}
 			defaultName := "host-" + linux

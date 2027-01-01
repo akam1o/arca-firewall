@@ -65,7 +65,7 @@ func TestSynchronousInlineIPSPluginHooks(t *testing.T) {
 		`strcmp (toks[0], "INSPECT_RULE") == 0`,
 		"inline_verdict_allow (",
 		"inline_timeouts",
-		`unformat (input, "show inline")`,
+		`.path = "arca-fw show"`, `unformat (input, "inline")`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("vpp-plugin/arca_fw.c missing %q", want)
@@ -135,8 +135,8 @@ func TestVerdictIndexingAndWorkerFailurePolicyPluginHooks(t *testing.T) {
 	src := string(data)
 	for _, want := range []string{
 		"ARCA_VERDICT_BUCKETS 256", "verdict_key_hash",
-		"verdict_cache_buckets", "verdict_pending_buckets",
-		"verdict_pending_find_locked", "verdict_cache_unlink_locked",
+		"verdict_publish", "verdict_lookup", "verdict_read",
+		"sem_post (&worker->ready)", "sem_wait (&w->ready)",
 		"Worker startup failure must apply failure policy",
 	} {
 		if !strings.Contains(src, want) {
@@ -184,9 +184,9 @@ func TestIPSPendingDeniedDistinctionAndSnapshotHooks(t *testing.T) {
 		"return -1;", "explicit deny: never buffer or forward",
 		"pending (-1): retain first packet within bounded buffer/time limits",
 		"arca_fw_api_snapshot_stats", "arca_fw_api_snapshot_sessions", "arca_fw_api_snapshot_qos",
-		"arca_ips_held_t", "ips_buffer_now_ms", "ips_buffer_reclaim_expired_locked",
-		"ips_buffer_store (vm, b,", "ips_buffer_release_allowed (family",
-		"ips_buffer_bytes", "ips_buffer_lock", "vlib_get_thread_index ()",
+		"arca_ips_held_t", "ips_buffer_now_ms", "ips_buffer_reclaim (vm, w, h)",
+		"ips_buffer_store (vm, b,", "ips_buffer_release_allowed (vm, w, h)",
+		"arca_ips_worker_t", "vlib_put_frame_to_node", "vlib_get_thread_index ()",
 		"vlib_buffer_get_current (b)", "ARCA_IPS_BUFFER_MAX_PACKET_BYTES",
 	} {
 		if !strings.Contains(src, want) {

@@ -30,6 +30,38 @@ func (f *fakeEngine) SetSuricataInspectionHealth(ok bool, reason string) {
 	f.healthCalls++
 }
 
+func TestWatcherReplacementAfterOutage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "eve.json")
+	eng := &fakeEngine{settings: config.SuricataConfig{Enabled: true, EveLog: path}}
+	w := NewWatcher(eng, nil)
+	w.PollOnce()
+	if err := os.WriteFile(path, []byte(`{"event_type":`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w.PollOnce()
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	w.PollOnce()
+	if eng.healthOK || eng.healthCalls != 3 {
+		t.Fatalf("invalid log reported healthy: %+v", eng)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{\"event_type\":\"alert\",\"alert\":{\"signature_id\":42}}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w.PollOnce()
+	w.PollOnce()
+	if !eng.healthOK || len(eng.alerts) != 1 || eng.alerts[0].SignatureID != 42 {
+		t.Fatalf("replacement log: %+v", eng)
+	}
+}
+
 func TestWatcherTailsEVELog(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "eve.json")

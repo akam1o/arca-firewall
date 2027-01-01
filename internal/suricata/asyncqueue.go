@@ -38,7 +38,7 @@ type AsyncVerdictQueue struct {
 	mu         sync.Mutex
 	cond       *sync.Cond
 	queue      []VerdictRequest
-	queued     map[VerdictRequest]bool
+	queued     map[VerdictRequest]bool // waiting and evaluating in this generation
 	cache      map[VerdictRequest]asyncCacheEntry
 	stats      AsyncQueueStats
 	generation uint64
@@ -130,7 +130,6 @@ func (q *AsyncVerdictQueue) worker() {
 		}
 		req := q.queue[0]
 		q.queue = q.queue[1:]
-		delete(q.queued, req)
 		reqGen := q.generation
 		q.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), q.timeout)
@@ -150,6 +149,9 @@ func (q *AsyncVerdictQueue) worker() {
 			q.mu.Unlock()
 			continue
 		}
+		// Publish the result and release the slot together. An old worker
+		// must never remove a new generation's request for the same flow.
+		delete(q.queued, req)
 		q.cache[req] = asyncCacheEntry{verdict: verdict, expires: q.now().Add(q.ttl)}
 		if failed {
 			q.stats.Failures++
@@ -190,7 +192,7 @@ func (q *AsyncVerdictQueue) Submit(req VerdictRequest) (Verdict, AsyncQueueState
 	if q.queued[req] {
 		return VerdictPending, VerdictStatePending
 	}
-	if len(q.queue) >= q.capacity {
+	if len(q.queued) >= q.capacity {
 		q.stats.QueueDrops++
 		q.stats.Failures++
 		v := q.failureVerdict()
@@ -238,7 +240,7 @@ func (q *AsyncVerdictQueue) Stats() AsyncQueueStats {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	st := q.stats
-	st.QueueDepth = len(q.queue)
+	st.QueueDepth = len(q.queued)
 	st.CacheSize = len(q.cache)
 	return st
 }

@@ -65,6 +65,17 @@ arca-fw> show security qos
 マーキング、シェーパ、ポリサー、キュー上限）、クラシファイアを表示します。
 `Engine.RunQoSSimulation` は稼働設定に対してパケットを実行し、稼働状態を変更しません。
 
+v0.49.2（Experimental）では両コマンドの末尾に VPP のクラス別実測値を表示します。設定モードでは `run show security qos` を使います。
+
+```text
+  VPP class counters:
+    gold packets=16 bytes=736 drops=0
+```
+
+`packets` と `bytes` は VPP の QoS 処理を通過した量、`drops` はクラスの速度制限・ポリシングによる破棄数です。後段のポリシーで拒否されたパケットも通過量に含まれます。SRX のインターフェース別送信キュー統計とは集計範囲が異なります。暗黙の既定クラスも対象です。設定表示とカウンタは別々の時点で取得します。
+
+Binary API が使えない場合は `vppctl arca-fw show qos` を使用します。両方で取得できなければ `unavailable`、VPP が空の一覧を返せば `no installed classes` と表示します。[Debian 12/13 の実通信試験](vpp-binary-api.ja.md)で表示を照合しました。
+
 ## VPP と Go の QoS 対応範囲（v0.48.2・v0.48.6）
 
 | 機能 | VPP `arca_fw` プラグイン | Go QoS エンジン |

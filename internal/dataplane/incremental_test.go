@@ -87,7 +87,7 @@ func TestPluginIncrementalReloadAndLowContentionHooks(t *testing.T) {
 		"nat_cfg_equal",
 		"rule-changed",
 		"nat-changed",
-		"nat_cfg_equal (&old_nat[i], &fw_main.nat[ni])",
+		"nat_cfg_equal (&old_nat[i], &next->nat[r->index])",
 		"clib_spinlock_lock (&shd->lock);",
 		"clib_mem_free (tmp);",
 	} {

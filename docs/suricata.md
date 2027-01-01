@@ -2,7 +2,61 @@
 
 English | [日本語](suricata.ja.md)
 
-**IPS first-packet delivery is Experimental (L4: NOT_RUN).** Buffer copying follows VPP chains. Verdict completion still needs to resume the retained packet on the original worker without retransmission.
+**v0.49.2 IPS first-packet delivery: Experimental.** The original VPP worker holds a buffer chain copy and dispatches it back to the inspecting node on allow. Sustained load and failover: NOT_RUN.
+
+### Live reactive IPS (L4 PASS, Experimental)
+
+```sh
+sudo env VPP_TEST_WORKERS=2 VPP_TEST_SURICATA=/usr/bin/suricata bash scripts/vpp-ips-live-validation.sh --sensor ./arca_fw_plugin.so ./af.test ./daemon.test
+```
+
+`0fc36aa` plus working changes, VPP `26.10.0-58~g939f95e2d`, plugin SHA-256 `e46d99946981eda6f9e4d5e4b22a8e0d4ad9fe2595ac6b8fb7e6ab567dabee41`. Suricata 7.0.10 captured live on `peer2/eth0`. On Debian 12 (0/1/2/4 workers) and 13 (0/1/2), routed and untagged bridged IPv4/IPv6 UDP triggered 28 EVE alerts (SID 9900002). All 28 triggering packets arrived. After the engine applied the flow blocks, 0/28 matching packets and 28/28 alternate-port controls arrived. After three-second expiry, 28/28 matching packets arrived. CLI and Binary API agreed on four sessions per run.
+
+The prior plugin `2b8d917e` parsed `block-flow` as `block` and left the table empty. Check `arca-fw show flow-blocks` and `flow_block_drops` in `arca-fw show datapath` (two per run, separate from default-policy drops). The daemon accepts EVE timestamps such as `+0000` and measures through the VPP reply. The lab calls `PollOnce` and `ExpireSuricataBlocks` explicitly, so its timings include test scheduling. Live TCP, sensor process failure and inline payload verdicts remain untested.
+
+#### Retrying failed block updates
+
+`Block sync pending: sources=false flows=true` in `show security suricata` indicates an outstanding flow table update. Counts reflect the daemon's desired state. The monitor (normally once per second) removes expired entries before retrying only the failed tables. [API 2.4.0](vpp-binary-api.md) preserves existing blocks on validation failure. Additions and removals can be delayed until retry. The legacy clear-and-add CLI path can also temporarily lose existing blocks.
+
+Add `VPP_TEST_BLOCK_RETRY=1` to `sudo env` above to send an invalid second entry once on addition and once on expiry. API 2.4.0 (`4464a957`) passed all seven routed and bridged configurations (L4). Rejections reported zero applied. Delivery was 0/28 for existing blocks before retry, 0/28 for matching packets after enforcement and 28/28 each for triggers, alternate ports and post-expiry traffic. Tests invoke the monitor function directly and do not measure retry delay. Source retries passed `go test ./internal/daemon -run TestBlockRetry` (L2).
+
+### Daemon verdict integration (L4 PASS, Experimental)
+
+```sh
+sudo env VPP_TEST_WORKERS=2 bash scripts/vpp-ips-live-validation.sh --engine ./arca_fw_plugin.so ./af.test ./daemon.test
+```
+
+Use the [traffic lab binaries](vpp-binary-api.md) and `scripts/vpp-ips-command.py`. One daemon test process commits `then permit inspect` and `failure-policy drop` through the CLI. A second reads the saved configuration and runs the production Unix socket server and command evaluator. The lab loads the rendered configuration unchanged into private VPP. Host management is mocked. A Python command checks flow JSON and simulates decisions.
+
+`0fc36aa` plus working changes, VPP `26.10.0-58~g939f95e2d`, plugin `2b8d917e`, Debian 12 (0/1/2/4 workers) and 13 (0/1/2). Each routed and untagged bridged run used IPv4/IPv6 UDP and initial SYN. `show security suricata` reported 16 requests: 4 allowed and 12 dropped (4 explicit denials, 4 command errors, 4 timeouts at 150 ms). VPP resumed 4, denied 8 and expired 4, with none held. Two uninspected UDP packets passed without requests. CLI and Binary API agreed on six sessions. All 252 attempts matched expectations.
+
+### EVE availability and recovery (L4 PASS)
+
+Add `VPP_TEST_SURICATA=/usr/bin/suricata` to the `sudo env` command above. The same seven configurations used Suricata 7.0.10 extracted into temporary directories with `VPP_TEST_SURICATA_LIB` pointing to their library directory. The test captures one delivered IPv4 UDP datagram, runs Suricata offline on its PCAP and checks that the replacement EVE file produces exactly one alert (SID 9900001) despite an incomplete line in the old file.
+
+With `failure-policy drop`, an unavailable EVE file triggers global inspection blocking, including uninspected policies. The test injects one failed VPP write. The next watcher poll retries without counting another outage. Across 14 routed and bridged runs, IPv4/IPv6 UDP delivery was 28/28 before removal, 0/28 after the retry and 28/28 after recovery. The test calls `PollOnce` directly. A readable regular file can remain after a sensor stops; file availability alone does not establish process health.
+
+### Adapter tests
+
+Each of four socket workers owns 64 request slots and 256 cache entries (64 buckets of four). Forwarding workers reserve slots atomically and retry contention on a later poll. Only the socket thread retires published slots; it waits on a semaphore. Generation checks exclude stale replies after reload. In-flight slots remain occupied until reply or timeout. `INLINE_QUEUE pending` includes requests awaiting replies. Slow replies can delay other flows on that worker; a full queue invokes the configured failure policy.
+
+**Queue validation (L4 PASS):** Same command and seven configurations below, plugin SHA-256 `98ccdac2cf2d806c67cdc03c3bbab0ab3e1d1d7059bd1ac9cf3b02d22dabffd8`. On Debian 13 with two VPP workers, 32 same-flow IPv4 UDP datagrams produced four concurrent requests before (`32297bb3`) and one after. All seven runs on both paths observed one request for the burst and four concurrent requests for four flows assigned to different workers. Denials delivered zero packets. A new request queued before the previous generation's allow arrived was denied independently. All 140 delivery cases including DNAT passed. Throughput and latency under skewed load remain unmeasured.
+
+**IPv4 DNAT follow-up (L4 PASS):** The worker saves the public destination, port, shard, PBR table and NAT name before freeing the provisional session. The adapter sees the translated destination. The same command below on all seven configurations with plugin SHA-256 `32297bb3ef50aaa28eb3b41d3cad011ba6d085ae3ad068f0d3816ba4ddd3b3f9` repeated the 16 cases and both lifecycle tests, plus four routed DNAT cases per run. For `198.51.100.40:41004` → `192.0.2.2:41005`, allowed UDP received one reply from the public endpoint and one allowed SYN completed a connection and graceful close. Neither denied probe arrived. CLI and API showed only the allowed UDP mapping among DNAT flows, with zero NAT failures. Concurrent reuse of the same mapping was not tested.
+
+L4 PASS: `0fc36aa` plus working changes, VPP `26.10.0-58~g939f95e2d`, plugin SHA-256 `3fe87e63664c9e5b6c5c9f9ff2c6c48c8687c4bc48434a8ba8c0f46b908d878d`. Use the [traffic lab binaries](vpp-binary-api.md) and run from the repository:
+
+```sh
+sudo env VPP_TEST_WORKERS=2 VPP_TEST_IPS_LIFECYCLE=1 VPP_TEST_IPS_FAILURE=1 bash scripts/vpp-ips-live-validation.sh --isolated ./arca_fw_plugin.so ./af.test ./daemon.test
+```
+
+**Failure policy (L4 PASS, Experimental):** `0fc36aa` plus working changes, plugin SHA-256 `2b8d917e27bedbbe56afad280850c78746c0144af03d18286d3cb2f96a5ddff2`. With `9f31c1ca`, a routed IPv4 UDP timeout on Debian 13 with two workers dropped the first packet even with `pass`. The fix applies the timeout decision once to the retained copy. `IPS_BUFFER expired` includes both policies; a timeout forwarded under `pass` also increments `resumed`. The retention limit now follows `inspection-timeout` down to 10 ms.
+
+Across all seven configurations, the adapter exercised routed and bridged IPv4/IPv6 UDP and initial TCP SYN at 120 ms, plus IPv4 UDP timeouts at 50 ms. With `pass`, 70 timeouts and 56 disconnects each delivered once. With `drop`, the same 126 cases delivered nothing. All 112 explicit denials across both policies delivered nothing. The 364 checks cover plugin policy updates via `arca-fw update`; a real Suricata outage and overload are untested.
+
+**Deadline regression (L4 PASS):** Queueing, connection, write and partial reads share the packet retention deadline. Expired results cannot populate the verdict cache. On Debian 13 with two VPP workers, plugin `98ccdac2` reused a late allow for the next IPv4 UDP datagram after 300 ms of queueing and 300 ms of reply delay exceeded the 500 ms hold limit. With `9f31c1cacd8e78a6ebeb3228ec3393cb28943f0582dc2ceca2877c5685fdbdac` and the command above, all seven configurations passed both routed and bridged checks. A late allow and a partial reply each led to a fresh request and zero deliveries on denial (28 checks). The adapter used `INLINE_FAILURE drop`; pass-on-failure was not tested.
+
+With a delayed Unix socket adapter and a test rule appended to the rendered configuration, Debian 12 (0/1/2/4 workers) and 13 (0/1/2) passed all 16 cases each. Routed and untagged bridged IPv4/IPv6 each delivered allowed UDP and first SYN once and denied both without delivery. Per path `arca-fw show inline` reported 4 resumed, 4 denied, 0 held; CLI and Binary API snapshots matched. The report derives loss from sends minus receipts. On 4 and 2 workers respectively, routed and bridged IPv4 UDP also passed update during hold (1 cleared, stale allow ignored), overflow (64 held, 1 dropped), and expiry (64 reclaimed, 0 bytes left).
 
 For `scripts/vpp-ips-live-validation.sh`, `ARCA_VPP_IPS_TEST_CMD` must print a JSON array. Example row: `{"family":"ipv4","mode":"routed","packet":"udp","verdict":"allow","sent":1,"received":1,"dropped":0}`. Measure each of the 16 combinations of `ipv4/ipv6` × `routed/bridged` × `udp/syn` × `allow/deny` once. Denied packets require zero received and one dropped. Test reclamation and expiry separately.
 
@@ -192,7 +246,7 @@ arca-fw# commit
   `inline_verdict_async`, which checks a bounded verdict cache and submits a
   request to a bounded pending queue (`ARCA_VERDICT_QUEUE_MAX` 256) processed by
   a dedicated pthread verdict worker.
-- Forwarding workers only take a short verdict mutex for cache/queue access.
+- Forwarding workers check slot versions around reads without taking a verdict mutex.
   While a verdict is pending, the flow is held (no session is created and
   triggering packets are not forwarded); after the worker caches allow/drop,
   subsequent packets use the cached verdict. Established sessions and traffic
@@ -226,6 +280,8 @@ arca-fw# commit
 
 ## Parallel IPS verdicts (v0.48.12)
 
+- In the v0.49.2 Go model, capacity and `QueueDepth` include waiting and in-flight requests in the current generation. A duplicate remains pending during evaluation. A distinct flow at capacity gets the failure policy. A pre-reload reply cannot release the new generation's slot for the same flow.
+- `0fc36aa` plus working changes, macOS arm64, L2 PASS: `go test -race -count=100 -timeout=45s -run 'TestAsyncVerdictQueue|TestFirstPacketPipelineResumption' ./internal/suricata`. Tests wait for evaluation to start before checking saturation, duplicates and generation changes. This run covers the Go model only.
 - `AsyncVerdictQueue` supports multiple verdict workers
   (`NewAsyncVerdictQueueWithWorkers`), indexes pending requests by flow key to
   suppress duplicate submissions, and keeps cache lookups separate from worker

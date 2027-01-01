@@ -2,6 +2,8 @@
 
 English | [日本語](nat.ja.md)
 
+**v0.49.2 (Experimental):** [Live checks](vpp-binary-api.md) on Debian 12/13 exercised TCP and UDP DNAT from `198.51.100.40:41004` to `192.0.2.2:41005`. The permit policy matched the translated destination. A separate SNAT rule translated `192.0.1.2` to `192.0.1.9` for port 41006. These checks exclude pools, twice NAT and hairpin NAT.
+
 v0.20 extends IPv4 NAT with named SNAT address pools, combined source and
 destination translation (twice NAT), and hairpin NAT for internal clients
 reaching internal servers through a public address.

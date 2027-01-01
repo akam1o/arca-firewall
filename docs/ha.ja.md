@@ -2,6 +2,39 @@
 
 [English](ha.md) | 日本語
 
+### v0.49.2 自動切り替え追試（Experimental）
+
+**第三 VM の Witness と同一端末での再試験（L3/L4）**：`0fc36aa`＋作業差分、VPP `26.10.0-58~g939f95e2d`、プラグイン `d0ac4079`。Debian 12.15 / 13.8 に各 1 組の Manager・VPP（0 ワーカー、インターフェース操作はモック、ポリシー事前投入）。同一 Proxmox の別の Debian 13 VM に単一 Witness と送受信端末を置いた。隔離名前空間から SSH 経由で IPv4 Ethernet フレームを両系に複製し、転送の可否は VPP のリースで制御。既存の TCP 接続と UDP ソケットを両端で維持した。
+
+| 現用 → 待機 | Manager 停止指示から最初の UDP 戻り受信 | 旧系 UDP/TCP 増分 | 新系 UDP/TCP 増分 |
+|---|---:|---:|---:|
+| 13 → 12 | 4.298 秒 | 0 / 0 | 67 / 4 |
+| 12 → 13 | 4.485 秒 | 0 / 0 | 67 / 4 |
+
+各方向 1 試行。3.3 秒後の UDP 1 件は意図どおり遮断。昇格後、UDP は戻り 1 件と 33 往復、TCP は再接続なしに逆方向・順方向のデータを確認。SNAT ポートは UDP 45000、TCP 45001。測定時間には SSH と昇格確認を含む。MAC 学習・GARP・実スイッチの収束、VM 電源断、複数 Witness の分断は NOT_RUN。
+
+各 VM に `socat` と非対話 sudo を用意。下記の両系用ファイルに `vpp-shared-pair.py` と `./ethtool` を追加し、第三 VM に `vpp-shared-pair.py`、`witness`、`./ethtool` を配置する。毎回新しい非公開ディレクトリを使い、試験後に削除する。
+
+```sh
+python3 scripts/vpp-shared-run.py user@active /tmp/lab-a user@standby /tmp/lab-b user@witness /tmp/lab-w
+```
+
+**別 VM（L3/L4）**：同一 Proxmox 上の Debian 12.15 と 13.8（各 6 vCPU、8 GiB）。下記と同じプラグイン・リース設定で、各 VM に VPP と Manager を 1 個ずつ配置。待機 VM で Witness を起動し、SSH の Unix ソケット転送で同期・選出を接続した。現用 Manager の強制終了から、待機系で最初の逆方向 UDP を既存 SNAT セッションで変換して SSH 経由で確認するまで、12 → 13 は 4.796 秒、13 → 12 は 4.814 秒（独立試行）。旧系で 3.3 秒後と昇格後の 2 件を遮断、増分 0。新系は戻り 1 件と 33 往復で増分 67。両 VM 内でそれぞれ仮想端末を使用。共通 L2 の経路収束、VM 停止、独立した第三ホストの Witness は NOT_RUN。
+
+両 VM で `socat` とパスワード不要の試験用 sudo を用意し、各試行で空の非公開ディレクトリに `vpp-api-traffic.sh`、`vpp-pair.py`、`arca_fw_plugin.so`、`af.test`、`ha.test`、`witness` と必要なら `ethtool` を配置する。実行例：
+
+```sh
+python3 scripts/vpp-remote-pair.py user@active /tmp/lab-a user@standby /tmp/lab-b
+```
+
+`0fc36aa`＋作業差分、VPP 26.10 `d0ac4079`（プラグイン）、各 VM 内で 0 ワーカーの VPP 2 個、HA Manager 2 プロセス、実 Witness 1 個。リースの秒切り上げで 3.3 秒後も転送したため、64 bit 単調時計のミリ秒期限に修正。セッション同期後に現用 Manager を強制終了。3.3 秒後の UDP は未配送、Witness（TTL 5 秒）による昇格後、同じ SNAT ポート 45000 で 33 往復、旧系増分 0。終了から初回往復まで Debian 12 で 5.035 秒、13 で 4.783 秒（各 1 回、L3/L4）。インターフェース制御はモック、設定は事前投入。別ホスト・複数 Witness の分断・TCP 継続はこの試験の対象外。
+
+```sh
+go test -c -o ha.test ./internal/ha
+go build -o witness ./cmd/arcafw-witness
+sudo env VPP_TEST_PAIR=1 VPP_TEST_WITNESS=./witness VPP_TEST_HA=./ha.test bash scripts/vpp-api-traffic.sh ./arca_fw_plugin.so ./af.test
+```
+
 v0.7 では、Witness によるリーダーリース、設定同期、セッション同期を備えた
 2 ノードのアクティブ／スタンバイ HA を追加しました。v0.18 では差分セッション／
 設定同期、仮想 MAC、経路監視を追加しました。v0.30 では冗長 Witness と多数決
@@ -88,8 +121,8 @@ Witness 1 台が停止しても継続できます。更新中に `N - quorum` �
     ピア同期失敗後の復旧では全体スナップショットを送信します
     （`full: true`、`vppctl arca-fw import sessions`）。
   - それ以降のハートビートでは差分（`sessions_delta`）のみ送信します。新規または
-    構造が変化したセッションは `SYNC` 行、削除されたセッションは `DEL` 行です
-    （`vppctl arca-fw sync sessions`）。残り有効期限のみの変化は差分とみなしません
+    構造が変化したセッションは `SYNC` 行、削除されたセッションは `DEL` 行です。
+    NAT ポートの再利用のため `DEL` を先に送ります。残り有効期限のみの変化は差分とみなしません
     （スタンバイ側で期限を進めるため）。
   - 変更がない場合もアクティブ生存通知として空のハートビートを送信します。
 - スタンバイは同期された設定をコミットと同じ検証・適用・永続化経路で適用し、
@@ -100,6 +133,12 @@ Witness 1 台が停止しても継続できます。更新中に `N - quorum` �
   `sync sessions <file>`）。VRF ID のない旧スナップショットも受理します。
 - アクティブ経由で確立したセッションは、スタンバイへのフェイルオーバー後も
   継続利用できます。
+
+### v0.49.2 の差分適用（Experimental）
+
+スタンバイは受信した差分の形式を全件検証し、最大 128 件ずつ Binary API 2.3.0 の `arca_fw_sync_sessions` に送ります。先頭バッチ送信前に接続・互換性を確認できない場合のみ従来の `vppctl arca-fw sync sessions` を使います。全体のエクスポートとインポートは引き続き CLI 経由です。
+
+差分は順次適用され、途中の競合で成功済みの操作は戻りません。応答に含まれる適用件数を照合し、応答喪失時は確認済み件数のみを報告します。失敗時は同じ差分を再送せず、送信側が次回の全体同期を要求します。各バッチは全シャードをロックするため、高負荷時の影響は未測定です。[実通信試験](vpp-binary-api.ja.md)の対象は受信側の VPP への反映です。HA ペアの切り替えは別途検証が必要です。
 
 ## 仮想 MAC
 

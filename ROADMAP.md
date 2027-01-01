@@ -89,11 +89,12 @@ Versions indicate the proposed order of work. Release dates remain open. We aim 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
 | v0.49.2 | Debian 12/13, VPP integration tests and remaining VPP data-plane work | Exercise HA, VPN, route failover, DHCP, QoS, IPS, Web UI, Terraform and Ansible on both platforms. Complete the remaining VPP items below (IPS C-side packet reinjection, Binary API control-plane migration from `vppctl`, and double-buffered config reload). Include environments, procedures and outcomes in the v0.48.7 reports. Require live traffic tests for supported features at release time. |
-| v0.49.3 | Management interface consistency | Cross-check shared configuration across the CLI, Web UI, NETCONF, REST, gRPC and gNMI. Verify RBAC, shared locks, conflicts during pending confirmation, idempotent IaC reapplication and preservation of rule order and references after backup restoration. |
-| v0.49.4 | Device capabilities and dependency diagnostics | Show availability and reasons in `show system capabilities` and the Web UI. Verify that `commit check` identifies affected settings and missing prerequisites when required VPP plugins, FRR or the IPS evaluator are unavailable. |
-| v0.49.5 | Configuration drift detection | Compare intended configuration with managed VPP, FRR and nftables state using `show system configuration-drift`. Detect differences even when counts match. Require diff review and authorization for `request system reconcile` and audit the outcome. |
-| v0.49.6 | Validation profiles | Define mandatory checks for `development`, `ci` and `release`. Report the evidence levels below and test that missing, skipped or failed mandatory checks produce `release_ready=false`. |
-| v0.49.7 | Data plane consistency and resource alarms | Check configuration generations, session indexes, NAT port ownership, IPS queues and HA synchronization with `show security dataplane consistency`. Verify warning, critical and recovery states for session, NAT, buffer and queue utilization with `show system alarms`. |
+| v0.49.3 | VPP, IPS and HA improvements (candidate) | Integrate the Binary API, configuration updates, first-packet delivery and HA delta sync developed during v0.49.2. Pass required candidate tests on both systems and report TRex losses and remaining coverage gaps. |
+| v0.49.4 | Management interface consistency | Cross-check shared configuration across the CLI, Web UI, NETCONF, REST, gRPC and gNMI. Verify RBAC, shared locks, conflicts during pending confirmation, idempotent IaC reapplication and preservation of rule order and references after backup restoration. |
+| v0.49.5 | Device capabilities and dependency diagnostics | Show availability and reasons in `show system capabilities` and the Web UI. Verify that `commit check` identifies affected settings and missing prerequisites when required VPP plugins, FRR or the IPS evaluator are unavailable. |
+| v0.49.6 | Configuration drift detection | Compare intended configuration with managed VPP, FRR and nftables state using `show system configuration-drift`. Detect differences even when counts match. Require diff review and authorization for `request system reconcile` and audit the outcome. |
+| v0.49.7 | Validation profiles | Define mandatory checks for `development`, `ci` and `release`. Report the evidence levels below and test that missing, skipped or failed mandatory checks produce `release_ready=false`. |
+| v0.49.8 | Data plane consistency and resource alarms | Check configuration generations, session indexes, NAT port ownership, IPS queues and HA synchronization with `show security dataplane consistency`. Verify warning, critical and recovery states for session, NAT, buffer and queue utilization with `show system alarms`. |
 | v0.50.0 | Release candidate feature freeze and final validation | Run the `release` profile on candidate packages and measure performance and recovery times under v0.41 test conditions. Publish results alongside HA, security and compatibility findings. Verify upgrades from v0.48.0, downgrades and backup restoration. |
 | v1.0.0 | Stable release | Meet the release criteria below and publish tested packages with supported scope, known limitations and compatibility policies. |
 
@@ -117,9 +118,39 @@ Record the tested version, environment, evidence level, result and limitations i
 - **v0.49.1:** Separate current behavior from historical measurements in the feature matrix. Exclude features missing required live traffic tests from stable support and label them `Experimental` if shipped.
 - **v0.49.2:** Provide a reproducible Debian 12/13 lab with a client, HA pair, witness, upstream router and server. Publish configurations and instructions for setup, testing and teardown. Repeat the v0.48.24 diagnostics and v0.48.25 live API and traffic tests with candidate packages.
 
-### v0.49.2 VPP data-plane and control-plane work items
+### v0.49.2 VPP development and v0.49.3 candidate
+
+The following evidence covers development builds. Mandatory `release` checks on the candidate remain incomplete; publication is on hold.
+
+Experimental: production conntrack statistics, sessions, QoS display, HA leases, dynamic source blocklist replacement and HA session delta application use [GoVPP](docs/vpp-binary-api.md). Read recovery and repeated writes (L3), routed IPv4/IPv6 UDP blocking, unblocking, lease expiry, delivery changes after session upserts and deletions, and CLI comparison (L4) passed on Debian 12 with 0/1/2/4 workers and Debian 13 with 0/1/2 workers. HA pair failover, impact under load and other traffic configurations remain open.
 
 Already completed in v0.49.1 (`vpp-plugin/arca_fw.c`, `arca_fw_api_handlers.c`, `arca_fw_snapshot.h`): stack-allocated `nexts_buf[VLIB_FRAME_SIZE]` in all 6 packet nodes, cache-line-aligned `arca_shard_t` and per-worker `arca_worker_stats_t`, `clib_spinlock_trylock` uncontended fast path in `fw_shard_lock_timed`, lock-free `clib_bihash` reads in `hash_lookup` with `fw_owner_shard_hint4`/`6`, 2-ahead buffer prefetching, `n_blocks_active`/`n_flow_blocks_active` empty bypass, non-NAT `fw_session_add_keys`/`del_keys` deduplication, dedicated `clib_rwlock_t block_lock` replacing `lock_all_shards` for dynamic blocks, per-worker event rings (`arca_worker_events_t`), cursor-based `arca_fw_api_snapshot_qos`, non-blocking `pthread_mutex_trylock` in `inline_verdict_async`, and `vlib_buffer_contents` outside `ips_buffer_lock`.
+
+Routed IPv4/IPv6 TCP after HA delta application passed initial SYN, bidirectional data, FIN and RST initiated by either side and session removal on Debian 12 and 13 (four workers each). CLI-configured IPv4 DNAT and SNAT passed rule selection, graceful TCP teardown and UDP round trips on both systems (L4). Untagged bridging and isolation across VLANs 100 and 200 passed IPv4/IPv6 UDP and TCP checks at L4 on Debian 12 (0/1/2/4 workers) and 13 (0/1/2 workers). [IPS first-packet delivery with a test adapter](docs/suricata.md) passed after atomic handoff on both systems with four workers.
+
+IPS deadline checks passed on both paths in all seven configurations (L4, IPv4 UDP, test adapter). A late allow after queueing or a partial reply no longer suppresses a fresh check. The `pass` and `drop` policies passed 364 timeout, disconnect and explicit denial checks at L4. A real Suricata outage remains untested.
+
+Reloaded CLI configuration, the daemon verdict socket, a test `verdict-command`, VPP delivery and operational counters passed 252 attempts across the same seven configurations (L4). Suricata 7.0.10 offline PCAP analysis and EVE outage, retry and recovery passed 84 UDP probes. Live capture, reactive flow blocking and expiry passed 112 IPv4/IPv6 UDP probes. Sensor process failure detection remains untested.
+
+Source retries passed L2. API 2.4.0 atomic flow replacement passed 1,024 entries over the live socket (L3) and 140 UDP probes covering rejection, retention and retry across seven Debian 12/13 configurations (L4). Legacy CLI updates remain non-atomic.
+
+[Reload and HA measurements](docs/vpp-binary-api.md): reload and lease updates no longer lock all shards. Session scans still hold a VPP barrier. Four-worker commit time fell on both systems; Debian 13 UDP p99 increased. Manual switchover and failback passed on a VPP pair within each VM (L4). Witness election, failover during TCP teardown and matched v0.48.10 comparison: NOT_RUN.
+
+The occupancy bitmap reduced update time with one SNAT flow in all seven configurations (L4). Zero loss across 13,008 packets before and after. Debian 12 with four workers saw UDP p99 rise from 11.160 to 11.345 ms. Selective pruning from 8,192 sessions was a functional check only.
+
+The Go IPS queue now counts in-flight requests toward capacity and duplicate suppression. Saturation, duplicate submissions and reload generation isolation passed 100 runs with the race detector (L2). VPP removed verdict mutexes. Sending 65 requests to one socket worker held 64, rejected one overflow and left none pending after reload (L4).
+
+Rule and NAT indexes reduced commit time with 8,192 resident sessions in all seven configurations (L4). UDP p99 on a separate SNAT flow fell from 22.98–29.74 ms to 10.66–11.99 ms. Zero loss across 59,589 packets before and after. A separate L4 run delivered all 465,475 packets across 8,192 active flows and one SNAT flow during 420 commits. Sustained load: NOT_RUN.
+
+Incremental reloads use a reverse index for immediate pruning, migrate only affected counters and enable missing features. Median mean commit times fell with 0/1/2/4 workers on both systems, with zero loss across 1,063,148 packets before and after (L4). UDP p99 rose in five configurations. Candidate checks still hold the barrier and the 5 ms target remains unmet.
+
+[Latency analysis](docs/vpp-binary-api.md): removed the implicit `show rules` barrier. Median update barrier hold was about 1.1 ms with four workers. Across eight normal-build configurations UDP p99 was 8.54–12.91 ms with default AF_PACKET V3 and 0.84–3.58 ms with lab V2 (L4). Default p99 still exceeds 5 ms and four-worker commits exceed 25 ms. Production settings remain unchanged.
+
+Follow-up (Experimental): compact state JSON reduced median trial mean commit time to 21.859–24.071 ms with four workers (4/4 within 25 ms). V2 is selectable. Default V3 still misses the latency target. Single-witness UDP SNAT takeover passed between two instances on one VM. Separate host failure remains untested.
+
+At 32k and 64k pps V2 median UDP p99 stayed within 5 ms; some mean commits exceeded 25 ms. Generator shortfalls and missing V2 packets at 128k warrant keeping V3 by default. [Cross-VM takeover](docs/ha.md) passed both directions with manager failure and local virtual endpoints. VM shutdown and shared L2 convergence remain untested.
+
+[Separate-VM TRex STL](docs/vpp-binary-api.md) at 128k / 256k pps with and without commits: Debian 12 V2 delivered all packets in 12/12 trials, V3 lost packets in 12/12. V2 high-load commits exceeded 25 ms. With a third VM hosting a single witness and endpoints, both takeover directions preserved TCP and UDP sockets. Switch convergence, VM power loss and physical NICs remain untested.
 
 Complete the following three remaining VPP items in v0.49.2 alongside the Debian 12/13 lab runs:
 

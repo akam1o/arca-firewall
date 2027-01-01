@@ -231,10 +231,12 @@ set bridge-domain trunk domain-id 100 interface host-eth1 host-eth2
   traffic. A bridge member is placed in L2 mode in VPP, so configure it without
   relying on routed L3 forwarding on that interface.
 
+**v0.49.2 (Experimental):** The [untagged bridge lab](vpp-binary-api.md) verified IPv4/IPv6 unicast UDP and TCP policy enforcement on Debian 12/13. Bridge sessions counted Ethernet headers. The routed QoS class counters stayed at zero for bridged packets; use session counters for this path.
+
 ### VLAN isolation
 
 Put each VLAN in its own dot1q subinterfaces and its own bridge domain. The
-VPP subinterface strips the VLAN tag and isolates the bridge domain, while the
+VPP subinterface selects the bridge domain by VLAN ID, while the
 parent interface never joins a bridge:
 
 ```
@@ -246,9 +248,7 @@ set bridge-domain vlan100 domain-id 100 interface host-eth1.100 host-eth2.100
 set bridge-domain vlan200 domain-id 200 interface host-eth1.200 host-eth2.200
 ```
 
-VLAN 100 and VLAN 200 use separate VPP bridge domains and therefore cannot
-leak into each other. Provider bridging (`dot1ad`) and stacked/QinQ tags remain
-out of scope.
+The [v0.49.2 lab](vpp-binary-api.md) verified IPv4/IPv6 UDP and TCP on VLANs 100 and 200 with distinct zone pairs and non-overlapping subnets. The TCP checks cover initial SYN delivery, policy denial, bidirectional data, FIN and RST. VPP reported no VLAN tag rewrite. Overlapping addresses, provider bridging (`dot1ad`) and stacked/QinQ tags were not tested.
 
 ## CLI examples
 

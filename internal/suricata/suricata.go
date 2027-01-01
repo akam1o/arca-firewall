@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/akam1o/arca-firewall/internal/config"
@@ -56,6 +57,7 @@ type Watcher struct {
 
 	mu          sync.Mutex
 	path        string
+	file        os.FileInfo
 	offset      int64
 	partial     string
 	initialized bool
@@ -151,6 +153,7 @@ func (w *Watcher) PollOnce() {
 	if !settings.Enabled || strings.TrimSpace(settings.EveLog) == "" {
 		w.mu.Lock()
 		w.path = ""
+		w.file = nil
 		w.offset = 0
 		w.partial = ""
 		w.initialized = false
@@ -161,11 +164,13 @@ func (w *Watcher) PollOnce() {
 	defer w.mu.Unlock()
 	if settings.EveLog != w.path {
 		w.path = settings.EveLog
+		w.file = nil
 		w.offset = 0
 		w.partial = ""
 		w.initialized = false
 	}
-	f, err := os.Open(w.path)
+	// A FIFO substituted during rotation must not stall health reporting.
+	f, err := os.OpenFile(w.path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if os.IsNotExist(err) {
 			if !w.initialized {
@@ -186,11 +191,20 @@ func (w *Watcher) PollOnce() {
 		w.reportHealth(false, "stat eve log: "+err.Error())
 		return
 	}
-	w.reportHealth(true, "ok")
+	if !st.Mode().IsRegular() {
+		w.reportHealth(false, "eve log is not a regular file")
+		return
+	}
+	if w.file != nil && !os.SameFile(w.file, st) {
+		w.offset = 0
+		w.partial = ""
+	}
+	w.file = st
 	if !w.initialized {
 		// Existing log at startup/enable: tail from the end, do not replay old alerts.
 		w.initialized = true
 		w.offset = st.Size()
+		w.reportHealth(true, "ok")
 		return
 	}
 	if st.Size() < w.offset {
@@ -199,6 +213,7 @@ func (w *Watcher) PollOnce() {
 		w.partial = ""
 	}
 	if st.Size() == w.offset {
+		w.reportHealth(true, "ok")
 		return
 	}
 	if _, err := f.Seek(w.offset, io.SeekStart); err != nil {
@@ -212,6 +227,7 @@ func (w *Watcher) PollOnce() {
 		w.reportHealth(false, "read eve log: "+err.Error())
 		return
 	}
+	w.reportHealth(true, "ok")
 	w.offset += int64(len(data))
 	text := w.partial + string(data)
 	lines := strings.Split(text, "\n")

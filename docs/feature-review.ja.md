@@ -39,7 +39,7 @@ v0.48.26 では新機能追加を止め、全機能を設定入力から検証�
 | ルーティング・インターフェース・ブリッジ・PBR | `set interfaces/routing-options ...` → 検証 → デーモン／VPP → `show route/interfaces` | L0/L1/L2、過去のラボ文書 | 候補でのルーティング／ブリッジ IPv4／IPv6 と経路切替の L4 | v0.49.2 ラボマトリクスで再実行 | 実通信再検証待ち |
 | VPN（IPsec、IKE、WireGuard） | `set security ipsec/wireguard ...` → 検証 → デーモン／VPP → `show security ipsec/wireguard` | L0/L1/L2、過去のラボ文書 | 候補での L4 トンネル通信、再鍵、HA／切替 | Debian 12/13 ラボで再実行 | 実通信再検証待ち |
 | HA・Witness・セッション同期 | `set system ha ...` → 検証 → デーモン同期 → `show system ha` | L0/L1/L2、過去のラボ文書 | 候補での L3/L4 切替中断時間、セッション／NAT 同期 | v0.49.2 HA ラボで再実行 | 実通信再検証待ち |
-| CLI・NETCONF・REST・gRPC・gNMI・Web UI | 共通設定スキーマ／パーサ → 候補／確定／ロック → 各管理経路と `show` 出力 | L0/L1/L2（Go テスト）、経路間ラボ未再実行 | 共通設定、RBAC、ロック、確定待ち競合、バックアップ復元の照合 | v0.49.3 整合性マトリクスを実施 | 実通信再検証待ち |
+| CLI・NETCONF・REST・gRPC・gNMI・Web UI | 共通設定スキーマ／パーサ → 候補／確定／ロック → 各管理経路と `show` 出力 | L0/L1/L2（Go テスト）、経路間ラボ未再実行 | 共通設定、RBAC、ロック、確定待ち競合、バックアップ復元の照合 | v0.49.4 整合性マトリクスを実施 | 実通信再検証待ち |
 | Terraform プロバイダー／Ansible | プロバイダー／Ansible → REST／CLI → 設定／状態 | L1 単体試験、`py_compile` | 冪等再適用とラボ実エンドポイント試験 | ラボの候補デーモンで実行 | 単体検証のみ |
 | リリース検証・パッケージング | `make release-validation`、スクリプト、Debian パッケージ情報、`.github/workflows/validation.yml`／`release.yml` | L0/L1 必須チェック PASS（ライセンスレビュー／SBOM を含む）、任意ラボ `SKIP`、DEB 作成／導入と GitHub Actions／署名はローカル未実行 | CI の VPP プラグインビルド、DEB 12/13 作成／導入、実通信 release プロファイル、CI キーレス署名 | GitHub Actions で v0.49.0 ワークフローと署名付き成果物を実行確認し、release プロファイルを実装 | CI ワークフロー実装済み、ローカルは開発プロファイルのみ |
 

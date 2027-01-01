@@ -656,7 +656,8 @@ func (m *Manager) sendSync() {
 		sort.Strings(lines)
 		sort.Strings(dels)
 		if len(lines)+len(dels) > 0 {
-			payload.SessionsDelta = strings.Join(append(lines, dels...), "\n") + "\n"
+			// Release retired NAT bindings before another flow reuses the port.
+			payload.SessionsDelta = strings.Join(append(dels, lines...), "\n") + "\n"
 		}
 		hash := configHash(cfg)
 		if hash != m.lastConfigHash {

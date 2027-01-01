@@ -9,6 +9,18 @@ import (
 	"github.com/akam1o/arca-firewall/internal/config"
 )
 
+func TestHostInterfacePacketVersion(t *testing.T) {
+	for mode, want := range map[string]string{
+		"":   "create host-interface name eth1",
+		"v2": "create host-interface v2 name eth1",
+	} {
+		t.Setenv("ARCA_VPP_AF_PACKET", mode)
+		if got := strings.Join(HostInterfaceArgs("eth1"), " "); got != want {
+			t.Fatalf("mode %q: %s", mode, got)
+		}
+	}
+}
+
 func integratedConfig(t *testing.T) config.Config {
 	t.Helper()
 	c := config.NewDefault()

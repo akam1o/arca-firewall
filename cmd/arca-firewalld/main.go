@@ -53,6 +53,7 @@ func main() {
 
 	logger := log.New(os.Stderr, "arca-firewalld: ", log.LstdFlags)
 	dp := dataplane.NewVPPDataPlane()
+	defer dp.Close()
 	engine, err := daemon.NewEngine(*configPath, *statePath, *hookDir, dp, logger)
 	if err != nil {
 		logger.Fatalf("initialize engine: %v", err)

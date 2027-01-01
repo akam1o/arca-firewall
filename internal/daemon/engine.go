@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -117,6 +118,8 @@ type Engine struct {
 	VerdictEvaluator             suricata.VerdictEvaluator
 	suricataPolicyDrop           bool
 	suricataPolicySet            bool
+	sourceSyncPending            bool
+	flowSyncPending              bool
 	ThreatFeeds                  map[string]*ThreatFeedState
 	FeedFetch                    func(url string) ([]byte, error)
 	RouteTable                   *routing.RouteTable
@@ -487,12 +490,24 @@ func (e *Engine) persistLocked() error {
 	if err := os.MkdirAll(filepath.Dir(e.StatePath), 0755); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(st, "", "  ")
+	// State includes up to 100 complete revisions. Avoid a second pass
+	// indenting the entire history on each commit. The operator-facing
+	// configuration below keeps its existing formatting.
+	tmp := e.StatePath + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
-	if err := atomicWrite(e.StatePath, data, 0600); err != nil {
+	defer os.Remove(tmp)
+	err = json.NewEncoder(f).Encode(st)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err := os.Rename(tmp, e.StatePath); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(e.ConfigPath), 0755); err != nil {
@@ -1017,21 +1032,30 @@ func (e *Engine) HandleSuricataAlert(alert suricata.Alert) error {
 		e.SuricataBlocked[alert.SrcIP] = expiry
 		sourceChanged = true
 	}
+	var syncErr error
 	if sourceChanged {
 		if err := e.syncBlockedSourcesLocked(); err != nil {
 			e.Logger.Printf("suricata sync blocklist: %v", err)
-			return err
+			syncErr = err
 		}
 	}
 	if flowChanged {
 		if err := e.syncFlowBlocksLocked(); err != nil {
 			e.Logger.Printf("suricata sync flow blocks: %v", err)
-			return err
+			syncErr = errors.Join(syncErr, err)
 		}
 	}
+	if syncErr != nil {
+		return syncErr
+	}
 	if flowChanged || sourceChanged {
-		if ts, err := time.Parse(time.RFC3339Nano, alert.Timestamp); err == nil {
-			latency := now.Sub(ts)
+		ts, err := time.Parse(time.RFC3339Nano, alert.Timestamp)
+		if err != nil {
+			// Suricata EVE uses numeric offsets without the RFC 3339 colon.
+			ts, err = time.Parse("2006-01-02T15:04:05.999999999-0700", alert.Timestamp)
+		}
+		if err == nil {
+			latency := e.now().Sub(ts)
 			if latency < 0 {
 				latency = 0
 			}
@@ -1069,12 +1093,13 @@ func (e *Engine) ExpireSuricataBlocks() {
 				fb.Block.Proto, fb.Block.Src, fb.Block.SrcPort, fb.Block.Dst, fb.Block.DstPort)
 		}
 	}
-	if sourceChanged {
+	// Rebuild from current state after expiry; never replay stale additions.
+	if sourceChanged || e.sourceSyncPending {
 		if err := e.syncBlockedSourcesLocked(); err != nil {
 			e.Logger.Printf("suricata sync blocklist: %v", err)
 		}
 	}
-	if flowChanged {
+	if flowChanged || e.flowSyncPending {
 		if err := e.syncFlowBlocksLocked(); err != nil {
 			e.Logger.Printf("suricata sync flow blocks: %v", err)
 		}
@@ -2769,6 +2794,9 @@ func (e *Engine) showSuricataLocked() (string, error) {
 	fmt.Fprintf(&b, "Block alerts: %v (timeout %ds)\n", cfg.Suricata.BlockAlerts, cfg.Suricata.BlockTimeout)
 	fmt.Fprintf(&b, "Blocked sources: %d\n", len(e.SuricataBlocked))
 	fmt.Fprintf(&b, "Blocked flows: %d\n", len(e.SuricataFlowBlocks))
+	if e.sourceSyncPending || e.flowSyncPending {
+		fmt.Fprintf(&b, "Block sync pending: sources=%t flows=%t\n", e.sourceSyncPending, e.flowSyncPending)
+	}
 	if e.SuricataBlockLatencyCount > 0 {
 		avg := e.SuricataBlockLatencySumMs / float64(e.SuricataBlockLatencyCount)
 		fmt.Fprintf(&b, "Reactive blocking latency: last=%.3fms max=%.3fms avg=%.3fms count=%d\n",
@@ -3701,7 +3729,7 @@ const helpText = `Commands:
   show system telemetry             IPFIX/Syslog exporter configuration
   show system dhcp                  DHCPv4 server/relay/client and DHCPv6-PD status
   show system router-advertisement  IPv6 router advertisements and delegated prefixes
-  show class-of-service            QoS classes, classifiers, DSCP marking, shaping and policing
+  show class-of-service            QoS classes, classifiers, DSCP marking, shaping, policing and VPP counters
   show security qos                 alias for show class-of-service
   show security pki                 PKI certificate/CRL validity, expiration alerts and renewal state
   show security nat                 NAT rules, translation attempts and failures

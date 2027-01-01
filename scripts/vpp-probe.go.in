@@ -12,8 +12,8 @@ import (
 	fw "probe/binapi/arca_fw"
 )
 
-func address(b []byte) string {
-	if string(b[:12]) == string(make([]byte, 12)) {
+func address(b []byte, family uint8) string {
+	if family == 4 {
 		b = b[12:]
 	}
 	return net.IP(b).String()
@@ -65,8 +65,8 @@ func main() {
 					return fmt.Sprint(v)
 				}
 				fmt.Printf("SESSION %s %s %s %s %s %s %s %s %s %s\n", proto,
-					address(s.Src), port(s.SrcPort), address(s.Dst), port(s.DstPort),
-					address(s.TransSrc), port(s.TransSrcPort), address(s.TransDst), port(s.TransDstPort), s.RuleKey)
+					address(s.Src, s.Family), port(s.SrcPort), address(s.Dst, s.Family), port(s.DstPort),
+					address(s.TransSrc, s.Family), port(s.TransSrcPort), address(s.TransDst, s.Family), port(s.TransDstPort), s.RuleKey)
 			}
 		}
 	}

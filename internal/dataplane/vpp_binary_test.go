@@ -63,7 +63,7 @@ func TestVPPBinaryAPIComparisonBulkReadsAndReconnect(t *testing.T) {
 	if !ok {
 		t.Fatal("CLI parse failed")
 	}
-	binaryStats := VPPBinaryStats{Workers: 4, Shards: 64, Packets: 100, Drops: 6, Sessions: 5}
+	binaryStats := VPPBinaryStats{Workers: 4, Shards: 64, Packets: 100, Drops: 6, Sessions: 5, SessionLimit: 100000, SessionLimitDrops: 1, NATFailures: 2}
 	binarySessions := []Session{{Protocol: "tcp", Src: "192.0.2.10", SrcPort: "40000", Dst: "198.51.100.10", DstPort: "443", TransSrc: "192.0.2.10", TransSrcPort: "40000", TransDst: "198.51.100.10", TransDstPort: "443", Rule: "trust/untrust/allow-web", Expires: 60}}
 	if cmp := CompareVPPBinaryWithCLI(binaryStats, binarySessions, cliStats, cliSessions); !cmp.StatsMatch || !cmp.SessionsMatch {
 		t.Fatalf("binary/CLI mismatch: %+v", cmp)

@@ -75,7 +75,11 @@ func TestFirstPacketPipelineResumptionExactlyOnceAndStaleVerdicts(t *testing.T) 
 	deny := VerdictRequest{Family: 4, Proto: "tcp", Src: "192.0.2.12", SrcPort: 40001, Dst: "198.51.100.10", DstPort: 443, FromZone: "trust", ToZone: "untrust", Rule: "r"}
 	block := make(chan struct{})
 	eval := funcEvaluator(func(ctx context.Context, req VerdictRequest) (Verdict, error) {
-		<-block
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
 		if req == deny {
 			return VerdictDrop, nil
 		}
@@ -121,26 +125,57 @@ func TestFirstPacketPipelineResumptionExactlyOnceAndStaleVerdicts(t *testing.T) 
 	}
 	// Reload invalidates cache and clears buffer; stale verdict is discarded.
 	slow := VerdictRequest{Family: 4, Proto: "udp", Src: "192.0.2.20", SrcPort: 6000, Dst: "198.51.100.20", DstPort: 53, FromZone: "trust", ToZone: "untrust", Rule: "r"}
-	block2 := make(chan struct{})
-	block = block2
-	q2 := NewAsyncVerdictQueueWithWorkers(4, 1, time.Second, true, funcEvaluator(func(ctx context.Context, req VerdictRequest) (Verdict, error) {
-		<-block2
-		return VerdictAllow, nil
+	started := make(chan struct{}, 2)
+	results := make(chan Verdict, 1)
+	q2 := NewAsyncVerdictQueueWithWorkers(1, 1, 2*time.Second, true, funcEvaluator(func(ctx context.Context, req VerdictRequest) (Verdict, error) {
+		select {
+		case started <- struct{}{}:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		select {
+		case result := <-results:
+			return result, nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
 	}))
 	buf2 := NewFirstPacketBuffer(4, 1024, 200*time.Millisecond)
 	pipe2 := NewFirstPacketPipeline(q2, buf2)
 	defer q2.Close()
-	pipe2.Process(slow, []byte("stale"))
-	pipe2.Reload()
-	close(block2)
-	waitFor(t, func() bool { return q2.Stats().QueueDepth == 0 })
-	time.Sleep(10 * time.Millisecond)
-	if _, ok := q2.Lookup(slow); ok {
-		t.Fatal("stale in-flight verdict survived reload")
+	defer close(results)
+	awaitStart := func() {
+		t.Helper()
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("worker did not start")
+		}
 	}
+	pipe2.Process(slow, []byte("stale"))
+	awaitStart()
+	pipe2.Reload()
 	if n := buf2.Clear(); n != 0 {
 		t.Fatalf("reload did not reclaim buffer: %d", n)
 	}
+	// With one worker, the second start proves the stale result was processed.
+	if _, state := q2.Submit(slow); state != VerdictStatePending {
+		t.Fatalf("new generation submit: %s", state)
+	}
+	results <- VerdictAllow
+	awaitStart()
+	if _, ok := q2.Lookup(slow); ok {
+		t.Fatal("stale in-flight verdict survived reload")
+	}
+	q2.Submit(slow)
+	if st := q2.Stats(); st.Submitted != 2 || st.QueueDepth != 1 || st.QueueDrops != 0 {
+		t.Fatalf("new generation request lost or duplicated: %+v", st)
+	}
+	results <- VerdictDrop
+	waitFor(t, func() bool {
+		v, ok := q2.Lookup(slow)
+		return ok && v == VerdictDrop && q2.Stats().QueueDepth == 0
+	})
 }
 
 func TestFirstPacketPipelineRoutedBridgedIPv4IPv6UDPTCPSYN(t *testing.T) {

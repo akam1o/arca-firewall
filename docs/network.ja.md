@@ -216,10 +216,12 @@ set bridge-domain trunk domain-id 100 interface host-eth1 host-eth2
   に適用されます。ブリッジメンバーは VPP で L2 モードになるため、そのインターフェース
   の L3 ルーティング転送には依存しない構成にしてください。
 
+**v0.49.2（Experimental）:** Debian 12/13 の[タグなしブリッジ試験](vpp-binary-api.ja.md)で IPv4・IPv6 のユニキャスト UDP・TCP のポリシー適用を確認した。セッションのバイト数は Ethernet ヘッダーを含む。ルーティング用の QoS クラス統計はブリッジ通信では 0 のままなので、セッション統計で確認する。
+
 ### VLAN 分離
 
 各 VLAN を個別の dot1q サブインターフェースとブリッジドメインへ配置します。VPP
-サブインターフェースが VLAN タグを除去してブリッジドメインを分離し、親インターフェース
+サブインターフェースが VLAN ID でブリッジドメインを選択し、親インターフェース
 はブリッジへ参加させません:
 
 ```
@@ -231,8 +233,7 @@ set bridge-domain vlan100 domain-id 100 interface host-eth1.100 host-eth2.100
 set bridge-domain vlan200 domain-id 200 interface host-eth1.200 host-eth2.200
 ```
 
-VLAN 100 と VLAN 200 は別々の VPP ブリッジドメインを使うため互いに漏れません。
-プロバイダブリッジ（`dot1ad`）とタグスタック（QinQ）は引き続き対象外です。
+[v0.49.2 の試験](vpp-binary-api.ja.md)では VLAN 100 と 200 に異なるゾーンペアと重複しないサブネットを割り当て、IPv4・IPv6 の UDP と TCP を確認しました。TCP は初回 SYN の配送と拒否、双方向通信、FIN と RST による切断を検証しました。VPP の VLAN タグ書き換え表示は `none` でした。アドレス重複、プロバイダブリッジ（`dot1ad`）、タグスタック（QinQ）は未検証です。
 
 ## CLI 例
 

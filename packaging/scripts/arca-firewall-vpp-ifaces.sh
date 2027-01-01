@@ -85,11 +85,14 @@ while IFS= read -r line; do
     continue
   fi
   ip link set "$linux_if" up 2>/dev/null || true
+  set -- name "$linux_if"
   if [ -n "$rx_queues" ]; then
-    "$VPPCTL" create host-interface name "$linux_if" num-rx-queues "$rx_queues" >/dev/null 2>&1 || true
-  else
-    "$VPPCTL" create host-interface name "$linux_if" >/dev/null 2>&1 || true
+    set -- "$@" num-rx-queues "$rx_queues"
   fi
+  if [ "${ARCA_VPP_AF_PACKET:-}" = v2 ]; then
+    set -- v2 "$@"
+  fi
+  "$VPPCTL" create host-interface "$@" >/dev/null 2>&1 || true
   if [ -n "$vlan" ]; then
     "$VPPCTL" create sub-interfaces "$vpp_if" "$vlan" >/dev/null 2>&1 || true
   fi

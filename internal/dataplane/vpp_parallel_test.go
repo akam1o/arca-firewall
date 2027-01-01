@@ -47,7 +47,8 @@ func TestParallelQoSPerClassLocksPluginHooks(t *testing.T) {
 		"clib_spinlock_lock (&fw_main.qos_class_locks[idx])",
 		"clib_spinlock_unlock (&fw_main.qos_class_locks[idx])",
 		"for (int qli = 0; qli < ARCA_MAX_QOS_CLASSES; qli++)",
-		"Configuration arrays are immutable while packet paths hold shard locks",
+		"vlib_worker_thread_barrier_sync (fw_main.vm)",
+		"vlib_worker_thread_barrier_release (fw_main.vm)",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("vpp plugin missing parallel QoS hook %q", want)
@@ -116,8 +117,8 @@ func TestVPPBlockRWLockPerWorkerEventsQoSCursorAndNonBlockingIPS(t *testing.T) {
 		"clib_rwlock_writer_lock (&fw_main.block_lock)",
 		"arca_worker_events_t",
 		"fw_event_cmp_seq",
-		"pthread_mutex_trylock (&fw_main.verdict_mu)",
-		"u8 tmp_data[ARCA_IPS_BUFFER_MAX_PACKET_BYTES]",
+		"__atomic_compare_exchange_n (&slot->record.seq",
+		"vlib_buffer_copy (vm, b)",
 		"arca_fw_qos_cursor_t *cursor",
 	} {
 		if !strings.Contains(src, want) {
@@ -138,7 +139,7 @@ func TestVPPBlockRWLockPerWorkerEventsQoSCursorAndNonBlockingIPS(t *testing.T) {
 			t.Errorf("%s still calls lock_all_shards", fn)
 		}
 	}
-	// inline_verdict_async must use non-blocking trylock, not blocking pthread_mutex_lock.
+	// No verdict mutex on the packet path.
 	vs := strings.Index(src, "inline_verdict_async (u8 family")
 	ve := strings.Index(src[vs:], "\n}\n")
 	if strings.Contains(src[vs:vs+ve], "pthread_mutex_lock") {

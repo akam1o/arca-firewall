@@ -2,6 +2,39 @@
 
 English | [日本語](ha.ja.md)
 
+### v0.49.2 automatic takeover follow-up (Experimental)
+
+**Third-VM witness and shared endpoints (L3/L4)**: `0fc36aa` plus working changes, VPP `26.10.0-58~g939f95e2d`, plugin `d0ac4079`. One Manager and VPP each on Debian 12.15 and 13.8 (zero workers, mock interface operations, preloaded policy). A third Debian 13 VM on the same Proxmox host ran one witness and both endpoints. Isolated namespaces distributed IPv4 Ethernet frames to both firewalls over SSH. VPP leases gated forwarding. Both endpoints kept the original TCP connection and UDP sockets.
+
+| Active → standby | Manager kill request to first reverse UDP receipt | Old UDP/TCP delta | New UDP/TCP delta |
+|---|---:|---:|---:|
+| 13 → 12 | 4.298 s | 0 / 0 | 67 / 4 |
+| 12 → 13 | 4.485 s | 0 / 0 | 67 / 4 |
+
+One trial each. One UDP probe at 3.3 s was intentionally blocked. After takeover the test verified one reverse UDP packet and 33 round trips, plus reverse and forward TCP data without reconnecting. SNAT ports: UDP 45000, TCP 45001. Timing includes SSH and promotion checks. MAC learning, GARP, switch convergence, VM power loss and multiple-witness partitions: NOT_RUN.
+
+Provide `socat` and noninteractive sudo on all VMs. Add `vpp-shared-pair.py` and `./ethtool` to the firewall files below. Stage `vpp-shared-pair.py`, `witness` and `./ethtool` on the third VM. Use fresh private directories for each run and remove them afterwards.
+
+```sh
+python3 scripts/vpp-shared-run.py user@active /tmp/lab-a user@standby /tmp/lab-b user@witness /tmp/lab-w
+```
+
+**Separate VMs (L3/L4)**: Debian 12.15 and 13.8 on one Proxmox host, six vCPUs and 8 GiB each. Same plugin and leases as below, one VPP and manager per VM. The standby VM hosted the witness. SSH Unix socket forwarding carried sync and election traffic. From active manager kill to SSH confirmation of the first reverse UDP delivered through the synchronized SNAT mapping: 4.796 s for 12 → 13, 4.814 s for 13 → 12 (independent trials). Old node dropped probes at 3.3 s and after promotion, session increment zero. New node increment 67: one reverse packet and 33 round trips. Each VM had local virtual endpoints. Shared L2 convergence, VM power loss and an independent third witness host: NOT_RUN.
+
+Install `socat` and provide noninteractive lab sudo on both VMs. For each run stage `vpp-api-traffic.sh`, `vpp-pair.py`, `arca_fw_plugin.so`, `af.test`, `ha.test`, `witness` and optionally `ethtool` in fresh private directories. Example:
+
+```sh
+python3 scripts/vpp-remote-pair.py user@active /tmp/lab-a user@standby /tmp/lab-b
+```
+
+`0fc36aa` plus working changes, VPP 26.10 plugin `d0ac4079`, two zero-worker VPP instances, two HA Manager processes and one real witness per VM. Rounding lease expiry up to seconds allowed forwarding at 3.3 s. The fix uses a 64-bit monotonic millisecond deadline. After session sync the active manager was killed. A UDP probe at 3.3 s was dropped. After election (5 s witness TTL), 33 round trips used SNAT port 45000 with zero old-session increment. Kill to first successful round trip: Debian 12 5.035 s, Debian 13 4.783 s (one each, L3/L4). Mock interface controller and preloaded policy. Separate hosts, multi-witness partitions and TCP continuity remain outside this test.
+
+```sh
+go test -c -o ha.test ./internal/ha
+go build -o witness ./cmd/arcafw-witness
+sudo env VPP_TEST_PAIR=1 VPP_TEST_WITNESS=./witness VPP_TEST_HA=./ha.test bash scripts/vpp-api-traffic.sh ./arca_fw_plugin.so ./af.test
+```
+
 v0.7 adds active/standby high availability with witness-based leader leasing,
 configuration synchronization and session synchronization between two
 arca-firewall nodes. v0.18 adds incremental session/configuration sync,
@@ -95,7 +128,7 @@ firewall nodes still reach the remaining two. Do not lose more than
     (`full: true`, `vppctl arca-fw import sessions`).
   - Subsequent heartbeats send only a delta (`sessions_delta`): `SYNC` lines
     for new or structurally changed sessions and `DEL` lines for removed
-    sessions (`vppctl arca-fw sync sessions`). Changes limited to the
+    sessions. Deletes precede upserts so that NAT ports can be reused. Changes limited to the
     remaining timeout are not treated as deltas because the standby decrements
     timeout locally.
   - Empty heartbeats are still sent to keep the standby aware that the active
@@ -109,6 +142,12 @@ firewall nodes still reach the remaining two. Do not lose more than
   `sync sessions <file>`). Old snapshots without VRF IDs remain accepted.
 - A session that was established through the active node remains usable after
   failover to the standby node.
+
+### Incremental apply in v0.49.2 (Experimental)
+
+The standby validates the complete delta format before sending batches of up to 128 records through Binary API 2.3.0 `arca_fw_sync_sessions`. It falls back to `vppctl arca-fw sync sessions` only if connection or compatibility checks fail before the first send. Full snapshot export and import still use CLI.
+
+Operations apply in order. Earlier changes remain in place on conflict. The client verifies the applied count and reports only confirmed operations when a reply is lost. Failure triggers a full sync on the next heartbeat without replaying the delta. Each batch locks all shards; impact under load is unmeasured. The [live traffic checks](vpp-binary-api.md) cover standby-side VPP application. HA pair failover requires separate validation.
 
 ## Virtual MAC
 

@@ -58,7 +58,9 @@ func (e *Engine) allBlockedSourcesLocked() []string {
 }
 
 func (e *Engine) syncBlockedSourcesLocked() error {
-	return e.DP.SetBlockedSources(e.allBlockedSourcesLocked())
+	err := e.DP.SetBlockedSources(e.allBlockedSourcesLocked())
+	e.sourceSyncPending = err != nil
+	return err
 }
 
 func flowBlockKey(b dataplane.FlowBlock) string {
@@ -103,7 +105,8 @@ func flowBlockFromAlert(alert suricata.Alert) (dataplane.FlowBlock, bool) {
 	return block, true
 }
 
-func (e *Engine) syncFlowBlocksLocked() error {
+func (e *Engine) syncFlowBlocksLocked() (err error) {
+	defer func() { e.flowSyncPending = err != nil }()
 	cfg := e.activeConfigLocked()
 	if !cfg.Suricata.Enabled || cfg.Suricata.Mode != config.SuricataModeIPS {
 		e.SuricataFlowBlocks = map[string]SuricataFlowBlock{}
@@ -130,6 +133,9 @@ func (e *Engine) syncInspectionPolicyLocked() {
 		return
 	}
 	if err := e.DP.SetInspectionPolicy(drop); err != nil {
+		// A lost reply leaves the applied state unknown, even if the next
+		// health report switches back to the previously acknowledged policy.
+		e.suricataPolicySet = false
 		e.Logger.Printf("suricata sync inspection policy: %v", err)
 		return
 	}
@@ -158,6 +164,7 @@ func (e *Engine) SetSuricataInspectionHealth(ok bool, reason string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.SuricataInspectionOK == ok && e.SuricataInspectionReason == reason {
+		e.syncInspectionPolicyLocked()
 		return
 	}
 	was := e.SuricataInspectionOK

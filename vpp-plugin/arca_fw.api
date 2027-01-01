@@ -1,4 +1,99 @@
-option version = "1.0.0";
+option version = "2.4.0";
+
+/** HA incremental updates. IPv4 occupies the first four octets.
+    Deletes use only the original tuple and source VRF. */
+typedef arca_fw_delta {
+  u8 remove;
+  u8 family;
+  u8 protocol;
+  u8 seen_reply;
+  u8 src[16];
+  u8 dst[16];
+  u8 trans_src[16];
+  u8 trans_dst[16];
+  u16 src_port;
+  u16 dst_port;
+  u16 trans_src_port;
+  u16 trans_dst_port;
+  u16 from_vrf;
+  u16 to_vrf;
+  u16 pbr_table;
+  u32 expires;
+  string rule_key[128];
+};
+
+/** At most 128 ordered operations. Applied counts the successful prefix. */
+define arca_fw_sync_sessions {
+  u32 client_index;
+  u32 context;
+  u32 count;
+  vl_api_arca_fw_delta_t deltas[count];
+};
+
+define arca_fw_sync_sessions_reply {
+  u32 context;
+  i32 retval;
+  u32 applied;
+};
+
+/** Canonical network, IPv4 in the first four bytes, zero-padded. */
+typedef arca_fw_block {
+  u8 family;
+  u8 prefix;
+  u8 addr[16];
+};
+
+/** Replace the entire source list. Entries must be strictly ordered by
+    family, prefix length, then address. An empty list clears the table. */
+define arca_fw_replace_blocks {
+  u32 client_index;
+  u32 context;
+  u32 count;
+  vl_api_arca_fw_block_t blocks[count];
+};
+
+define arca_fw_replace_blocks_reply {
+  u32 context;
+  i32 retval;
+  u32 applied;
+};
+
+/** IPv4 addresses occupy the first four bytes, followed by zeros. */
+typedef arca_fw_flow_block {
+  u8 family;
+  u8 proto;
+  u16 sport;
+  u16 dport;
+  u8 src[16];
+  u8 dst[16];
+};
+
+/** Strictly increasing wire order. Zero entries clears the table. */
+define arca_fw_replace_flows {
+  u32 client_index;
+  u32 context;
+  u32 count;
+  vl_api_arca_fw_flow_block_t flows[count];
+};
+define arca_fw_replace_flows_reply {
+  u32 context;
+  i32 retval;
+  u32 applied;
+};
+
+/** HA lease: -1 disables enforcement, 0 fences, positive seconds renew. */
+define arca_fw_set_lease {
+  u32 client_index;
+  u32 context;
+  i32 seconds;
+};
+
+define arca_fw_set_lease_reply {
+  u32 context;
+  i32 retval;
+  u8 active;
+  u32 remaining;
+};
 
 /** \brief Read-only arca_fw data-plane statistics request
     @param client_index - opaque client index
@@ -26,6 +121,9 @@ define arca_fw_stats_reply {
   u64 packets;
   u64 drops;
   u64 sessions;
+  u32 session_limit;
+  u64 session_limit_drops;
+  u64 nat_failures;
 };
 
 /** \brief Dump active arca_fw sessions
@@ -63,6 +161,9 @@ typedef arca_fw_session {
   u16 trans_dst_port;
   string rule_key[128];
   u32 expires;
+  u8 family;
+  u64 packets;
+  u64 bytes;
 };
 
 /** \brief Session dump details

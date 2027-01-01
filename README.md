@@ -172,6 +172,12 @@ plane decision and limitations, and
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### VPP and HA improvements (v0.49.3 candidate)
+
+- Added GoVPP statistics and incremental synchronization, double-buffered configuration and IPS first-packet buffering and reinjection.
+- See [VPP traffic and TRex results](docs/vpp-binary-api.md) and [HA testing with a third-VM witness](docs/ha.md). Features awaiting validation remain Experimental.
+- AF_PACKET retains the VPP default. Set `ARCA_VPP_AF_PACKET=v2` in `/etc/arca-firewall/vpp.env` to select V2 for new host interfaces.
+
 ### English and Japanese guides and feature support matrix (v0.49.1)
 
 - Organized all English and Japanese guides by installation, configuration,
@@ -1221,7 +1227,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.49.1_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.49.3_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
