@@ -39,6 +39,8 @@ Optional lab checks (reported, may `SKIP`/`FAIL` without blocking release):
 - `dhcp-ipv6-live-validation`
 - `qos-live-validation`
 - `suricata-live-validation`
+- `vpp-binary-api-validation`
+- `vpp-ips-live-validation`
 
 Reports include:
 

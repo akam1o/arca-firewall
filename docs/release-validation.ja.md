@@ -36,6 +36,8 @@ scripts/release-validation.sh --version 0.48.7 --report-dir build/validation-rep
 - `dhcp-ipv6-live-validation`
 - `qos-live-validation`
 - `suricata-live-validation`
+- `vpp-binary-api-validation`
+- `vpp-ips-live-validation`
 
 レポートには次を含みます:
 
