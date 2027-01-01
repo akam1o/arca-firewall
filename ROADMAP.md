@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.48.10
+## Status at v0.48.11
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -37,6 +37,7 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - VPP coverage and parallel performance baseline map routed/bridged IPv4/IPv6 ownership, locks, synchronous I/O and unsupported features, add a live baseline collection script and coverage tests, and document 0/1/2/4-worker measurement conditions; see [docs/vpp-coverage.md](docs/vpp-coverage.md) (v0.48.8).
 - IPS verdict waits are isolated from forwarding workers with a bounded async verdict queue/cache and dedicated worker, generation-based stale-verdict invalidation, failure policy on delay/outage/saturation and tests for unrelated established traffic; see [docs/suricata.md](docs/suricata.md) (v0.48.9).
 - Parallel session/NAT/QoS processing replaces global hash locking with 64 striped session hash locks and striped NAT port locks with rotating allocation hints, bypasses QoS classification/locking when disabled while preserving shared aggregate class rates, and tests concurrent config updates/statistics reads; see [docs/vpp-coverage.md](docs/vpp-coverage.md) (v0.48.10).
+- First-packet buffering for IPS adds a bounded first-packet buffer model/tests (exactly-once allow, deny, saturation/timeout/config-change reclamation) and VPP buffer/reload hooks; see [docs/suricata.md](docs/suricata.md) (v0.48.11).
 - Multi-WAN links with health probes and policy-based routing reroute new flows according to link health and ordered policies, update the main default route, retain per-WAN table routes for pinned sessions, and document established-session, return-path and SNAT behavior; see [docs/routing.md](docs/routing.md) (v0.34).
 - A transparent bridge firewall places zone-assigned VPP interfaces in L2 bridge domains without changing host addresses or gateways, enforces zone policies and stateful sessions on bridged IPv4/IPv6 traffic, keeps VLAN subinterfaces isolated per bridge domain, and passes ARP plus IPv6 ND/ICMPv6 errors; see [docs/network.md](docs/network.md) (v0.33).
 - A read-only SNMPv3/USM agent exposes identity, HA, session, drop, NAT and configuration counters matching CLI/Prometheus data; scoped, size-limited PCAP capture and sanitized support bundles (excluding secrets and captures by default) are available; see [docs/telemetry.md](docs/telemetry.md) (v0.32).
@@ -60,21 +61,29 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - The VPP plugin splits sessions, NAT port state, rule/NAT counters and zone/screen protection into 64 lock-protected shards, preserving bidirectional session ownership via a generation-checked global session index and unique SNAT ports via a global NAT-port ownership hash; configuration reloads/CLI acquire all shard locks in order and `show rules` aggregates shard counters; see [docs/performance.md](docs/performance.md) (v0.29).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.49.0
+## Proposed milestones from v0.48.12
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
+| v0.48.12 | Parallel IPS verdicts | Use multiple verdict workers and index cached and pending decisions. Suppress duplicate requests per flow and verify that delayed verdicts or worker startup failures never block forwarding workers on external I/O. |
+| v0.48.13 | Policy and NAT lookup and session expiry | Narrow rule candidates and reclaim expired sessions incrementally. Regression-test first-match and translation equivalence. Compare connection rates by rule count and latency during reclamation. |
+| v0.48.14 | Parallel QoS | Separate classification from rate control and reduce contention with per-class locks. Preserve aggregate class limits across worker counts and measure effects on unrelated classes. |
+| v0.48.15 | Data plane monitoring and benchmarks | Distinguish workers from session shards. Expose packet counts, lock waits and IPS verdict latency via CLI and Prometheus. Reject benchmark runs with failed traffic generation or missing measurements. |
+| v0.48.16 | Read-only VPP Binary API | Compare statistics and sessions retrieved via GoVPP with VPP CLI results under identical conditions. Test forwarding impact during bulk reads and reconnection after VPP restarts. |
 | v0.49.0 | Automated builds and distribution | Run Go tests and race detection, build the VPP plugin and build and install Debian 12/13 packages in CI. Review licensing terms including dependencies and verify the GitHub Releases workflow with signatures, checksums, an SBOM and validation reports. |
 | v0.49.1 | English and Japanese guides and feature support matrix | Organize guides by installation, configuration, operations and recovery, automation and reference. Publish CLI comparisons and deployment examples. List support level, tested environments, unit, live traffic and HA results and limitations per feature. |
-| v0.49.2 | Debian 12/13 and VPP integration tests | Exercise HA, VPN, route failover, DHCP, QoS, Web UI, Terraform and Ansible on both platforms. Include environments, procedures and outcomes in the v0.48.7 reports. |
+| v0.49.2 | Debian 12/13 and VPP integration tests | Exercise HA, VPN, route failover, DHCP, QoS, IPS, Web UI, Terraform and Ansible on both platforms. Include environments, procedures and outcomes in the v0.48.7 reports. Require live traffic tests for supported features at release time. |
 | v0.49.3 | Management interface consistency | Cross-check shared configuration across the CLI, Web UI, NETCONF, REST, gRPC and gNMI. Verify RBAC, shared locks, conflicts during pending confirmation, idempotent IaC reapplication and preservation of rule order and references after backup restoration. |
 | v0.49.4 | Device capabilities and dependency diagnostics | Show availability and reasons in `show system capabilities` and the Web UI. Verify that `commit check` identifies affected settings and missing prerequisites when required VPP plugins, FRR or the IPS evaluator are unavailable. |
+| v0.49.5 | Configuration drift detection | Compare intended configuration with managed VPP, FRR and nftables state using `show system configuration-drift`. Detect differences even when counts match. Require diff review and authorization for `request system reconcile` and audit the outcome. |
 | v0.50.0 | Release candidate feature freeze and final validation | Measure performance and recovery times under v0.41 test conditions. Publish results alongside HA, security and compatibility findings. Verify upgrades from v0.48.0, downgrades and backup restoration with candidate packages. |
 | v1.0.0 | Stable release | Meet the release criteria below and publish tested packages with supported scope, known limitations and compatibility policies. |
 
 ### VPP and multi-worker acceptance criteria
+
+Measure v0.48.10 before starting v0.48.11 and repeat under the same conditions after each change. Use the results to prioritize optimizations.
 
 - Use native VPP features or `arca_fw` for per-packet decisions, rewrites and traffic control. Document which paths enforce queue-based shaping and bridged QoS. Require forwarding evidence beyond Go simulations. Keep configuration, routing control, DHCP lease management and external service integration separate from forwarding.
 - Compare 0 (main thread only), 1, 2 and 4 workers on the same hardware with a consistent RX queue placement policy. Record per-worker packet counts, lock wait times, throughput, new connections per second, loss and p99 latency. Measure the effects of commits, session listings, HA synchronization and delayed IPS verdicts separately.
@@ -152,6 +161,7 @@ Define the supported scope of the stable release. Individual features above may 
 | v1.12 | Configuration groups and external archives: `apply-groups` inheritance, `display inheritance`, automatic backups on commit and failure notifications |
 | TBD | Per-administrator candidates with `configure private`, conflict detection and declarative commit policies to protect management access |
 | TBD | External notifications for failures, recovery, certificate expiration and configuration changes via webhooks, SMTP or Alertmanager, with duplicate suppression |
+| TBD | Extend the VPP Binary API to configuration updates and HA synchronization, inspect packet content and streams inline, and add queue-based shaping and priority scheduling |
 | v2.0 | Integrate application control, threat prevention and analytics in a next-generation firewall (NGFW) with arca-router FlowSpec integration |
 
 ## Original milestones and acceptance criteria through v0.10

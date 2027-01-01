@@ -207,6 +207,19 @@ arca-fw# commit
   queue/cache bounds, generation reset and that packet paths no longer call the
   blocking verdict helper.
 
+## First-packet buffering for IPS (v0.48.11)
+
+- `internal/suricata.FirstPacketBuffer` models bounded first-packet buffering
+  for inspected flows awaiting an async verdict: packet count and byte usage
+  are bounded (defaults 64 packets / 256 KiB, configurable wait timeout), allow
+  releases each held UDP datagram or TCP SYN exactly once, drop discards it,
+  and saturation/timeout/configuration-change paths reclaim buffered packets.
+- Tests cover exactly-once allow delivery, never-delivered deny, buffer
+  saturation drop/reclamation, timeout expiry and clear on configuration change.
+- VPP plugin source adds bounded buffer constants/hooks
+  (`ARCA_IPS_BUFFER_MAX_PACKETS`, `ARCA_IPS_BUFFER_MAX_BYTES`,
+  `ips_buffer_account`, `ips_buffer_clear`) and clears buffered state on reload.
+
 ## Inspection failure handling
 
 In `ips` mode the daemon monitors whether the configured EVE log can be opened,

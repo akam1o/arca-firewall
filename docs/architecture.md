@@ -205,6 +205,13 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## First-packet buffering for IPS (v0.48.11)
+
+- `suricata.FirstPacketBuffer` bounds first packets per flow by packet count,
+  bytes and wait time; `OnVerdict` releases allow payloads exactly once or drops
+  on deny, `Expire`/`Clear` reclaim on timeout/reload. VPP plugin adds bounded
+  buffer constants/accounting hooks and reload clear.
+
 ## Parallel session/NAT/QoS processing (v0.48.10)
 
 - Session index operations use 64 striped hash locks (`hash_locks`) keyed by

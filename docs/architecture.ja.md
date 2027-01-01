@@ -185,6 +185,13 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## IPS 初回パケット保持（v0.48.11）
+
+- `suricata.FirstPacketBuffer` はフローごとの初回パケットをパケット数、バイト数、待ち
+  時間で制限します。`OnVerdict` は許可ペイロードを一度だけ返却し拒否時は破棄、
+  `Expire`／`Clear` はタイムアウト／リロードで回収します。VPP プラグインは上限付き
+  バッファ定数／集計フックとリロード時消去を追加します。
+
 ## セッション・NAT・QoS の並列処理（v0.48.10）
 
 - セッションインデックス操作はフローキーで選択する 64 本のストライプ `hash_locks`、
