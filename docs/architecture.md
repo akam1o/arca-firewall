@@ -205,6 +205,17 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Automated release validation (v0.48.7)
+
+- `scripts/release-validation.sh` records every check with mandatory flag,
+  status (`PASS`/`FAIL`/`SKIP`/`NOT RUN`), duration, reason and command, then
+  generates JSON, JUnit XML and Markdown reports via Python with environment
+  metadata and `release_ready`.
+- Mandatory checks must all be `PASS`; skipped/failed/missing mandatory checks
+  set `release_ready=false`, add blocking entries and exit non-zero. Optional
+  lab scripts may skip. `Makefile` targets and a self-test cover report
+  generation and blocking behavior.
+
 ## Live QoS measurements and support boundaries (v0.48.6)
 
 - `internal/qos` per-packet results retain class/input/output DSCP metadata for

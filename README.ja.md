@@ -149,6 +149,19 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### リリース判定の自動化（v0.48.7）
+
+- `scripts/release-validation.sh` を拡張し、必須・任意チェックを集計して環境、個別結果
+  （状態／所要時間／理由）、集計、阻止チェック、`release_ready` を JSON、JUnit XML、
+  Markdown で出力するようにしました。
+- 必須の `FAIL`／`SKIP`／`NOT RUN`／欠落は公開を阻止して非ゼロ終了し、任意のラボ
+  チェック（DHCP／IPv6 RA、QoS、Suricata）は `SKIP` を報告しても公開を阻止しません。
+- `make release-validation`、`make release-validation-selftest`、
+  `scripts/release-validation-selftest.sh` を追加し、必須スキップ／失敗時に `NOT READY`
+  と非ゼロ終了になることを確認しました。[docs/release-validation.ja.md](docs/release-validation.ja.md)
+  を参照してください。
+- 英語・日本語文書、README、ロードマップを更新し、バージョンを 0.48.7 に更新しました。
+
 ### QoS 実測と対応範囲（v0.48.6）
 
 - VPP と Go の QoS 対応範囲を文書化しました。ルーティング IPv4/IPv6 の DSCP マーキングと
@@ -910,7 +923,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.6_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.7_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

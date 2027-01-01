@@ -133,6 +133,9 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+- v0.48.7 adds `make release-validation` report generation (JSON/JUnit XML/
+  Markdown) and mandatory-check blocking rules; existing commands and scripts
+  remain compatible.
 - v0.48.6 documents VPP/Go QoS support boundaries and adds unmarked
   IPv4/IPv6 DSCP verification and optional live measurement tooling; existing
   configuration syntax is compatible.

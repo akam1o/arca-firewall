@@ -185,6 +185,15 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## リリース検証の自動化（v0.48.7）
+
+- `scripts/release-validation.sh` は各チェックの必須フラグ、状態（`PASS`／`FAIL`／
+  `SKIP`／`NOT RUN`）、所要時間、理由、コマンドを記録し、Python で環境情報と
+  `release_ready` を含む JSON、JUnit XML、Markdown レポートを生成します。
+- 必須チェックはすべて `PASS` が必要で、スキップ／失敗／欠落がある場合は
+  `release_ready=false`、阻止一覧、非ゼロ終了となります。任意のラボスクリプトは
+  スキップ可能です。Makefile ターゲットと自己試験でレポート生成と阻止動作を確認します。
+
 ## QoS 実測と対応範囲（v0.48.6）
 
 - `internal/qos` のパケット別結果はキューに入ったパケットでもクラス／入力・出力 DSCP
