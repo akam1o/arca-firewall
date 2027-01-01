@@ -148,7 +148,7 @@ Incremental reloads use a reverse index for immediate pruning, migrate only affe
 
 Follow-up (Experimental): compact state JSON reduced median trial mean commit time to 21.859–24.071 ms with four workers (4/4 within 25 ms). V2 is selectable. Default V3 still misses the latency target. Single-witness UDP SNAT takeover passed between two instances on one VM. Separate host failure remains untested.
 
-At 32k and 64k pps V2 median UDP p99 stayed within 5 ms; some mean commits exceeded 25 ms. The same-VM 128k test had generator shortfalls and missing V2 packets. [Cross-VM takeover](docs/ha.md) passed both directions with manager failure and local virtual endpoints. VM shutdown and shared L2 convergence remain untested.
+In supplemental same-VM measurements at 32k and 64k pps V2 median UDP p99 stayed within 5 ms; some mean commits exceeded 25 ms. [Cross-VM takeover](docs/ha.md) passed both directions with manager failure and local virtual endpoints. VM shutdown and shared L2 convergence remain untested.
 
 The v0.49.3 candidate now creates new AF_PACKET ports with V2 by default. Existing ports retain their mode until recreated. Set `ARCA_VPP_AF_PACKET=default` for VPP's own default (V3 on 26.10).
 

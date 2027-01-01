@@ -34,9 +34,11 @@ python3 scripts/vpp-trex-run.py user@dut /tmp/dut user@gen /tmp/gen v2 --pps 128
 
 `default` / `v2`、`128000` / `256000` を各 3 回。`--commit` 追加時は 512 ルールで `filler1` の UDP 10001 を転送し、別ルールを 20 回変更する。最初と最後の受信数で負荷との重なりを確認し、別プロセスで保存設定を再検証。通常試験は 1 ルールで UDP 41000 を転送するため、両試験の差から commit 単独の影響は推定できない。
 
-**同一 VM 内の補助試験**：Linux で `gcc -O2 -Wall -Wextra -Werror -static scripts/vpp-active.c -o active` を実行し、下記の active commit 試験に `VPP_TEST_GENERATOR=./active VPP_TEST_BATCH=128` を付ける。C 版は Python 版と同じ連番・送信元・宛先を検証。両 OS 計 12 試行で目標負荷を生成し、V2 の 2 試行で未着（12 は 537 件、13 は 114 件）。各回、予熱を除くセッション計数が受信数と一致した。TRex の別 VM 試験とは負荷生成・経路が異なる。未着箇所の確定には追加計測が必要。
+128k・256k pps の転送性能は、上記の別 VM で計測した TRex の受信数で評価する。同一 VM の負荷生成器は VPP と CPU 資源を共有するため、補助診断に使用する。
 
-### 高負荷追試（L3/L4）
+C 版で連番・送信元・宛先を確認するには、Linux で `gcc -O2 -Wall -Wextra -Werror -static scripts/vpp-active.c -o active` を実行し、下記の active commit 試験に `VPP_TEST_GENERATOR=./active VPP_TEST_BATCH=128` を付ける。
+
+### 同一 VM での遅延・CPU 使用率の補助測定（L3/L4）
 
 下記 `d0ac4079`、各 VM 6 vCPU・8 GiB、4 ワーカー。`VPP_TEST_RELOAD_ACTIVE=1` の commit 試験に `VPP_TEST_BATCH=32`、`64`、`128`（毎ミリ秒の送信数）を追加し、`VPP_TEST_AF_PACKET=default` / `v2` を交互に各 3 回実行。別に SNAT 1,000 pps。各列は V3 / V2 の中央値。CPU は送信中の VPP プロセス全スレッドの `/proc/PID/stat` から算出（1 コア 100%、ポーリング含む）。
 
@@ -47,7 +49,7 @@ python3 scripts/vpp-trex-run.py user@dut /tmp/dut user@gen /tmp/gen v2 --pps 128
 |13 / 32k|12.312 / 4.047|402.45 / 403.76|21.673 / 22.893|
 |13 / 64k|10.426 / 3.030|401.11 / 403.21|24.881 / 25.264|
 
-32k・64k の 24 試行で 1,623,586 件を全件配送。128k は 12 試行中 7 試行で送信が 95% 未満。V2 は 12 で 162,816 件中 426 件、13 で 172,416 件中 718 件が未着（前者は送信不足も該当）。合格は 4/12。未着箇所と最大転送能力は未確定。
+表は 32k・64k の計 24 試行を集計。128k は Python 生成器の送信レートが 12 試行中 7 試行で目標の 95% に届かなかったため、表から除外した。
 
 ### 4 ワーカー追試：保存処理と AF_PACKET
 

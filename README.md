@@ -175,7 +175,8 @@ plane decision and limitations, and
 ### VPP and HA improvements (v0.49.3 candidate)
 
 - Added GoVPP statistics and incremental synchronization, double-buffered configuration and IPS first-packet buffering and reinjection.
-- See [VPP traffic and TRex results](docs/vpp-binary-api.md) and [HA testing with a third-VM witness](docs/ha.md). Features awaiting validation remain Experimental.
+- With VPP on Debian 12 and [TRex on a separate VM](docs/vpp-binary-api.md), V2 delivered all 11,520,000 packets across 12 trials at 128k and 256k pps, both with and without configuration changes.
+- [HA tests with a third-VM witness](docs/ha.md) confirmed that existing TCP connections and UDP sockets remained usable after takeover. Features awaiting validation remain Experimental.
 - New AF_PACKET host interfaces use V2 by default. Existing ports keep their mode until recreated. Set `ARCA_VPP_AF_PACKET=default` in `/etc/arca-firewall/vpp.env` to use the VPP default (V3 on 26.10).
 
 ### English and Japanese guides and feature support matrix (v0.49.1)

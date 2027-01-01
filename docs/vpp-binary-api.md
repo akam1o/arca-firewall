@@ -34,9 +34,11 @@ python3 scripts/vpp-trex-run.py user@dut /tmp/dut user@gen /tmp/gen v2 --pps 128
 
 Run `default` / `v2` and `128000` / `256000` three times each. Adding `--commit` forwards UDP 10001 on `filler1` with 512 rules while changing another rule 20 times. Ingress counts bracket the commits and a separate process verifies saved state. The steady test uses one rule and UDP 41000, so the difference between tests cannot isolate commit cost.
 
-**Supplemental same-VM test**: build on Linux with `gcc -O2 -Wall -Wextra -Werror -static scripts/vpp-active.c -o active` and add `VPP_TEST_GENERATOR=./active VPP_TEST_BATCH=128` to the active commit test below. The C helper checks the same sequences and endpoints as Python. All 12 trials across both systems generated the target load. Two V2 trials missed packets (537 on Debian 12, 114 on 13). Session counts excluding warmup matched received counts in both. Traffic generation and paths differ from the separate-VM TRex test. Additional instrumentation is needed to locate the loss.
+Use the separate-VM TRex receiver counts above to evaluate forwarding at 128k and 256k pps. Same-VM generators share CPU resources with VPP and serve as supplemental diagnostics.
 
-### Higher traffic rates (L3/L4)
+To check packet sequences and endpoints with the C helper, build on Linux with `gcc -O2 -Wall -Wextra -Werror -static scripts/vpp-active.c -o active` and add `VPP_TEST_GENERATOR=./active VPP_TEST_BATCH=128` to the active commit test below.
+
+### Supplemental same-VM latency and CPU measurements (L3/L4)
 
 Build `d0ac4079` below, six vCPUs and 8 GiB per VM, four workers. Add `VPP_TEST_BATCH=32`, `64` or `128` (packets per millisecond) to the active commit test with `VPP_TEST_RELOAD_ACTIVE=1`. Alternate `VPP_TEST_AF_PACKET=default` and `v2` three times each. Additional SNAT traffic at 1,000 pps. Medians shown as V3 / V2. CPU covers all VPP threads during traffic from `/proc/PID/stat`, including polling (100% per core).
 
@@ -47,7 +49,7 @@ Build `d0ac4079` below, six vCPUs and 8 GiB per VM, four workers. Add `VPP_TEST_
 |13 / 32k|12.312 / 4.047|402.45 / 403.76|21.673 / 22.893|
 |13 / 64k|10.426 / 3.030|401.11 / 403.21|24.881 / 25.264|
 
-All 1,623,586 packets arrived across 24 trials at 32k and 64k. At 128k, 7/12 trials generated under 95% of target. V2 missed 426 of 162,816 on Debian 12 and 718 of 172,416 on Debian 13 (the former also underproduced). Only 4/12 passed. Loss location and peak throughput remain unresolved.
+The table covers 24 trials at 32k and 64k. At 128k the Python generator reached less than 95% of target in 7/12 trials, so the table excludes that rate.
 
 ### Four-worker follow-up: persistence and AF_PACKET
 

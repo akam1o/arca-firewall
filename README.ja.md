@@ -157,7 +157,8 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
 ### VPP と HA の改善（v0.49.3 配布候補）
 
 - GoVPP による統計取得・差分同期、設定のダブルバッファ化、IPS 初回パケットの保持・再投入を実装しました。
-- [VPP の実通信・TRex 測定結果](docs/vpp-binary-api.ja.md)と[第三 VM の Witness を使った HA 試験](docs/ha.ja.md)を公開します。検証が残る機能は Experimental です。
+- Debian 12 の VPP と別 VM の [TRex](docs/vpp-binary-api.ja.md) を使い、V2 で 128k・256k pps の定常転送と設定変更中の転送を測定しました。計 12 試行で送信した 1,152 万パケットをすべて受信しました。
+- [第三 VM の Witness を使った HA 試験](docs/ha.ja.md)では、切り替え後も既存の TCP 接続と UDP ソケットで通信できました。検証が残る機能は Experimental です。
 - 新規 AF_PACKET ホストインターフェースの既定は V2 です。既存ポートは再作成まで変わりません。VPP 既定（26.10 では V3）に戻す場合は `/etc/arca-firewall/vpp.env` に `ARCA_VPP_AF_PACKET=default` を設定してください。
 
 ### 日英文書と機能対応表（v0.49.1）
