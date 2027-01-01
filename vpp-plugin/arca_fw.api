@@ -1,0 +1,92 @@
+option version = "1.0.0";
+
+/** \brief Read-only arca_fw data-plane statistics request
+    @param client_index - opaque client index
+    @param context - sender context, to match reply
+*/
+define arca_fw_stats {
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief arca_fw data-plane statistics reply
+    @param context - sender context
+    @param retval - return code
+    @param workers - VPP worker count
+    @param shards - session shard count
+    @param packets - processed packet count
+    @param drops - drop count
+    @param sessions - active session count
+*/
+define arca_fw_stats_reply {
+  u32 context;
+  i32 retval;
+  u32 workers;
+  u32 shards;
+  u64 packets;
+  u64 drops;
+  u64 sessions;
+};
+
+/** \brief Dump active arca_fw sessions
+    @param client_index - opaque client index
+    @param context - sender context, to match reply
+*/
+define arca_fw_sessions_dump {
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief One arca_fw session entry
+    @param context - sender context
+    @param protocol - protocol number
+    @param src - source address bytes
+    @param dst - destination address bytes
+    @param src_port - source port
+    @param dst_port - destination port
+    @param trans_src - translated source address bytes
+    @param trans_dst - translated destination address bytes
+    @param trans_src_port - translated source port
+    @param trans_dst_port - translated destination port
+    @param rule_key - matching rule key string
+    @param expires - remaining timeout seconds
+*/
+define arca_fw_session {
+  u8 protocol;
+  u8 src[16];
+  u8 dst[16];
+  u16 src_port;
+  u16 dst_port;
+  u8 trans_src[16];
+  u8 trans_dst[16];
+  u16 trans_src_port;
+  u16 trans_dst_port;
+  string rule_key[128];
+  u32 expires;
+};
+
+/** \brief Session dump details
+    @param context - sender context
+    @param session - session entry
+*/
+define arca_fw_sessions_details {
+  u32 context;
+  arca_fw_session session;
+};
+
+/** \brief Read-only QoS class statistics dump
+    @param client_index - opaque client index
+    @param context - sender context
+*/
+define arca_fw_qos_dump {
+  u32 client_index;
+  u32 context;
+};
+
+define arca_fw_qos_details {
+  u32 context;
+  string name[32];
+  u64 packets;
+  u64 bytes;
+  u64 drops;
+};
