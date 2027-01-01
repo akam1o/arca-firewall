@@ -125,3 +125,30 @@ func TestParallelInlineVerdictWorkersPluginHooks(t *testing.T) {
 		}
 	}
 }
+
+func TestVerdictIndexingAndWorkerFailurePolicyPluginHooks(t *testing.T) {
+	data, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	for _, want := range []string{
+		"ARCA_VERDICT_BUCKETS 256", "verdict_key_hash",
+		"verdict_cache_buckets", "verdict_pending_buckets",
+		"verdict_pending_find_locked", "verdict_cache_unlink_locked",
+		"Worker startup failure must apply failure policy",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("vpp-plugin/arca_fw.c missing verdict index hook %q", want)
+		}
+	}
+	start := strings.Index(src, "inline_verdict_async (u8 family")
+	end := strings.Index(src[start:], "\n}\n")
+	if start < 0 || end < 0 {
+		t.Fatal("inline_verdict_async not found")
+	}
+	body := src[start : start+end]
+	if strings.Contains(body, "inline_verdict_allow (") {
+		t.Error("inline_verdict_async still falls back to synchronous socket I/O")
+	}
+}

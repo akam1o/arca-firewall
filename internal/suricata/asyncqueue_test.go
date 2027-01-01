@@ -189,3 +189,31 @@ func TestAsyncVerdictQueueParallelWorkersDuplicateSuppressionAndStartupFailure(t
 		t.Fatalf("zero-worker saturation: %s %s", v, st)
 	}
 }
+
+func TestAsyncVerdictQueueWorkerStartupFailureNoSyncFallback(t *testing.T) {
+	req := VerdictRequest{Family: 4, Proto: "tcp", Src: "192.0.2.10", SrcPort: 40000, Dst: "198.51.100.10", DstPort: 443, FromZone: "trust", ToZone: "untrust", Rule: "r"}
+	calls := 0
+	eval := funcEvaluator(func(ctx context.Context, r VerdictRequest) (Verdict, error) {
+		calls++
+		return VerdictAllow, nil
+	})
+	q := NewAsyncVerdictQueueWithWorkers(1, 0, 50*time.Millisecond, true, eval)
+	defer q.Close()
+	r1 := req
+	v, st := q.Submit(r1)
+	if v != VerdictPending || st != VerdictStatePending {
+		t.Fatalf("first submit: %s %s", v, st)
+	}
+	r2 := req
+	r2.SrcPort = 40001
+	v, st = q.Submit(r2)
+	if v != VerdictDrop || st != VerdictStateSaturated {
+		t.Fatalf("worker failure should apply drop failure policy: %s %s", v, st)
+	}
+	if calls != 0 {
+		t.Fatalf("worker failure invoked evaluator synchronously: %d calls", calls)
+	}
+	if st := q.Stats(); st.QueueDrops != 1 || st.Failures != 1 || st.Drops != 1 {
+		t.Fatalf("worker failure stats: %+v", st)
+	}
+}

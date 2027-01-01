@@ -197,6 +197,7 @@ typedef struct {
 #define ARCA_VERDICT_QUEUE_MAX 256
 #define ARCA_VERDICT_CACHE_MAX 1024
 #define ARCA_VERDICT_WORKERS 4
+#define ARCA_VERDICT_BUCKETS 256
 #define ARCA_CLEANUP_BATCH 32
 #define ARCA_IPS_BUFFER_MAX_PACKETS 64
 #define ARCA_IPS_BUFFER_MAX_BYTES 262144
@@ -404,6 +405,12 @@ typedef struct {
   int verdict_q_count;
   arca_verdict_cache_t verdict_cache[ARCA_VERDICT_CACHE_MAX];
   int verdict_cache_next;
+  int verdict_cache_buckets[ARCA_VERDICT_BUCKETS];
+  int verdict_cache_next_link[ARCA_VERDICT_CACHE_MAX];
+  int verdict_cache_bucket_of[ARCA_VERDICT_CACHE_MAX];
+  int verdict_pending_buckets[ARCA_VERDICT_BUCKETS];
+  int verdict_pending_next[ARCA_VERDICT_QUEUE_MAX];
+  int verdict_pending_bucket_of[ARCA_VERDICT_QUEUE_MAX];
   pthread_t verdict_threads[ARCA_VERDICT_WORKERS];
   pthread_mutex_t verdict_mu;
   pthread_cond_t verdict_cv;
@@ -1739,6 +1746,71 @@ verdict_key_equal (const arca_verdict_key_t *a, const arca_verdict_key_t *b)
          strcmp (a->rule_key, b->rule_key) == 0;
 }
 
+static u32
+verdict_key_hash (const arca_verdict_key_t *k)
+{
+  const u8 *p = (const u8 *) k;
+  u32 h = 2166136261u;
+  for (size_t i = 0; i < sizeof (*k); i++) {
+    h ^= p[i];
+    h *= 16777619u;
+  }
+  return h % ARCA_VERDICT_BUCKETS;
+}
+
+static void
+verdict_cache_unlink_locked (int idx)
+{
+  if (idx < 0 || idx >= ARCA_VERDICT_CACHE_MAX)
+    return;
+  int b = fw_main.verdict_cache_bucket_of[idx];
+  if (b < 0 || b >= ARCA_VERDICT_BUCKETS)
+    return;
+  int *link = &fw_main.verdict_cache_buckets[b];
+  while (*link >= 0) {
+    if (*link == idx) {
+      *link = fw_main.verdict_cache_next_link[idx];
+      break;
+    }
+    link = &fw_main.verdict_cache_next_link[*link];
+  }
+  fw_main.verdict_cache_bucket_of[idx] = -1;
+  fw_main.verdict_cache_next_link[idx] = -1;
+}
+
+static void
+verdict_pending_unlink_locked (int slot)
+{
+  if (slot < 0 || slot >= ARCA_VERDICT_QUEUE_MAX)
+    return;
+  int b = fw_main.verdict_pending_bucket_of[slot];
+  if (b < 0 || b >= ARCA_VERDICT_BUCKETS)
+    return;
+  int *link = &fw_main.verdict_pending_buckets[b];
+  while (*link >= 0) {
+    if (*link == slot) {
+      *link = fw_main.verdict_pending_next[slot];
+      break;
+    }
+    link = &fw_main.verdict_pending_next[*link];
+  }
+  fw_main.verdict_pending_bucket_of[slot] = -1;
+  fw_main.verdict_pending_next[slot] = -1;
+}
+
+static int
+verdict_pending_find_locked (const arca_verdict_key_t *key)
+{
+  u32 b = verdict_key_hash (key);
+  for (int slot = fw_main.verdict_pending_buckets[b]; slot >= 0; slot = fw_main.verdict_pending_next[slot]) {
+    if (slot >= ARCA_VERDICT_QUEUE_MAX)
+      break;
+    if (verdict_key_equal (&fw_main.verdict_queue[slot].key, key))
+      return slot;
+  }
+  return -1;
+}
+
 static void *
 arca_verdict_worker (void *arg)
 {
@@ -1751,7 +1823,9 @@ arca_verdict_worker (void *arg)
       pthread_mutex_unlock (&fw_main.verdict_mu);
       break;
     }
-    arca_verdict_pending_t req = fw_main.verdict_queue[fw_main.verdict_q_head];
+    int qslot = fw_main.verdict_q_head;
+    arca_verdict_pending_t req = fw_main.verdict_queue[qslot];
+    verdict_pending_unlink_locked (qslot);
     fw_main.verdict_q_head = (fw_main.verdict_q_head + 1) % ARCA_VERDICT_QUEUE_MAX;
     fw_main.verdict_q_count--;
     u32 req_gen = fw_main.verdict_gen;
@@ -1766,11 +1840,17 @@ arca_verdict_worker (void *arg)
     pthread_mutex_lock (&fw_main.verdict_mu);
     if (req_gen == fw_main.verdict_gen) {
       int idx = fw_main.verdict_cache_next++ % ARCA_VERDICT_CACHE_MAX;
+      if (fw_main.verdict_cache[idx].used)
+        verdict_cache_unlink_locked (idx);
       arca_verdict_cache_t *ce = &fw_main.verdict_cache[idx];
       ce->used = 1;
       ce->key = req.key;
       ce->verdict = allow ? 1 : 0;
       ce->expires = now + ttl;
+      u32 b = verdict_key_hash (&req.key);
+      fw_main.verdict_cache_next_link[idx] = fw_main.verdict_cache_buckets[b];
+      fw_main.verdict_cache_bucket_of[idx] = (int) b;
+      fw_main.verdict_cache_buckets[b] = idx;
     }
     pthread_mutex_unlock (&fw_main.verdict_mu);
   }
@@ -1785,13 +1865,26 @@ inline_verdict_async (u8 family, u8 proto, const u8 *src, const u8 *dst,
                       u16 sport, u16 dport, u8 from_zone, u8 to_zone,
                       const char *rule_key)
 {
-  if (!fw_main.verdict_thread_started)
-    return inline_verdict_allow (family, proto, src, dst, sport, dport, from_zone, to_zone, rule_key);
+  if (!fw_main.verdict_thread_started) {
+    /* Worker startup failure must apply failure policy, never fall back to
+       synchronous socket I/O on the forwarding worker. */
+    inline_counter_add (&fw_main.inline_checks);
+    inline_counter_add (&fw_main.inline_failures);
+    if (fw_main.inline_failure_drop) {
+      inline_counter_add (&fw_main.inline_drops);
+      return 0;
+    }
+    inline_counter_add (&fw_main.inline_allows);
+    return 1;
+  }
   arca_verdict_key_t key;
   verdict_key_init (&key, family, proto, src, dst, sport, dport, rule_key);
   u32 now = arca_now ();
+  u32 bucket = verdict_key_hash (&key);
   pthread_mutex_lock (&fw_main.verdict_mu);
-  for (int i = 0; i < ARCA_VERDICT_CACHE_MAX; i++) {
+  for (int i = fw_main.verdict_cache_buckets[bucket]; i >= 0; i = fw_main.verdict_cache_next_link[i]) {
+    if (i >= ARCA_VERDICT_CACHE_MAX)
+      break;
     arca_verdict_cache_t *ce = &fw_main.verdict_cache[i];
     if (ce->used && (ce->expires == 0 || now <= ce->expires) && verdict_key_equal (&ce->key, &key)) {
       int v = ce->verdict;
@@ -1801,12 +1894,9 @@ inline_verdict_async (u8 family, u8 proto, const u8 *src, const u8 *dst,
       return v;
     }
   }
-  for (int i = 0; i < fw_main.verdict_q_count; i++) {
-    int idx = (fw_main.verdict_q_head + i) % ARCA_VERDICT_QUEUE_MAX;
-    if (verdict_key_equal (&fw_main.verdict_queue[idx].key, &key)) {
-      pthread_mutex_unlock (&fw_main.verdict_mu);
-      return 0;
-    }
+  if (verdict_pending_find_locked (&key) >= 0) {
+    pthread_mutex_unlock (&fw_main.verdict_mu);
+    return 0;
   }
   if (fw_main.verdict_q_count >= ARCA_VERDICT_QUEUE_MAX) {
     pthread_mutex_unlock (&fw_main.verdict_mu);
@@ -1820,10 +1910,14 @@ inline_verdict_async (u8 family, u8 proto, const u8 *src, const u8 *dst,
     inline_counter_add (&fw_main.inline_allows);
     return 1;
   }
-  arca_verdict_pending_t *slot = &fw_main.verdict_queue[fw_main.verdict_q_tail];
+  int slot_idx = fw_main.verdict_q_tail;
+  arca_verdict_pending_t *slot = &fw_main.verdict_queue[slot_idx];
   slot->key = key;
   slot->from_zone = from_zone;
   slot->to_zone = to_zone;
+  fw_main.verdict_pending_next[slot_idx] = fw_main.verdict_pending_buckets[bucket];
+  fw_main.verdict_pending_bucket_of[slot_idx] = (int) bucket;
+  fw_main.verdict_pending_buckets[bucket] = slot_idx;
   fw_main.verdict_q_tail = (fw_main.verdict_q_tail + 1) % ARCA_VERDICT_QUEUE_MAX;
   fw_main.verdict_q_count++;
   pthread_cond_signal (&fw_main.verdict_cv);
@@ -2553,6 +2647,18 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
     fw_main.verdict_q_head = 0;
     fw_main.verdict_q_tail = 0;
     fw_main.verdict_q_count = 0;
+    for (int vbi = 0; vbi < ARCA_VERDICT_BUCKETS; vbi++) {
+      fw_main.verdict_cache_buckets[vbi] = -1;
+      fw_main.verdict_pending_buckets[vbi] = -1;
+    }
+    for (int vci = 0; vci < ARCA_VERDICT_CACHE_MAX; vci++) {
+      fw_main.verdict_cache_next_link[vci] = -1;
+      fw_main.verdict_cache_bucket_of[vci] = -1;
+    }
+    for (int vpi = 0; vpi < ARCA_VERDICT_QUEUE_MAX; vpi++) {
+      fw_main.verdict_pending_next[vpi] = -1;
+      fw_main.verdict_pending_bucket_of[vpi] = -1;
+    }
     pthread_mutex_unlock (&fw_main.verdict_mu);
   }
   ips_buffer_clear ();
@@ -5227,6 +5333,18 @@ arca_fw_init (vlib_main_t *vm)
   clib_spinlock_init (&fw_main.qos_lock);
   for (int qli = 0; qli < ARCA_MAX_QOS_CLASSES; qli++)
     clib_spinlock_init (&fw_main.qos_class_locks[qli]);
+  for (int vbi = 0; vbi < ARCA_VERDICT_BUCKETS; vbi++) {
+    fw_main.verdict_cache_buckets[vbi] = -1;
+    fw_main.verdict_pending_buckets[vbi] = -1;
+  }
+  for (int vci = 0; vci < ARCA_VERDICT_CACHE_MAX; vci++) {
+    fw_main.verdict_cache_next_link[vci] = -1;
+    fw_main.verdict_cache_bucket_of[vci] = -1;
+  }
+  for (int vpi = 0; vpi < ARCA_VERDICT_QUEUE_MAX; vpi++) {
+    fw_main.verdict_pending_next[vpi] = -1;
+    fw_main.verdict_pending_bucket_of[vpi] = -1;
+  }
   pthread_mutex_init (&fw_main.verdict_mu, NULL);
   pthread_cond_init (&fw_main.verdict_cv, NULL);
   int verdict_workers_started = 0;
