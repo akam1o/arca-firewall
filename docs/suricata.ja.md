@@ -202,6 +202,18 @@ arca-fw# commit
   （`ARCA_IPS_BUFFER_MAX_PACKETS`、`ARCA_IPS_BUFFER_MAX_BYTES`、
   `ips_buffer_account`、`ips_buffer_clear`）を追加し、リロード時に保持状態を消去します。
 
+## IPS 判定の並列化（v0.48.12）
+
+- `AsyncVerdictQueue` は複数判定ワーカー（`NewAsyncVerdictQueueWithWorkers`）に対応し、
+  保留要求をフローキーで索引化して重複要求を抑止し、キャッシュ参照とワーカー実行を
+  分離します。`Submit` は外部 I/O でブロックしません。
+- テストは並行ワーカー実行、同一フローの重複抑止（各フロー 1 回評価）、遅延判定時の
+  非ブロッキング登録、ワーカー起動失敗（`workers <= 0`）時に転送呼び出し元を
+  ブロックせず障害方針へ飽和することを確認します。
+- VPP プラグインソースは上限付きキュー／キャッシュを共有する
+  `ARCA_VERDICT_WORKERS`（4）個の判定 pthread を起動し、ソースフックテストが
+  ワーカー生成を確認します。
+
 ## 検査障害時の扱い
 
 `ips` モードでは、設定された EVE ログを開いて stat・読み取りできるかを監視します。

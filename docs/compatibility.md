@@ -133,6 +133,8 @@ The VPP plugin ABI is tied to the VPP 26.10 package build used to compile
   the same effective VPP profile model and bind to interfaces-managed tunnels
   such as `st0.0`. JSON/XML/backup compatibility is additive, and PSK values
   are redacted from human/API/audit output.
+'- v0.48.12 adds parallel verdict workers and duplicate suppression in the
+  async queue model/plugin; existing configuration remains compatible.
 - v0.48.11 adds bounded first-packet buffering model/hooks for inline IPS;
   existing configuration and failure policies remain compatible.
 - v0.48.10 replaces global session/NAT port locking with striped locks and

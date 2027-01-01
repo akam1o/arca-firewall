@@ -168,6 +168,15 @@ implementation structure.
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
+### Parallel IPS verdicts (v0.48.12)
+
+- Extended `AsyncVerdictQueue` with multiple verdict workers, flow-indexed
+  duplicate suppression and non-blocking submission; tests cover concurrent
+  workers, duplicate suppression, delayed verdicts and worker startup failure
+  saturating into failure policy.
+- VPP plugin starts 4 verdict pthreads sharing the bounded queue/cache; added
+  source-hook tests; updated docs and version to 0.48.12.
+
 ### First-packet buffering for IPS (v0.48.11)
 
 - Added bounded `FirstPacketBuffer` model/tests for exactly-once allow
@@ -1051,7 +1060,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb (on a host with VPP
 On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.11_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.12_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

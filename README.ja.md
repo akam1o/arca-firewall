@@ -149,6 +149,14 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### IPS 判定の並列化（v0.48.12）
+
+- `AsyncVerdictQueue` を複数判定ワーカー、フロー索引による重複抑止、非ブロッキング登録に
+  対応させ、並行ワーカー、重複抑止、遅延判定、ワーカー起動失敗時の障害方針飽和をテスト
+  しました。
+- VPP プラグインは上限付きキュー／キャッシュを共有する 4 個の判定 pthread を起動し、
+  ソースフックテストを追加しました。文書とバージョンを 0.48.12 に更新しました。
+
 ### IPS 初回パケット保持（v0.48.11）
 
 - UDP データグラム／TCP SYN の一度だけの許可配送、拒否時の未配送、満杯時の破棄、
@@ -968,7 +976,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.11_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.12_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

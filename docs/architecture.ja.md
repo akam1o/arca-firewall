@@ -185,6 +185,12 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## IPS 判定の並列化（v0.48.12）
+
+- `AsyncVerdictQueue` は複数バックグラウンドワーカー、保留／キャッシュ索引による重複
+  抑止に対応し、`Submit` は非ブロッキング、ワーカー 0 は障害方針へ飽和します。VPP
+  プラグインは 4 個の判定 pthread を起動します。
+
 ## IPS 初回パケット保持（v0.48.11）
 
 - `suricata.FirstPacketBuffer` はフローごとの初回パケットをパケット数、バイト数、待ち

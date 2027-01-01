@@ -220,6 +220,19 @@ arca-fw# commit
   (`ARCA_IPS_BUFFER_MAX_PACKETS`, `ARCA_IPS_BUFFER_MAX_BYTES`,
   `ips_buffer_account`, `ips_buffer_clear`) and clears buffered state on reload.
 
+## Parallel IPS verdicts (v0.48.12)
+
+- `AsyncVerdictQueue` supports multiple verdict workers
+  (`NewAsyncVerdictQueueWithWorkers`), indexes pending requests by flow key to
+  suppress duplicate submissions, and keeps cache lookups separate from worker
+  execution. `Submit` never blocks on external I/O.
+- Tests verify concurrent worker execution, duplicate-flow suppression (each
+  flow evaluated once), immediate non-blocking submission under delayed
+  verdicts, and worker startup failure (`workers <= 0`) saturating into the
+  failure policy without blocking forwarding callers.
+- VPP plugin source starts `ARCA_VERDICT_WORKERS` (4) verdict pthreads sharing
+  the bounded queue/cache; source-hook tests verify worker creation.
+
 ## Inspection failure handling
 
 In `ips` mode the daemon monitors whether the configured EVE log can be opened,

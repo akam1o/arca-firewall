@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 arca-firewall aims to provide zone-based stateful filtering on Linux. The first use case is an internal network where clients can initiate outbound HTTPS connections and receive replies, while new inbound connections are blocked.
 
-## Status at v0.48.11
+## Status at v0.48.12
 
 Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [site-to-site IPsec](docs/ipsec.md), [NETCONF](docs/netconf.md) and [Suricata integration](docs/suricata.md). Key limitations and planned follow-ups:
 
@@ -38,6 +38,7 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - IPS verdict waits are isolated from forwarding workers with a bounded async verdict queue/cache and dedicated worker, generation-based stale-verdict invalidation, failure policy on delay/outage/saturation and tests for unrelated established traffic; see [docs/suricata.md](docs/suricata.md) (v0.48.9).
 - Parallel session/NAT/QoS processing replaces global hash locking with 64 striped session hash locks and striped NAT port locks with rotating allocation hints, bypasses QoS classification/locking when disabled while preserving shared aggregate class rates, and tests concurrent config updates/statistics reads; see [docs/vpp-coverage.md](docs/vpp-coverage.md) (v0.48.10).
 - First-packet buffering for IPS adds a bounded first-packet buffer model/tests (exactly-once allow, deny, saturation/timeout/config-change reclamation) and VPP buffer/reload hooks; see [docs/suricata.md](docs/suricata.md) (v0.48.11).
+- Parallel IPS verdicts add multiple verdict workers, flow-indexed duplicate suppression and non-blocking submission with tests for concurrency, delayed verdicts and worker startup failure; see [docs/suricata.md](docs/suricata.md) (v0.48.12).
 - Multi-WAN links with health probes and policy-based routing reroute new flows according to link health and ordered policies, update the main default route, retain per-WAN table routes for pinned sessions, and document established-session, return-path and SNAT behavior; see [docs/routing.md](docs/routing.md) (v0.34).
 - A transparent bridge firewall places zone-assigned VPP interfaces in L2 bridge domains without changing host addresses or gateways, enforces zone policies and stateful sessions on bridged IPv4/IPv6 traffic, keeps VLAN subinterfaces isolated per bridge domain, and passes ARP plus IPv6 ND/ICMPv6 errors; see [docs/network.md](docs/network.md) (v0.33).
 - A read-only SNMPv3/USM agent exposes identity, HA, session, drop, NAT and configuration counters matching CLI/Prometheus data; scoped, size-limited PCAP capture and sanitized support bundles (excluding secrets and captures by default) are available; see [docs/telemetry.md](docs/telemetry.md) (v0.32).
@@ -61,13 +62,12 @@ Beyond standalone deployments, arca-firewall now supports [HA](docs/ha.md), [sit
 - The VPP plugin splits sessions, NAT port state, rule/NAT counters and zone/screen protection into 64 lock-protected shards, preserving bidirectional session ownership via a generation-checked global session index and unique SNAT ports via a global NAT-port ownership hash; configuration reloads/CLI acquire all shard locks in order and `show rules` aggregates shard counters; see [docs/performance.md](docs/performance.md) (v0.29).
 - The VPP plugin supports multiple VPP workers with thread-safe shared state; lab throughput, connection rate, session and p99 latency measurements by worker count are published in [docs/performance.md](docs/performance.md) (v0.12). HA synchronizes sessions incrementally with periodic and failure-triggered full resync (v0.18).
 
-## Proposed milestones from v0.48.12
+## Proposed milestones from v0.48.13
 
 Versions indicate the proposed order of work. Release dates remain open. We aim to align configuration history, monitoring and API workflows with arca-router.
 
 | Stage | Scope | Exit criteria |
 | --- | --- | --- |
-| v0.48.12 | Parallel IPS verdicts | Use multiple verdict workers and index cached and pending decisions. Suppress duplicate requests per flow and verify that delayed verdicts or worker startup failures never block forwarding workers on external I/O. |
 | v0.48.13 | Policy and NAT lookup and session expiry | Narrow rule candidates and reclaim expired sessions incrementally. Regression-test first-match and translation equivalence. Compare connection rates by rule count and latency during reclamation. |
 | v0.48.14 | Parallel QoS | Separate classification from rate control and reduce contention with per-class locks. Preserve aggregate class limits across worker counts and measure effects on unrelated classes. |
 | v0.48.15 | Data plane monitoring and benchmarks | Distinguish workers from session shards. Expose packet counts, lock waits and IPS verdict latency via CLI and Prometheus. Reject benchmark runs with failed traffic generation or missing measurements. |

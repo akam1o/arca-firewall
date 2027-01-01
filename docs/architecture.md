@@ -205,6 +205,12 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Parallel IPS verdicts (v0.48.12)
+
+- `AsyncVerdictQueue` supports multiple background workers and pending/cache
+  indexing with duplicate suppression; `Submit` is non-blocking and zero
+  workers saturate into failure policy. VPP plugin starts 4 verdict pthreads.
+
 ## First-packet buffering for IPS (v0.48.11)
 
 - `suricata.FirstPacketBuffer` bounds first packets per flow by packet count,
