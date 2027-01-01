@@ -185,6 +185,14 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## ポリシー・NAT 検索と段階的期限回収（v0.48.13）
+
+- VPP 設定ロード時にゾーンペア別候補リスト `pair_rule_head`／`rule_next` を構築し、
+  パケット検索は該当ゾーンペアのみを先頭一致順に走査します。
+- シャード別 `cleanup_cursor` と `fw_sessions_cleanup_step` がパケット処理中に期限切れ
+  セッションを上限バッチで回収します。回帰テストは非一致ルール追加後の先頭一致／NAT
+  同等性を確認します。
+
 ## IPS 判定の並列化（v0.48.12）
 
 - `AsyncVerdictQueue` は複数バックグラウンドワーカー、保留／キャッシュ索引による重複

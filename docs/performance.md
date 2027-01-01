@@ -113,6 +113,20 @@ numbers should be recorded on the same reference VM before claiming a speedup.
   measurements (0/1/2/4) are collected with `scripts/vpp-performance-baseline.sh`
   on Debian/VPP hosts.
 
+## Policy/NAT lookup and incremental session expiry (v0.48.13)
+
+- VPP rule lookup builds a per-zone-pair linked candidate index
+  (`pair_rule_head`/`rule_next`) on configuration load, so packet processing
+  scans only rules for the packet's zone pair while preserving first-match
+  order.
+- Expired session reclamation uses an incremental per-shard cleanup cursor
+  (`cleanup_cursor`, `fw_sessions_cleanup_step`) scanning a bounded batch
+  (32 entries) once per second per shard during packet processing, instead of
+  only scanning the full shard on allocation pressure.
+- Regression tests verify first-match policy decisions and NAT translation
+  remain equivalent after adding many non-matching rules; source-hook tests
+  verify the rule index and incremental expiry hooks.
+
 ## Lab measurements
 
 Measured on Debian 13 amd64 with the v0.12.0 package and VPP 26.10:

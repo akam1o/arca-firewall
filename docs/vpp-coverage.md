@@ -35,6 +35,12 @@ defines the baseline measurement procedure for VPP worker counts 0, 1, 2 and 4.
   consistent view; statistics reads use per-shard snapshots. Tests exercise
   concurrent config commits/rollbacks and session/Suricata/metrics reads.
 
+## Lookup and incremental expiry (v0.48.13)
+
+- Per-zone-pair rule candidate index narrows first-match scans; incremental
+  per-shard cleanup cursor reclaims expired sessions in bounded batches during
+  packet processing.
+
 ## Baseline conditions
 
 The proposed benchmark targets and measurement conditions are defined in

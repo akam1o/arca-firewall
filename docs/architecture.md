@@ -205,6 +205,14 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Policy/NAT lookup and incremental expiry (v0.48.13)
+
+- VPP config load builds `pair_rule_head`/`rule_next` per-zone-pair candidate
+  lists; packet lookup walks only the matching zone pair in first-match order.
+- Per-shard `cleanup_cursor` and `fw_sessions_cleanup_step` reclaim expired
+  sessions in bounded batches during packet processing; regression tests verify
+  first-match/NAT equivalence after adding non-matching rules.
+
 ## Parallel IPS verdicts (v0.48.12)
 
 - `AsyncVerdictQueue` supports multiple background workers and pending/cache
