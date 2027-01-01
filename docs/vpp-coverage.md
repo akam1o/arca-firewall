@@ -85,6 +85,13 @@ defines the baseline measurement procedure for VPP worker counts 0, 1, 2 and 4.
   `lock_acquisitions`/`arca_firewall_vpp_lock_acquisitions_total` separately
   from `packets` and `lock_waits`; tests reconcile known packet/lock counts.
 
+## Modular plugin split (v0.48.21)
+
+- Documented module headers and lock/buffer ownership for sessions, NAT, QoS,
+  IPS, statistics and read-only API in [vpp-modules.md](vpp-modules.md);
+  `arca_fw.c` includes `arca_fw_modules.h` while remaining a single translation
+  unit for ABI compatibility.
+
 ## Baseline conditions
 
 The proposed benchmark targets and measurement conditions are defined in

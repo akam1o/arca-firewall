@@ -185,6 +185,12 @@ arca-firewalld
   Terraform プロバイダーはこれらのエンドポイントを使う `arca_firewall_zone` と
   `arca_firewall_policy` リソースを追加します。
 
+## VPP プラグインの機能別分割（v0.48.21）
+
+- モジュール所有ヘッダ（`arca_fw_sessions.h`、`nat.h`、`qos.h`、`ips.h`、`stats.h`、
+  `api.h` を `arca_fw_modules.h` に集約）がモジュール別のロックとバッファを文書化し、
+  `arca_fw.c` は単一翻訳単位を維持します。
+
 ## IPS 判定経路の索引化（v0.48.20）
 
 - VPP プラグインは判定キャッシュと保留要求をフローキーハッシュバケットで索引化し、

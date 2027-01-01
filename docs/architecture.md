@@ -205,6 +205,12 @@ touching the data plane.
   `arca_firewall_zone` and `arca_firewall_policy` resources over these
   endpoints.
 
+## Modular VPP plugin (v0.48.21)
+
+- Module ownership headers (`arca_fw_sessions.h`, `nat.h`, `qos.h`, `ips.h`,
+  `stats.h`, `api.h`, aggregated by `arca_fw_modules.h`) document locks and
+  buffers per module; `arca_fw.c` remains one translation unit.
+
 ## Indexed IPS verdict processing (v0.48.20)
 
 - VPP plugin indexes verdict cache and pending requests by flow-key hash

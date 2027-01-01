@@ -75,6 +75,12 @@
   `lock_acquisitions`／`arca_firewall_vpp_lock_acquisitions_total` を `packets`／
   `lock_waits` と分けて公開し、テストは既知のパケット／ロック数を照合します。
 
+## プラグインの機能別分割（v0.48.21）
+
+- セッション、NAT、QoS、IPS、統計、読み取り専用 API のモジュールヘッダとロック／
+  バッファ所有を [vpp-modules.ja.md](vpp-modules.ja.md) に文書化し、`arca_fw.c` は
+  ABI 互換のため単一翻訳単位を維持しつつ `arca_fw_modules.h` を読み込みます。
+
 ## 基準値取得条件
 
 目標性能と測定条件は [ROADMAP.ja.md](../ROADMAP.ja.md) と

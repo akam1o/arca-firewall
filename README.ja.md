@@ -149,6 +149,15 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
+### VPP プラグインの機能別分割（v0.48.21）
+
+- セッション、NAT、QoS、IPS、統計、読み取り専用 API のモジュール所有ヘッダ
+  （`vpp-plugin/arca_fw_*.h`、`arca_fw_modules.h` を `arca_fw.c` から読み込み）を追加し、
+  単一翻訳単位／ABI を維持しつつロックとバッファの所有者を文書化しました。
+- 所有表と分割前後の比較手順（判定／変換回帰テストとラボ性能基準値）をまとめた
+  `docs/vpp-modules.ja.md` を追加し、モジュールソースフックテストとバージョン
+  0.48.21 を追加しました。
+
 ### 判定経路の索引化とワーカー障害方針（v0.48.20）
 
 - VPP の判定キャッシュと処理中要求をフローキーハッシュバケットと連結リストで索引化し、
@@ -1043,7 +1052,7 @@ make deb            # dist/arca-firewall_<version>_amd64.deb（VPP 開発ヘッ�
 Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
-sudo dpkg -i dist/arca-firewall_0.48.20_amd64.deb
+sudo dpkg -i dist/arca-firewall_0.48.21_amd64.deb
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
