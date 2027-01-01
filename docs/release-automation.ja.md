@@ -25,6 +25,14 @@ v0.49.0 では Debian 12／13 向けの CI ビルド・導入確認と、チェ�
     キーレス Sigstore（`cosign sign-blob --bundle`、OIDC `id-token: write`）で署名し、
     GitHub Release を作成します。
 
+## CI の VPP リポジトリに関する注意
+
+- FD.io は VPP 26.10 の Debian 12（`bookworm`）向けパッケージを公開しています。
+  CI マトリクスは使い捨ての Debian 12／13 コンテナで同スイートを `[trusted=yes]`
+  付きで導入します（Debian 13 の `sqv` がリポジトリの旧 SHA-1 メタデータ署名を
+  拒否するため）。これは CI 専用の導入回避策で、両 Debian 版でパッケージ作成と
+  スモークテストを実施します。
+
 ## リリース成果物
 
 `scripts/release-artifacts.sh --artifacts-dir <dir> --version <v> --report-dir <dir> --output-dir <dir> [--sign]`

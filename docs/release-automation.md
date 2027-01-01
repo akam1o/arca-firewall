@@ -26,6 +26,14 @@ validation reports and Sigstore signatures.
     signs each asset with keyless Sigstore (`cosign sign-blob --bundle`,
     OIDC `id-token: write`) and creates the GitHub Release.
 
+## CI VPP repository note
+
+- FD.io publishes VPP 26.10 packages for Debian 12 (`bookworm`); the CI matrix
+  installs that suite in disposable Debian 12 and 13 containers with
+  `[trusted=yes]` because Debian 13 `sqv` rejects the repository's legacy SHA-1
+  metadata signature. This is a CI-only installation workaround; packages are
+  still built and smoke-tested on both Debian releases.
+
 ## Release assets
 
 `scripts/release-artifacts.sh --artifacts-dir <dir> --version <v> --report-dir <dir> --output-dir <dir> [--sign]`
