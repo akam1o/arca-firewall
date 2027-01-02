@@ -1,21 +1,80 @@
-# インターフェース管理・VLAN・LACP ボンド・VRF・透過型ブリッジファイアウォール（v0.15, v0.27, v0.33）
+# インターフェース・VLAN・ボンド・VRF・透過型ブリッジ
 
 [English](network.md) | 日本語
 
-**v0.49.3 配布候補**：起動時・設定反映時・HA 昇格時に新規作成する AF_PACKET ポートは、未設定または `ARCA_VPP_AF_PACKET=v2` で V2 を使用します。VPP 既定（26.10 では V3）に戻すには `/etc/arca-firewall/vpp.env` に `ARCA_VPP_AF_PACKET=default` を指定します。HA 両系の設定を揃えてください。既存ポートは commit で再作成されません。切り替えは通信断を伴うため、保守時間帯に VPP と関連サービスを再起動してください。[性能試験の条件と制約](vpp-binary-api.ja.md)
+このガイドでは、データ用インターフェースを VPP に作成する方法と、その使い方を
+説明します。対象はホストインターフェース、VLAN サブインターフェース、ボンド、
+IPIP トンネル、VRF、透過型ブリッジドメインです。各機能の対応状況は
+[機能対応表](feature-matrix.ja.md)で定義しています。
 
-v0.15 では VLAN ごとのゾーン適用、LACP／集約インターフェース、アドレスが重複する
-VRF 間のセッション分離を追加しました。v0.27 では arca-router と共通の
-`interfaces … unit … family …` 構文、IPv4/IPv6 アドレス、MTU、VLAN ID、リンク集約
-（`ae`）、トンネル（`st`）、VPP 再起動後の自動復旧を含む統合インターフェース管理を
-追加しました。v0.33 では端末の IP アドレスやゲートウェイを変更せずにブリッジドメイン
-メンバー間の通信へゾーンポリシーを適用する透過 L2 ブリッジファイアウォールを追加
-しました。
+| 機能 | 区分 |
+| --- | --- |
+| `/etc/arca-firewall/vpp-ifaces.conf` で定義するホストインターフェース | Stable |
+| 透過型ブリッジのフィルタリング（タグなし、IPv4・IPv6） | Stable |
+| CLI で管理するインターフェース、VLAN サブインターフェース、IPIP トンネル | Experimental |
+| ボンドインターフェース | Experimental |
+| VRF（ルーティングインスタンス） | Experimental（未完成）。VRF は経路を分離しません |
 
-## 統合インターフェース管理（v0.27）
+VLAN タグ付きのブリッジドメインは、リリース判定試験に含まれていません。
 
-標準の `interfaces` 階層で、arca-router と同じ `unit`／`family` 構造を使って
-物理／ホスト、集約、トンネルインターフェースを設定します:
+## インターフェースの作成元
+
+VPP のインターフェースは、次の 2 か所から作成できます。
+
+| 作成元 | 作成する主体 | 用途 |
+| --- | --- | --- |
+| `/etc/arca-firewall/vpp-ifaces.conf` | `arca-firewall-vpp-ifaces.service`（VPP の起動ごと） | 導入済みシステムのデータ用 NIC、MAC アドレス、受信キュー、HA 構成 |
+| `set interfaces ...` | `arca-firewalld`（commit ごと、および VPP の再起動後） | CLI で管理する MTU、アドレス、VLAN ユニット、ボンド、トンネル |
+
+どちらも AF_PACKET のホストインターフェースを作成します。デーモンは VPP に
+すでに存在するインターフェースも設定するため、`vpp-ifaces.conf` で作成した
+インターフェースに、CLI からユニット、アドレス、MTU を設定できます。同じ
+アドレスを両方に設定しないでください。
+
+新しく作成するホストインターフェースは AF_PACKET v2 を使います。VPP の既定値に
+任せるには、`/etc/arca-firewall/vpp.env` に `ARCA_VPP_AF_PACKET=default` を
+記述して VPP を再起動します。この設定は、ヘルパーサービス、デーモン、HA の昇格
+処理に適用されます。HA 構成では両ノードに同じ値を設定してください。commit では
+既存のホストインターフェースを作り直しません。この既定値の根拠となる測定結果は
+[性能](performance.ja.md)を参照してください。
+
+## `vpp-ifaces.conf` で定義するホストインターフェース
+
+ファイルの書式は
+[通信用インターフェースの対応付け](install.ja.md#通信用インターフェースの対応付け)
+で説明しています。1 行で、Linux の NIC 1 つを VPP のインターフェース 1 つに
+対応付けます。
+
+```
+# <linux-if> <vpp-if> [mac <mac>] [virtual-mac <mac>] [rx-queues <n>] [vlan <id>] [bond <bond-if>] <address/prefix>...
+ens19 host-ens19 192.0.2.1/24 2001:db8:1::1/64
+ens21 host-ens21 vlan 100 10.10.100.1/24
+ens22 host-ens22 bond bond0
+ens23 host-ens23 bond bond0
+bond bond0 mode active 10.10.1.1/24
+```
+
+- `vlan <id>` はサブインターフェース `<vpp-if>.<id>` を作成し、その行のアドレスを
+  サブインターフェースに設定します。
+- `bond <bond-if>` は、そのインターフェースをボンドのメンバーにします。ボンドには
+  専用の行 `bond <bond-if> [mode active|passive] [mac <mac>]
+  [virtual-mac <mac>] <address/prefix>...` が必要です。
+- このファイルで定義するボンドは、常に LACP ボンドです。`mode` に指定できるのは
+  `active` と `passive` だけで、それ以外の値は拒否します。静的なボンドは CLI で
+  設定します（[リンク集約](#リンク集約ae)を参照）。
+- ボンド名の末尾の数字が VPP のボンド ID になります。2 つのボンドには、末尾の
+  数字が異なる名前を付けてください。
+- ヘルパーは、VPP を変更する前にファイル全体を検査します。不正な行があると、
+  何も反映せずにユニットが失敗します。VPP がコマンドを拒否した場合は、それを
+  報告して残りの行を反映し、最後に失敗します。
+- `ARCA_HA_ENABLED=1` のノードでは、ヘルパーはインターフェースを down の状態で
+  作成し、アドレスを設定しません。ノードがアクティブになると HA マネージャーが
+  up にしてアドレスを設定し、降格すると down にします。
+  [高可用性](ha.ja.md)を参照してください。
+
+## CLI で管理するインターフェース
+
+### ユニット・アドレス・VLAN
 
 ```
 set interfaces ge-0/0/0 host-interface eth1
@@ -29,27 +88,38 @@ set interfaces ge-0/0/0 unit 7 family inet address 198.51.100.1/24
 set interfaces ge-0/0/0 unit 7 zone untrust
 ```
 
-- `unit <n>` は論理ユニット番号です。unit `0` はベースインターフェース、`1` 以上は
-  VPP サブインターフェース `<interface>.<unit>` になります。
-- `vlan-id <id>`（1〜4094）は dot1q サブインターフェースを作成します。ユニット番号と
-  VLAN ID が異なる場合は `create sub-interfaces <parent> <unit> dot1q <vlan-id>
-  exact-match` を使い、論理ユニット番号と VLAN タグを独立に保ちます（arca-router と
-  同じ考え方）。
-- `family inet address <cidr>` と `family inet6 address <cidr>` でユニットに IPv4／
-  IPv6 アドレスを追加します。ファミリとアドレスの不一致、不正な CIDR、同一親での
-  VLAN ID 重複、未定義のゾーン／VRF 参照は `commit check` で拒否されます。
-- `mtu <68..65535>` は VPP のパケット MTU を設定します（サブインターフェースにも
-  継承）。`description <text>` は設定に保持され表示されます。
-- `zone <zone>`／`vrf <name>` は `unit <n>` 配下に置くか、従来の
-  `security zones security-zone <zone> interfaces <iface>` と
-  `set interfaces <iface> vrf <name>` で割り当てます。
-- `host-interface <linux-if>` は論理 VPP インターフェース名と Linux インターフェースの
-  対応を指定します。省略時は `host-<name>` を Linux `<name>` に対応付け、`/` を含まない
-  名前はそのまま Linux インターフェース名として扱います。`vpp-ifaces.conf` や外部ツールで
-  既に作成済みのインターフェースも MTU／アドレス／状態の設定対象になります。
+| 設定 | 範囲 | 意味 |
+| --- | --- | --- |
+| `host-interface <linux-if>` | | この VPP インターフェースに対応する Linux インターフェース |
+| `mtu <bytes>` | 68〜65535 | インターフェースとそのユニットの VPP パケット MTU |
+| `description <text>` | 1 行 | 設定に保存し、設定表示にだけ出力します |
+| `unit <n>` | 0〜65535 | 論理ユニット。ユニット 0 はインターフェース自身、ユニット `<n>` は VPP のサブインターフェース `<interface>.<n>` です |
+| `unit <n> vlan-id <id>` | 1〜4094 | ユニットの 802.1Q タグ。ユニット 0 には指定できません |
+| `unit <n> family inet address <cidr>` | | ユニットの IPv4 アドレス |
+| `unit <n> family inet6 address <cidr>` | | ユニットの IPv6 アドレス |
+| `unit <n> zone <zone>` | | ユニットのセキュリティゾーン |
+| `unit <n> vrf <name>` | | ユニットの VRF |
 
-従来の `set interfaces <parent> vlan <id> [unit <name>] [zone <zone>]` 構文も互換
-エイリアスとして利用でき、同じ VLAN サブインターフェースモデルへ変換されます。
+- `host-interface` を省略すると、`host-<x>` という名前は Linux インターフェース
+  `<x>` に対応し、`/` を含まないそれ以外の名前は同名の Linux インターフェースに
+  対応します。`/` を含む名前には `host-interface` を指定するか、VPP に
+  インターフェースをあらかじめ作成しておく必要があります。
+- 名前の先頭がインターフェースの種類を決めます。`ae` と `bond` はボンド、`st` は
+  トンネル、それ以外の名前はホストインターフェースです。
+- 0 より大きいユニットには `vlan-id` を指定してください。VLAN ID がユニット番号と
+  異なる場合、デーモンは `create sub-interfaces <parent> <unit> dot1q
+  <vlan-id> exact-match` を実行します。`vlan-id` がなくてもユニットは受け付け
+  られ、VPP はユニット番号を VLAN ID として使います。
+- ゾーンは `set security zones security-zone <zone> interfaces <interface>` でも
+  割り当てられます。このとき、ユニット `<n>` のインターフェースは
+  `<interface>.<n>`、ユニット 0 は `<interface>` です。
+- `commit check` は、ファミリと一致しないアドレス、不正な CIDR、ユニット 0 への
+  `vlan-id`、未定義のゾーンや VRF の参照を拒否します。
+
+`delete interfaces <interface>` は、インターフェース全体を設定から削除します。
+`delete` は個々の設定にも使えます。たとえば `delete interfaces ge-0/0/0 mtu`、
+`delete interfaces ge-0/0/0 unit 7`、`delete interfaces ge-0/0/0 unit 0 family
+inet address 192.0.2.1/24` です。
 
 ### リンク集約（`ae`）
 
@@ -63,18 +133,22 @@ set interfaces ae0 unit 7 family inet address 198.51.100.10/24
 set interfaces ae0 unit 7 zone trust
 ```
 
-- `ether-options 802.3ad <ae>` で物理メンバーを集約へ追加します。メンバーは unit を
-  持たない物理インターフェースである必要があり、複数の集約へ所属できません。
-- `aggregated-ether-options lacp active|passive|on` で LACP モードを設定します。
-  `active` と `passive` は LACP ボンド（`create bond mode lacp`）を作成します。
-  `passive` では各メンバーを `bond add <bond> <member> passive` で接続するため、
-  メンバーは LACPDU に応答しますが、自分からはネゴシエーションを開始しません。
-  `on` は LACP を使わない静的な集約（`create bond mode xor`）を作成します。VPP の
-  ボンドモードは作成時に固定されるため、`on` と LACP モードの間で変更するとボンドを
-  削除して作り直し、`active` と `passive` の間で変更するとメンバーを切り離して
-  再接続します。いずれも集約上の通信が一時的に途切れます。
-- 従来の `set interfaces bond0 lacp mode active members ens19 ens20` 構文も互換
-  エイリアスとして利用でき、従来形式で表示されます。
+- `ether-options 802.3ad <ae>` は、インターフェースをボンドのメンバーにします。
+  メンバーはユニットを持てず、2 つのボンドに所属できません。
+- `aggregated-ether-options lacp <mode>` でボンドのモードを選びます。既定値は
+  `active` です。
+
+| モード | VPP のボンド | 動作 |
+| --- | --- | --- |
+| `active` | `create bond mode lacp` | メンバーが LACP ネゴシエーションを開始します |
+| `passive` | `create bond mode lacp`。メンバーを `passive` 付きで追加 | メンバーは LACPDU に応答しますが、自分からはネゴシエーションを開始しません |
+| `on` | `create bond mode xor` | 静的なボンドです。LACPDU を送信しないため、対向側も LACP なしで設定する必要があります |
+
+- VPP は、ボンドの作成時にモードを固定します。`on` と LACP モードの間で変更
+  すると、ボンドを削除して作り直します。`active` と `passive` の間で変更すると、
+  メンバーを切り離して接続し直します。どちらもボンドの通信が途切れます。
+- ボンド名の末尾の数字が VPP のボンド ID になります。ボンドごとに異なる数字を
+  付けてください。
 
 ### トンネル（`st`）
 
@@ -85,132 +159,106 @@ set interfaces st0 unit 0 family inet address 10.20.0.1/30
 set interfaces st0 unit 0 zone untrust
 ```
 
-- トンネルインターフェースは `st0`、`st1` … とし、IPIP（`protocol ipip`、既定）を
-  使用します。`source`／`destination` は同じアドレスファミリの IP アドレスで、互いに
-  異なる必要があります。
-- デーモンは `create ipip tunnel src <source> dst <destination>` で IPIP トンネルを
-  作成し、設定された `st` インターフェース名へリネームします。トンネルにも他の
-  インターフェースと同様にゾーン／VRF と unit アドレスを設定できます。
+- トンネルインターフェースの名前は `st<n>` です。`source` と `destination` は
+  同じファミリの IP アドレスで、互いに異なる必要があります。
+- プロトコルは IPIP だけです（`protocol ipip`、既定値）。デーモンは
+  `create ipip tunnel src <source> dst <destination>` を実行し、作成した
+  インターフェースを設定名に改名します。
+- IPIP トンネルは暗号化しません。VPN を `st` インターフェースに結び付ける方法は
+  [IPsec](ipsec.ja.md) を参照してください。
 
-### VPP への反映と再起動後の復旧
+### 短縮形
 
-デーモンは適用時および起動時に、プラグインのポリシー設定を読み込む前に
-インターフェースを次の順で反映します:
+次の従来形式も引き続き使え、同じインターフェースを生成します。
 
-1. ホストインターフェース（`create host-interface v2 name <linux-if>`）、ボンド
-   （`create bond mode lacp|xor id <id>`）、トンネル（`create ipip tunnel ...`）を作成し、
-   必要なら設定名へリネーム
-2. ボンドメンバー接続、パケット MTU 設定、IPv4／IPv6 アドレス割り当て、インターフェース
-   の up 化
-3. VLAN サブインターフェースの作成と MTU／アドレス／状態設定
-4. `set interface l2 bridge <iface> <domain-id>` でブリッジドメインメンバーを接続し、
-   削除されたメンバーは `set interface l3 <iface>` で切り離し
-5. プラグイン設定（`IFACE <name> <zone> [<vrf-table>]`、`BRIDGE`、ルール、NAT、IPsec）
-   の読み込み
+| 短縮形 | 意味 |
+| --- | --- |
+| `set interfaces <parent> vlan <id> [unit <name>] [zone <zone>]` | VLAN サブインターフェース。既定の名前は `<parent>.<id>` です |
+| `set interfaces <bond> lacp mode <active\|passive\|on> members <iface>... [zone <zone>] [vrf <name>]` | ボンドとそのメンバー |
+| `set interfaces <iface> zone <zone>` | インターフェースのゾーン |
+| `set interfaces <iface> vrf <name>` | インターフェースの VRF |
 
-VPP 再起動後は、デーモンが管理対象インターフェースとプラグイン設定の不足を定期確認し、
-再起動を検知するとインターフェースを作り直してプラグイン設定を再読み込みするため、
-ゾーン／VRF 割り当てが自動復旧します。`show interfaces [terse|<name>]` で設定済みの
-インターフェース名、MTU、ゾーン、アドレス、VLAN／集約／トンネル情報を表示します。
-`show configuration` と `show configuration | display set` は統合インターフェース設定を
-含み、`edit interfaces …` 配下で階層表示できます。
+- 短縮形で定義した VLAN とボンドは、ゾーンに割り当てる必要があります。ボンドには
+  メンバーが 1 つ以上必要です。同じ親に同じ VLAN ID を 2 回使うことはできません。
+- `show configuration | display set` は、VLAN とボンドを入力したときの形式で
+  表示します。
+- VLAN サブインターフェースの名前は既定値のままにするか、`unit <parent>.<n>` と
+  してください。VPP はサブインターフェースを `<parent>.<n>` と名付け、デーモンは
+  改名しません。それ以外の名前を付けると、デーモンによる設定が失敗します。
+- `delete interfaces <parent> vlan <id>` は、VLAN とそのゾーン・VRF の割り当てを
+  削除します。`delete interfaces <bond> members <iface>` はメンバーを削除します。
 
-## VLAN
+### デーモンによる VPP への反映
 
-標準の `interfaces` 階層で VLAN サブインターフェースを定義し、ゾーンへ割り当てます。
-`unit <name>` を省略した場合のサブインターフェース名は `<parent>.<vlan>` です。
+commit のたびに、また起動時に、デーモンはポリシーをプラグインに読み込む前に
+インターフェースを次の順で反映します。
 
-```
-set interfaces host-eth1 vlan 100 zone trust
-set interfaces host-eth2 vlan 100 zone untrust
-```
+1. 不足しているホストインターフェース（`create host-interface v2 name
+   <linux-if>`）、ボンド（`create bond mode lacp|xor id <id>`）、トンネルを作成し、
+   それぞれを設定名に改名します。
+2. ボンドのメンバーを追加し、MTU を設定し、アドレスを追加して、各インターフェースを
+   up にします。
+3. 不足しているサブインターフェースを作成し、MTU、アドレス、状態を設定します。
+4. 各ブリッジドメインのメンバーを `set interface l2 bridge <iface> <domain-id>` で
+   ドメインに参加させ、削除されたメンバーを `set interface l3 <iface>` で
+   ルーティングモードに戻します。
+5. プラグインの設定を読み込みます。これにより、各インターフェースがゾーンと
+   VRF ID に結び付きます。
 
-VPP インターフェース名 `<parent>.<vlan>` は通常のゾーンインターフェース割り当てを
-通り、プラグインへ `IFACE` ディレクティブとして描画されます。VLAN サブインター
-フェースに到着したパケットはそのサブインターフェースのゾーンで評価され、親インター
-フェースのゾーン割り当てとは独立しています。
+VPP がコマンドを拒否すると commit は失敗し、デーモンは直前の設定を反映し直します。
 
-`delete interfaces <parent> vlan <id>` は VLAN サブインターフェースとゾーン／VRF
-割り当てを削除します。
+デーモンは 5 秒ごとに、管理対象のインターフェースとプラグインの設定が VPP に
+残っているかを確認します。VPP の再起動後のように不足があれば、上記の手順を
+やり直します。
 
-## LACP ボンド
-
-```
-set interfaces bond0 lacp mode active members ens19 ens20 zone trust
-set interfaces bond0 vrf blue
-```
-
-- モードは `active`、`passive`、`on`（省略時 `active`）です。`active` と `passive` は
-  LACP でネゴシエーションします（`passive` は対向の LACPDU に応答するだけです）。
-  `on` は LACPDU を送信しない静的な集約のため、対向も LACP なしで設定する必要が
-  あります。
-- メンバーは重複不可で、複数のボンドへ所属できません。
-- ボンドインターフェースはゾーンへ割り当てます（`zone` キーワードまたは
-  `set security zones security-zone <zone> interfaces bond0`）。
-- `delete interfaces bond0 members ens20` でメンバーを削除し、
-  `delete interfaces bond0` でボンド定義を削除します。
-
-ボンドと VLAN インターフェースは VPP のインターフェース設定
-（`/etc/arca-firewall/vpp-ifaces.conf`）または外部の VPP 管理ツールでも作成する
-必要があります。セットアップスクリプトと HA インターフェース制御は次に対応します:
-
-```
-# <linux-if> <vpp-if> [mac <mac>] [rx-queues <n>] [vlan <id>] [bond <bond-if>] <addr/prefix>...
-ens19 host-ens19 bond bond0
-ens20 host-ens20 bond bond0
-bond bond0 mode active 10.10.1.1/24
-ens21 host-ens21 vlan 100 10.10.100.1/24
-```
-
-- `vlan <id>` は VPP サブインターフェース `<vpp-if>.<id>` を作成し、その行の
-  アドレスを割り当てます。
-- `bond <bond-if>` はホストインターフェースをボンドへ追加します。`bond` 行が
-  ボンドを作成し（`create bond mode <mode>`）、アドレスを割り当てます。
-- HA モードではインターフェース／ボンドをダウン状態で作成し、HA マネージャが
-  昇格・降格します。LACP はメンバーリンク障害時も残りのメンバーで通信を維持します。
+デーモンは VPP に追加するだけです。設定を削除したときに VPP に残るものは
+[制限事項](#制限事項)を参照してください。
 
 ## VRF
 
+VRF は、テーブル ID を持つルーティングインスタンスです。VRF に属する
+インターフェースは、その ID をプラグインのセッションテーブルに持ち込みます。
+
 ```
-set vrf blue table 10
-set vrf red table 20
-set interfaces host-eth1.100 vrf blue
-set interfaces host-eth2.100 vrf red
+set routing-instances blue instance-type vrf
+set routing-instances blue table 10
+set routing-instances blue interface host-eth1.100
+set routing-instances red instance-type vrf
+set routing-instances red table 20
+set routing-instances red interface host-eth2.100
 ```
 
-- VRF テーブル ID は 1〜65535 で一意である必要があります。インターフェースの VRF
-  割り当てには、そのインターフェースがゾーンへ割り当て済みであることが必要です。
-- VRF に所属するインターフェースはプラグインへ
-  `IFACE <iface> <zone> <table>` として描画されます（VRF 外は従来の 3 フィールド）。
-- プラグインはセッションハッシュキーに VRF テーブルを含め、セッションごとに順方向・
-  逆方向の VRF ID を保持します。そのため異なる VRF の同一 5 タプルは独立した
-  セッションになり、アドレスが重複しても応答が正しい VRF に対応します。SNAT の
-  ポート割り当ても送信元 VRF ごとに分離されます。
-- HA のセッション同期は VRF ID を含みます。VRF ID を持たない旧形式のスナップショットは
-  VRF 0 として受け付けます。
+短縮形の `set vrf <name> table <id>` と `set interfaces <iface> vrf <name>` でも
+同じ VRF を定義できます。`routing-instances` のそのほかの設定は
+[ルーティング](routing.ja.md)で説明しています。
 
-**制限: VRF はルーティングを分離しません。** VRF ID が分離するのはファイアウォールの
-セッションと SNAT の状態だけです。デーモンは VPP の FIB テーブルを作成せず
-（`ip table add <id>`、`ip6 table add <id>`）、インターフェースをそのテーブルへ
-割り当てません（`set interface ip table <iface> <id>`）。そのため、すべての
-インターフェースは既定の FIB に残り、VRF インターフェースから届いたパケットは
-メインのルーティングテーブルで転送されます。異なる VRF で重複するプレフィックスを
-別々にルーティングすることはできません。
+- テーブル ID は 1〜65535 で、重複できません。`table` を省略すると、
+  ルーティングインスタンスには空いている最小の ID が割り当てられます。
+- VRF に属するインターフェースは、ゾーンに割り当てる必要があります。
+- インターフェースが使用している VRF は、`delete vrf <name>` で削除できません。
+- プラグインは、受信インターフェースの VRF ID をセッションキーに含め、両方向の
+  VRF ID をセッションに保存します。2 つの VRF に同じ 5 タプルがあると、2 つの
+  セッションができます。送信元 NAT のポートは、送信元の VRF ごとに割り当てます。
+- HA のセッション同期は VRF ID を引き継ぎます。
 
-ネクストホップが VRF インターフェース上にある経路は、`ip route add <prefix> table
-<id> via ...` として VPP へ送られます。テーブルがデーモンの外で作成されていない限り、
-VPP はこの経路を拒否します（`ip route: Nonexistent table id <id>`）。拒否された経路は
-インストール済みとして扱われません。`show security routing` に `Routing error: sync
-route <prefix> table <id> via <next-hop> <iface>: ...` が表示され、メトリクス
-`arca_firewall_routing_healthy` が 0 になり、次に経路が変化したときに再度試行
-されます。それ以外の経路は通常どおりインストールされます。
+**VRF は経路を分離しません。** VRF ID が分離するのは、ファイアウォールの
+セッションと送信元 NAT の状態だけです。デーモンは VPP の FIB テーブルを作成せず
+（`ip table add <id>`、`ip6 table add <id>`）、インターフェースをテーブルに
+結び付けません（`set interface ip table <iface> <id>`）。すべてのインターフェースは
+既定の FIB に残り、VRF のインターフェースで受信したパケットは、メインの
+ルーティングテーブルで転送されます。異なる VRF にある重複したプレフィックスを、
+別々に経路制御することはできません。
 
-## 透過型ブリッジファイアウォール（v0.33）
+ネクストホップが VRF のインターフェース上にある経路は、`ip route add <prefix>
+table <id> via ...` として VPP に送られます。テーブルをデーモンの外で作成して
+いないかぎり、VPP はこの経路を拒否します。拒否された経路の表示は
+[ルート同期エラー](routing.ja.md#ルート同期エラー)で説明しています。
 
-透過型ファイアウォールは VPP ブリッジドメイン内のインターフェースをブリッジしつつ、
-ブリッジメンバー間を通過する IPv4／IPv6 通信へゾーンポリシーを適用します。端末は
-既存の IP アドレス、サブネット、デフォルトゲートウェイを維持し、ファイアウォールを
-L2 ホップとして挿入します。
+## 透過型ブリッジファイアウォール
+
+ブリッジドメインは、メンバーインターフェースの間でフレームをレイヤー 2 で転送
+します。プラグインは、メンバーからメンバーへ渡る IPv4 と IPv6 のパケットにゾーン
+ポリシーを適用します。ホストのアドレス、サブネット、ゲートウェイは変わりません。
 
 ```
 set security zones security-zone trust
@@ -223,33 +271,35 @@ set interfaces host-eth2 unit 0 zone untrust
 set bridge-domain trunk domain-id 100 interface host-eth1 host-eth2
 ```
 
-- `bridge-domain <name> domain-id <id> interface <iface>...` は一意な VPP ドメイン ID
-  （`1..16777215`）を持つブリッジドメインを定義します。メンバーは事前にゾーンへ
-  割り当てられている必要があり、1 つのインターフェースは 1 つのブリッジドメインに
-  のみ所属できます。
-- デーモンは各ドメインを `set interface l2 bridge <iface> <domain-id>` で作成します。
-  メンバー削除やドメイン削除時は次回適用で `set interface l3 <iface>` により旧メンバー
-  を切り離します。VPP 再起動後はインターフェース、ブリッジ所属、プラグイン設定を
-  復旧します。
-- プラグインはブリッジメンバーへ `l2-output-ip4`／`l2-output-ip6` フィーチャアークを
-  登録し、通常の転送通信と同じ先頭一致ゾーンポリシー、DoS／Screen 保護、ステートフル
-  セッションテーブルを評価します。入力側ブリッジメンバーのゾーンが `from-zone`、
-  出力側が `to-zone` で、未割り当てゾーンは既定で破棄されます。
-- ホスト同士やゲートウェイの解決を維持するため ARP とその他の非 IP L2 フレームは
-  通過します。IPv6 近隣探索と PMTUD のため ICMPv6 ND（Router Solicitation／
-  Advertisement、Neighbor Solicitation／Advertisement）と ICMPv6 エラー（タイプ 1〜4）
-  を許可し、その他の IPv6 通信はポリシーに従います。
-- 透過ブリッジ通信には NAT を適用しません。NAT ルールはルーティングされる L3 転送通信
-  に適用されます。ブリッジメンバーは VPP で L2 モードになるため、そのインターフェース
-  の L3 ルーティング転送には依存しない構成にしてください。
+| 設定 | 範囲 | 意味 |
+| --- | --- | --- |
+| `set bridge-domain <name> domain-id <id>` | 1〜16777215 | VPP のブリッジドメイン ID。重複できません |
+| `set bridge-domain <name> interface <iface>...` | | メンバーインターフェース |
+| `delete bridge-domain <name> interface <iface>` | | メンバーを 1 つ削除します |
+| `delete bridge-domain <name>` | | ドメインを削除します |
 
-**v0.49.2（Experimental）:** Debian 12/13 の[タグなしブリッジ試験](vpp-binary-api.ja.md)で IPv4・IPv6 のユニキャスト UDP・TCP のポリシー適用を確認した。セッションのバイト数は Ethernet ヘッダーを含む。ルーティング用の QoS クラス統計はブリッジ通信では 0 のままなので、セッション統計で確認する。
+- メンバーはゾーンに割り当てる必要があり、所属できるブリッジドメインは 1 つだけ
+  です。
+- メンバーは VPP でレイヤー 2 モードになります。ルーティングしないため、メンバーに
+  設定したアドレスを前提にしないでください。
+- パケットを受信したメンバーのゾーンが `from-zone`、送信するメンバーのゾーンが
+  `to-zone` です。プラグインは、ルーティングする通信と同じ先頭一致のポリシー、
+  スクリーン、ゾーン制限、ブロックリスト、インライン検査、セッションテーブルを
+  使います。
+- ゾーンのないメンバーの間のパケットと、一致するポリシーがないパケットは破棄
+  します。
+- ARP などの IP 以外のフレームは、ポリシーを確認せずに通過します。
+- ICMPv6 の近隣探索（タイプ 133〜136）と ICMPv6 のエラー（タイプ 1〜4）は、
+  ポリシーを確認せずに通過します。それ以外の IPv6 の通信と、ICMP を含むすべての
+  IPv4 の通信は、ポリシーに従います。
+- ブリッジする通信は NAT で変換せず、QoS で分類しません。ブリッジしたパケットでは、
+  QoS のクラスカウンタは 0 のままです。
+- ブリッジしたセッションのバイトカウンタは、Ethernet ヘッダーを含みます。
 
 ### VLAN 分離
 
-各 VLAN を個別の dot1q サブインターフェースとブリッジドメインへ配置します。VPP
-サブインターフェースが VLAN ID でブリッジドメインを選択し、親インターフェース
-はブリッジへ参加させません:
+VLAN ごとに専用のサブインターフェースと専用のブリッジドメインを用意します。
+親インターフェースはブリッジドメインに参加させません。
 
 ```
 set interfaces host-eth1 unit 100 vlan-id 100 zone trust
@@ -260,39 +310,101 @@ set bridge-domain vlan100 domain-id 100 interface host-eth1.100 host-eth2.100
 set bridge-domain vlan200 domain-id 200 interface host-eth1.200 host-eth2.200
 ```
 
-[v0.49.2 の試験](vpp-binary-api.ja.md)では VLAN 100 と 200 に異なるゾーンペアと重複しないサブネットを割り当て、IPv4・IPv6 の UDP と TCP を確認しました。TCP は初回 SYN の配送と拒否、双方向通信、FIN と RST による切断を検証しました。VPP の VLAN タグ書き換え表示は `none` でした。アドレス重複、プロバイダブリッジ（`dot1ad`）、タグスタック（QinQ）は未検証です。
+プラグインはフレームの 802.1Q タグを読み飛ばして IP ヘッダーを見つけます。
+デーモンはタグの書き換えを設定しないため、フレームは受信したときのタグのまま
+送信されます。
 
-## CLI 例
+## 表示コマンド
+
+| コマンド | 表示内容 |
+| --- | --- |
+| `show interfaces`、`show interfaces terse` | 設定済みのすべてのインターフェースとユニット |
+| `show interfaces <name>` | 1 つのインターフェースまたはユニット |
+| `show configuration \| display set` | `set` コマンド形式の設定 |
+| `show security zones` | ゾーンとそのインターフェース |
 
 ```
-arca-fw# set vrf blue table 10
-arca-fw# set vrf red table 20
-arca-fw# set interfaces host-eth1 vlan 100 unit host-eth1.100 zone trust
-arca-fw# set interfaces host-eth2 vlan 100 unit host-eth2.100 zone untrust
-arca-fw# set interfaces host-eth1.100 vrf blue
-arca-fw# set interfaces host-eth2.100 vrf red
-arca-fw# set interfaces bond0 lacp mode active members ens19 ens20 zone trust
-arca-fw# show configuration | display set
+arca-fw> show interfaces terse
+Interface            Admin Link  MTU    Zone       Address            Description
+ge-0/0/0             up    up    9000   trust      192.0.2.1/24,2001:db8:1::1/64 
+ge-0/0/0.7           up    up    9000   untrust    198.51.100.1/24    vlan 20
 ```
 
-## 制約
+- この表は設定から作成します。`Admin` と `Link` は常に `up` と表示され、VPP から
+  読み取った値ではありません。VPP 上の状態は `vppctl show interface` と
+  `vppctl show interface address` で確認してください。
+- `Description` 列には、VLAN ID、ボンドのメンバー、トンネルの端点を表示します。
+  設定した `description` は表示しません。
+- VPP 上のボンドとブリッジの状態は、`vppctl show bond` と
+  `vppctl show bridge-domain <id> detail` で確認できます。
 
-- 統合インターフェース管理は VPP のホストインターフェース、ボンド、VLAN
-  サブインターフェース、IPIP トンネル、MTU、アドレスを設定から作成します。
-  `/etc/arca-firewall/vpp-ifaces.conf` とセットアップスクリプト、HA インターフェース
-  制御は MAC アドレス、RX キュー、仮想 MAC、HA の昇格／降格用として引き続き利用
-  できますが、同じインターフェースに競合するアドレスを二重設定しないでください。
-- VLAN は単一の 802.1q タグ（`dot1q`、exact-match）です。プロバイダブリッジ
-  （`dot1ad`）やタグスタック（QinQ）は未対応です。
-- トンネルインターフェースは IPIP（`protocol ipip`）のみ対応します。GRE、VXLAN、
-  WireGuard は v0.27 の対象外です。
-- 単体構成ではデータプレーンがインターフェースを up にします。HA の昇格／降格は
-  引き続きインターフェース制御／`vpp-ifaces.conf` の状態管理を使用します。
-- VRF 分離は VPP プラグインの転送セッションに適用されます。Linux 管理プレーン
-  （`to-zone local`）のルールはホストの nftables テーブルに残ります。
-- 透過ブリッジのフィルタリングは NAT を適用せず、ブリッジされる IPv4／IPv6 通信へ
-  ゾーンポリシーとセッションを適用します。ARP などの非 IP フレームと IPv6 ND／
-  ICMPv6 エラーは近隣探索と PMTUD を維持するため通過します。VLAN 分離には別々の
-  ブリッジドメインの dot1q サブインターフェースが必要です。
-- LACP のリンクフェイルオーバー動作は VPP のボンド実装に依存します。本リリースでは
-  ボンドのメンバー／モード設定と、生成コマンドおよびゾーン／VRF 対応を確認しています。
+## 制限事項
+
+- デーモンは VPP に追加するだけです。インターフェース、ユニット、アドレス、VLAN、
+  ボンドのメンバー、トンネル、`mtu` の設定を削除すると設定は変わりますが、
+  VPP 上のオブジェクトは VPP を再起動するまで残ります。既存のトンネルの `source`
+  や `destination` の変更も、それまで反映されません。その場で反映されるのは、
+  ボンドのモード変更とブリッジドメインのメンバー構成だけです。
+- デーモンは、管理対象のすべてのインターフェースを commit のたびに up にします。
+  名前が `host-`、`ae`、`st` で始まり、ゾーンに割り当てたインターフェースも対象
+  です。HA の役割は確認しません。HA 構成では、設定が同期されたときにスタンバイ
+  ノードでも同じ処理が行われます。HA マネージャーがインターフェースを down に
+  するのは、起動時とノードの降格時だけです。スタンバイでの転送は、引き続き
+  プラグインのリースが止めます。
+- ホストインターフェースは AF_PACKET インターフェースです。デーモンとヘルパーは、
+  DPDK などの VPP ドライバーを設定しません。
+- VLAN ユニットが持つ 802.1Q タグは 1 つです。802.1ad と多段タグは設定できません。
+- 0 より大きいユニットに `vlan-id` がないと、ユニット番号が VLAN ID になります。
+  `commit check` は、この暗黙の ID をほかのユニットの `vlan-id` と比較しません。
+- トンネルは IPIP だけです。
+- VRF が分離するのは、セッションと送信元 NAT の状態だけです。[VRF](#vrf) を参照
+  してください。
+- `to-zone local` のポリシーは、プラグインではなく Linux の nftables が適用し、
+  VRF ID を使いません。
+- ブリッジする通信には NAT も QoS も適用されません。
+- ボンドのリンク切り替えは VPP が行います。デーモンはモードとメンバーを設定する
+  だけで、メンバーのリンクを監視しません。
+
+### Junos SRX との違い
+
+- `unit` の下の `zone` と `vrf` は独自の拡張です。Junos では、インターフェースを
+  `security zones` の下でゾーンに、`routing-instances` の下でインスタンスに
+  割り当てます。ここではどちらの形式も使えます。
+- ユニット 0 は `<interface>.0` ではなく `<interface>` で指定します。
+- `vlan-id` を持つユニットに、インターフェースの `vlan-tagging` 設定は不要です。
+- `aggregated-ether-options lacp on` は静的なボンドを作成します。Junos に `on`
+  モードはなく、`lacp` がないときに静的なボンドになります。
+- `tunnel source ... destination ...` を設定した `st` インターフェースは IPIP
+  トンネルです。Junos の `st0` は常にセキュアトンネルです。
+- `bridge-domain` は最上位の設定で、`domain-id` と `interface` を持ちます。Junos の
+  透過モードは、`vlan-id` を持つ `bridge-domains` と、インターフェースの `family
+  bridge` を使います。
+- `show interfaces terse` は設定上の MTU、ゾーン、アドレスを表示し、リンク状態は
+  報告しません。
+
+## 検証結果
+
+検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。現在のツリーでは、
+Go とシェルの試験より上の区分を実施していません。以下のラボ試験は、v0.50.0 より
+後はすべて `NOT_RUN` です。
+
+| 確認内容 | 区分 | 対象 |
+| --- | --- | --- |
+| `TestIntegratedInterfaceConfigAndRoundTrip`、`TestIntegratedInterfaceValidationAndDelete`、`TestVLANLACPBondAndVRFConfig`、`TestBridgeDomainConfigRenderRoundTripAndJSON`、`TestBridgeDomainDeleteMemberAndValidation`（`internal/config`） | L1 | インターフェース、VLAN、ボンド、VRF、ブリッジドメインの構文解析、検証、`delete`、設定表示 |
+| `TestShowInterfacesTerse`（`internal/daemon`） | L1 | `show interfaces` の出力 |
+| `TestHostInterfacePacketVersion`、`TestReconcileInterfacesCommands`、`TestReconcileLegacyVLANSubinterface`、`TestRecoverInterfacesRestoresAfterVPPRestart`、`TestBondMode...` の各試験、`TestRenderVPPConfigVLANBondVRF`、`TestTransparentBridgeVPPProvisioningAndRender`、`TestTransparentBridgeVLANIsolationAndDetach`、`TestTransparentBridgeConfigWrittenByRecover`（`internal/dataplane`） | L2 | デーモンが生成する VPP コマンド。VPP ではなく、コマンドを記録する実行系で確認します |
+| `TestParseIfacesConfVLANAndBond`、`TestPromoteCreatesBondsAsTheBootScriptDoes`（`internal/ha`） | L2 | `vpp-ifaces.conf` の構文解析と、HA 昇格時のコマンド |
+| `scripts/test-vpp-ifaces.sh` | L2 | 代役の `vppctl` を使ったヘルパーサービス |
+| リリース判定試験 `bridged` | L4 | タグなしのブリッジドメインを通る UDP の疎通確認と TCP。IPv4・IPv6、Debian 12・13。最後の実施は v0.50.0 です |
+| リリース判定試験 `freeze` | L4 | 導入済みのヘルパーサービス。VPP 再起動後の復旧を含みます。最後の実施は v0.50.0 です |
+| `VPP_TEST_VLAN=1` を指定した `scripts/vpp-api-traffic.sh`（`TestVPPVLANLive`） | L4 | 2 つのブリッジドメインに分けた 2 つの VLAN。リリース判定試験には含まれません。記録が残る最後の実施は v0.49.2 です |
+
+v0.49.2 の VLAN ラボ試験では、Debian 12 と 13 で、VLAN 100 と 200 に別々の
+ゾーンペアと重複しないサブネットを使いました。IPv4 と IPv6 の UDP と TCP に
+ついて、許可した最初のパケットが届くこと、拒否したパケットが届かないこと、
+双方向のデータ、FIN と RST を確認しました。重複するアドレス、802.1ad、多段タグは
+試験していません。
+
+L2 より上の区分で検証していないものは、CLI から作成するインターフェース、VLAN
+サブインターフェース、トンネル、ボンドの実 VPP での動作、LACP のネゴシエーション
+とメンバーの切り替え、VRF です。
