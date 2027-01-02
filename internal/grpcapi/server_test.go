@@ -2,21 +2,27 @@ package grpcapi
 
 import (
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/md5"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
 	"log"
 	"math/big"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -356,7 +362,7 @@ func TestGRPCExternalIdentity(t *testing.T) {
 		APITokens: map[string]*config.APIToken{"ci": {Token: "grpc-token-secret-123", Role: "admin"}},
 		RADIUS: &config.RadiusAuth{
 			Servers:   []config.AuthServer{{Host: "127.0.0.1", Port: port, Secret: "radsecret", Timeout: 2}},
-			UserRoles: map[string]string{"alice": "operator", "token:ci": "operator"},
+			UserRoles: map[string]string{"alice": "operator"},
 		},
 	}
 	eng := &fakeEngine{output: "ok"}
@@ -377,8 +383,56 @@ func TestGRPCExternalIdentity(t *testing.T) {
 	if _, err := execute(conn, basic("alice", "wrongpass"), map[string]any{"line": "show system status"}); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("wrong password: %v", err)
 	}
-	// An external account cannot take the name of an API token.
-	if _, err := execute(conn, basic("token:ci", "secretpass"), map[string]any{"line": "commit"}); status.Code(err) != codes.Unauthenticated {
+	if eng.touched() != before {
+		t.Fatal("engine was reached by a rejected request")
+	}
+}
+
+func TestGRPCRejectsExternalAccountNamedLikeToken(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b64u := base64.RawURLEncoding.EncodeToString
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]any{{
+			"kty": "RSA", "kid": "k1", "alg": "RS256",
+			"n": b64u(key.N.Bytes()), "e": b64u(big.NewInt(int64(key.E)).Bytes()),
+		}}})
+	}))
+	t.Cleanup(issuer.Close)
+	sign := func(user string) string {
+		head, _ := json.Marshal(map[string]any{"alg": "RS256", "typ": "JWT", "kid": "k1"})
+		payload, _ := json.Marshal(map[string]any{
+			"iss": issuer.URL, "aud": "arca-fw", "exp": time.Now().Add(time.Hour).Unix(), "preferred_username": user,
+		})
+		signing := b64u(head) + "." + b64u(payload)
+		sum := sha256.Sum256([]byte(signing))
+		sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "Bearer " + signing + "." + b64u(sig)
+	}
+	cfg := config.NewDefault()
+	cfg.Auth = &config.AuthConfig{
+		APITokens: map[string]*config.APIToken{"ci": {Token: "grpc-token-secret-123", Role: "read-only"}},
+		OIDC: &config.OIDCAuth{Providers: map[string]*config.OIDCProvider{"corp": {
+			Issuer: issuer.URL, ClientID: "arca-fw", JWKSURL: issuer.URL,
+			UserRoles: map[string]string{"carol": "operator", "token:ci": "admin"},
+		}}},
+	}
+	eng := &fakeEngine{output: "ok"}
+	conn := startServer(t, eng, &cfg)
+
+	if _, err := execute(conn, sign("carol"), map[string]any{"line": "show system status"}); err != nil {
+		t.Fatal(err)
+	}
+	if eng.lastAuthor != "carol" || eng.external["carol"] != "operator" {
+		t.Fatalf("OIDC identity not applied: %+v", eng)
+	}
+	before := eng.touched()
+	if _, err := execute(conn, sign("token:ci"), map[string]any{"line": "commit"}); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("external account named like a token: %v", err)
 	}
 	if eng.touched() != before {
