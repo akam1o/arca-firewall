@@ -6,7 +6,7 @@ arca-firewall aims to provide zone-based stateful filtering on Linux. The first 
 
 ## Current status
 
-The current version is v0.50.0, a release candidate for v1.0.0. Features are frozen: the work that remains before v1.0.0 is the release criteria below, not new functions.
+The current version is v0.50.0, a release candidate for v1.0.0. Features are frozen: the work that remains before v1.0.0 is the release criteria below, not new functions. The fixes made after v0.50.0 are listed under Unreleased in the changelog; the release gate has not been run on them.
 
 - The [feature matrix](docs/feature-matrix.md) lists what is implemented, which features are Stable or Experimental, and the evidence behind each status.
 - The [changelog](CHANGELOG.md) lists what changed in each release.
@@ -24,20 +24,22 @@ The stable release defines a supported scope. Not every implemented feature has 
 - Set performance and recovery thresholds in advance for each hardware and workload profile. Publish reproducible procedures and measurements.
 - Publish compatibility policies for the CLI, configuration and APIs. Document and verify upgrades, downgrades and backup restoration on supported platforms.
 
-### Status of the criteria at v0.50.0
+### Status of the criteria
 
 "Gate" means the mandatory checks of the `release` profile described in [release validation](docs/release-validation.md); the gate entries are explained in the [feature matrix](docs/feature-matrix.md#release-gate).
 
+The gate last ran on the v0.50.0 commit. Where a row cites a gate entry, its status is the one reached at v0.50.0. On every later commit the gate is `NOT_RUN`: the changes made after v0.50.0 have Go unit tests (L1) and shell tests with stand-in commands (L2), the VPP plugin changes are compiled only (L3 and L4 `NOT_RUN`), and nothing has been run on Debian, with real VPP or in the lab. The [feature matrix](docs/feature-matrix.md#state-of-the-evidence) gives the details.
+
 | Criterion | Status | Evidence, or what is missing |
 | --- | --- | --- |
-| Every mandatory test is `PASS` | Met for v0.50.0 | All 32 mandatory checks passed on the v0.50.0 commit. The gate has to pass again on the v1.0.0 commit. |
-| Plugin build and startup, clean DEB installation on Debian 12/13 | Met | Gate entries `plugin-deb-install-api` and `freeze`. |
-| IPv4/IPv6 forwarding with live traffic | Met | Gate entries `routed`, `bridged` and `trex-128000`. |
+| Every mandatory test is `PASS` | Met for v0.50.0; `NOT_RUN` since | The 32 mandatory checks that the gate had at v0.50.0 passed on that commit. The gate now has 34 checks (it adds the `writes` lab entry for each Debian release) and also requires the raw lab logs and the thresholds in `scripts/release-gate.json`. It has not been run on any later commit and has to pass on the v1.0.0 commit. |
+| Plugin build and startup, clean DEB installation on Debian 12/13 | Met for v0.50.0 | Gate entries `plugin-deb-install-api` and `freeze`. The plugin and the package scripts changed after v0.50.0; the changed plugin has not been loaded into VPP and the changed package has not been installed. |
+| IPv4/IPv6 forwarding with live traffic | Met for v0.50.0 | Gate entries `routed`, `bridged` and `trex-128000`. The forwarding path of the plugin changed after v0.50.0 and has not been tested with traffic since. |
 | NAT translation and exhaustion with live traffic | Partly met | Translation is covered by `ha` and `ips`. Port exhaustion is not in the gate; the last live test of it was made for v0.6. |
 | Unaffected sessions continue during policy changes | Partly met | `trex-128000` runs 20 commits while 8,192 sessions carry traffic and accepts no loss. The gate does not check which sessions a rule change ends and which it keeps. |
-| RBAC on each management interface | Partly met | Verified in a lab run for v0.49.4 ([management consistency](docs/management-consistency.md)). The check is optional and not part of the gate. |
-| `commit confirmed` timeout and recovery with `rollback rescue` | Not met | Unit and model tests only (L1/L2). No test on an installed system. |
-| `LICENSE` | Not met | The licence has not been decided. The repository has no `LICENSE` file. |
+| RBAC on each management interface | Partly met | Verified in a lab run for v0.49.4 ([management consistency](docs/management-consistency.md)). The check is optional and not part of the gate. Authentication on gRPC and gNMI and the NETCONF user binding were added later and have unit tests only (L1). |
+| `commit confirmed` timeout and recovery with `rollback rescue` | Not met | Unit and model tests only (L1/L2). The timeout test runs the real timer against a test data plane. No test on an installed system. |
+| `LICENSE` | Not met | The licence has not been decided. The repository has no `LICENSE` file, and a tag build fails without one (`REQUIRE_LICENSE=1`). |
 | `SECURITY.md` | Met | [SECURITY.md](SECURITY.md). The supported-version table in it is a proposal. |
 | English and Japanese installation and operations guides | Met | [Installation](docs/install.md) and [operations](docs/operations.md). The commands in them that the gate does not run have not been executed on a real host. |
 | Release notes | Met | [CHANGELOG.md](CHANGELOG.md). |
@@ -46,8 +48,8 @@ The stable release defines a supported scope. Not every implemented feature has 
 | Acceptance test: denied traffic | Met | Default deny and address blocks in `routed` and `bridged`. |
 | Acceptance test: no cleartext VPN leak | Not met | IPsec has unit and model tests only (L2). The last live test was made for v0.11. |
 | Acceptance test: automatic configuration recovery | Partly met | Recovery after daemon and VPP restarts is in `freeze`. Return to the previous configuration after a failed or unconfirmed commit is tested at L1/L2 only. |
-| Acceptance test: HA failover | Partly met | `ha` hands a UDP source-NAT session over between two VPP instances in one virtual machine. Separate hosts, TCP and the installed services are not in the gate. |
-| Performance and recovery thresholds defined in advance | Not met | No thresholds are defined per hardware and workload profile. The gate fixes one condition (no loss at 128,000 packets per second in `trex-128000`) and records the other values without a limit. Procedures and results are in [performance](docs/performance.md). |
+| Acceptance test: HA failover | Partly met | `ha` hands a UDP source-NAT session over between two VPP instances in one virtual machine. Separate hosts, TCP and the installed services are not in the gate. The shared token, TLS and the configuration sequence added after v0.50.0 have unit tests only (L1). |
+| Performance and recovery thresholds defined in advance | Not met | `scripts/release-gate.json` declares thresholds for TCP throughput, connection rate and latency, restart recovery and HA failover, next to the fixed condition of no loss at 128,000 packets per second in `trex-128000`. They cover one lab virtual machine profile, the project owner has not confirmed them, and no gate run has applied them yet. No thresholds are defined for other hardware and workload profiles. Procedures and results are in [performance](docs/performance.md). |
 | Compatibility policy for CLI, configuration and APIs | Partly met | [Compatibility policy](docs/compatibility.md) is a proposal that the project owner has not confirmed. |
 | Upgrade, downgrade and backup restoration documented and verified | Partly met | Documented in [operations](docs/operations.md). `freeze` verifies upgrade from v0.48.0, downgrade to it and restoration of its backup on Debian 12 and 13; other paths are not verified. |
 

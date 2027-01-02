@@ -58,12 +58,39 @@ gate is run and reported.
 | `plugin-deb-install-api` | Builds the plugin and package, installs the package and queries the plugin over the VPP Binary API socket. |
 | `routed` | A private VPP instance with the packaged plugin and 2 workers, driven by test binaries in network namespaces. Single UDP datagrams over IPv4 and IPv6 for permit, default deny, address block and unblock, and HA lease fence, renewal and expiry. QoS class counters. Binary API results compared with the plugin CLI. |
 | `bridged` | The same probes through an untagged bridge domain, plus TCP across the bridge. |
+| `writes` | Write requests over the VPP Binary API socket to a private VPP instance: HA lease, address and flow blocks, session deltas and NAT rules, and all nine `arca-fw show` commands. |
 | `ips` | First-packet hold and release through a test verdict adapter: routed and bridged, IPv4 and IPv6, a single UDP datagram and a first TCP SYN, delivered once when allowed and never when denied. IPv4 destination NAT before inspection. |
 | `dhcp` | The Go DHCPv4 server and relay model against UDP sockets opened by the test; VPP only forwards the UDP packets. |
-| `ha` | Two VPP instances in one virtual machine with a witness: session synchronisation and a witness-driven handover of an IPv4 UDP source-NAT session, 0 workers. |
+| `ha` | Two VPP instances in one virtual machine with a witness: session synchronisation and a witness-driven handover of an IPv4 UDP source-NAT session, 0 workers. The handover has to complete within `ha.max_failover_ms`. |
 | `alarms` | Session, NAT-port and IPS-buffer usage alarms at warning and critical thresholds, and detection of a data plane that no longer matches the committed configuration. |
-| `freeze` | The installed package and its systemd services: upgrade from 0.48.0, `arcafwctl restore`, CLI query load, daemon and VPP restart recovery, TCP runs with 0, 1 and 2 workers holding 200 connections, and downgrade. |
+| `freeze` | The installed package and its systemd services: upgrade from 0.48.0, `arcafwctl restore`, CLI query load, daemon and VPP restart recovery, TCP runs with 0, 1 and 2 workers holding 200 connections, and downgrade. Restart recovery and the TCP runs have to meet the thresholds below. |
 | `trex-128000` | 128,000 packets per second of UDP from a separate generator VM through 4 workers: 640,000 packets with no loss, 8,192 sessions and 20 commits during traffic. |
+
+The thresholds for TCP throughput, connection rate and latency, restart
+recovery and HA failover are declared in `scripts/release-gate.json`. They are
+regression bounds for one lab virtual machine profile, derived from the v0.50.0
+measurements, and the file marks them "owner must confirm before 1.0".
+
+### State of the evidence
+
+The gate last ran on the v0.50.0 commit, where all 32 checks it then had
+passed. The statuses and evidence in the tables below describe that run.
+
+The gate now has 34 checks: it adds the `writes` entry for each Debian
+release, applies the thresholds above and requires the raw lab logs
+(`lab-logs.tar.gz`). The code has also changed since v0.50.0; the
+[changelog](../CHANGELOG.md) lists the changes under Unreleased. The state of
+those changes is:
+
+| Area | Verification of the changes made after v0.50.0 |
+| --- | --- |
+| Release gate, including every lab entry | `NOT_RUN` on any commit after v0.50.0. |
+| VPP plugin: policy-based routing by FIB index, QoS token buckets, dropping of unparsable IPv6 packets, the receive-interface bound in postrouting, prefix parsing | Compiled only. Not loaded into VPP (L3 `NOT_RUN`) and not tested with traffic (L4 `NOT_RUN`). |
+| Authentication and limits of the management interfaces, HA token, TLS and configuration sequence, external authentication, SNMPv3, file modes, `commit confirmed` timer | Go unit tests (L1). Not run on Debian, with real VPP or in the lab. |
+| Package scripts and the interface helper | Shell tests with stand-in commands (L2). Not run on an installed system. |
+
+A Stable status is therefore established for v0.50.0 only. It has to be
+re-established by a full gate run before the next release.
 
 ## Feature matrix
 
@@ -92,19 +119,19 @@ gate is run and reported.
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| Host interfaces from `/etc/arca-firewall/vpp-ifaces.conf` | Stable | L4 | `freeze` (installed `arca-firewall-vpp-ifaces.service`, restored after a VPP restart) | AF_PACKET only. The helper ignores VPP errors and always exits successfully, so check `vppctl show interface address` after changes. |
+| Host interfaces from `/etc/arca-firewall/vpp-ifaces.conf` | Stable | L4 | `freeze` (installed `arca-firewall-vpp-ifaces.service`, restored after a VPP restart) | AF_PACKET only. Bonds in this file are LACP only (`mode active` or `passive`). Since v0.50.0 the helper reports a command that VPP rejects and makes the unit fail; that change is tested with a stand-in `vppctl` only (L2). |
 | Interfaces, VLAN subinterfaces and IPIP tunnels managed from the CLI | Experimental | L2 | Unit and model tests; an optional VLAN lab mode exists outside the gate | Not in the gate. |
 | Bond interfaces | Experimental | L2 | Unit and model tests | Always created as LACP regardless of the configured mode. |
 | Static routes and ECMP | Experimental | L2 | Unit and model tests | Not in the gate. |
 | Routing instances (VRF) | Experimental | L2 | Unit and model tests | No VPP table is created or bound for an instance. |
 | BGP, OSPF and BFD through FRR | Experimental | L3 | An optional management lab mode starts FRR; not in the gate | FRR is an external package. Route state is not synchronised between HA nodes. |
-| Multi-WAN and policy-based routing | Experimental | L2 | Unit and model tests | Policy-based routing has not been verified against VPP. |
+| Multi-WAN and policy-based routing | Experimental | L2 | Unit and model tests | Policy-based routing has not been verified against VPP (L3 and L4 `NOT_RUN`). The plugin steers a matching packet to the FIB table with the configured ID and drops it when that table does not exist; arca-firewall does not create the table. |
 
 ### High availability
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| Active/standby pair with witness lease, fencing and session synchronisation | Stable | L4 | `ha`, and lease fence, renewal and expiry in `routed` and `bridged` | Both nodes run in one virtual machine with 0 workers and an IPv4 UDP session. The first round trip after fencing took about 5 s; the gate sets no upper bound. Not driven through the installed systemd services. |
+| Active/standby pair with witness lease, fencing and session synchronisation | Stable | L4 | `ha`, and lease fence, renewal and expiry in `routed` and `bridged` | Both nodes run in one virtual machine with 0 workers and an IPv4 UDP session. The first round trip after fencing took about 5 s at v0.50.0; the gate now requires at most 8 s. Not driven through the installed systemd services. The shared token, TLS between the nodes and the witness, and the configuration sequence were added after v0.50.0 and have unit tests only (L1). A clock difference between a node and the witness can open a dual-active window. |
 | Virtual MAC, path monitoring, redundant witnesses, maintenance mode, rolling upgrade | Experimental | L2 | Unit and model tests in `internal/ha` | No gate traffic. |
 
 ### VPN
@@ -120,7 +147,7 @@ gate is run and reported.
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
 | DHCPv4 server, relay and client, DHCPv6 prefix delegation, router advertisements | Experimental | L2 | `dhcp` exercises the Go model against sockets opened by the test | The daemon opens no DHCP or router-advertisement socket, so configuring these does not serve clients. |
-| QoS classification and class counters | Experimental | L4 | `routed` (class packet and byte counters) | Policing drops and DSCP rewriting are not checked in the gate. There are no queues: `rate` drops packets above the rate instead of delaying them, and priority and queue limit are accepted and displayed but have no effect. A class with both `police-rate` and `rate` drops all of its traffic. Not applied on bridged paths. |
+| QoS classification and class counters | Experimental | L4 | `routed` (class packet and byte counters) | Policing drops and DSCP rewriting are not checked in the gate. There are no queues: `rate` drops packets above the rate instead of delaying them, and priority and queue limit are accepted and displayed but have no effect. The token-bucket refill was changed after v0.50.0 (separate clocks for `police-rate` and `rate`, refill no longer limited to `burst` bytes per second) and has not been run on VPP since (L3 and L4 `NOT_RUN`). Not applied on bridged paths. |
 | PKI and certificate management | Experimental | L2 | Unit tests in `internal/pki` | No TLS reload or VPN renewal with real peers. |
 
 ### Threat prevention
@@ -136,15 +163,15 @@ gate is run and reported.
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| `arcafwctl` CLI: candidate editing, `commit`, `rollback`, `load`, `show` | Stable | L3 | `cli-consistency`, `freeze` (CLI query load with no failures), `trex-128000` | Expiry of `commit confirmed` and `rollback rescue` are unit-tested only (L1/L2). |
+| `arcafwctl` CLI: candidate editing, `commit`, `rollback`, `load`, `show` | Stable | L3 | `cli-consistency`, `freeze` (CLI query load with no failures), `trex-128000` | Expiry of `commit confirmed` and `rollback rescue` are unit-tested only (L1/L2); the expiry test runs the real timer against a test data plane. |
 | Backup and restore, package upgrade and downgrade, restart recovery | Stable | L4 | `freeze` | Upgrade is verified from 0.48.0 only. |
 | Data plane health alarms and consistency check | Stable | L4 | `alarms`, `routed`, `freeze` | |
 | VPP Binary API of the plugin | Stable | L4 | `plugin-deb-install-api`, `routed`, `bridged`, `ha` | The socket has no authentication; access is controlled by the VPP API socket permissions. |
 | Prometheus metrics endpoint | Stable | L3 | `freeze` (endpoint reachable) | Individual metric values are not compared with traffic in the gate. No authentication. |
-| Web UI, REST API, gRPC, gNMI, NETCONF | Experimental | L3 | An optional management lab mode; not in the gate | gNMI has no streaming subscriptions. NETCONF has no startup datastore, `<copy-config>`, kill-session or subtree filtering. |
-| RBAC, configuration history, audit log | Experimental | L3 | The same optional lab mode | Not in the gate. |
-| External authentication (RADIUS, TACACS+, OIDC bearer tokens, mTLS), API tokens | Experimental | L2 | Unit tests | No test against real authentication servers. |
-| IPFIX, syslog, SNMPv3, top talkers, packet capture, support bundle | Experimental | L2 | Unit tests | SNMP is v3 read-only with 13 OIDs and no traps. No collector in the gate. |
+| Web UI, REST API, gRPC, gNMI, NETCONF | Experimental | L3 | An optional management lab mode, last run for v0.49.4; not in the gate | The Web UI, REST API, gRPC and gNMI are disabled by default. Authentication on gRPC and gNMI, login throttling, session limits and the NETCONF user binding were added after that lab run and have unit tests only (L1). gNMI has no streaming subscriptions. NETCONF has no startup datastore, `<copy-config>`, kill-session or subtree filtering. |
+| RBAC, configuration history, audit log | Experimental | L3 | The same optional lab mode | Not in the gate. Secrets in the configuration file are stored in clear text and protected by the file mode (0600) only. |
+| External authentication (RADIUS, TACACS+, OIDC bearer tokens, mTLS), API tokens | Experimental | L2 | Unit tests | No test against real authentication servers. Client certificates are not used as an identity on gRPC and gNMI. |
+| IPFIX, syslog, SNMPv3, top talkers, packet capture, support bundle | Experimental | L2 | Unit tests | SNMP is v3 read-only with 13 OIDs and no traps. HMAC-SHA-256 authentication uses the 24-octet tag of RFC 7860. No collector in the gate. |
 | Drop counters, trace options, per-worker counters | Experimental | L2 | Unit tests | Not compared with known traffic in the gate. |
 | Terraform provider, Ansible modules | Experimental | L1 | `terraform-provider-tests`, `ansible-py-compile`; an optional lab mode applies them through REST | Depend on the REST API. |
 
