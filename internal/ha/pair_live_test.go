@@ -26,6 +26,7 @@ func TestPairManagerLive(t *testing.T) {
 	engine := &daemon.Engine{Committed: cfg, DP: dp}
 	m := NewManager(Config{
 		Enabled: true, NodeID: os.Getenv("ARCA_PAIR_ID"), Preferred: os.Getenv("ARCA_PAIR_ROLE"),
+		Token:      os.Getenv("ARCA_PAIR_TOKEN"),
 		ListenAddr: os.Getenv("ARCA_PAIR_ADDR"), PeerURL: os.Getenv("ARCA_PAIR_PEER"),
 		WitnessURL: "http://127.0.0.1:9500", Heartbeat: 200 * time.Millisecond,
 		StandbyTimeout: time.Second, LeaseTTL: 5 * time.Second, PluginLease: 3,

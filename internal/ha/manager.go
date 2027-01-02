@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"math"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -43,6 +47,16 @@ type Config struct {
 	VirtualMAC       string
 	MaintenanceFile  string
 	Maintenance      bool
+	// TLSCert and TLSKey serve the peer sync listener over HTTPS. TLSCA
+	// verifies https:// peer and witness URLs instead of the system roots.
+	TLSCert string
+	TLSKey  string
+	TLSCA   string
+	// InsecurePlaintext accepts unencrypted HA traffic beyond loopback.
+	InsecurePlaintext bool
+	// StateFile holds the configuration sync sequence. Empty places it next
+	// to the engine state file.
+	StateFile string
 }
 
 func envDurationMS(name string, def time.Duration) time.Duration {
@@ -82,7 +96,11 @@ func ConfigFromEnv() Config {
 		PathInterval:     envDurationMS("ARCA_HA_PATH_INTERVAL_MS", time.Second),
 		PathFailures:     envInt("ARCA_HA_PATH_FAILURES", 3),
 		VirtualMAC:       strings.TrimSpace(os.Getenv("ARCA_HA_VIRTUAL_MAC")),
+		TLSCert:          strings.TrimSpace(os.Getenv("ARCA_HA_TLS_CERT")),
+		TLSKey:           strings.TrimSpace(os.Getenv("ARCA_HA_TLS_KEY")),
+		TLSCA:            strings.TrimSpace(os.Getenv("ARCA_HA_TLS_CA")),
 	}
+	cfg.InsecurePlaintext = strings.TrimSpace(os.Getenv("ARCA_HA_INSECURE_PLAINTEXT")) == "1"
 	for _, raw := range strings.Split(cfg.WitnessURL, ",") {
 		u := strings.TrimRight(strings.TrimSpace(raw), "/")
 		if u != "" {
@@ -133,6 +151,7 @@ type leaseResponse struct {
 type syncPayload struct {
 	Node          string         `json:"node"`
 	Config        *config.Config `json:"config,omitempty"`
+	ConfigSeq     uint64         `json:"config_seq,omitempty"`
 	Sessions      string         `json:"sessions,omitempty"`
 	SessionsDelta string         `json:"sessions_delta,omitempty"`
 	Full          bool           `json:"full,omitempty"`
@@ -153,6 +172,11 @@ type Manager struct {
 	leaseExp time.Time
 	stopCh   chan struct{}
 	server   *http.Server
+	listener net.Listener
+
+	tlsConfig *tls.Config
+	applyMu   sync.Mutex
+	seq       syncState
 
 	lastSent             map[string]sessionSyncRecord
 	lastConfigHash       string
@@ -222,7 +246,7 @@ func NewManager(cfg Config, engine *daemon.Engine, ifaces InterfaceController, l
 		engine:      engine,
 		ifaces:      ifaces,
 		logger:      logger,
-		client:      &http.Client{Timeout: 2 * time.Second},
+		client:      newPeerClient(),
 		stopCh:      make(chan struct{}),
 		lastSent:    map[string]sessionSyncRecord{},
 		needsFull:   true,
@@ -291,16 +315,20 @@ func configHash(cfg config.Config) string {
 }
 
 func (m *Manager) authOK(r *http.Request) bool {
-	if m.cfg.Token == "" {
-		return true
-	}
-	return r.Header.Get("Authorization") == "Bearer "+m.cfg.Token
+	return bearerOK(r.Header.Get("Authorization"), m.cfg.Token)
 }
 
 // Start starts the peer sync server and HA loop. It is a no-op when disabled.
 func (m *Manager) Start() error {
 	if !m.cfg.Enabled {
 		return nil
+	}
+	if err := m.prepare(); err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", m.cfg.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", m.cfg.ListenAddr, err)
 	}
 	m.start = time.Now()
 	m.mu.Lock()
@@ -326,15 +354,29 @@ func (m *Manager) Start() error {
 			"active":       m.active,
 			"last_hb_unix": m.lastHB.Unix(),
 			"sync":         m.syncStateLocked(),
+			"config_seq":   m.seq.ConfigSeq,
 		}
 		m.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	})
-	m.server = &http.Server{Addr: m.cfg.ListenAddr, Handler: mux}
+	m.server = &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+		ErrorLog:          m.logger,
+	}
+	scheme := "http"
+	if m.tlsConfig != nil {
+		scheme = "https"
+		ln = tls.NewListener(ln, m.tlsConfig)
+	}
+	m.listener = ln
 	go func() {
-		m.logger.Printf("HA sync server listening on %s (node=%s preferred=%s)", m.cfg.ListenAddr, m.cfg.NodeID, m.cfg.Preferred)
-		if err := m.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		m.logger.Printf("HA sync server listening on %s://%s (node=%s preferred=%s)", scheme, ln.Addr(), m.cfg.NodeID, m.cfg.Preferred)
+		if err := m.server.Serve(ln); err != nil && err != http.ErrServerClosed {
 			m.logger.Printf("HA sync server error: %v", err)
 		}
 	}()
@@ -363,16 +405,32 @@ func (m *Manager) Stop() {
 		_ = m.ifaces.Demote()
 		m.releaseLeases()
 	}
+	m.client.CloseIdleConnections()
+}
+
+type syncReply struct {
+	OK        bool   `json:"ok"`
+	Error     string `json:"error,omitempty"`
+	ConfigSeq uint64 `json:"config_seq,omitempty"`
 }
 
 func (m *Manager) handleSync(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost || !m.authOK(r) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !m.authOK(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSyncBody))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		code := http.StatusBadRequest
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			code = http.StatusRequestEntityTooLarge
+		}
+		http.Error(w, err.Error(), code)
 		return
 	}
 	var payload syncPayload
@@ -380,17 +438,38 @@ func (m *Manager) handleSync(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
 	m.mu.Lock()
 	active := m.active
+	have := m.seq
 	m.mu.Unlock()
 	if active {
 		http.Error(w, "node is active", http.StatusConflict)
 		return
 	}
 	if payload.Config != nil {
+		hash := configHash(*payload.Config)
+		// An equal sequence must describe the same configuration: a node that
+		// was behind when it took over may have reused numbers the peer
+		// already holds. A peer that predates sequencing sends zero, which is
+		// accepted only until this node has recorded a sequence.
+		if payload.ConfigSeq < have.ConfigSeq || (payload.ConfigSeq == have.ConfigSeq && have.ConfigSeq != 0 && hash != have.ConfigHash) {
+			m.logger.Printf("rejected configuration sync from %q: sequence %d is not newer than applied sequence %d", payload.Node, payload.ConfigSeq, have.ConfigSeq)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(syncReply{Error: "stale configuration sequence", ConfigSeq: have.ConfigSeq})
+			return
+		}
 		if err := m.engine.SyncConfig(*payload.Config); err != nil {
 			http.Error(w, "sync config: "+err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if next := (syncState{ConfigSeq: payload.ConfigSeq, ConfigHash: hash}); payload.ConfigSeq != 0 && next != have {
+			m.mu.Lock()
+			m.seq = next
+			m.mu.Unlock()
+			m.saveSyncState(next)
 		}
 	}
 	if payload.Full {
@@ -431,16 +510,14 @@ func (m *Manager) witnessCallURL(base, path string, req any, respOut *leaseRespo
 		return err
 	}
 	reqHTTP.Header.Set("Content-Type", "application/json")
-	if m.cfg.Token != "" {
-		reqHTTP.Header.Set("Authorization", "Bearer "+m.cfg.Token)
-	}
+	reqHTTP.Header.Set("Authorization", "Bearer "+m.cfg.Token)
 	resp, err := m.client.Do(reqHTTP)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	var lr leaseResponse
-	_ = json.NewDecoder(resp.Body).Decode(&lr)
+	_ = json.NewDecoder(io.LimitReader(resp.Body, maxResponseBody)).Decode(&lr)
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("witness %s: %s", path, lr.Error)
 	}
@@ -633,14 +710,24 @@ func (m *Manager) sendSync() {
 	}
 	cfg := m.engine.ConfigForSync()
 	now := time.Now()
+	hash := configHash(cfg)
 	m.mu.Lock()
 	full := m.needsFull || len(m.lastSent) == 0 || (m.cfg.FullSyncInterval > 0 && now.Sub(m.lastFullSync) >= m.cfg.FullSyncInterval)
 	payload := syncPayload{Node: m.cfg.NodeID}
+	var issued *syncState
+	if full || hash != m.lastConfigHash {
+		if m.seq.ConfigSeq == 0 || hash != m.seq.ConfigHash {
+			m.seq = syncState{ConfigSeq: m.seq.ConfigSeq + 1, ConfigHash: hash}
+			st := m.seq
+			issued = &st
+		}
+		payload.Config = &cfg
+		payload.ConfigSeq = m.seq.ConfigSeq
+		m.lastConfigHash = hash
+	}
 	if full {
 		payload.Full = true
 		payload.Sessions = sessions
-		payload.Config = &cfg
-		m.lastConfigHash = configHash(cfg)
 		m.lastSent = parseSessionSnapshot(sessions)
 		m.lastFullSync = now
 	} else {
@@ -664,14 +751,12 @@ func (m *Manager) sendSync() {
 			// Release retired NAT bindings before another flow reuses the port.
 			payload.SessionsDelta = strings.Join(append(dels, lines...), "\n") + "\n"
 		}
-		hash := configHash(cfg)
-		if hash != m.lastConfigHash {
-			payload.Config = &cfg
-			m.lastConfigHash = hash
-		}
 		m.lastSent = cur
 	}
 	m.mu.Unlock()
+	if issued != nil {
+		m.saveSyncState(*issued)
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return
@@ -681,9 +766,7 @@ func (m *Manager) sendSync() {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if m.cfg.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+m.cfg.Token)
-	}
+	req.Header.Set("Authorization", "Bearer "+m.cfg.Token)
 	resp, err := m.client.Do(req)
 	if err != nil {
 		m.mu.Lock()
@@ -691,18 +774,42 @@ func (m *Manager) sendSync() {
 		m.mu.Unlock()
 		return
 	}
-	_, _ = io.Copy(io.Discard, resp.Body)
+	reply, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody))
 	resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		m.mu.Lock()
 		m.needsFull = true
 		m.mu.Unlock()
+		if resp.StatusCode == http.StatusConflict && payload.Config != nil {
+			m.advancePast(reply)
+		}
 		return
 	}
 	m.mu.Lock()
 	m.needsFull = false
 	m.lastAck = time.Now()
 	m.mu.Unlock()
+}
+
+// advancePast handles a standby that already holds this sequence or a later
+// one, which happens when this node took over without the peer's newest
+// configuration or lost its sequence file. The lease holder's configuration
+// wins, so it is reissued above the peer's sequence on the next heartbeat.
+func (m *Manager) advancePast(reply []byte) {
+	var r syncReply
+	if json.Unmarshal(reply, &r) != nil || r.ConfigSeq == 0 || r.ConfigSeq == math.MaxUint64 {
+		return
+	}
+	m.mu.Lock()
+	if r.ConfigSeq < m.seq.ConfigSeq {
+		m.mu.Unlock()
+		return
+	}
+	m.seq.ConfigSeq = r.ConfigSeq + 1
+	st := m.seq
+	m.mu.Unlock()
+	m.logger.Printf("peer holds configuration sequence %d; reissuing the active configuration as sequence %d", r.ConfigSeq, st.ConfigSeq)
+	m.saveSyncState(st)
 }
 
 // SyncState uses successful peer exchanges, not role changes or lease renewal.

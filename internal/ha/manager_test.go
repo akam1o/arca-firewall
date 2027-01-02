@@ -103,6 +103,8 @@ func (f *fakeIfaces) Demote() error {
 	return nil
 }
 
+const testToken = "test-ha-token"
+
 type testWitness struct {
 	mu       sync.Mutex
 	holder   string
@@ -114,6 +116,10 @@ type testWitness struct {
 func (w *testWitness) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(rw, "bad method", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.Header.Get("Authorization") != "Bearer "+testToken {
+		http.Error(rw, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	var req struct {
@@ -180,6 +186,7 @@ func TestManagerPromotesAndDemotesOnLeaseFailure(t *testing.T) {
 	ifaces := &fakeIfaces{}
 	m := NewManager(Config{
 		Enabled:        true,
+		Token:          testToken,
 		NodeID:         "fw-a",
 		Preferred:      "active",
 		ListenAddr:     "127.0.0.1:0",
@@ -235,6 +242,7 @@ func TestManagerSyncConfigAndSessionsOnStandby(t *testing.T) {
 	ifaces := &fakeIfaces{}
 	m := NewManager(Config{
 		Enabled:        true,
+		Token:          testToken,
 		NodeID:         "fw-b",
 		Preferred:      "standby",
 		ListenAddr:     "127.0.0.1:0",
@@ -246,6 +254,7 @@ func TestManagerSyncConfigAndSessionsOnStandby(t *testing.T) {
 		PluginLease:    2,
 	}, engine, ifaces, log.New(io.Discard, "", 0))
 	req := httptest.NewRequest(http.MethodPost, "/ha/sync", strings.NewReader(`{"node":"fw-a","config":{},"sessions":"SYNC tcp 10.0.0.1 1234 10.0.0.2 443 10.0.0.1 1234 10.0.0.2 443 rule 60 1\nEND\n"}`))
+	req.Header.Set("Authorization", "Bearer "+testToken)
 	rec := httptest.NewRecorder()
 	m.handleSync(rec, req)
 	if m.SyncState() != "current" {
@@ -298,6 +307,10 @@ func TestManagerIncrementalSyncAndFullResync(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
+		if r.Header.Get("Authorization") != "Bearer "+testToken {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		if fail {
@@ -317,7 +330,7 @@ func TestManagerIncrementalSyncAndFullResync(t *testing.T) {
 	engine := newTestEngine(t, dp)
 	ifaces := &fakeIfaces{}
 	m := NewManager(Config{
-		Enabled: true, NodeID: "fw-a", Preferred: "active",
+		Enabled: true, Token: testToken, NodeID: "fw-a", Preferred: "active",
 		PeerURL: peer.URL, Heartbeat: 50 * time.Millisecond, StandbyTimeout: 100 * time.Millisecond,
 		LeaseTTL: time.Second, PluginLease: 2, FullSyncInterval: time.Hour,
 	}, engine, ifaces, log.New(io.Discard, "", 0))
@@ -398,7 +411,7 @@ func TestManagerPathMonitorDemotesAndMeasuresInterruption(t *testing.T) {
 	engine := newTestEngine(t, dp)
 	ifaces := &fakeIfaces{}
 	m := NewManager(Config{
-		Enabled: true, NodeID: "fw-a", Preferred: "active",
+		Enabled: true, Token: testToken, NodeID: "fw-a", Preferred: "active",
 		WitnessURL: ts.URL, IfacesConf: filepath.Join(t.TempDir(), "none"),
 		Heartbeat: 50 * time.Millisecond, StandbyTimeout: 100 * time.Millisecond,
 		LeaseTTL: time.Second, PluginLease: 2,
@@ -454,7 +467,7 @@ func TestManagerQuorumWitnessTolerance(t *testing.T) {
 	engine := newTestEngine(t, dp)
 	ifaces := &fakeIfaces{}
 	m := NewManager(Config{
-		Enabled: true, NodeID: "fw-a", Preferred: "active",
+		Enabled: true, Token: testToken, NodeID: "fw-a", Preferred: "active",
 		ListenAddr: "127.0.0.1:0", WitnessURLs: []string{s1.URL, s2.URL, s3.URL},
 		IfacesConf: filepath.Join(t.TempDir(), "none"),
 		Heartbeat:  20 * time.Millisecond, StandbyTimeout: 50 * time.Millisecond,
@@ -525,14 +538,14 @@ func TestManagerPartitionPreventsDualForwarding(t *testing.T) {
 	dpA, dpB := &fakeDP{}, &fakeDP{}
 	ifA, ifB := &fakeIfaces{}, &fakeIfaces{}
 	mA := NewManager(Config{
-		Enabled: true, NodeID: "fw-a", Preferred: "active",
+		Enabled: true, Token: testToken, NodeID: "fw-a", Preferred: "active",
 		ListenAddr: "127.0.0.1:0", WitnessURLs: urls,
 		IfacesConf: filepath.Join(t.TempDir(), "none"),
 		Heartbeat:  20 * time.Millisecond, StandbyTimeout: 50 * time.Millisecond,
 		LeaseTTL: time.Second, PluginLease: 2,
 	}, newTestEngine(t, dpA), ifA, log.New(io.Discard, "", 0))
 	mB := NewManager(Config{
-		Enabled: true, NodeID: "fw-b", Preferred: "standby",
+		Enabled: true, Token: testToken, NodeID: "fw-b", Preferred: "standby",
 		ListenAddr: "127.0.0.1:0", WitnessURLs: urls,
 		IfacesConf: filepath.Join(t.TempDir(), "none"),
 		Heartbeat:  20 * time.Millisecond, StandbyTimeout: 50 * time.Millisecond,
@@ -603,7 +616,7 @@ func TestManagerMaintenanceModeDemotesAndBlocksPromotion(t *testing.T) {
 	ifaces := &fakeIfaces{}
 	maintFile := filepath.Join(t.TempDir(), "ha-maintenance")
 	m := NewManager(Config{
-		Enabled: true, NodeID: "fw-a", Preferred: "active",
+		Enabled: true, Token: testToken, NodeID: "fw-a", Preferred: "active",
 		ListenAddr: "127.0.0.1:0", WitnessURL: ts.URL,
 		IfacesConf: filepath.Join(t.TempDir(), "none"),
 		Heartbeat:  20 * time.Millisecond, StandbyTimeout: 50 * time.Millisecond,
