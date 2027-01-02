@@ -28,7 +28,10 @@ options:
     choices: [status, config, sessions, policies, nat, zones, network, system, audit]
     default: status
   include_secrets:
-    description: Include full config secrets (requires RBAC admin).
+    description:
+      - Include full config secrets (requires RBAC admin).
+      - The secrets are returned in C(data). Set the C(no_log) keyword on the
+        task so Ansible does not print or log them.
     type: bool
     default: false
   validate_certs:
@@ -60,6 +63,7 @@ EXAMPLES = r'''
     section: config
     include_secrets: true
   register: fw_config
+  no_log: true
 '''
 
 RETURN = r'''
