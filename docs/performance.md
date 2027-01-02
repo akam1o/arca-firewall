@@ -21,12 +21,17 @@ Not measured:
 - The largest number of sessions, the highest packet rate without loss, and
   latency under load other than TCP connect time.
 
-The release gate has no pass threshold for throughput, connection rate, latency
-or restart time. It only requires that these values were measured and are
-finite and positive. The exceptions are checks of correctness: the 200 held
-connections must all be verified, no CLI query may fail, and the TRex run must
-deliver every packet at the 128000 pps target with no port errors. Each value
-is one run; the runs were not repeated, so there is no spread to report.
+The release gate applies the thresholds in `scripts/release-gate.json` to TCP
+throughput (at least 650 Mbps with 0, 1 and 2 workers alike), connection rate
+(at least 8000 per second), connect time (p99 at most 25 ms), recovery after a
+daemon restart (at most 2500 ms) and a VPP restart (at most 3000 ms), and HA
+failover (at most 7000 ms). They are regression bounds for the 4-vCPU lab VM,
+derived from the results below, and not performance claims for other hardware.
+The results below were measured before the thresholds existed, and no lab run
+has been judged against them yet. The gate also checks correctness: the 200
+held connections must all be verified, no CLI query may fail, and the TRex run
+must deliver every packet at the 128000 pps target with no port errors. Each
+value is one run; the runs were not repeated, so there is no spread to report.
 
 ## Measured results (0.50.0)
 

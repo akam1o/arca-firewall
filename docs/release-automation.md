@@ -34,12 +34,24 @@ The nine lab measurements are taken on a Debian 12 VM and a Debian 13 VM with th
 | `writes` | Writes over the Binary API against a real VPP: leases, blocks, session deltas and NAT rules (`TestVPPLeaseLive`, `TestVPPBlocksLive`, `TestVPPSessionDeltaLive`, `TestVPPNATRulesLive`), and all nine `arca-fw show` commands. |
 | `ips` | First-packet delivery for inline IPS, routed and bridged, IPv4 and IPv6: a single UDP packet and an initial TCP SYN are delivered once when allowed and not delivered when denied. |
 | `dhcp` | DHCPv4 across VPP: direct and relayed leases, renewal and lease persistence. The DHCP sockets are opened by the test itself. |
-| `ha` | Two VPP instances with a witness: session synchronisation is current on both nodes; after the HA process of the active node is stopped, a packet sent before the standby takes over is not forwarded; the standby then forwards 33 source NAT round trips, the old node forwards none of them, and the takeover completes within `ha.max_failover_ms` (8,000 ms). |
+| `ha` | Two VPP instances with a witness: session synchronisation is current on both nodes; after the HA process of the active node is stopped, a packet sent before the standby takes over is not forwarded; the standby then forwards 33 source NAT round trips, the old node forwards none of them, and the takeover completes within `ha.max_failover_ms` (7,000 ms). |
 | `alarms` | Resource alarms at the warning and critical thresholds, their clearing, an inconsistent consistency audit, and the IPS buffer and queue alarms; see [data-plane health](dataplane-health.md). |
 | `freeze` | With the installed package and the real systemd services: upgrade from the `upgrade_from` release (0.48.0) and downgrade with the configuration preserved, restore of a backup of that release, repeated CLI commands in parallel with none failing, recovery after a daemon restart and after a VPP restart within `recovery.max_daemon_restart_ms` and `recovery.max_vpp_restart_ms`, and TCP runs with 0, 1 and 2 workers that meet `tcp.min_mbps`, `tcp.min_cps` and `tcp.max_p99_ms`. |
 | `trex-128000` | 128,000 packets per second for five seconds from a separate VM, with 8,192 sessions and 20 commits during the traffic: no packet is lost and at least 95% of the offered rate is reached. |
 
-The thresholds and `upgrade_from` are declared in `scripts/release-gate.json`. Its `status` field reads "lab VM profile; owner must confirm before 1.0": the values are regression bounds derived from the v0.50.0 measurements on one lab VM profile, not performance claims.
+The thresholds and `upgrade_from` are declared in `scripts/release-gate.json`. They are set: the `status` field of the file reads "confirmed for 1.0 on the lab VM profile".
+
+| Key | Value |
+|---|---|
+| `tcp.min_mbps` | 650 Mbps, the same for 0, 1 and 2 workers |
+| `tcp.min_cps` | 8,000 connections per second |
+| `tcp.max_p99_ms` | 25 ms connect time (99th percentile) |
+| `recovery.max_daemon_restart_ms` | 2,500 ms |
+| `recovery.max_vpp_restart_ms` | 3,000 ms |
+| `ha.max_failover_ms` | 7,000 ms |
+| `upgrade_from` | 0.48.0 |
+
+The values are regression bounds derived from the v0.50.0 measurements on the 4-vCPU lab VM. They are not performance claims for other hardware.
 
 The lab procedure and the thresholds are described in [release validation](release-validation.md). `make release-validation-selftest` checks the decision logic itself: that a skipped or failed mandatory check blocks, that incomplete, altered or below-threshold evidence is rejected, that `scripts/check-version.sh` rejects a mismatched tag, and that the unsigned asset assembly produces its files. It also runs `scripts/test-vpp-ifaces.sh` and `scripts/test-packaging.sh`.
 
@@ -154,7 +166,7 @@ The release stays a draft until the last step of `publish`. When an earlier step
 - IPsec and WireGuard have no traffic test in the gate.
 - NAT port exhaustion under traffic is not tested.
 - The expiry of `commit confirmed` and `rollback rescue` are covered by unit tests only (L1). The expiry test drives the real deadline timer of the engine against the test data plane; no check runs it on an installed system.
-- The performance thresholds in `scripts/release-gate.json` (TCP throughput, connection rate and p99 latency, restart recovery and HA failover time) are regression bounds for one lab VM profile and are marked "owner must confirm before 1.0". The only packet-rate requirement is the lossless 128,000 packets per second run; higher rates are not part of the decision.
+- The performance thresholds in `scripts/release-gate.json` (TCP throughput, connection rate and p99 latency, restart recovery and HA failover time) are set for one lab VM profile only and are regression bounds, not performance claims for other hardware. The only packet-rate requirement is the lossless 128,000 packets per second run; higher rates are not part of the decision.
 - The `dhcp` entry passes against sockets that the test opens itself, not against the daemon's DHCP service on a real link.
 - No physical NIC is involved (L5); every lab entry runs on virtual machines and virtual interfaces.
 - There is no 168-hour soak test (L6). It is planned after 1.0.

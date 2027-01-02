@@ -66,10 +66,13 @@ gate is run and reported.
 | `freeze` | The installed package and its systemd services: upgrade from 0.48.0, `arcafwctl restore`, CLI query load, daemon and VPP restart recovery, TCP runs with 0, 1 and 2 workers holding 200 connections, and downgrade. Restart recovery and the TCP runs have to meet the thresholds below. |
 | `trex-128000` | 128,000 packets per second of UDP from a separate generator VM through 4 workers: 640,000 packets with no loss, 8,192 sessions and 20 commits during traffic. |
 
-The thresholds for TCP throughput, connection rate and latency, restart
-recovery and HA failover are declared in `scripts/release-gate.json`. They are
-regression bounds for one lab virtual machine profile, derived from the v0.50.0
-measurements, and the file marks them "owner must confirm before 1.0".
+The thresholds are set in `scripts/release-gate.json`: at least 650 Mbps of
+TCP throughput with 0, 1 and 2 workers alike, at least 8,000 connections per
+second, a connect time of at most 25 ms at the 99th percentile, at most
+2,500 ms to recover from a daemon restart and 3,000 ms from a VPP restart, and
+at most 7,000 ms for an HA failover. They are regression bounds for the 4-vCPU
+lab virtual machine, derived from the v0.50.0 measurements, and not
+performance claims for other hardware.
 
 ### State of the evidence
 
@@ -87,6 +90,7 @@ those changes is:
 | Release gate, including every lab entry | `NOT_RUN` on any commit after v0.50.0. |
 | VPP plugin: policy-based routing by FIB index, QoS token buckets, dropping of unparsable IPv6 packets, the receive-interface bound in postrouting, prefix parsing | Compiled only. Not loaded into VPP (L3 `NOT_RUN`) and not tested with traffic (L4 `NOT_RUN`). |
 | Authentication and limits of the management interfaces, HA token, TLS and configuration sequence, external authentication, SNMPv3, file modes, `commit confirmed` timer | Go unit tests (L1). Not run on Debian, with real VPP or in the lab. |
+| Daemon control of the data plane: bond modes, commit checks for screens and IPsec, ESP lifetime, source NAT port range, default IPS failure policy, reporting of routes that VPP refuses, masking of keys, checks of command and output paths, capture directory | Go unit tests (L1). Not run against VPP (L3 and L4 `NOT_RUN`). |
 | Package scripts and the interface helper | Shell tests with stand-in commands (L2). Not run on an installed system. |
 
 A Stable status is therefore established for v0.50.0 only. It has to be
@@ -104,13 +108,13 @@ re-established by a full gate run before the next release.
 | Commits while traffic is flowing | Stable | L4 | `trex-128000` (20 commits, no loss) | Commits took 16–47 ms on the lab virtual machines; the gate sets no upper bound. |
 | Address books and sets, DNS-name addresses, applications and sets, schedules, policy hit counters, `show security policy-match` | Experimental | L2 | Unit and model tests in `internal/config` and `internal/daemon` | No gate traffic through policies that reference these objects. |
 | Policy regression tests and change impact analysis | Experimental | L2 | Unit tests | Evaluated against the Go policy model, not the data plane. |
-| Screens and DoS limits | Experimental | L2 | Unit and model tests | Only land, SYN-flood, UDP-flood and IP-sweep thresholds are enforced; other screen options are accepted but have no effect. No gate traffic. |
+| Screens and DoS limits | Experimental | L2 | Unit and model tests | Enforced: the land check and the SYN-flood, UDP-flood and IP-sweep thresholds. The thresholds are rate limits per zone and per session-table shard, without per-source tracking, and `icmp ip-sweep threshold` limits new flows of every protocol; this differs from SRX. `commit` refuses every other screen option; a stored configuration that contains one still loads and `show security screen` marks it `(not enforced)`. No gate traffic. |
 
 ### Address translation
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| IPv4 source NAT and destination NAT | Stable | L4 | `ha` (source NAT of a UDP session, synchronised to the standby), `ips` (destination NAT) | Port exhaustion is not in the gate. IPv4 only; compiled-in limit of 256 NAT rules. |
+| IPv4 source NAT and destination NAT | Stable | L4 | `ha` (source NAT of a UDP session, synchronised to the standby), `ips` (destination NAT) | Port exhaustion is not in the gate. IPv4 only; compiled-in limit of 256 NAT rules. Source NAT without a port range translates the source port from 1024-65535 and no longer preserves it; this changed after v0.50.0 and has unit tests only (L1). |
 | Static NAT, NAT pools, twice NAT, hairpin NAT | Experimental | L2 | Unit and model tests | No gate traffic. |
 | NAT64, NPTv6, CGNAT | Experimental | L2 | Unit and model tests | Depends on the VPP `nat64` and `npt66` plugins. The `dns64` flag is display-only. No gate traffic. |
 | IPv6 NAT (NAT66, NAPT66) | Not supported | | | |
@@ -121,26 +125,26 @@ re-established by a full gate run before the next release.
 | --- | --- | --- | --- | --- |
 | Host interfaces from `/etc/arca-firewall/vpp-ifaces.conf` | Stable | L4 | `freeze` (installed `arca-firewall-vpp-ifaces.service`, restored after a VPP restart) | AF_PACKET only. Bonds in this file are LACP only (`mode active` or `passive`). Since v0.50.0 the helper reports a command that VPP rejects and makes the unit fail; that change is tested with a stand-in `vppctl` only (L2). |
 | Interfaces, VLAN subinterfaces and IPIP tunnels managed from the CLI | Experimental | L2 | Unit and model tests; an optional VLAN lab mode exists outside the gate | Not in the gate. |
-| Bond interfaces | Experimental | L2 | Unit and model tests | Always created as LACP regardless of the configured mode. |
+| Bond interfaces | Experimental | L2 | Unit and model tests | LACP mode `active` or `passive` creates an LACP bond; `on` creates a static bond (VPP mode `xor`). Changing between `on` and an LACP mode recreates the bond and interrupts its traffic. Not run on VPP. |
 | Static routes and ECMP | Experimental | L2 | Unit and model tests | Not in the gate. |
-| Routing instances (VRF) | Experimental | L2 | Unit and model tests | No VPP table is created or bound for an instance. |
-| BGP, OSPF and BFD through FRR | Experimental | L3 | An optional management lab mode starts FRR; not in the gate | FRR is an external package. Route state is not synchronised between HA nodes. |
-| Multi-WAN and policy-based routing | Experimental | L2 | Unit and model tests | Policy-based routing has not been verified against VPP (L3 and L4 `NOT_RUN`). The plugin steers a matching packet to the FIB table with the configured ID and drops it when that table does not exist; arca-firewall does not create the table. |
+| Routing instances (VRF) | Experimental | L2 | Unit and model tests | Not complete: no VPP FIB table is created and no interface is bound to one, so an instance does not isolate routing. VPP refuses a route into such a table; `show security routing` then prints `Routing error: ...` and `arca_firewall_routing_healthy` is 0. |
+| BGP, OSPF and BFD through FRR | Experimental | L3 | An optional management lab mode starts FRR; not in the gate | FRR is an external package. Route state is not synchronised between HA nodes. The FRR configuration file has to be directly in `/etc/frr`, and `reload-command` has to be a root-owned file that group and others cannot write and that is not a symbolic link. |
+| Multi-WAN and policy-based routing | Experimental | L2 | Unit and model tests | Not complete: the per-link routing tables of multi-WAN are not created and no interface is bound to one, so they do not steer traffic. VPP refuses the route into such a table, which is reported as `Routing error: ...` in `show security routing` and as `arca_firewall_routing_healthy` 0. Policy-based routing has not been verified against VPP (L3 and L4 `NOT_RUN`). The plugin steers a matching packet to the FIB table with the configured ID and drops it when that table does not exist. |
 
 ### High availability
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| Active/standby pair with witness lease, fencing and session synchronisation | Stable | L4 | `ha`, and lease fence, renewal and expiry in `routed` and `bridged` | Both nodes run in one virtual machine with 0 workers and an IPv4 UDP session. The first round trip after fencing took about 5 s at v0.50.0; the gate now requires at most 8 s. Not driven through the installed systemd services. The shared token, TLS between the nodes and the witness, and the configuration sequence were added after v0.50.0 and have unit tests only (L1). A clock difference between a node and the witness can open a dual-active window. |
+| Active/standby pair with witness lease, fencing and session synchronisation | Stable | L4 | `ha`, and lease fence, renewal and expiry in `routed` and `bridged` | Both nodes run in one virtual machine with 0 workers and an IPv4 UDP session. The first round trip after fencing took about 5 s at v0.50.0; the gate now requires at most 7 s. Not driven through the installed systemd services. The shared token, TLS between the nodes and the witness, and the configuration sequence were added after v0.50.0 and have unit tests only (L1). A clock difference between a node and the witness can open a dual-active window. |
 | Virtual MAC, path monitoring, redundant witnesses, maintenance mode, rolling upgrade | Experimental | L2 | Unit and model tests in `internal/ha` | No gate traffic. |
 
 ### VPN
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| Site-to-site IPsec (IKEv2) | Experimental | L2 | Unit and model tests | No tunnel traffic, rekey or cleartext-leak test in the gate. Lifetime and PFS settings are not applied; only the first proposal is used. |
+| Site-to-site IPsec (IKEv2) | Experimental | L2 | Unit and model tests | No tunnel traffic, rekey or cleartext-leak test in the gate. The ESP lifetime is applied and the initiating side starts the rekey. `commit` refuses PFS, more than one proposal per policy and an IKE lifetime other than 28800 seconds. Pre-shared keys are masked in configuration output, the audit log and the support bundle, but are visible in the arguments of the `vppctl` process while it runs and in VPP's CLI log when `unix { log }` is set. |
 | IKEv2 remote access | Experimental | L2 | Unit and model tests | No EAP and no address pool. |
-| WireGuard | Experimental | L2 | Unit and model tests | IPv4 endpoints and IPv4 inner prefixes only. No gate traffic. |
+| WireGuard | Experimental | L2 | Unit and model tests | IPv4 endpoints and IPv4 inner prefixes only. No gate traffic. Keys are masked in configuration output, the audit log and the support bundle, but are visible in the arguments of the `vppctl` process while it runs and in VPP's CLI log when `unix { log }` is set. |
 
 ### Services
 
@@ -157,7 +161,7 @@ re-established by a full gate run before the next release.
 | Address and flow block lists in the data plane | Stable | L4 | `routed`, `bridged` (block, unblock) | Compiled-in limits: 4,096 address blocks, 1,024 flow blocks. Blocks are not synchronised between HA nodes. |
 | Threat intelligence feeds | Experimental | L2 | Unit tests in `internal/threatfeed` | Feed download and refresh are not in the gate. |
 | Suricata EVE-driven blocking | Experimental | L4 | An optional lab mode runs Suricata; not in the gate | Blocks the 5-tuple after the alert is seen. |
-| Inline IPS verdicts with first-packet hold | Experimental | L4 | `ips`, with a test verdict adapter instead of a sensor | Verdicts are keyed by 5-tuple and come from an external command. No gate run with a real sensor. Hold buffer: 64 packets, 262,144 bytes, 2,048 bytes per packet. |
+| Inline IPS verdicts with first-packet hold | Experimental | L4 | `ips`, with a test verdict adapter instead of a sensor | Verdicts are keyed by 5-tuple and come from an external command. `verdict-command` has to be a root-owned file that group and others cannot write and that is not a symbolic link. When inspection fails, traffic is dropped unless `failure-policy pass` is configured; a stored `pass` is kept on upgrade. No gate run with a real sensor. Hold buffer: 64 packets, 262,144 bytes, 2,048 bytes per packet. |
 
 ### Management and observability
 
@@ -171,7 +175,7 @@ re-established by a full gate run before the next release.
 | Web UI, REST API, gRPC, gNMI, NETCONF | Experimental | L3 | An optional management lab mode, last run for v0.49.4; not in the gate | The Web UI, REST API, gRPC and gNMI are disabled by default. Authentication on gRPC and gNMI, login throttling, session limits and the NETCONF user binding were added after that lab run and have unit tests only (L1). gNMI has no streaming subscriptions. NETCONF has no startup datastore, `<copy-config>`, kill-session or subtree filtering. |
 | RBAC, configuration history, audit log | Experimental | L3 | The same optional lab mode | Not in the gate. Secrets in the configuration file are stored in clear text and protected by the file mode (0600) only. |
 | External authentication (RADIUS, TACACS+, OIDC bearer tokens, mTLS), API tokens | Experimental | L2 | Unit tests | No test against real authentication servers. Client certificates are not used as an identity on gRPC and gNMI. |
-| IPFIX, syslog, SNMPv3, top talkers, packet capture, support bundle | Experimental | L2 | Unit tests | SNMP is v3 read-only with 13 OIDs and no traps. HMAC-SHA-256 authentication uses the 24-octet tag of RFC 7860. No collector in the gate. |
+| IPFIX, syslog, SNMPv3, top talkers, packet capture, support bundle | Experimental | L2 | Unit tests | SNMP is v3 read-only with 13 OIDs and no traps. HMAC-SHA-256 authentication uses the 24-octet tag of RFC 7860. While a capture runs, `tcpdump` writes into a private directory with mode 0700. No collector in the gate. |
 | Drop counters, trace options, per-worker counters | Experimental | L2 | Unit tests | Not compared with known traffic in the gate. |
 | Terraform provider, Ansible modules | Experimental | L1 | `terraform-provider-tests`, `ansible-py-compile`; an optional lab mode applies them through REST | Depend on the REST API. |
 

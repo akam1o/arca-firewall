@@ -34,12 +34,24 @@ make release-validation PROFILE=release  # reads build/evidence
 | `writes` | 実 VPP に対する Binary API 経由の書き込みです。リース、ブロック、セッション差分、NAT ルール（`TestVPPLeaseLive`、`TestVPPBlocksLive`、`TestVPPSessionDeltaLive`、`TestVPPNATRulesLive`）と、9 つの `arca-fw show` コマンドすべてを確認します。 |
 | `ips` | インライン IPS の初回パケットの配送を、ルーティングとブリッジ、IPv4 と IPv6 で確認します。単発の UDP パケットと最初の TCP SYN が、許可時には 1 回だけ配送され、拒否時には配送されないことを確認します。 |
 | `dhcp` | VPP を経由する DHCPv4 です。直接のリースとリレー経由のリース、更新、リースの永続化を確認します。DHCP のソケットは試験自身が開きます。 |
-| `ha` | 2 つの VPP インスタンスと witness を使います。セッション同期が両ノードで最新であることを確認します。アクティブノードの HA プロセスを停止した後、スタンバイが引き継ぐ前に送ったパケットは転送されません。その後、スタンバイが送信元 NAT の往復 33 回を転送し、旧ノードはそのどれも転送せず、引き継ぎは `ha.max_failover_ms`（8,000 ms）以内に完了します。 |
+| `ha` | 2 つの VPP インスタンスと witness を使います。セッション同期が両ノードで最新であることを確認します。アクティブノードの HA プロセスを停止した後、スタンバイが引き継ぐ前に送ったパケットは転送されません。その後、スタンバイが送信元 NAT の往復 33 回を転送し、旧ノードはそのどれも転送せず、引き継ぎは `ha.max_failover_ms`（7,000 ms）以内に完了します。 |
 | `alarms` | 警告と重大のしきい値でのリソースアラーム、その解除、整合性監査の不整合、IPS のバッファーとキューのアラームです。[データプレーンの状態確認](dataplane-health.ja.md)を参照してください。 |
 | `freeze` | インストールしたパッケージと実際の systemd サービスを使います。設定を保ったままの `upgrade_from` のリリース（0.48.0）からのアップグレードとダウングレード、そのリリースのバックアップの復元、並列に繰り返す CLI コマンドが 1 つも失敗しないこと、デーモンの再起動後と VPP の再起動後の復旧が `recovery.max_daemon_restart_ms` と `recovery.max_vpp_restart_ms` 以内であること、ワーカー 0、1、2 個での TCP 通信が `tcp.min_mbps`、`tcp.min_cps`、`tcp.max_p99_ms` を満たすことを確認します。 |
 | `trex-128000` | 別の VM から毎秒 128,000 パケットを 5 秒間送り、その間に 8,192 セッションと 20 回の commit を処理します。パケットが 1 つも失われず、送信レートが指定値の 95% 以上であることを確認します。 |
 
-閾値と `upgrade_from` は `scripts/release-gate.json` で宣言します。このファイルの `status` は「lab VM profile; owner must confirm before 1.0」です。値は、1 種類のラボ VM 構成での v0.50.0 の測定値から決めた退行検出用の境界であり、性能の保証値ではありません。
+閾値と `upgrade_from` は `scripts/release-gate.json` で宣言します。閾値は確定しており、このファイルの `status` は「confirmed for 1.0 on the lab VM profile」です。
+
+| キー | 値 |
+|---|---|
+| `tcp.min_mbps` | 650 Mbps。ワーカー 0、1、2 個で共通 |
+| `tcp.min_cps` | 毎秒 8,000 接続 |
+| `tcp.max_p99_ms` | 接続時間の 99 パーセンタイルで 25 ms |
+| `recovery.max_daemon_restart_ms` | 2,500 ms |
+| `recovery.max_vpp_restart_ms` | 3,000 ms |
+| `ha.max_failover_ms` | 7,000 ms |
+| `upgrade_from` | 0.48.0 |
+
+値は、4 vCPU のラボ VM での v0.50.0 の測定値から決めた退行検出用の境界です。ほかのハードウェアでの性能を示す値ではありません。
 
 ラボの手順と閾値は[リリース判定](release-validation.ja.md)を参照してください。`make release-validation-selftest` は判定ロジックそのものを検査します。必須チェックのスキップや失敗で不合格になること、不完全な証拠、書き換えた証拠、閾値に届かない証拠を拒否すること、`scripts/check-version.sh` が一致しないタグを拒否すること、署名なしのアセット組み立てでファイルが生成されることを確認します。`scripts/test-vpp-ifaces.sh` と `scripts/test-packaging.sh` も実行します。
 
@@ -154,7 +166,7 @@ scripts/release-artifacts.sh --artifacts-dir <dir> --version <version> [--report
 - IPsec と WireGuard には、判定試験での通信確認がありません。
 - 通信中の NAT ポート枯渇は試験していません。
 - `commit confirmed` の期限切れと `rollback rescue` は、単体試験だけで確認しています（L1）。期限切れの試験は、エンジンの実際の期限タイマーを試験用データプレーンに対して動かします。インストールした実機で実行するチェックはありません。
-- `scripts/release-gate.json` の性能の閾値（TCP のスループット、接続レート、p99 遅延、再起動後の復旧時間、HA の切り替え時間）は、1 種類のラボ VM 構成に対する退行検出用の境界で、「owner must confirm before 1.0」と記されています。パケットレートの要件は、毎秒 128,000 パケットを損失なく転送する試験だけです。これより高いレートは判定に含まれません。
+- `scripts/release-gate.json` の性能の閾値（TCP のスループット、接続レート、p99 遅延、再起動後の復旧時間、HA の切り替え時間）は、1 種類のラボ VM 構成に対してだけ確定した退行検出用の境界で、ほかのハードウェアでの性能を示す値ではありません。パケットレートの要件は、毎秒 128,000 パケットを損失なく転送する試験だけです。これより高いレートは判定に含まれません。
 - `dhcp` の項目は、試験自身が開いたソケットを相手に合格します。実際のリンク上で動くデーモンの DHCP サービスは対象ではありません。
 - 物理 NIC は使いません（L5）。ラボの項目はすべて、仮想マシンと仮想インターフェースで実行します。
 - 168 時間の連続負荷試験（L6）はありません。1.0 の後に計画しています。
