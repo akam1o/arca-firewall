@@ -230,6 +230,11 @@ A zone assignment made with `set interfaces <iface> zone <zone>` is shown by
 `edit interfaces <iface>`, the scoped output shows the relative
 `set zone <zone>` so that it can be applied again at that level.
 
+As on SRX, a statement under `security-zone <name>` (`interfaces`, `screen`,
+`protection` or `host-inbound-traffic`) creates the zone. The shorter
+`set interfaces <iface> zone <zone>` does not; the zone has to exist at
+`commit`.
+
 The parser accepts some statements that `commit` refuses because the data
 plane cannot apply them: `perfect-forward-secrecy keys <group>` in an IPsec
 policy, a second proposal in an IKE or IPsec policy, an IKE proposal

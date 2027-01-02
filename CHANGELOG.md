@@ -77,6 +77,7 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 - `show security flow traceoptions` reports a trace file that cannot be written as `file-error`, and `show security pki` drops `reload-error` and `vpn-error` after the next successful reload or reconnect.
 - `show ... | display json` and `| display xml` apply the `match`, `except` and `count` filters of the same line instead of ignoring them, and an empty list is `[]` in JSON instead of `null`.
 - `set security policies ... policy <name> match ... then ...` on one line is accepted, and a policy `set` with an error no longer leaves a policy with only the `match` part in the candidate.
+- `set security zones security-zone <name> interfaces|screen|protection|host-inbound-traffic ...` creates the zone, as on SRX; `commit` refused the statement until the zone had been set on its own line.
 - A static route whose next hop is in no subnet configured under `interfaces` is installed in VPP as `ip route add <prefix> via <next-hop>`; it was not installed and no error was reported. This affected every firewall whose interface addresses are only in `vpp-ifaces.conf`.
 - VPP plugin: policy-based routing steers by the FIB index of the table and drops the packet when the table does not exist.
 - VPP plugin: each QoS token bucket is refilled from its own microsecond clock.

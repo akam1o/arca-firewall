@@ -19,6 +19,31 @@ var (
 	policyActions = []string{"permit", "deny"}
 )
 
+// setSecurityZoneStatement sets one statement under security-zone <zone>.
+func (c *Config) setSecurityZoneStatement(zone string, args []string) error {
+	switch {
+	case args[0] == "protection":
+		return c.setZoneProtection(zone, args[1:])
+	case len(args) == 2 && args[0] == "screen":
+		return c.setZoneScreen(zone, args[1])
+	case args[0] == "host-inbound-traffic":
+		return c.setZoneHostInbound(zone, args[1:])
+	case len(args) == 2:
+		ifaceKw, err := resolveKeyword(args[0], interfaceKeywords...)
+		if err != nil {
+			return fmt.Errorf("security zones security-zone: %v", err)
+		}
+		if ifaceKw == "interfaces" || ifaceKw == "interface" {
+			if c.Interfaces == nil {
+				c.Interfaces = map[string]string{}
+			}
+			c.Interfaces[args[1]] = zone
+			return nil
+		}
+	}
+	return fmt.Errorf("usage: set security zones security-zone <name> [interfaces <iface>]")
+}
+
 // setSecurity implements the Junos SRX-style security hierarchy:
 // security zones security-zone, security policies, security address-book,
 // security nat, security ipsec and security flow.
@@ -41,27 +66,12 @@ func (c *Config) setSecurity(args []string) error {
 				if len(args) == 3 {
 					return c.Set([]string{"zone", args[2]})
 				}
-				if len(args) >= 5 && args[3] == "protection" {
-					return c.setZoneProtection(args[2], args[4:])
-				}
-				if len(args) == 5 && args[3] == "screen" {
-					return c.setZoneScreen(args[2], args[4])
-				}
-				if len(args) >= 5 && args[3] == "host-inbound-traffic" {
-					return c.setZoneHostInbound(args[2], args[4:])
-				}
-				if len(args) == 5 {
-					ifaceKw, err := resolveKeyword(args[3], interfaceKeywords...)
-					if err != nil {
-						return fmt.Errorf("security zones security-zone: %v", err)
+				if len(args) >= 5 {
+					if err := c.setSecurityZoneStatement(args[2], args[3:]); err != nil {
+						return err
 					}
-					if ifaceKw == "interfaces" || ifaceKw == "interface" {
-						if c.Interfaces == nil {
-							c.Interfaces = map[string]string{}
-						}
-						c.Interfaces[args[4]] = args[2]
-						return nil
-					}
+					// As on SRX, a statement under a zone creates the zone.
+					return c.Set([]string{"zone", args[2]})
 				}
 			}
 		}

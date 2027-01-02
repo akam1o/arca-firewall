@@ -299,3 +299,28 @@ func TestCommitChecksFilesTheDaemonWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestStatementUnderSecurityZoneCreatesTheZone(t *testing.T) {
+	for _, line := range []string{
+		"set security zones security-zone dmz interfaces eth9",
+		"set security zones security-zone dmz protection max-sessions 100",
+		"set security zones security-zone dmz host-inbound-traffic system-services ssh",
+	} {
+		c := NewDefault()
+		applyLines(t, &c, line)
+		if len(c.Zones) != 1 || c.Zones[0] != "dmz" {
+			t.Fatalf("%s: zones = %v", line, c.Zones)
+		}
+		if err := c.Validate(); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+		applyLines(t, &c, line)
+		if len(c.Zones) != 1 {
+			t.Fatalf("%s twice: zones = %v", line, c.Zones)
+		}
+	}
+	c := NewDefault()
+	if err := c.ApplyConfigLine("set security zones security-zone dmz bogus eth9"); err == nil || len(c.Zones) != 0 {
+		t.Fatalf("refused statement: err = %v, zones = %v", err, c.Zones)
+	}
+}

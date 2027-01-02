@@ -232,6 +232,11 @@ arca-fw# top
 `edit interfaces <iface>` の中では、その階層でそのまま再入力できるように、
 相対指定の `set zone <zone>` が表示されます。
 
+SRX と同じく、`security-zone <name>` の下のステートメント（`interfaces`、
+`screen`、`protection`、`host-inbound-traffic`）を設定すると、ゾーンが作成
+されます。短縮形の `set interfaces <iface> zone <zone>` ではゾーンは作成されず、
+`commit` の時点でゾーンが存在している必要があります。
+
 構文としては受け付けても、データプレーンに反映できないために `commit` が
 拒否するステートメントがあります。IPsec ポリシーの
 `perfect-forward-secrecy keys <group>`、IKE ポリシーまたは IPsec ポリシーの
