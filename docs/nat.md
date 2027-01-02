@@ -22,12 +22,27 @@ delete security nat pool web-pool
 - A pool contains up to 16 IPv4 addresses and an optional default port range.
 - An SNAT rule uses `translate source-pool <name>` instead of `translate source
   <ip>`. A rule `port-range` overrides the pool default range.
-- New sessions select the first pool address that has a free translated port
-  (or the same source port when no port range is configured). When all pool
-  addresses/ports are exhausted, the new flow is dropped and the NAT translation
-  failure counter is incremented; existing sessions are preserved.
+- New sessions select the first pool address that has a free translated port.
+  When all pool addresses/ports are exhausted, the new flow is dropped and the
+  NAT translation failure counter is incremented; existing sessions are
+  preserved.
 - `show security nat` displays `pool:<name>` for pool translations and
   `show security nat` / Prometheus report NAT translation failures.
+
+## Source port translation
+
+Source NAT (`snat`, `twice`, `hairpin` and `source` rule-set rules) shares one
+translated address between many flows, so it always translates the source
+port. The port is taken from the first range that is configured:
+
+1. the rule's `port-range`;
+2. for a pool rule, the pool's `port-range`;
+3. otherwise 1024-65535.
+
+The original source port is therefore not preserved, including when no
+`port-range` is configured. `show security nat` prints the range in effect
+(for example `source 198.51.100.1:1024-65535`). Static NAT maps addresses one
+to one and does not translate ports.
 
 ## Twice NAT
 
@@ -42,7 +57,8 @@ set security nat twice twice-web from-zone trust to-zone untrust protocol tcp de
 - Reverse packets are translated back using the same session entry, providing
   bidirectional translation.
 - The destination translation port is `translate-port` (or unchanged if not
-  set); an optional source `port-range` selects the translated source port.
+  set); the translated source port is taken from the rule's `port-range`, or
+  from 1024-65535 when none is configured.
 
 ## Hairpin NAT
 
@@ -96,7 +112,8 @@ set security nat static rule-set ss1 rule first then static-nat prefix 192.0.2.4
 ```
 
 - `source` rule-set rules use `then source-nat pool <pool>` or
-  `then source-nat address <ip>` (optional `port-range <start>-<end>`).
+  `then source-nat address <ip>` (optional `port-range <start>-<end>`; see
+  [Source port translation](#source-port-translation)).
 - `destination` rule-set rules use `then destination-nat pool <pool>` or
   `then destination-nat address <ip>` (optional `port <port>`). Destination
   pools reuse the existing `security nat pool` model; the first pool address

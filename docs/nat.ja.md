@@ -22,11 +22,25 @@ delete security nat pool web-pool
 - プールは最大 16 個の IPv4 アドレスと任意の既定ポート範囲を持ちます。
 - SNAT ルールは `translate source <ip>` の代わりに `translate source-pool <name>`
   を使用します。ルール側の `port-range` はプールの既定範囲を上書きします。
-- 新規セッションは、空き変換ポートがある（ポート範囲未指定時は同じ送信元ポートが
-  空いている）最初のプールアドレスを選択します。全アドレス／ポートが枯渇すると新規
-  フローを破棄して NAT 変換失敗カウンタを加算し、既存セッションは維持します。
+- 新規セッションは、空き変換ポートがある最初のプールアドレスを選択します。全アドレス／
+  ポートが枯渇すると新規フローを破棄して NAT 変換失敗カウンタを加算し、既存セッションは
+  維持します。
 - `show security nat` はプール変換を `pool:<name>` と表示し、NAT 変換失敗件数を
   `show security nat`／Prometheus で確認できます。
+
+## 送信元ポートの変換
+
+送信元 NAT（`snat`、`twice`、`hairpin`、および `source` ルールセットのルール）は 1 つの
+変換後アドレスを多数のフローで共有するため、送信元ポートを常に変換します。ポートは、
+次のうち最初に設定されている範囲から選ばれます:
+
+1. ルールの `port-range`
+2. プールを使うルールでは、プールの `port-range`
+3. いずれもなければ 1024-65535
+
+そのため、`port-range` を設定していない場合も含め、元の送信元ポートは維持されません。
+`show security nat` は有効な範囲を表示します（例: `source 198.51.100.1:1024-65535`）。
+スタティック NAT はアドレスを 1 対 1 で対応付け、ポートは変換しません。
 
 ## Twice NAT
 
@@ -38,8 +52,8 @@ set security nat twice twice-web from-zone trust to-zone untrust protocol tcp de
   送信元をポリシー許可後（SNAT と同様）に変換します。
 - ポリシー判定は変換前の送信元と変換後の宛先／ポートを見ます。
 - 応答パケットは同じセッションエントリで逆変換され、双方向の変換を提供します。
-- 宛先ポートは `translate-port`（未指定なら変更なし）、送信元ポートは任意の
-  `port-range` で選択します。
+- 宛先ポートは `translate-port`（未指定なら変更なし）を使用します。変換後の送信元
+  ポートはルールの `port-range` から、未設定の場合は 1024-65535 から選ばれます。
 
 ## ヘアピン NAT
 
@@ -90,7 +104,8 @@ set security nat static rule-set ss1 rule first then static-nat prefix 192.0.2.4
 ```
 
 - `source` ルールセットのルールは `then source-nat pool <pool>` または
-  `then source-nat address <ip>`（任意で `port-range <start>-<end>`）を使います。
+  `then source-nat address <ip>`（任意で `port-range <start>-<end>`。
+  [送信元ポートの変換](#送信元ポートの変換)を参照）を使います。
 - `destination` ルールセットのルールは `then destination-nat pool <pool>` または
   `then destination-nat address <ip>`（任意で `port <port>`）を使います。宛先プールは
   既存の `security nat pool` モデルを再利用し、単一アドレスの VPP DNAT 変換には
