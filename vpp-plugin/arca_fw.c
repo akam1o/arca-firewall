@@ -47,7 +47,6 @@ extern int vnet_l2_feature_enable_disable (const char *, const char *, u32,
 #include <vppinfra/bihash_template.h>
 #include <vppinfra/bihash_template.c>
 
-#include "arca_fw_modules.h"
 #include "arca_fw_snapshot.h"
 
 VLIB_PLUGIN_REGISTER () = {
@@ -539,7 +538,6 @@ typedef struct {
   int nat_port_inited;
   u8 qos_enabled;
   clib_spinlock_t event_lock;
-  clib_spinlock_t qos_lock;
   clib_spinlock_t qos_class_locks[ARCA_MAX_QOS_CLASSES];
   clib_spinlock_t lock;
 } arca_fw_main_t;
@@ -6683,7 +6681,6 @@ arca_fw_init (vlib_main_t *vm)
   memset (fw_main.worker_events, 0, sizeof (arca_worker_events_t) * ARCA_MAX_WORKERS);
   for (int wei = 0; wei < ARCA_MAX_WORKERS; wei++)
     clib_spinlock_init (&fw_main.worker_events[wei].lock);
-  clib_spinlock_init (&fw_main.qos_lock);
   for (int qli = 0; qli < ARCA_MAX_QOS_CLASSES; qli++)
     clib_spinlock_init (&fw_main.qos_class_locks[qli]);
   int verdict_workers_started = 0;
