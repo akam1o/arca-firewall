@@ -57,7 +57,7 @@ func TestWebSnapshotTracesSessionsAndRedactsSecrets(t *testing.T) {
 		t.Fatalf("sessions: %+v", snap.Sessions)
 	}
 	s := snap.Sessions[0]
-	if s.PolicyAction != "permit" || s.PolicyMatch == "" || s.NATRule != "snat1" || s.NATKind != "snat" || s.NATTranslation != "source 198.51.100.1" {
+	if s.PolicyAction != "permit" || s.PolicyMatch == "" || s.NATRule != "snat1" || s.NATKind != "snat" || s.NATTranslation != "source 198.51.100.1:1024-65535" {
 		t.Fatalf("session not traced to policy/NAT: %+v", s)
 	}
 	if len(snap.Dashboard.TopSources) != 1 || snap.Dashboard.TopSources[0].Source != "192.0.2.10" {

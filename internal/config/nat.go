@@ -13,6 +13,33 @@ type NATPool struct {
 	PortRangeEnd   int      `json:"port_range_end,omitempty"`
 }
 
+// Source NAT that shares one address between flows has to translate the
+// source port; without a configured range it draws from this one.
+const (
+	DefaultSNATPortStart = 1024
+	DefaultSNATPortEnd   = 65535
+)
+
+// SNATPortRange returns the source port range of a port-translating source
+// NAT rule (snat, twice, hairpin): the rule's range, else its pool's, else
+// the default. Static NAT maps addresses one to one and has none.
+func (c Config) SNATPortRange(n NATRule) (start, end int) {
+	switch n.Kind {
+	case "snat", "twice", "hairpin":
+	default:
+		return 0, 0
+	}
+	if n.PortRangeStart != 0 {
+		return n.PortRangeStart, n.PortRangeEnd
+	}
+	if n.Kind == "snat" && n.TranslateSourcePool != "" {
+		if pool, ok := c.NATPools[n.TranslateSourcePool]; ok && pool.PortRangeStart != 0 {
+			return pool.PortRangeStart, pool.PortRangeEnd
+		}
+	}
+	return DefaultSNATPortStart, DefaultSNATPortEnd
+}
+
 func (c Config) validateNATPools() error {
 	for name, pool := range c.NATPools {
 		if !identRe.MatchString(name) {

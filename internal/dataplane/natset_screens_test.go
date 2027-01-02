@@ -47,8 +47,8 @@ func TestRenderVPPConfigNATRuleSetsAndScreens(t *testing.T) {
 	}
 	out := RenderVPPConfig(c)
 	for _, want := range []string{
-		"SNAT_POOL broad trust untrust tcp 443 192.0.2.0/24 any 198.51.100.1 0 0",
-		"SNAT narrow trust untrust tcp 443 192.0.2.10/32 any 198.51.100.9 0 0",
+		"SNAT_POOL broad trust untrust tcp 443 192.0.2.0/24 any 198.51.100.1 1024 65535",
+		"SNAT narrow trust untrust tcp 443 192.0.2.10/32 any 198.51.100.9 1024 65535",
 		"DNAT first untrust trust any 443 any 198.51.100.10/32 192.0.2.20 0",
 		"DNAT second untrust trust any 443 any 198.51.100.10/32 192.0.2.30 8443",
 		"STATIC first trust untrust 192.0.2.40 203.0.113.10",

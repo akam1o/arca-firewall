@@ -124,11 +124,8 @@ func (c Config) NATTranslationText(n NATRule) string {
 		if n.TranslateSourcePool != "" {
 			src = "pool:" + n.TranslateSourcePool
 		}
-		out := "source " + src
-		if n.PortRangeStart != 0 {
-			out += fmt.Sprintf(":%d-%d", n.PortRangeStart, n.PortRangeEnd)
-		}
-		return out
+		start, end := c.SNATPortRange(n)
+		return fmt.Sprintf("source %s:%d-%d", src, start, end)
 	case "dnat":
 		out := "destination " + c.effectiveNATDestination(n)
 		if n.TranslatePort != 0 {
@@ -136,11 +133,8 @@ func (c Config) NATTranslationText(n NATRule) string {
 		}
 		return out
 	case "twice", "hairpin":
-		out := "source " + n.TranslateSource
-		if n.PortRangeStart != 0 {
-			out += fmt.Sprintf(":%d-%d", n.PortRangeStart, n.PortRangeEnd)
-		}
-		out += " destination " + n.TranslateDestination
+		start, end := c.SNATPortRange(n)
+		out := fmt.Sprintf("source %s:%d-%d destination %s", n.TranslateSource, start, end, n.TranslateDestination)
 		if n.TranslatePort != 0 {
 			out += fmt.Sprintf(":%d", n.TranslatePort)
 		}

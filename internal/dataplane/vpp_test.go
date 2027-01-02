@@ -568,8 +568,8 @@ func TestRenderNATPoolsTwiceHairpin(t *testing.T) {
 	out := RenderVPPConfig(c)
 	for _, want := range []string{
 		"SNAT_POOL snat-pool trust untrust tcp 443 any any 198.51.100.1,198.51.100.2 40000 40100",
-		"TWICE twice-1 trust untrust tcp 8080 any 203.0.113.10/32 192.0.2.1 10.0.0.20 80 0 0",
-		"TWICE hairpin-1 trust trust tcp 443 any 198.51.100.10/32 192.0.2.1 10.0.0.30 0 0 0",
+		"TWICE twice-1 trust untrust tcp 8080 any 203.0.113.10/32 192.0.2.1 10.0.0.20 80 1024 65535",
+		"TWICE hairpin-1 trust trust tcp 443 any 198.51.100.10/32 192.0.2.1 10.0.0.30 0 1024 65535",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("VPP config missing %q:\n%s", want, out)
