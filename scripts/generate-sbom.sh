@@ -21,8 +21,7 @@ while [ $# -gt 0 ]; do
 done
 if ! command -v "$GO" >/dev/null 2>&1; then echo "error: Go not found" >&2; exit 1; fi
 if [ -z "$VERSION" ]; then
-  VERSION="$(awk '/^VERSION \?=/{print $3}' "$ROOT/Makefile" 2>/dev/null || true)"
-  VERSION="${VERSION:-0.0.0}"
+  VERSION="$(cat "$ROOT/VERSION")"
 fi
 case "$OUTPUT" in /*) ;; *) OUTPUT="$PWD/$OUTPUT" ;; esac
 mkdir -p "$(dirname "$OUTPUT")"

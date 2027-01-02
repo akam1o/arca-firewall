@@ -18,7 +18,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GO="${GO:-go}"
 PYTHON="${PYTHON:-python3}"
-VERSION="0.50.0"
+VERSION="$(cat "$ROOT/VERSION")"
 PROFILE=development
 EVIDENCE_DIR="$ROOT/build/evidence"
 REPORT_DIR="$ROOT/build/validation-report"

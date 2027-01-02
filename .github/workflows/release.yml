@@ -6,7 +6,14 @@ on:
 permissions:
   contents: read
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require the tag to match the VERSION file
+        run: bash scripts/check-version.sh "$GITHUB_REF_NAME"
   validate:
+    needs: version
     uses: ./.github/workflows/validation.yml
   publish:
     needs: validate
@@ -24,8 +31,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
-          test "$VERSION" = "$(awk '/^VERSION \?=/{print $3}' Makefile)"
+          VERSION="$(bash scripts/check-version.sh "$GITHUB_REF_NAME")"
           gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft | grep -qx true
           gh release download "$GITHUB_REF_NAME" --pattern lab-evidence.json --dir build/evidence
           make release-validation PROFILE=release
@@ -40,7 +46,7 @@ jobs:
       - name: Assemble, checksum, SBOM and sign release assets
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="$(bash scripts/check-version.sh "$GITHUB_REF_NAME")"
           mkdir -p release-input
           cp "build/evidence/candidate-bookworm/arca-firewall_${VERSION}-1.debian12_amd64.deb" release-input/
           cp "build/evidence/candidate-trixie/arca-firewall_${VERSION}-1.debian13_amd64.deb" release-input/
