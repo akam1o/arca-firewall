@@ -253,39 +253,6 @@ func policyFamilies(cfg config.Config, p config.Policy, app config.AppMatch) []i
 	return out
 }
 
-func matchCondition(p config.Policy, app config.AppMatch) string {
-	return matchConditionFields(p.SourceAddress, p.SourceAddressBook, p.DestinationAddress, p.DestinationAddressBook, app)
-}
-
-func matchConditionFields(sourceAddress, sourceBook, destinationAddress, destinationBook string, app config.AppMatch) string {
-	var b strings.Builder
-	switch app.Protocol {
-	case "tcp", "udp":
-		if app.DestinationPort != 0 {
-			fmt.Fprintf(&b, " meta l4proto %s th dport %d", app.Protocol, app.DestinationPort)
-		} else {
-			fmt.Fprintf(&b, " meta l4proto %s", app.Protocol)
-		}
-	case "icmp":
-		b.WriteString(" meta l4proto icmp")
-	case "icmpv6":
-		b.WriteString(" meta l4proto icmpv6")
-	case "esp":
-		b.WriteString(" meta l4proto esp")
-	}
-	if sourceAddress != "" {
-		fmt.Fprintf(&b, " ip saddr %s", sourceAddress)
-	} else if sourceBook != "" {
-		fmt.Fprintf(&b, " ip saddr @%s", addressBookSetName(sourceBook, 4))
-	}
-	if destinationAddress != "" {
-		fmt.Fprintf(&b, " ip daddr %s", destinationAddress)
-	} else if destinationBook != "" {
-		fmt.Fprintf(&b, " ip daddr @%s", addressBookSetName(destinationBook, 4))
-	}
-	return b.String()
-}
-
 func matchConditionFamily(cfg config.Config, p config.Policy, app config.AppMatch, family int, ensureRefSet func([]string, int) string) string {
 	var b strings.Builder
 	switch app.Protocol {

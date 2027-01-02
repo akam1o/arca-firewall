@@ -129,14 +129,6 @@ func cidrRange(cidr string) (string, string, int, error) {
 	return start.String(), last.String(), 6, nil
 }
 
-func cidrRangeIPv4(cidr string) (string, string, error) {
-	start, end, family, err := cidrRange(cidr)
-	if err != nil || family != 4 {
-		return "", "", fmt.Errorf("invalid IPv4 CIDR %q", cidr)
-	}
-	return start, end, nil
-}
-
 // coveringCIDR returns the smallest CIDR covering all entries. A single entry
 // is returned unchanged.
 func coveringCIDR(cidrs []string) (string, error) {
