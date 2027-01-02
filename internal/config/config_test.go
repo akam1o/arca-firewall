@@ -1428,7 +1428,7 @@ func TestIPsecIPv6CertificateNATAndMultipleSelectors(t *testing.T) {
 
 func TestSuricataIPSAndThreatFeedConfig(t *testing.T) {
 	c := NewDefault()
-	if c.Suricata.Mode != "ids" || c.Suricata.FailurePolicy != "pass" {
+	if c.Suricata.Mode != "ids" || c.Suricata.FailurePolicy != "drop" {
 		t.Fatalf("unexpected suricata defaults: %+v", c.Suricata)
 	}
 	applyLines(t, &c,

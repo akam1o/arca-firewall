@@ -166,7 +166,7 @@ type SuricataConfig struct {
 func DefaultSuricata() SuricataConfig {
 	return SuricataConfig{
 		EveLog: "/var/log/suricata/eve.json", BlockTimeout: 300,
-		Mode: SuricataModeIDS, FailurePolicy: SuricataFailurePass,
+		Mode: SuricataModeIDS, FailurePolicy: SuricataFailureDrop,
 		InspectionTimeout: 1000,
 		VerdictSocket:     "/run/arca-firewall/suricata-verdict.sock",
 	}

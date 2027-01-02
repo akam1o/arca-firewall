@@ -412,11 +412,7 @@ func renderVPPConfigAt(cfg config.Config, now time.Time, pbrRoutes []routing.Pol
 		if timeout <= 0 {
 			timeout = config.DefaultSuricata().InspectionTimeout
 		}
-		failure := cfg.Suricata.FailurePolicy
-		if failure == "" {
-			failure = config.SuricataFailurePass
-		}
-		fmt.Fprintf(&b, "INLINE_SOCKET %s\nINLINE_TIMEOUT_MS %d\nINLINE_FAILURE %s\n", sock, timeout, failure)
+		fmt.Fprintf(&b, "INLINE_SOCKET %s\nINLINE_TIMEOUT_MS %d\nINLINE_FAILURE %s\n", sock, timeout, cfg.Suricata.EffectiveFailurePolicy())
 	}
 
 	renderQoSLines(&b, cfg)

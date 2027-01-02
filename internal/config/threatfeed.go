@@ -165,11 +165,20 @@ func normalizeSuricataConfig(s *SuricataConfig) {
 	}
 	s.FailurePolicy = strings.ToLower(strings.TrimSpace(s.FailurePolicy))
 	switch s.FailurePolicy {
-	case "", "pass", "fail-open", "open":
+	case "pass", "fail-open", "open":
 		s.FailurePolicy = SuricataFailurePass
-	case "drop", "fail-closed", "closed":
+	case "", "drop", "fail-closed", "closed":
 		s.FailurePolicy = SuricataFailureDrop
 	}
+}
+
+// EffectiveFailurePolicy is what happens to inspected traffic when the
+// inspection engine cannot give a verdict: drop unless pass is configured.
+func (s SuricataConfig) EffectiveFailurePolicy() string {
+	if strings.ToLower(strings.TrimSpace(s.FailurePolicy)) == SuricataFailurePass {
+		return SuricataFailurePass
+	}
+	return SuricataFailureDrop
 }
 
 func validateSuricataConfig(s SuricataConfig) error {

@@ -2902,7 +2902,7 @@ func (e *Engine) showSuricataLocked() (string, error) {
 	}
 	fmt.Fprintf(&b, "Suricata: %s\n", state)
 	fmt.Fprintf(&b, "Mode: %s\n", cfg.Suricata.Mode)
-	fmt.Fprintf(&b, "Failure policy: %s\n", cfg.Suricata.FailurePolicy)
+	fmt.Fprintf(&b, "Failure policy: %s\n", cfg.Suricata.EffectiveFailurePolicy())
 	inspection := "available"
 	if !e.SuricataInspectionOK {
 		inspection = "unavailable"
