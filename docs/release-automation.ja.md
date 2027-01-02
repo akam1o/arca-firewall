@@ -1,59 +1,158 @@
-# 自動ビルドとリリース配布（v0.49.0）
+# リリースの自動化
 
 [English](release-automation.md) | 日本語
 
-v0.49.0 では Debian 12／13 向けの CI ビルド・導入確認と、チェックサム、SBOM、
-ライセンスレビュー、検証報告書、Sigstore 署名を公開する GitHub Releases ワークフローを
-追加します。
+メンテナー向けに、リリースのビルド、検査、署名、公開の流れを説明します。リリースをダウンロードして検証し、インストールする運用者は[導入](install.ja.md)を参照してください。
+
+リリースは、Debian 12 用と Debian 13 用（amd64）の 2 つの Debian パッケージと、チェックサム、ソフトウェア部品表、リリース判定試験のレポート、Sigstore 署名で構成されます。タグ `v<version>` をプッシュすると、`.github/workflows/release.yml` が GitHub Release として公開します。公開されるのは、タグのコミットそのものと、そこからビルドしたパッケージがリリース判定試験に合格した場合だけです。
+
+## 検証プロファイル
+
+コミットの合否は `scripts/release-validation.sh` が判定します。プロファイルは 3 つあり、それぞれが前のプロファイルを含みます。
+
+```sh
+make release-validation                  # PROFILE=development
+make release-validation PROFILE=ci       # reads build/evidence
+make release-validation PROFILE=release  # reads build/evidence
+```
+
+`EVIDENCE_DIR`（既定値 `build/evidence`）と `REPORT_DIR`（既定値 `build/validation-report`）は、`make` のコマンドラインで指定できます。
+
+| プロファイル | 必須チェック数 | 内容 |
+|---|---|---|
+| `development` | 11 | ローカルのチェックを実行します。`go-test`、`go-vet`、`gofmt-check`、`git-diff-check`、`shell-syntax`、`cross-build-linux-amd64`、`terraform-provider-tests`、`ansible-py-compile`、`license-review`、`sbom-generate`、`cli-consistency` です。5 つのラボ用スクリプト（`dhcp-ipv6-live-validation`、`qos-live-validation`、`suricata-live-validation`、`vpp-binary-api-validation`、`vpp-ips-live-validation`）は任意チェックとして実行します。結果は記録しますが、合否には影響しません。 |
+| `ci` | 15 | 自身では何も実行しません。証拠ディレクトリを読み、次のものを要求します。同じコミットと同じバージョンについて、変更のない作業ツリーで作成した `development` のレポート（`development-provenance`）。同じコミットでの `go test -race ./...` の実行（`go-race`）。Debian 12 と Debian 13 のそれぞれについて、そのコミットからビルドし、インストールして、スモークテストを通したパッケージ（`plugin-deb-install-api-debian12`、`plugin-deb-install-api-debian13`）。 |
+| `release` | 32 | `ci` に加えて、Debian 12 と Debian 13 の 2 つだけを項目として持つ `lab-evidence.json`（`lab-inventory`）と、Debian のリリースごとに 8 つのラボ測定を要求します。 |
+
+各チェックの結果は `PASS`、`FAIL`、`SKIP`、`NOT RUN` のいずれかです。必須チェックが 1 つでも `PASS` 以外であれば不合格となり、コマンドは 0 以外の終了コードで終了します。スクリプトは、レポートディレクトリに `validation-report.json`、`validation-report.xml`（JUnit）、`validation-report.md` を書き出します。JSON レポートの `checks_passed` は、実行したプロファイルの必須チェックがすべて合格した場合に `true` になります。`release_ready` は、そのプロファイルが `release` の場合にだけ `true` になります。
+
+8 つのラボ測定は、CI がビルドしたパッケージを使って、Debian 12 の VM と Debian 13 の VM で実施します。測定を受け付けるのは、コミット、バージョン、Debian のリリース、パッケージの SHA-256 が CI でビルドしたパッケージと一致し、記録したログの行に期待どおりの結果が含まれる場合だけです。
+
+| 項目 | 要求する内容 |
+|---|---|
+| `routed`、`bridged` | ワーカー 2 個の VPP インスタンスとパッケージのプラグインを使い、IPv4 と IPv6 で UDP を 1 パケットずつ送ります。許可されるパケットはすべて 1 回だけ受信し、拒否されるパケットは 1 つも受信しないことを確認します。Binary API で取得したカウンタは、`vppctl` で取得した値と一致する必要があります。`routed` では QoS クラスのカウンタと、動作中の設定が同期していることも確認します。`bridged` ではブリッジの設定を確認します。 |
+| `ips` | インライン IPS の初回パケットの配送を、ルーティングとブリッジ、IPv4 と IPv6 で確認します。単発の UDP パケットと最初の TCP SYN が、許可時には 1 回だけ配送され、拒否時には配送されないことを確認します。 |
+| `dhcp` | VPP を経由する DHCPv4 です。直接のリースとリレー経由のリース、更新、リースの永続化を確認します。DHCP のソケットは試験自身が開きます。 |
+| `ha` | 2 つの VPP インスタンスと witness を使います。セッション同期が両ノードで最新であることを確認します。アクティブノードの HA プロセスを停止した後、スタンバイが引き継ぐ前に送ったパケットは転送されません。その後、スタンバイが送信元 NAT の往復 33 回を転送し、旧ノードはそのどれも転送せず、引き継ぎは 8 秒以内に完了します。 |
+| `alarms` | 警告と重大のしきい値でのリソースアラーム、その解除、整合性監査の不整合、IPS のバッファーとキューのアラームです。[データプレーンの状態確認](dataplane-health.ja.md)を参照してください。 |
+| `freeze` | インストールしたパッケージと実際の systemd サービスを使います。設定を保ったままの 0.48.0 からのアップグレードとダウングレード、0.48.0 のバックアップの復元、並列に繰り返す CLI コマンドが 1 つも失敗しないこと、デーモンの再起動後と VPP の再起動後の復旧、ワーカー 0、1、2 個での TCP 通信を確認します。 |
+| `trex-128000` | 別の VM から毎秒 128,000 パケットを 5 秒間送り、その間に 8,192 セッションと 20 回の commit を処理します。パケットが 1 つも失われず、送信レートが指定値の 95% 以上であることを確認します。 |
+
+ラボの手順は[リリース判定](release-validation.ja.md)を参照してください。`make release-validation-selftest` は判定ロジックそのものを検査します。必須チェックのスキップや失敗で不合格になること、不完全な証拠や書き換えた証拠を拒否すること、署名なしのアセット組み立てでファイルが生成されることを確認します。
 
 ## CI ワークフロー
 
-- `.github/workflows/validation.yml`（push／pull request）
-  - `go`: `make release-validation-selftest`、`make release-validation`、
-    `go test -race ./...`、ライセンスレビュー、SBOM 生成を実行し、検証報告書と
-    リリースメタデータを成果物として保存します。
-  - `vpp`: Debian `bookworm`（12）と `trixie`（13）コンテナのマトリクスです。
-    VPP 26.10 を導入し、`vppapigen` で `arca_fw.api` の C ヘッダ／JSON を生成して
-    `arca_fw_plugin.so` をコンパイルし、生成 Go バインディングで GoVPP プローブを
-    ビルドします。Debian パッケージを作成・導入し、導入プラグインを確認後、VPP API
-    スモークテスト（プラグインロード、API メッセージ登録、実 GoVPP による統計／
-    セッション／QoS と CLI の照合）を実行して候補パッケージを保存します。
-- `.github/workflows/release.yml`（タグ `v*`）
-  - `validate`: Debian 12/13 のビルドと `ci` 集計ジョブを含む `validation.yml` を再利用します。
-  - タグ作成前に[実測手順](release-validation.ja.md)を実行し、ドラフトに `lab-evidence.json` を添付します。再ビルドした両パッケージのハッシュ一致と `release` 判定の合格が必須です。パッケージが変化した場合は再測定してください。
-  - `publish`: `scripts/release-artifacts.sh` でリリース成果物をまとめ、各成果物を
-    キーレス Sigstore（`cosign sign-blob --bundle`、OIDC `id-token: write`）で署名し、
-    GitHub Release を作成します。
+### `validation.yml`
 
-## CI の VPP リポジトリに関する注意
+`.github/workflows/validation.yml` は、すべてのブランチへのプッシュとプルリクエストで実行され、`release.yml` からも呼び出されます。リポジトリへの権限は読み取りだけです。
 
-- FD.io は VPP 26.10 の Debian 12（`bookworm`）向けパッケージを公開しています。
-  CI マトリクスは使い捨ての Debian 12／13 コンテナで同スイートを `[trusted=yes]`
-  付きで導入します（Debian 13 の `sqv` がリポジトリの旧 SHA-1 メタデータ署名を
-  拒否するため）。これは CI 専用の導入回避策で、両 Debian 版でパッケージ作成と
-  スモークテストを実施します。
+| ジョブ | 実行環境 | 手順 | アーティファクト |
+|---|---|---|---|
+| `go` | `ubuntu-latest` | `make release-validation-selftest`、`make release-validation`、`go test -race ./...`、`scripts/license-review.sh`、`scripts/generate-sbom.sh` | `development-report`、`release-metadata` |
+| `vpp` | `debian:bookworm` と `debian:trixie` のコンテナ | VPP 26.10 をインストールし、`vppapigen` で API ヘッダーを生成し、`arca_fw_plugin.so` をコンパイルします。`make deb` でパッケージをビルドし、`apt-get` でインストールし、インストールされたプラグインをコンパイルしたものと比較して、`scripts/vpp-api-smoke.sh` を実行します。 | `candidate-bookworm`、`candidate-trixie` |
+| `ci` | `ubuntu-latest` | 上の 2 つのジョブのアーティファクトを `build/evidence` にダウンロードし、`make release-validation PROFILE=ci` を実行します。 | `validation-report` |
 
-## リリース成果物
+`vpp` ジョブは、`SOURCE_DATE_EPOCH` にコミット時刻を設定してパッケージをビルドします。これにより、同じコミットをビルドし直しても同じファイルになります。パッケージのバージョンは、ワークフローがバージョンタグで実行された場合はタグ名から、それ以外の場合は `Makefile` の `VERSION` から取得します。`candidate-<suite>` の各アーティファクトには、パッケージ、その `SHA256SUMS`、インストールして試験したコミット ID が入ります。
 
-`scripts/release-artifacts.sh --artifacts-dir <dir> --version <v> --report-dir <dir> --output-dir <dir> [--sign]`
-は次を生成します。
+`scripts/vpp-api-smoke.sh` は、このプラグインだけを有効にして VPP を起動し、設定を読み込みます。拒否された更新でプラグインの状態が変わらないことを確認し、最大 1,000 件のセッションを取り込み、GoVPP クライアントで取得した Binary API の応答を `vppctl` の出力と比較します。通信は流しません。
 
-- v0.49.3 の次版から `arca-firewall_<version>-1.debian12_amd64.deb` と `arca-firewall_<version>-1.debian13_amd64.deb`。各 OS 上で `DEBIAN_MAJOR=12 make deb` または `DEBIAN_MAJOR=13 make deb` で作成します。CLI は Debian リビジョンを除いたバージョンを表示します。
-- `SHA256SUMS` と `release-manifest.json`（名前、サイズ、SHA-256）
-- `sbom.cdx.json`（CycloneDX 1.5）と `sbom-terraform-provider.cdx.json`
-- `license-review.md`
-- `validation-report.json`、`.xml`、`.md`
-- `--sign` 指定時: 各成果物の `<asset>.sigstore.json` バンドル
+### `release.yml`
 
-ローカルホストには VPP／GoVPP ラボがなく、GitHub Actions やキーレス署名も実行できない
-ため、ローカル検証はスクリプト構文、チェックサム／マニフェスト／SBOM 生成、文書・
-ワークフローテスト、`make release-validation` までです。実際の Debian 12／13 CI 実行と
-Sigstore 署名はタグの GitHub Actions 実行で確認する必要があり、ローカルでは合格と
-主張せず NOT_RUN と記録します。
+`.github/workflows/release.yml` は、`v*` に一致するタグがプッシュされると実行されます。
 
-## パッケージングとライセンスレビュー
+1. `validate` が、タグのコミットに対して `validation.yml` を呼び出します。この実行で、両方のパッケージをビルドし直します。
+2. `publish` は、`validate` が成功した場合にだけ実行されます。署名の前に、次の条件を要求します。
+   - タグのバージョンが `Makefile` の `VERSION` と一致する。
+   - そのタグの GitHub Release がドラフトとして存在する。
+   - そのドラフトに `lab-evidence.json` が添付されている。
+   - `make release-validation PROFILE=release` が合格し、レポートが `release` プロファイル、`release_ready: true`、変更のない作業ツリー、タグのコミットを示している。
+3. 続いて `publish` は、この実行でビルドした 2 つのパッケージを使って `scripts/release-artifacts.sh --sign` を実行します。スクリプトは、公開するファイルそのものに対して検査を繰り返し（`scripts/check-release-assets.py`）、SBOM とライセンスレビューを生成し、チェックサムを書き出して、すべてのファイルに署名します。
+4. `publish` は、アセットをドラフトにアップロードし、最新のリリースとして公開します。
 
-- `make deb` はビルド済み VPP プラグインと `packaging/debian/` のメタデータで Debian
-  パッケージを作成します。
-- `scripts/license-review.sh` と `docs/license-review.md` が依存ライセンスを記録します。
-  プロジェクト自体のライセンスファイルは保守担当者が別途選択する必要があります。
+パッケージはタグの実行でビルドし直すため、ラボの証拠を受け付けるのは、ビルドし直したパッケージの SHA-256 がラボで試験したパッケージと同じ場合だけです。パッケージが変わるコミットでは、ラボをやり直す必要があります。
+
+## CI の VPP リポジトリ
+
+FD.io は、VPP 26.10 のパッケージを Debian 12（`bookworm`）向けにだけ公開しています。そのため `vpp` ジョブは、Debian 12 と Debian 13 のどちらのコンテナでも、FD.io リポジトリの `bookworm` スイートを次の APT ソース行で使います。
+
+```text
+deb [trusted=yes] https://packagecloud.io/fdio/release/debian/ bookworm main
+```
+
+`[trusted=yes]` は、そのリポジトリに対する APT の署名検証を無効にします。APT は、公開元を確認せずにパッケージをインストールします。ワークフローのコメントによると、このオプションが必要なのは、Debian 13 がリポジトリのメタデータの SHA-1 署名を拒否するためです。許容できるのは、ジョブの終了後に破棄される CI コンテナの中だけです。ファイアウォールのホストでは、この行を使わないでください。運用者は[導入](install.ja.md)の手順で VPP をインストールします。
+
+公開するプラグインは、このコンテナの中で、この方法でインストールした `vpp-dev` のヘッダーを使ってコンパイルします。このダウンロードを保護しているのは HTTPS だけです。
+
+## リリースアセット
+
+アセットは `scripts/release-artifacts.sh` が組み立てます。
+
+```text
+scripts/release-artifacts.sh --artifacts-dir <dir> --version <version> [--report-dir <dir>] [--output-dir <dir>] [--sign]
+```
+
+`--report-dir` の既定値は `build/validation-report`、`--output-dir` の既定値は `release-assets` です。出力ディレクトリは、削除してから作り直します。
+
+| ファイル | 内容 |
+|---|---|
+| `arca-firewall_<version>-1.debian12_amd64.deb`、`arca-firewall_<version>-1.debian13_amd64.deb` | `vpp` ジョブがビルドしたパッケージ |
+| `validation-report.json`、`validation-report.xml`、`validation-report.md` | `release` プロファイルのレポート |
+| `lab-evidence.json` | レポートの算出に使ったラボ測定 |
+| `sbom.cdx.json` | パッケージに含まれるバイナリーの Go モジュールの CycloneDX 1.5 SBOM |
+| `sbom-terraform-provider.cdx.json` | Terraform プロバイダーの CycloneDX 1.5 SBOM |
+| `license-review.md` | [サードパーティライセンスのレビュー](license-review.ja.md) |
+| `SHA256SUMS` | 上の 9 ファイルの SHA-256 |
+| `release-manifest.json` | バージョンと、上の 9 ファイルの名前、サイズ、SHA-256 |
+| `<file>.sigstore.json` | Sigstore バンドル。上の 11 ファイルのそれぞれに 1 つ |
+
+`release-manifest.json` は `SHA256SUMS` の後に書き出すため、`SHA256SUMS` には含まれません。`SHA256SUMS` もマニフェストには含まれません。どちらにも署名するので、それぞれのバンドルで検証できます。
+
+`make release-artifacts` は、`dist/` のパッケージに対して、`--sign` を付けずにスクリプトを実行します。このローカルでの組み立ては、署名前の検査を省き、`lab-evidence.json` とバンドルを含みません。リリースではありません。
+
+## 署名
+
+`publish` ジョブは、Sigstore のキーレス署名で署名します。コマンドは `cosign sign-blob --yes --bundle <file>.sigstore.json <file>` です。署名鍵はリポジトリに保存しません。ジョブは `id-token: write` の権限で GitHub の OIDC トークンを取得し、Sigstore がそのトークンに対して短期間だけ有効な証明書を発行します。証明書には次の値が入ります。
+
+| 項目 | 値 |
+|---|---|
+| 証明書の識別子 | `https://github.com/akam1o/arca-firewall/.github/workflows/release.yml@refs/tags/v<version>` |
+| OIDC 発行者 | `https://token.actions.githubusercontent.com` |
+
+したがって署名は、そのファイルが、このリポジトリの `release.yml` によってそのタグに対して作成されたことを示します。`cosign verify-blob` のコマンドは[導入](install.ja.md)に記載しています。
+
+## リリースの手順
+
+1. `Makefile` の `VERSION` をリリースするバージョンに設定し、変更履歴を更新して、コミットをプッシュします。そのコミットの `Validation` ワークフローが成功するまで待ちます。
+2. その実行のアーティファクトをダウンロードして確認します。
+
+   ```sh
+   gh run download <run-id> -D build/evidence
+   make release-validation PROFILE=ci
+   ```
+
+3. [リリース判定](release-validation.ja.md)の手順に従い、`build/evidence` のパッケージを使って、Debian 12 と Debian 13 の VM でラボを実行します。ログを集約し、結果を確認します。
+
+   ```sh
+   python3 scripts/validation_profiles.py build/evidence build/lab
+   make release-validation PROFILE=release
+   ```
+
+4. タグ `v<version>` の GitHub Release をドラフトとして作成し、`build/evidence/lab-evidence.json` を添付します。
+5. 検証したコミットにタグ `v<version>` を付けてプッシュします。`release.yml` が検証、署名、公開を実行します。
+6. 公開されたリリースを、運用者と同じ手順で検証します。[導入](install.ja.md)を参照してください。
+
+リリースは、`publish` の最後の手順までドラフトのままです。それより前の手順が失敗した場合は、何も公開されません。
+
+## リリース判定試験の対象外
+
+- IPsec と WireGuard には、判定試験での通信確認がありません。
+- 通信中の NAT ポート枯渇は試験していません。
+- `commit confirmed` の期限切れと `rollback rescue` は、単体試験だけで確認しています。
+- 性能の合格基準は、毎秒 128,000 パケットを損失なく転送する試験だけです。これより高いレートは判定に含まれません。
+- `dhcp` の項目は、試験自身が開いたソケットを相手に合格します。実際のリンク上で動くデーモンの DHCP サービスは対象ではありません。
+- 物理 NIC は使いません（L5）。ラボの項目はすべて、仮想マシンと仮想インターフェースで実行します。
+- 168 時間の連続負荷試験（L6）はありません。1.0 の後に計画しています。
+- ラボ測定は、ラボを実行したメンテナーがアップロードします。ワークフローは、測定がタグのコミットとビルドし直したパッケージに対応していること、記録された結果に欠けがないことを確認しますが、どのように測定されたかまでは証明できません。
+- 署名と公開の手順は、タグに対する GitHub Actions の中でだけ実行されます。それ以外の場所で検査できるのは、`make release-validation-selftest` による署名なしのアセット組み立てだけです。
+
+各機能の対応状況は[機能対応表](feature-matrix.ja.md)を参照してください。
