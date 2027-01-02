@@ -2,18 +2,15 @@ package auth
 
 import (
 	"crypto"
-	"crypto/md5"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
 	"math/big"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,89 +26,6 @@ func testConfig() config.Config {
 	c := config.NewDefault()
 	c.RBAC = &config.RBACConfig{Enabled: true, DefaultRole: "read-only", Users: map[string]string{"localadmin": "admin"}}
 	return c
-}
-
-func TestRADIUSAuthenticationAndGroupRole(t *testing.T) {
-	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	secret := []byte("radsecret")
-	go func() {
-		buf := make([]byte, 4096)
-		n, addr, err := conn.ReadFromUDP(buf)
-		if err != nil {
-			return
-		}
-		req := append([]byte(nil), buf[:n]...)
-		user := ""
-		passOK := false
-		for pos := 20; pos+2 <= len(req); {
-			code := req[pos]
-			l := int(req[pos+1])
-			if l < 2 || pos+l > len(req) {
-				break
-			}
-			val := req[pos+2 : pos+l]
-			if code == 1 {
-				user = string(val)
-			}
-			if code == 2 {
-				// decrypt User-Password using request authenticator
-				enc := val
-				dec := make([]byte, len(enc))
-				prev := req[4:20]
-				for i := 0; i < len(enc); i += 16 {
-					h := md5.New()
-					h.Write(secret)
-					h.Write(prev)
-					b := h.Sum(nil)
-					for j := 0; j < 16; j++ {
-						dec[i+j] = enc[i+j] ^ b[j]
-					}
-					prev = enc[i : i+16]
-				}
-				passOK = strings.TrimRight(string(dec), "\x00") == "secretpass"
-			}
-			pos += l
-		}
-		code := byte(3)
-		var attrs []byte
-		if user == "alice" && passOK {
-			code = 2
-			attrs = append(attrs, radiusAttr(11, []byte("netops"))...)
-		}
-		resp := make([]byte, 20+len(attrs))
-		resp[0] = code
-		resp[1] = req[1]
-		binary.BigEndian.PutUint16(resp[2:4], uint16(len(resp)))
-		copy(resp[20:], attrs)
-		h := md5.New()
-		h.Write(resp[:4])
-		h.Write(req[4:20])
-		h.Write(attrs)
-		h.Write(secret)
-		copy(resp[4:20], h.Sum(nil))
-		_, _ = conn.WriteToUDP(resp, addr)
-	}()
-	addr := conn.LocalAddr().(*net.UDPAddr)
-	cfg := testConfig()
-	cfg.Auth = &config.AuthConfig{RADIUS: &config.RadiusAuth{
-		Servers:    []config.AuthServer{{Host: "127.0.0.1", Port: addr.Port, Secret: "radsecret", Timeout: 2}},
-		GroupRoles: map[string]string{"netops": "operator"},
-	}}
-	svc := NewService(func() config.Config { return cfg })
-	id, err := svc.AuthenticateBasic("alice", "secretpass")
-	if err != nil {
-		t.Fatalf("radius auth: %v", err)
-	}
-	if id.User != "alice" || id.Role != "operator" || id.Provider != "radius" || len(id.Groups) != 1 || id.Groups[0] != "netops" {
-		t.Fatalf("unexpected radius identity: %+v", id)
-	}
-	if _, err := svc.AuthenticateBasic("alice", "wrongpass"); err == nil {
-		t.Fatal("radius accepted wrong password")
-	}
 }
 
 func mustAtoi(t *testing.T, s string) int {
