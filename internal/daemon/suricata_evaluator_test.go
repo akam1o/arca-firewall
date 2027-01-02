@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/akam1o/arca-firewall/internal/suricata"
 )
@@ -39,7 +38,7 @@ func TestCommitCheckDetectsMissingEvaluatorAndCommandVerdicts(t *testing.T) {
 		"set suricata eve-log /var/log/suricata/eve.json",
 		"set suricata mode inline",
 		"set suricata failure-policy drop",
-		"set suricata inspection-timeout 100",
+		"set suricata inspection-timeout 60000",
 		"set suricata verdict-socket " + filepath.Join(dir, "v.sock"),
 		"set security policies from-zone trust to-zone untrust policy allow-web match protocol tcp destination-port 443",
 		"set security policies from-zone trust to-zone untrust policy allow-web then permit inspect",
@@ -95,7 +94,19 @@ func TestCommitCheckDetectsMissingEvaluatorAndCommandVerdicts(t *testing.T) {
 		t.Fatalf("show suricata evaluator: %q %v", out, err)
 	}
 	// Command timeout applies failure-policy drop and increments timeout counter.
-	writeVerdictScript(t, dir, "exec sleep 2")
+	// The helper never answers and its sleep child holds the output pipe, so
+	// verdictClient only gets a reply before its own deadline if the
+	// inspection timeout is enforced.
+	writeVerdictScript(t, dir, "sleep 3600")
+	commitInspectionTimeout := func(cmds ...string) {
+		t.Helper()
+		for _, cmd := range append(cmds, "set suricata inspection-timeout 50", "commit") {
+			if _, err := e.Execute(cmd, "configure"); err != nil {
+				t.Fatalf("%s: %v", cmd, err)
+			}
+		}
+	}
+	commitInspectionTimeout()
 	if got := verdictClient(t, sock, req); got != "DROP\n" {
 		t.Fatalf("command timeout drop policy verdict: %q", got)
 	}
@@ -104,19 +115,12 @@ func TestCommitCheckDetectsMissingEvaluatorAndCommandVerdicts(t *testing.T) {
 		t.Fatalf("timeout counters:\n%s\n%v", out, err)
 	}
 	// failure-policy pass allows on command timeout.
-	for _, cmd := range []string{"set suricata failure-policy pass", "set suricata inspection-timeout 50"} {
-		if _, err := e.Execute(cmd, "configure"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := e.Execute("commit", "configure"); err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
+	commitInspectionTimeout("set suricata failure-policy pass")
 	if got := verdictClient(t, sock, req); got != "ALLOW\n" {
 		t.Fatalf("command timeout pass policy verdict: %q", got)
 	}
-	if time.Since(start) > 2*time.Second {
-		t.Fatal("verdict command timeout was not enforced")
+	out, err = e.Execute("show security suricata", "operational")
+	if err != nil || !strings.Contains(out, "requests=4 allow=2 drop=2 failures=2 timeouts=2") {
+		t.Fatalf("timeout counters:\n%s\n%v", out, err)
 	}
 }

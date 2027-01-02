@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -90,6 +92,10 @@ func FormatVerdictRequest(req VerdictRequest) string {
 		req.FromZone, req.ToZone, req.Rule)
 }
 
+// verdictCommandWaitDelay is how long Evaluate waits for the output pipe after
+// the helper has exited or has been killed.
+const verdictCommandWaitDelay = 100 * time.Millisecond
+
 // CommandEvaluator runs an external synchronous verdict helper. The helper
 // receives the request as JSON on stdin and prints allow/pass or drop/deny.
 type CommandEvaluator struct {
@@ -107,7 +113,23 @@ func (c CommandEvaluator) Evaluate(ctx context.Context, req VerdictRequest) (Ver
 	}
 	cmd := exec.CommandContext(ctx, c.Path)
 	cmd.Stdin = strings.NewReader(string(payload) + "\n")
+	// The helper runs in its own process group so that the deadline kills
+	// its children too; a surviving child would keep the output pipe open
+	// and hold Output past the deadline. WaitDelay bounds the wait for a
+	// descendant that left the group.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err == nil {
+			return nil
+		}
+		return cmd.Process.Kill()
+	}
+	cmd.WaitDelay = verdictCommandWaitDelay
 	out, err := cmd.Output()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// The helper exited successfully; only a descendant still held the pipe.
+		err = nil
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()

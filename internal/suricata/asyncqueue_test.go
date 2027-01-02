@@ -15,9 +15,16 @@ func (f funcEvaluator) Evaluate(ctx context.Context, req VerdictRequest) (Verdic
 	return f(ctx, req)
 }
 
+// waitForTimeout only bounds how long a broken implementation can stall a
+// test; passing tests never wait this long.
+const waitForTimeout = 30 * time.Second
+
+// fixedClock keeps cached verdicts from expiring while a test polls.
+func fixedClock() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
+
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(waitForTimeout)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return
@@ -46,19 +53,19 @@ func TestAsyncVerdictQueueDelayOutageSaturationAndCache(t *testing.T) {
 			return "", ctx.Err()
 		}
 	})
-	q := NewAsyncVerdictQueue(1, 2*time.Second, true, eval)
+	q := NewAsyncVerdictQueue(1, time.Minute, true, eval)
 	defer q.Close()
+	q.SetClock(fixedClock)
 	release := sync.OnceFunc(func() { close(block) })
 	defer release()
-	// Delay: Submit returns immediately pending and never blocks.
-	start := time.Now()
+	// Delay: Submit returns pending while the evaluator is still blocked.
 	v, state := q.Submit(req1)
-	if v != VerdictPending || state != VerdictStatePending || time.Since(start) > 50*time.Millisecond {
-		t.Fatalf("delayed submit: %s %s in %v", v, state, time.Since(start))
+	if v != VerdictPending || state != VerdictStatePending {
+		t.Fatalf("delayed submit: %s %s", v, state)
 	}
 	select {
 	case <-started:
-	case <-time.After(time.Second):
+	case <-time.After(waitForTimeout):
 		t.Fatal("evaluation did not start")
 	}
 	if v, state := q.Submit(req1); v != VerdictPending || state != VerdictStatePending {
@@ -84,8 +91,9 @@ func TestAsyncVerdictQueueDelayOutageSaturationAndCache(t *testing.T) {
 	failEval := funcEvaluator(func(ctx context.Context, req VerdictRequest) (Verdict, error) {
 		return "", errors.New("outage")
 	})
-	q2 := NewAsyncVerdictQueue(4, 50*time.Millisecond, false, failEval)
+	q2 := NewAsyncVerdictQueue(4, time.Minute, false, failEval)
 	defer q2.Close()
+	q2.SetClock(fixedClock)
 	if _, state := q2.Submit(req1); state != VerdictStatePending {
 		t.Fatalf("outage submit: %s", state)
 	}
@@ -93,8 +101,9 @@ func TestAsyncVerdictQueueDelayOutageSaturationAndCache(t *testing.T) {
 		v, st := q2.Submit(req1)
 		return st == VerdictStateReady && v == VerdictAllow
 	})
+	// One allow for the failed evaluation and one for every cache hit.
 	st := q2.Stats()
-	if st.Failures != 1 || st.Allows < 2 {
+	if st.Submitted != 1 || st.Failures != 1 || st.Timeouts != 0 || st.CacheHits == 0 || st.Allows != st.CacheHits+1 || st.Drops != 0 {
 		t.Fatalf("outage stats: %+v", st)
 	}
 	// Timeout with failure-policy drop.
@@ -104,6 +113,7 @@ func TestAsyncVerdictQueueDelayOutageSaturationAndCache(t *testing.T) {
 	})
 	q3 := NewAsyncVerdictQueue(4, 20*time.Millisecond, true, timeoutEval)
 	defer q3.Close()
+	q3.SetClock(fixedClock)
 	q3.Submit(req1)
 	waitFor(t, func() bool {
 		v, st := q3.Submit(req1)
@@ -152,11 +162,12 @@ func TestAsyncVerdictQueueParallelWorkersDuplicateSuppressionAndStartupFailure(t
 		mu.Unlock()
 		return VerdictAllow, nil
 	})
-	q := NewAsyncVerdictQueueWithWorkers(8, 4, 500*time.Millisecond, false, eval)
+	q := NewAsyncVerdictQueueWithWorkers(8, 4, time.Minute, false, eval)
 	defer q.Close()
+	q.SetClock(fixedClock)
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
-	// Submit 4 distinct flows; at least two workers should run concurrently.
+	// Submit 4 distinct flows; all four workers hold one while none is released.
 	for i := 0; i < 4; i++ {
 		r := req
 		r.SrcPort = 41000 + i
@@ -164,11 +175,11 @@ func TestAsyncVerdictQueueParallelWorkersDuplicateSuppressionAndStartupFailure(t
 			t.Fatalf("parallel submit %d: %s %s", i, v, st)
 		}
 	}
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 4; i++ {
 		select {
 		case <-started:
-		case <-time.After(time.Second):
-			t.Fatal("multiple verdict workers did not start concurrently")
+		case <-time.After(waitForTimeout):
+			t.Fatalf("only %d of 4 verdict workers evaluate concurrently", i)
 		}
 	}
 	// Duplicate submissions for one pending flow are suppressed.
@@ -200,10 +211,9 @@ func TestAsyncVerdictQueueParallelWorkersDuplicateSuppressionAndStartupFailure(t
 	// Worker startup failure: no workers running; Submit never blocks and saturates into failure policy.
 	qfail := NewAsyncVerdictQueueWithWorkers(1, 0, 50*time.Millisecond, true, eval)
 	defer qfail.Close()
-	start := time.Now()
 	v, st := qfail.Submit(req)
-	if v != VerdictPending || st != VerdictStatePending || time.Since(start) > 50*time.Millisecond {
-		t.Fatalf("zero-worker first submit: %s %s %v", v, st, time.Since(start))
+	if v != VerdictPending || st != VerdictStatePending {
+		t.Fatalf("zero-worker first submit: %s %s", v, st)
 	}
 	v, st = qfail.Submit(req)
 	if v != VerdictPending || st != VerdictStatePending {
