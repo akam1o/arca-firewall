@@ -10,23 +10,25 @@ jobs:
   go:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - run: make release-validation-selftest
       - run: make release-validation
-      - run: |
-          go test -race ./...
+      - name: Race-test every package and judge each test
+        run: |
+          python3 scripts/go-test-report.py --profile ci \
+            --summary build/validation-report/go-race.json -- -count=1 -race ./...
           echo "$GITHUB_SHA" >build/validation-report/race.sha
       - run: bash scripts/license-review.sh
       - run: bash scripts/generate-sbom.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: development-report
           path: build/validation-report/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: release-metadata
@@ -37,46 +39,38 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        debian: [bookworm, trixie]
-    container: debian:${{ matrix.debian }}
+        include:
+          - debian: bookworm
+            image: debian:bookworm@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6
+          - debian: trixie
+            image: debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+    container: ${{ matrix.image }}
     defaults:
       run:
         shell: bash
+    env:
+      # Primary fingerprint of the packagecloud key that signs the FD.io release
+      # repository. scripts/ci-install-vpp.sh refuses any other key.
+      FDIO_KEY_FINGERPRINT: 59A8E0DB0B611CA471C9FBDE9E9FE7A46C37F7CD
+      # A release package must ship the project licence; other builds may not have one yet.
+      REQUIRE_LICENSE: ${{ github.ref_type == 'tag' && '1' || '0' }}
     steps:
-      - name: Install VPP 26.10 and build tools
-        shell: bash
+      - name: Install build tools
         run: |
           set -euo pipefail
           export DEBIAN_FRONTEND=noninteractive
           apt-get update
-          apt-get install -y git ca-certificates curl build-essential python3-ply dpkg-dev procps
-          # Unprivileged CI containers cannot apply sysctl settings; the VPP
-          # postinst applies /etc/sysctl.d/80-vpp.conf and would abort without
-          # this stub. VPP is run with a small heap in the smoke test.
-          for s in /usr/sbin/sysctl /sbin/sysctl; do
-            [ -e "$s" ] || continue
-            [ -e "$s.real" ] || mv "$s" "$s.real"
-            printf '#!/bin/sh\nexit 0\n' >"$s"
-            chmod +x "$s"
-          done
-          # FD.io publishes the VPP 26.10 packages for Debian 12 (bookworm) and the
-          # repository metadata uses a SHA-1 legacy signature rejected by Debian 13
-          # sqv. Use the bookworm suite in this disposable CI container with
-          # trusted=yes so both Debian 12 and 13 matrices can install VPP 26.10.
-          echo "deb [trusted=yes] https://packagecloud.io/fdio/release/debian/ bookworm main" >/etc/apt/sources.list.d/fdio.list
-          apt-get update
-          apt-get install -y {vpp,vpp-dev,libvppinfra,libvppinfra-dev,vpp-plugin-core,vpp-crypto-engines}=26.10-release
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+          apt-get install -y git ca-certificates curl build-essential cmake python3-ply dpkg-dev procps
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install the pinned VPP 26.10 packages
+        run: bash scripts/ci-install-vpp.sh
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
-      - name: Generate API and compile the plugin
+      - name: Build the plugin and the binary API probe
         run: |
-          mkdir -p build/vpp-plugin
-          vppapigen --input vpp-plugin/arca_fw.api --outputdir build/vpp-plugin C >build/vpp-plugin/arca_fw.api.h
-          vppapigen --input vpp-plugin/arca_fw.api --outputdir build/vpp-plugin JSON >build/vpp-plugin/arca_fw.api.json
-          cc -O2 -fPIC -shared -DARCA_FW_HAVE_GENERATED_API=1 -Ibuild/vpp-plugin \
-            vpp-plugin/arca_fw.c vpp-plugin/arca_fw_api_handlers.c -o build/arca_fw_plugin.so
+          set -euo pipefail
+          bash scripts/build-plugin.sh
           bash scripts/build-vpp-probe.sh
       - name: Build, install and smoke-test candidate package
         run: |
@@ -96,7 +90,7 @@ jobs:
           bash scripts/vpp-api-smoke.sh
           sha256sum dist/*.deb >dist/SHA256SUMS
           echo "$GITHUB_SHA" >dist/installed.sha
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: candidate-${{ matrix.debian }}
@@ -105,12 +99,12 @@ jobs:
     needs: [go, vpp]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: build/evidence
       - run: make release-validation PROFILE=ci
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: validation-report

@@ -9,7 +9,7 @@ jobs:
   version:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Require the tag to match the VERSION file
         run: bash scripts/check-version.sh "$GITHUB_REF_NAME"
   validate:
@@ -22,8 +22,8 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: build/evidence
       - name: Require matching CI and lab measurements before signing
@@ -33,16 +33,16 @@ jobs:
           set -euo pipefail
           VERSION="$(bash scripts/check-version.sh "$GITHUB_REF_NAME")"
           gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft | grep -qx true
-          gh release download "$GITHUB_REF_NAME" --pattern lab-evidence.json --dir build/evidence
+          gh release download "$GITHUB_REF_NAME" --pattern lab-evidence.json --pattern lab-logs.tar.gz --dir build/evidence
           make release-validation PROFILE=release
           jq -e --arg version "$VERSION" --arg sha "$GITHUB_SHA" '
             .version == $version and .checks_passed == true and .profile == "release" and
             .release_ready == true and .environment.git_dirty == false and .environment.git_commit == $sha
           ' build/validation-report/validation-report.json
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
       - name: Assemble, checksum, SBOM and sign release assets
         run: |
           set -euo pipefail
@@ -50,7 +50,7 @@ jobs:
           mkdir -p release-input
           cp "build/evidence/candidate-bookworm/arca-firewall_${VERSION}-1.debian12_amd64.deb" release-input/
           cp "build/evidence/candidate-trixie/arca-firewall_${VERSION}-1.debian13_amd64.deb" release-input/
-          cp build/evidence/lab-evidence.json build/validation-report/
+          cp build/evidence/lab-evidence.json build/evidence/lab-logs.tar.gz build/validation-report/
           bash scripts/release-artifacts.sh \
             --artifacts-dir release-input \
             --version "$VERSION" \
