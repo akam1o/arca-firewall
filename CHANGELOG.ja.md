@@ -72,6 +72,8 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 - ヘルパーの子プロセスが出力パイプを開いたままでも、Suricata の `verdict-command` の期限を適用するようにしました。
 - HA の昇格時に、存在しないボンドを `create bond mode lacp id <n>` で作成して設定どおりの名前を付け、`passive` のボンドにはメンバーを passive で追加するようにしました。従来は、VPP に存在しないモードを指定する `create bond mode active` を送っていました。VPP 上では実行していません（L3 は `NOT_RUN`）。
 - パッケージのデーモンユニットが、フロートレースファイルの置き場所である `/var/log/arca-firewall`（モード 0750）を作成するようにしました。
+- `url` を変更した脅威フィードで、新しい URL からの最初の取得に失敗したときに、以前の URL のエントリを再び適用しないようにしました。
+- `show security flow traceoptions` は、書き込めないトレースファイルを `file-error` として表示するようにしました。`show security pki` の `reload-error` と `vpn-error` は、次に再読み込みまたは再接続に成功すると消えるようにしました。
 - `show ... | display json` と `| display xml` で、同じ行の `match`、`except`、`count` のフィルターを無視せずに適用するようにしました。項目のない一覧は、JSON で `null` ではなく `[]` になります。
 - `set security policies ... policy <name> match ... then ...` を 1 行で入力できるようにしました。また、エラーになったポリシーの `set` が、`match` の部分だけを持つポリシーを候補設定に残さないようにしました。
 - VPP プラグイン: ポリシーベースルーティングは、テーブルの FIB インデックスで転送先を選び、テーブルが存在しない場合はパケットを破棄するようにしました。

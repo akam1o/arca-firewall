@@ -94,3 +94,40 @@ func TestFlowTraceOptionsAndDropStatistics(t *testing.T) {
 		}
 	}
 }
+
+func TestFlowTraceReportsAFileItCannotWrite(t *testing.T) {
+	dir := t.TempDir()
+	traceFile := filepath.Join(dir, "flow-trace.log")
+	defer func(dirs []string) { config.TraceFileDirs = dirs }(config.TraceFileDirs)
+	config.TraceFileDirs = []string{dir}
+	e, _ := newTestEngine(t, &fakeDP{})
+	e.Logger = log.New(io.Discard, "", 0)
+	if _, err := e.Execute("set security flow traceoptions file "+traceFile+" records 4 duration 10 max-size 1024", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(traceFile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	e.RecordFlowTrace("session start source=192.0.2.10 destination=198.51.100.10")
+	out, err := e.Execute("show security flow traceoptions", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "records=1") || !strings.Contains(out, "file-error: ") {
+		t.Fatalf("a trace file that cannot be written must be reported:\n%s", out)
+	}
+	if err := os.Remove(traceFile); err != nil {
+		t.Fatal(err)
+	}
+	e.RecordFlowTrace("session start source=192.0.2.11 destination=198.51.100.10")
+	out, err = e.Execute("show security flow traceoptions", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "records=2") || strings.Contains(out, "file-error") {
+		t.Fatalf("the error must clear after a successful write:\n%s", out)
+	}
+}

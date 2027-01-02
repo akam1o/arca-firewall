@@ -19,6 +19,7 @@ type flowTracer struct {
 	lines     []string
 	bytes     int
 	truncated bool
+	writeErr  string
 }
 
 func newFlowTracer(cfg config.FlowTraceOptions, now time.Time) *flowTracer {
@@ -55,7 +56,10 @@ func (t *flowTracer) record(line string, now time.Time) bool {
 	t.lines = append(t.lines, rec)
 	t.bytes += len(rec)
 	if t.cfg.File != "" {
-		_ = os.WriteFile(t.cfg.File, []byte(strings.Join(t.lines, "")), 0600)
+		t.writeErr = ""
+		if err := os.WriteFile(t.cfg.File, []byte(strings.Join(t.lines, "")), 0600); err != nil {
+			t.writeErr = err.Error()
+		}
 	}
 	return true
 }
@@ -108,6 +112,9 @@ func (e *Engine) showFlowTraceOptionsLocked() (string, error) {
 		truncated = e.flowTrace.truncated
 	}
 	fmt.Fprintf(&b, "  captured: records=%d bytes=%d truncated=%v\n", records, bytes, truncated)
+	if e.flowTrace != nil && e.flowTrace.writeErr != "" {
+		fmt.Fprintf(&b, "  file-error: %s\n", e.flowTrace.writeErr)
+	}
 	if e.flowTrace != nil && len(e.flowTrace.lines) > 0 {
 		b.WriteString(strings.Join(e.flowTrace.lines, ""))
 	}

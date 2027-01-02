@@ -102,6 +102,9 @@ func (e *Engine) reloadPKIServicesLocked(service string, cfg config.Config) {
 			e.Logger.Printf("pki reload %s: %v", r.name, err)
 			continue
 		}
+		if strings.HasPrefix(e.PKIReloadError, r.name+": ") {
+			e.PKIReloadError = ""
+		}
 		e.PKIReloads++
 		e.Logger.Printf("pki reload %s complete", r.name)
 	}
@@ -121,6 +124,7 @@ func (e *Engine) reconnectPKIVPNLocked(cfg config.Config) {
 		e.Logger.Printf("pki VPN reconnect failed: %v", err)
 		return
 	}
+	e.PKIVPNError = ""
 	e.PKIVPNReconnects++
 	e.Logger.Printf("pki VPN reconnect complete")
 }

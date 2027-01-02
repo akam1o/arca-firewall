@@ -83,8 +83,9 @@ your own networks blocks that traffic, so use only sources you trust.
   the stored entries are applied at once, and the next fetch happens when the
   interval has passed since the last attempt.
 - When the `url` of a feed changes, its entries are withdrawn and the new URL
-  is fetched at once. If that fetch fails, the entries obtained from the
-  previous URL are applied again until a fetch succeeds.
+  is fetched at once. The entries obtained from the previous URL are
+  discarded, also when that fetch fails, so the feed blocks nothing until a
+  fetch from the new URL succeeds.
 - Deleting a feed stops its entries from being applied. Its record remains in
   the state file, and the entries are applied again if a feed with the same
   name and URL is configured later.

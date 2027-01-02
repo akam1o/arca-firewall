@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log"
 	"math/big"
@@ -247,5 +248,44 @@ func TestDaemonPKIValidationAlertsRenewalAndVPNReconnect(t *testing.T) {
 	}
 	if out, err := e.Execute("commit check", "configure"); err == nil || !strings.Contains(err.Error(), "pki validation failed") || !strings.Contains(err.Error(), "revoked") {
 		t.Fatalf("commit check should reject revoked cert: %q %v", out, err)
+	}
+}
+
+func TestPKIReloadAndReconnectErrorsClearOnSuccess(t *testing.T) {
+	e, _ := newTestEngine(t, &fakeDP{})
+	e.Logger = log.New(io.Discard, "", 0)
+	fail := true
+	failing := func(msg string) error {
+		if fail {
+			return errors.New(msg)
+		}
+		return nil
+	}
+	e.AddPKIReloader("web", func() error { return failing("web down") })
+	e.AddPKIReloader("rest", func() error { return nil })
+	e.PKIVPNReconnect = func(config.Config) error { return failing("vpn down") }
+	cfg := config.NewDefault()
+
+	e.mu.Lock()
+	e.reloadPKIServicesLocked("management", cfg)
+	e.reconnectPKIVPNLocked(cfg)
+	e.mu.Unlock()
+	if e.PKIReloadError != "web: web down" || e.PKIVPNError != "vpn down" {
+		t.Fatalf("errors after failure: reload=%q vpn=%q", e.PKIReloadError, e.PKIVPNError)
+	}
+
+	fail = false
+	e.mu.Lock()
+	e.reloadPKIServicesLocked("rest", cfg)
+	e.mu.Unlock()
+	if e.PKIReloadError != "web: web down" {
+		t.Fatalf("a reload of another service cleared the error: %q", e.PKIReloadError)
+	}
+	e.mu.Lock()
+	e.reloadPKIServicesLocked("web", cfg)
+	e.reconnectPKIVPNLocked(cfg)
+	e.mu.Unlock()
+	if e.PKIReloadError != "" || e.PKIVPNError != "" {
+		t.Fatalf("errors after success: reload=%q vpn=%q", e.PKIReloadError, e.PKIVPNError)
 	}
 }

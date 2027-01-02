@@ -246,6 +246,11 @@ func (e *Engine) PollThreatFeeds() {
 			st = &ThreatFeedState{}
 			e.ThreatFeeds[res.name] = st
 		}
+		if st.URL != "" && st.URL != res.url {
+			// The entries came from the previous URL.
+			st.Entries = nil
+			st.UpdatedAt = time.Time{}
+		}
 		st.URL = res.url
 		st.LastAttempt = now
 		changed = true

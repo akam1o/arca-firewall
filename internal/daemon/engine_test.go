@@ -1653,6 +1653,42 @@ func TestSuricataIDSvsIPSAndInspectionFailurePolicy(t *testing.T) {
 	}
 }
 
+func TestThreatFeedDropsEntriesOfThePreviousURL(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	e.Logger = log.New(io.Discard, "", 0)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	e.Now = func() time.Time { return now }
+	e.FeedFetch = func(url string) ([]byte, error) {
+		if url == "https://example.invalid/old.txt" {
+			return []byte("192.0.2.10\n"), nil
+		}
+		return nil, errors.New("injected feed failure")
+	}
+	for _, cmd := range []string{"set security threat-feed badhosts url https://example.invalid/old.txt interval 60", "commit"} {
+		if _, err := e.Execute(cmd, "configure"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.PollThreatFeeds()
+	if strings.Join(dp.blocked, ",") != "192.0.2.10" {
+		t.Fatalf("blocked after first update: %v", dp.blocked)
+	}
+	for _, cmd := range []string{"set security threat-feed badhosts url https://example.invalid/new.txt interval 60", "commit"} {
+		if _, err := e.Execute(cmd, "configure"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.PollThreatFeeds()
+	if len(dp.blocked) != 0 {
+		t.Fatalf("entries of the previous URL must not stay under the new one: %v", dp.blocked)
+	}
+	out, err := e.Execute("show security threat-feed", "operational")
+	if err != nil || !strings.Contains(out, "https://example.invalid/new.txt") || !strings.Contains(out, "injected feed failure") {
+		t.Fatalf("show threat-feed: %q %v", out, err)
+	}
+}
+
 func TestThreatFeedRetainsLastGoodAndPersists(t *testing.T) {
 	dp := &fakeDP{}
 	e, _ := newTestEngine(t, dp)
