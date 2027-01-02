@@ -10,7 +10,7 @@ EnvironmentFile=-/etc/arca-firewall/vpp.env
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/lib/arca-firewall/vpp-ifaces.sh
-TimeoutStartSec=30
+TimeoutStartSec=60
 
 [Install]
 WantedBy=multi-user.target

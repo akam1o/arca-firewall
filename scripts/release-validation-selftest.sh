@@ -25,6 +25,7 @@ grep -q 'NOT READY' "$TMP/validation-report.md"
 grep -q 'self-test-mandatory-skip' "$TMP/validation-report.md"
 echo "PASS: release-validation self-test blocks on skipped/failed mandatory checks"
 python3 "$ROOT/scripts/test-validation-profiles.py"
+bash "$ROOT/scripts/test-vpp-ifaces.sh"
 python3 - "$ROOT/scripts/check-ips-delivery.py" <<'PY'
 import itertools, runpy, sys
 check = runpy.run_path(sys.argv[1])["check"]
