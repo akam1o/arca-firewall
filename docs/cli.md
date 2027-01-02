@@ -1,36 +1,48 @@
-# Junos SRX-style CLI (v0.13)
+# CLI
 
 English | [日本語](cli.ja.md)
 
-v0.13 adds a hierarchical configuration workflow modeled on Junos SRX. v0.13.1
-refines hierarchy navigation, scoped display, configuration loading,
-abbreviations, `commit and-quit` and output filters. v0.14 adds global named
-addresses, DNS names, address sets, schedules, built-in applications, policy
-metadata/log flags and policy diagnostics; see [policies.md](policies.md).
-v0.26.1 introduces a shared hierarchy schema that drives navigation,
-completion, `?`, abbreviations and scoped rendering for every configuration
-hierarchy. v0.27 adds integrated interface management using arca-router's
-`interfaces … unit … family …` syntax (see [network.md](network.md)).
-v0.27.1 adds NAT rule-set, security screen and host-inbound-traffic hierarchies
-(see [nat.md](nat.md), [dos.md](dos.md), [management.md](management.md)). v0.28
-adds the routing hierarchy shared with arca-router (`routing-options`,
-`protocols`, `policy-options`, `routing-instances`; see
-[routing.md](routing.md)) plus `show route` and `show bgp summary`. v0.28.1 adds
-separate `security ike` and `security ipsec` proposal/policy/gateway/vpn
-hierarchies and `show security ike` (see [ipsec.md](ipsec.md)). The existing
-v0.36 adds `security nat64`, `security nptv6` and `security cgnat`
-hierarchies plus `show security nat64|nptv6|cgnat` (see [nat64.md](nat64.md)).
-v0.37 adds `suricata mode inline`, synchronous verdict settings and policy
-`then inspect` (see [suricata.md](suricata.md)). v0.38 adds `commit check detail`
-for policy change impact analysis (test flows, active sessions and management
-access).
-The existing short-form commands remain available as compatibility aliases.
+`arcafwctl` is the command-line interface of arca-firewall. Its workflow
+follows Junos SRX: you edit a candidate configuration with `set` and `delete`
+in a hierarchy, apply it with `commit`, and inspect the running system with
+`show` commands. [Differences from Junos SRX](#differences-from-junos-srx)
+lists where the behaviour is not the same, and the
+[CLI comparison](cli-comparison.md) maps common tasks to Junos SRX commands.
+
+## Running the CLI
+
+`arcafwctl` talks to the daemon over the Unix socket
+`/run/arca-firewall/arcafw.sock`. In the packaged installation only root can
+open it.
+
+```sh
+sudo arcafwctl
+sudo arcafwctl show security policies
+sudo arcafwctl 'show security policies | match allow'
+sudo arcafwctl -c 'configure; set system hostname fw1; commit'
+sudo arcafwctl save /root/config.set
+```
+
+- Without arguments, `arcafwctl` opens an interactive session. `arcafwctl
+  configure` opens it in configuration mode.
+- With arguments, it joins them into one command, runs it and exits. Quote the
+  command when it contains a `|`, otherwise the shell interprets the pipe.
+- `-c` runs several commands, separated by semicolons, in one session. It does
+  not stop at the first error: the remaining commands still run, and the exit
+  status is 1 if any command failed. In a script, run `commit check` before
+  `commit`, or check each step separately.
+- `save <file>` writes the configuration in operation as set commands with
+  secrets masked, in a file with mode `0600`. `save -` writes to standard
+  output. In configuration mode it saves the candidate instead. `backup` and
+  `restore` are described in [operations](operations.md#backup-and-restore).
+- `--user <name>` sets the name used for RBAC and the audit log; the default is
+  `$USER`. `--socket <path>` selects another socket. `--version` prints the
+  client version.
 
 ## Interactive mode
 
 `arcafwctl` starts in operational mode (`arca-fw>`). Enter configuration mode
-with `configure` (`arca-fw#`). The configuration hierarchy can be navigated
-with:
+with `configure` (`arca-fw#`) and move through the hierarchy:
 
 ```
 arca-fw# edit security zones
@@ -47,31 +59,27 @@ arca-fw# exit
 ```
 
 - The current `[edit ...]` context is printed on the line above the prompt.
-- `edit <path>` enters any hierarchy path (relative paths are appended to the
-  current context; absolute paths are accepted). The same schema validates and
-  resolves abbreviations for `system`, `management`, `telemetry`, `routing`,
-  `interfaces`, `vrf`, `applications`, `suricata`, `security` zones, policies,
-  address books, schedules, NAT, IPsec, flow and threat feeds.
-- `up` removes one logical level including its name: from
-  `security zones security-zone trust` it returns to `security zones`, from
-  `security policies from-zone trust to-zone untrust policy allow-web` it
-  returns to the zone pair, and from `routing bgp neighbor 192.0.2.2` it
-  returns to `routing bgp`. `top` returns to the top of configuration mode.
-- Inside a context, `set`/`delete`/`activate`/`deactivate`/`insert`/`rename`
-  are relative to that context. For example, in
+- `edit <path>` enters a hierarchy path. A relative path is appended to the
+  current context; a path from the top is also accepted.
+- `up` leaves one logical level including its name: from
+  `security zones security-zone trust` it returns to `security zones`, and from
+  `security policies from-zone trust to-zone untrust policy allow-web` to the
+  zone pair. `top` returns to the top.
+- Inside a context, `set`, `delete`, `activate`, `deactivate`, `insert` and
+  `rename` are relative to it. In
   `edit security policies from-zone trust to-zone untrust policy allow-web`,
-  `set match protocol tcp` is equivalent to the full top-level command; in
-  `edit interfaces host-eth1`, `set zone trust` is equivalent to
-  `set interfaces host-eth1 zone trust`; and in
-  `edit security nat snat snat1`, `set destination-port 8443` updates only
-  that field.
-- Tab completes commands, keywords and configured values (zones, interfaces,
-  address books, named addresses, address sets, applications, application sets,
-  schedules, policies, VRFs, NAT pools, IPsec profiles, threat feeds, BGP
-  neighbors, RBAC users). `?` lists the candidates and descriptions for the
-  current position.
-- Up/Down recall history; Left/Right, Home/End, Backspace/Delete and
-  Ctrl-A/E/K/U/W edit the current line.
+  `set match protocol tcp` is the same as the full command from the top.
+- Tab completes commands, keywords and configured names such as zones,
+  interfaces, addresses, applications and policies. `?` lists the candidates
+  for the current position with a short description.
+- Keywords can be abbreviated as long as the abbreviation is unambiguous. An
+  ambiguous abbreviation is rejected.
+- Up and Down recall history. Left, Right, Home, End, Backspace, Delete and
+  Ctrl-A, Ctrl-E, Ctrl-K, Ctrl-U and Ctrl-W edit the line.
+- `run <show command>` runs an operational command from configuration mode.
+- `help` prints the list of commands.
+- `exit` leaves configuration mode and releases the configuration lock. In
+  operational mode, `exit` or `quit` ends the session.
 
 ## Configuration hierarchy
 
@@ -114,7 +122,6 @@ set security nptv6 binding <name> interface <iface> internal <ipv6-prefix> exter
 delete security nptv6 binding <name>
 set security cgnat rule <name> inside-prefix <ipv4-cidr> outside-pool <ip4-start>[-<ip4-end>] block-size <n> [from-zone <zone>] [to-zone <zone>]
 delete security cgnat rule <name>
-show security nat64 | nptv6 | cgnat
 set security screen ids-option <name> <tcp|icmp|udp|ip> <option> ...
 set security zones security-zone <zone> screen <profile>
 set security zones security-zone <zone> host-inbound-traffic system-services <service>... | protocols <protocol>...
@@ -173,10 +180,8 @@ set routing-instances <name> instance-type vrf | route-distinguisher <rd> | vrf-
 set suricata enabled <true|false> | eve-log <path> | block-alerts <true|false> | block-timeout <seconds> | mode <ids|ips|inline> | failure-policy <pass|drop> | inspection-timeout <ms> | verdict-socket <path> | verdict-command <path>
 ```
 
-Every hierarchy supports the same `edit` / `up` / `top`, relative `set` /
-`delete`, scoped `show` and `show | display set`, completion and unambiguous
-abbreviations. Rendering and scoped display use the same hierarchy definitions
-as command parsing. For example:
+Every hierarchy supports `edit`, `up` and `top`, relative `set` and `delete`,
+scoped `show` and `show | display set`, completion and abbreviations:
 
 ```
 arca-fw# edit protocols bgp group EBGP neighbor 192.0.2.2
@@ -193,82 +198,47 @@ set address 198.51.100.11
 arca-fw# top
 ```
 
-For interfaces, zone assignments are rendered under
-`security zones security-zone <zone> interfaces <iface>` by
-`show configuration | display set`; the scoped output in
-`edit interfaces <iface>` emits the equivalent relative `set zone <zone>`
-command so it can be reapplied at that level.
+Notes on policies:
 
-`match` accepts `protocol`, `destination-port`, `application`,
-`application-set`, `source-address`, `source-address-book`,
-`destination-address` and `destination-address-book`. `source-address` and
-`destination-address` accept a literal IP/CIDR, a global named address, an
-address set, a legacy address book, `any`, or a bracketed list such as
-`[ office-a office-b ]`. Built-in applications such as `arca-https` can be
-used without a definition. `match` and `then` are edited independently:
-setting one does not replace the other. Deleting a specific `match` field
-clears only that field; deleting `match` clears all match criteria; deleting
-`then` clears the action and log flags. `description`, `scheduler-name` and
-`then log session-init` / `then log session-close` are independently editable.
+- `match` accepts `protocol`, `destination-port`, `application`,
+  `application-set`, `source-address`, `source-address-book`,
+  `destination-address` and `destination-address-book`. `source-address` and
+  `destination-address` accept an IP address or prefix, a global named
+  address, an address set, an address book, `any`, or a bracketed list such as
+  `[ office-a office-b ]`.
+- Give `match` and `then` in separate commands. A single `set` that contains
+  both is rejected with `match: unknown keyword "then"`, but it still creates
+  the policy with the `match` part. Complete it with a `then` command or
+  delete it; a policy without an action cannot be committed.
+- `match` and `then` are edited independently. Deleting one `match` field
+  clears only that field, deleting `match` clears all criteria, and deleting
+  `then` clears the action and the log flags.
+- A policy that matches `protocol tcp` or `protocol udp` must also give a
+  `destination-port`.
+- References are checked by `commit check` and `commit`, not when a command is
+  entered. A policy can be entered before its zones, addresses or applications
+  exist, and the commit is refused until they do.
+- Policies are evaluated in configuration order within each zone pair.
+  `insert` moves a policy relative to another policy of the same pair. A
+  deactivated policy stays in the configuration and is skipped.
+- The built-in applications are `arca-https`, `arca-http`, `arca-ssh`,
+  `arca-dns` and `arca-icmp`.
 
-`interfaces` is the canonical zone keyword; the legacy `interface` alias
-produces the same configuration. Keywords and commands accept unambiguous
-prefix abbreviations only; ambiguous abbreviations such as `int` (matching both
-`interface` and `interfaces`) are rejected.
+A zone assignment made with `set interfaces <iface> zone <zone>` is shown by
+`show configuration | display set` as
+`set security zones security-zone <zone> interfaces <iface>`. Inside
+`edit interfaces <iface>`, the scoped output shows the relative
+`set zone <zone>` so that it can be applied again at that level.
 
-Policies are evaluated in configuration order within each from-zone/to-zone
-pair. `insert` moves a policy relative to another policy in the same pair.
-Deactivated policies remain in the configuration with status `inactive` and
-are skipped during policy matching and data-plane rendering.
+The feature guides describe what the statements do:
+[policies](policies.md), [NAT](nat.md), [NAT64, NPTv6 and CGNAT](nat64.md),
+[interfaces, VLANs, bonds and bridges](network.md), [routing](routing.md),
+[screens and zone protection](dos.md), [IPsec](ipsec.md),
+[WireGuard](wireguard.md), [Suricata](suricata.md),
+[threat feeds](threat-feeds.md), [management access](management.md),
+[RBAC and authentication](history-rbac.md) and [telemetry](telemetry.md).
 
-## Display, compare and load
-
-```
-arca-fw# show configuration | display set
-arca-fw# show | compare
-arca-fw# run show security policies
-```
-
-- `show configuration | display set` renders the candidate (configuration mode)
-  or active configuration (operational mode) as `set`/`deactivate` lines.
-- In configuration mode, `show` and `show | display set` are scoped to the
-  current `[edit ...]` subtree. `show | display set` emits relative commands;
-  reapplying them at the same hierarchy level produces no diff.
-- `show | compare` shows the diff between candidate and committed configuration.
-- In configuration mode, `show security policies` displays the candidate table
-  (including `STATUS`), while `run show security policies` displays the active
-  operational table.
-- `show security policies diagnostics` (or `show security policy-diagnostics`)
-  reports `inactive`, `shadowed`, `unused`, `used` and `active` policies with
-  the shadowing policy and reason.
-
-`show` and `run show` output can be filtered by chaining pipes:
-
-```
-show security policies | match allow | except allow-http\s | count
-```
-
-`match <regex>` keeps matching lines, `except <regex>` removes matching lines
-and `count` replaces the output with `Count: <n>`.
-
-`load` reads set-format lines from a local file or terminal and sends them to
-the daemon:
-
-- `load set <file>` and `load set terminal` apply the commands on top of the
-  existing candidate (existing unrelated settings and policy order are
-  preserved; new policies are appended).
-- `load merge <file>` also applies the commands on top of the existing
-  candidate.
-- `load override <file>` replaces the entire candidate with the file contents.
-
-`load ... terminal` reads lines until a line containing `EOF` or `.` (or
-end-of-input). Lines are applied atomically: if any input line has an error,
-the candidate is left unchanged. In an edit context, relative load lines are
-prefixed with the current context before being applied. The output of
-`show configuration | display set` can be loaded back and preserves policy
-order, activation state and decisions.
-
-## PKI and certificate management (v0.48)
+### PKI
 
 ```
 set security pki ca <name> certificate <file> [crl <file>] [warn-days <n>]
@@ -277,10 +247,9 @@ delete security pki ca|local <name>
 show security pki
 ```
 
-See [pki.md](pki.md) for chain/CRL validation, expiration alerts and renewal
-handling for management services and VPNs.
+See [PKI](pki.md).
 
-## QoS and traffic control (v0.47)
+### QoS
 
 ```
 set class-of-service line-rate <kbps>
@@ -292,21 +261,9 @@ show class-of-service
 show security qos
 ```
 
-See [qos.md](qos.md) for marking, policing, shaping and scheduling behavior.
+See [QoS](qos.md).
 
-## Junos-style CLI consistency (v0.48.4)
-
-- `edit <path>`, `up`, `top`, separate `[edit ...]` prompt lines, `?`/Tab
-  completion and unambiguous abbreviations work on shared and SRX hierarchies.
-- `rollback load <N>` loads revision N into the candidate only (alias of
-  `rollback N`; `rollback N` remains candidate-only in arca-firewall).
-- `commit confirmed [minutes]` defaults to 10 minutes when omitted.
-- `show configuration | display set` output can be loaded back with
-  `load override`; policy order and active state, QoS and DHCP settings are
-  preserved. See [cli-consistency.md](cli-consistency.md) for behavior and
-  differences from arca-router.
-
-## DHCP and IPv6 services (v0.46)
+### DHCP and IPv6 services
 
 ```
 set system services dhcp server <name> interface <iface> pool <start>-<end> gateway <ip> [dns <ip>] [netmask <ip>] [lease-time <s>] [server-id <ip>]
@@ -319,28 +276,111 @@ show system dhcp
 show system router-advertisement
 ```
 
-See [dhcp.md](dhcp.md) for roles, renewal behavior and RA prefix derivation.
+These statements are stored and validated, but the daemon does not serve DHCP
+or send router advertisements; see [DHCP](dhcp.md).
+
+## Display, compare and load
+
+```
+arca-fw# show configuration | display set
+arca-fw# show | compare
+arca-fw# run show security policies
+```
+
+- `show configuration` shows the committed configuration in operational mode
+  and the candidate in configuration mode. `| display set` renders it as `set`
+  and `deactivate` lines, `| display json` and `| display xml` as structured
+  data. Secret values are masked in all of these forms.
+- In configuration mode, `show` and `show | display set` cover only the
+  current `[edit ...]` subtree. `show | display set` prints relative commands;
+  applying them again at the same level changes nothing.
+- `show | compare` shows the difference between the candidate and the
+  committed configuration. `show | compare rollback <n>` compares with an
+  earlier revision.
+- In configuration mode, `show security policies` shows the candidate policies
+  with their `STATUS`; `run show security policies` shows the policies in
+  operation.
+- `show security policies diagnostics` reports each policy as `inactive`,
+  `shadowed`, `unused` or `used`, with the policy that shadows it; see
+  [policies](policies.md#policy-diagnostics).
+- `show security policy-match from-zone <src> to-zone <dst> protocol <p>
+  source <ip> destination <ip> destination-port <port>` shows which policy a
+  flow would match and why.
+
+Output of `show` and `run show` can be filtered with pipes:
+
+```
+show security policies | match allow | except allow-http\s | count
+```
+
+`match <regex>` keeps matching lines, `except <regex>` removes them and
+`count` replaces the output with `Count: <n>`. A pattern cannot contain
+spaces. `| display json` and `| display xml` print the whole result; filters
+on the same line are ignored. `| no-more` is accepted; the CLI does not page
+output.
+
+`load` reads set commands from a file or from the terminal on the host where
+`arcafwctl` runs:
+
+- `load set <file>` and `load merge <file>` apply the commands on top of the
+  candidate. Other settings and the policy order are kept, and new policies
+  are appended.
+- `load override <file>` replaces the whole candidate with the file.
+- `load set terminal`, `load merge terminal` and `load override terminal` read
+  lines until a line that contains only `EOF` or `.`, or until end of input.
+
+A load is applied as a whole: if one line has an error, the candidate is left
+unchanged. Inside an edit context, the lines are taken as relative to it. The
+output of `show configuration | display set` can be loaded back with
+`load override`; values, policy order and inactive state are preserved. Because
+that output masks secrets, a configuration with keys or passwords is copied
+with `arcafwctl backup` and `restore` instead.
 
 ## Commit, rollback and locks
 
-The candidate configuration, shared CLI/NETCONF lock, `commit check`, `commit`,
-`commit confirmed <minutes>`, `rollback`, automatic rollback on disconnect and
-daemon restart behave as in previous releases.
+All CLI sessions and the other management interfaces share one candidate
+configuration.
 
-`commit check detail` validates the candidate and prints a read-only impact
-analysis before apply:
+- `configure` takes the configuration lock for the session. While it is held,
+  another session that enters `configure` or edits the candidate gets
+  `configuration is locked by <owner>`. `exit`, `commit and-quit` and a
+  disconnect release the lock. Changes left in the candidate stay there for
+  the next session.
+- `commit check` validates the candidate without applying it.
+- `commit` validates and applies the candidate and records a new revision.
+  `commit comment <text>` stores a comment with the revision. `commit and-quit`
+  leaves configuration mode only when the commit succeeded.
+- `commit confirmed [minutes]` applies the candidate and returns to the
+  previous configuration unless a plain `commit` follows in time. The default
+  is 10 minutes. The deadline survives a disconnect and a daemon restart. While
+  a confirmation is pending, `rollback` without a number cancels it at once,
+  and edits, `rollback <n>`, `restore` and another `commit confirmed` are
+  refused with `confirmed commit pending; confirm or roll back first`.
+- `rollback 0`, or `rollback` alone when no confirmation is pending, discards
+  the uncommitted changes. `rollback <n>` loads revision `n` into the
+  candidate, and `rollback rescue` loads the rescue configuration. `rollback
+  load <n>` is the same as `rollback <n>`. None of them changes the running
+  configuration until `commit`.
+- `show system commit` lists the revisions; revision 0 is the running
+  configuration.
+- If applying a commit fails, the daemon puts the previous configuration back.
+  If that fails too, the data plane stops forwarding; see
+  [operations](operations.md#routine-checks).
 
-- policy changes: added, removed, modified and reordered policies;
-- representative test flows derived from committed/candidate policies with
-  committed vs candidate action and winning rule, highlighting decision changes;
-- active sessions whose candidate decision would deny the session or match a
-  different rule;
-- management-access probes derived from committed `to-zone local` permit
-  policies and candidate `management allowed-source` changes, with a clear
-  `Management access: WARNING potential loss of management access` flag.
+`commit check detail` validates the candidate and prints what the change would
+do, without applying anything:
 
-Policy regression tests (v0.45) are configured as named flows with an expected
-decision and run against the candidate by `commit check detail`:
+- policies that were added, removed, modified or reordered;
+- test flows derived from the committed and candidate policies, with the
+  action and matching rule before and after;
+- active sessions that the candidate would deny or match with a different
+  rule;
+- whether management access may be lost, derived from the `to-zone local`
+  permit policies and `management allowed-source`. A possible loss is flagged
+  as `Management access: WARNING potential loss of management access`.
+
+Policy regression tests are named flows with an expected decision. `commit
+check detail` evaluates them against the candidate:
 
 ```
 arca-fw# set security regression-test https-ok from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443 expect permit description allow web
@@ -348,50 +388,65 @@ arca-fw# set security regression-test http-denied from-zone trust to-zone untrus
 arca-fw# commit check detail
 ```
 
-The report lists each test name, expected and actual decisions and matching
-rule; mismatches also show the tested flow and description and make
-`commit check detail` fail without changing the candidate, committed
-configuration or running state. Normal `commit` and plain `commit check` do not
-run the regression tests.
+The report lists each test with the expected and the actual decision and the
+matching rule. A mismatch makes `commit check detail` fail. `commit` and plain
+`commit check` do not run the regression tests, so a failing test does not
+block a commit.
 
-`commit check detail` does not commit or modify the candidate or block a normal
-commit. The plain `commit check` output and behavior are unchanged.
-
-`commit and-quit` commits and
-leaves configuration mode only when the commit succeeds; a failed commit keeps
-the session in configuration mode with its candidate and lock intact. `load`
-and edit commands require the shared configuration lock when another session
-holds it. `exit` in configuration mode releases the lock.
-
-`request system configuration rescue save` (admin) writes a checksummed
-mode-0600 rescue bundle to `--rescue` (default
-`/var/lib/arca-firewall/rescue.json`). `rollback rescue` (operator, shared lock)
-verifies and stages it as the candidate without applying; review with
-`show | compare` and commit (admin) to restore management access. Secret fields
-are redacted in CLI `show configuration`, `| display set/json/xml` and compare
-output.
+The rescue configuration (`request system configuration rescue save`,
+`rollback rescue`) is described in
+[operations](operations.md#rescue-configuration).
 
 ## Legacy shorthand
 
-The short-form commands documented in earlier releases (`set zone`,
-`set interface ... zone ...`, `set address-book`, `set application`,
-`set application-set`, `set policy ... match ... then ...`, `set nat`,
-`set ipsec`, `set suricata`, `set management`, `set flow`, and their `delete`
-forms) remain supported and produce the same configuration model as the SRX
-hierarchy.
+The following short forms are accepted and produce the same configuration as
+the hierarchy above: `set zone <zone>`, `set interface <iface> zone <zone>`,
+`set address-book`, `set application`, `set application-set`, `set nat`,
+`set ipsec`, `set flow` and
+`set policy <from-zone> <to-zone> <name> match ... then <permit|deny>`, with
+their `delete` forms. Unlike the hierarchy form, the short `set policy` takes
+`match` and `then` in one command. `show configuration | display set` prints
+the hierarchy form whichever form was entered. The
+[CLI comparison](cli-comparison.md#canonical-syntax-and-legacy-shorthand)
+maps the short forms to the hierarchy.
 
 ## Differences from Junos SRX
 
-- Address-book entries are flat address/CIDR values for legacy books; global
-  named addresses, DNS names and address sets are supported under
-  `security address-book global`.
-- Policy order is stored as a single ordered list; first-match is applied
-  within each zone pair.
-- `load set` and `load merge` apply set lines on top of the current candidate;
-  `load override` replaces the candidate. Files and `load ... terminal` input
-  are read on the CLI host.
-- `edit`, `up`, `top`, Tab completion, `?` and line editing are implemented in
-  the `arcafwctl` client; the daemon receives complete configuration commands
-  and the current context for scoped `show` output.
-- Inactive policies are still syntax/validation checked at commit time; they
-  are skipped when matching flows and when rendering VPP/nftables rules.
+This list contains the differences that were checked against the
+implementation. It is not a complete comparison with Junos.
+
+Configuration:
+
+- The host name is set with `set system hostname`, not `host-name`.
+- Policy actions are `permit` and `deny`. `reject` and `count` do not exist.
+- `match` takes `protocol` and `destination-port` directly; an application is
+  not required. `application any` is not defined: leave the application out.
+- The built-in applications are named `arca-*`, not `junos-*`.
+- There are no global policies and no `default-policy` statement. Traffic that
+  matches no policy is always denied.
+- There are no address books inside a zone. Named addresses and address sets
+  live under `security address-book global`.
+- `source-nat interface` is not supported; use `source-nat address` or a pool.
+- `activate` and `deactivate` work for security policies only.
+- `groups`, `apply-groups`, `annotate`, `copy` and `wildcard` do not exist.
+
+Commit and candidate:
+
+- `configure` always locks the configuration for the session, like Junos
+  `configure exclusive`. There is no private candidate: `configure private`
+  and `configure exclusive` are accepted and do the same as `configure`.
+- While a `commit confirmed` is pending, the candidate cannot be edited.
+- `commit at` does not exist.
+- `load merge` behaves like `load set`. All `load` variants read set commands
+  only; the brace format printed by `show configuration` cannot be loaded.
+
+Operational commands:
+
+- `show configuration` in operational mode takes no path. To see one part,
+  use `show` inside `edit <path>` in configuration mode, or
+  `show configuration | display set | match <regex>`.
+- The policy lookup command is `show security policy-match`, not
+  `show security match-policies`.
+- `show version` does not exist; use `arcafwctl --version`. `clear`, `ping`,
+  `show log`, `show chassis` and `request system reboot` do not exist either.
+  Use the Linux tools on the host.

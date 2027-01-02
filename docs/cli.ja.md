@@ -1,33 +1,48 @@
-# Junos SRX 風 CLI（v0.13）
+# CLI
 
 [English](cli.md) | 日本語
 
-v0.13 では Junos SRX を参考にした階層型の設定操作を追加しました。v0.13.1 では
-階層移動、現在階層に限定した表示、設定の読み込み、省略入力、`commit and-quit`、
-出力フィルタを改善しました。v0.14 ではグローバル名前付きアドレス、DNS 名、アドレス
-セット、スケジュール、組み込みアプリケーション、ポリシーの説明・ログ指定、ポリシー
-診断を追加しました（[policies.ja.md](policies.ja.md) 参照）。v0.26.1 では共通の
-階層スキーマが全設定階層の階層移動、補完、`?`、省略入力、階層別表示を統一します。
-v0.27 では arca-router の `interfaces … unit … family …` 構文を使った統合インター
-フェース管理を追加しました（[network.ja.md](network.ja.md) 参照）。v0.27.1 では
-NAT ルールセット、Security Screen、host-inbound-traffic の階層を追加しました
-（[nat.ja.md](nat.ja.md)、[dos.ja.md](dos.ja.md)、[management.ja.md](management.ja.md)
-参照）。v0.28 では arca-router と共通の経路設定階層（`routing-options`、`protocols`、
-`policy-options`、`routing-instances`。[routing.ja.md](routing.ja.md) 参照）と
-`show route`、`show bgp summary` を追加しました。v0.28.1 では `security ike` と
-`security ipsec` の proposal／policy／gateway／vpn 階層、`show security ike` を
-追加しました（[ipsec.ja.md](ipsec.ja.md) 参照）。v0.36 では `security nat64`、`security nptv6`、`security cgnat` 階層と
-`show security nat64|nptv6|cgnat` を追加しました（[nat64.ja.md](nat64.ja.md) 参照）。
-v0.37 では `suricata mode inline`、同期判定設定、ポリシーの `then inspect` を
-追加しました（[suricata.ja.md](suricata.ja.md) 参照）。v0.38 ではポリシー変更の
-影響分析を行う `commit check detail` を追加しました。
-従来の短縮構文も互換エイリアスとして
-利用できます。
+`arcafwctl` は arca-firewall のコマンドラインインターフェースです。操作の流れは
+Junos SRX にならっています。階層構造の中で `set` と `delete` を使って候補設定を
+編集し、`commit` で反映し、`show` コマンドで稼働状態を確認します。Junos SRX と
+挙動が異なる点は [Junos SRX との違い](#junos-srx-との違い)に、よく使う操作と
+Junos SRX のコマンドとの対応は [CLI 対応表](cli-comparison.ja.md)にまとめています。
+
+## CLI の起動
+
+`arcafwctl` は Unix ソケット `/run/arca-firewall/arcafw.sock` を通じてデーモンと
+通信します。パッケージでインストールした環境では、このソケットを開けるのは root
+だけです。
+
+```sh
+sudo arcafwctl
+sudo arcafwctl show security policies
+sudo arcafwctl 'show security policies | match allow'
+sudo arcafwctl -c 'configure; set system hostname fw1; commit'
+sudo arcafwctl save /root/config.set
+```
+
+- 引数を付けずに実行すると対話セッションが始まります。`arcafwctl configure` と
+  すると、設定モードで始まります。
+- 引数を付けると、引数全体を 1 つのコマンドとして実行して終了します。コマンドに
+  `|` が含まれる場合は、シェルにパイプとして解釈されないよう全体を引用符で
+  囲みます。
+- `-c` は、セミコロンで区切った複数のコマンドを 1 つのセッションで実行します。
+  途中のコマンドが失敗しても残りのコマンドは実行され、1 つでも失敗すると終了
+  ステータスは 1 になります。スクリプトでは `commit` の前に `commit check` を
+  実行するか、手順ごとに結果を確認してください。
+- `save <file>` は、稼働中の設定を set コマンド形式でファイルに書き出します。
+  秘密情報はマスクされ、ファイルのモードは `0600` です。`save -` とすると標準
+  出力に書き出します。設定モードでは候補設定が対象になります。`backup` と
+  `restore` は[運用](operations.ja.md#バックアップと復元)で説明しています。
+- `--user <name>` は、RBAC と監査ログで使う利用者名を指定します。既定値は
+  `$USER` です。`--socket <path>` は接続先のソケットを、`--version` は
+  クライアントのバージョン表示を指定します。
 
 ## 対話モード
 
-`arcafwctl` は運用モード（`arca-fw>`）で起動します。`configure` で設定モード
-（`arca-fw#`）へ入ります。設定階層は次のように移動できます:
+`arcafwctl` は運用モード（`arca-fw>`）で始まります。`configure` で設定モード
+（`arca-fw#`）に入り、階層を移動します。
 
 ```
 arca-fw# edit security zones
@@ -43,31 +58,30 @@ arca-fw# top
 arca-fw# exit
 ```
 
-- 現在の `[edit ...]` コンテキストは入力プロンプトの前の行に表示されます。
-- `edit <path>` で任意の階層パスへ移動します（相対パスは現在のコンテキストに連結、
-  絶対パスも指定可能）。同じスキーマが `system`、`management`、`telemetry`、`routing`、
-  `interfaces`、`vrf`、`applications`、`suricata`、`security` の zones、policies、
-  address-book、schedules、NAT、IPsec、flow、threat-feed の検証と省略入力の解決に
-  使われます。
-- `up` は名前を含む論理階層を 1 段削除します。`security zones security-zone trust`
-  からは `security zones` へ、`security policies from-zone trust to-zone untrust policy allow-web`
-  からはゾーンの組へ、`routing bgp neighbor 192.0.2.2` からは `routing bgp` へ戻ります。
-  `top` は設定モードの最上位へ戻ります。
-- コンテキスト内の `set`/`delete`/`activate`/`deactivate`/`insert`/`rename` は
-  その階層からの相対入力として扱われます。例えば
-  `edit security policies from-zone trust to-zone untrust policy allow-web` 内の
-  `set match protocol tcp` は最上位からの完全なコマンドと同じ設定になります。
-  `edit interfaces host-eth1` 内の `set zone trust` は
-  `set interfaces host-eth1 zone trust` と同じで、
-  `edit security nat snat snat1` 内の `set destination-port 8443` はそのフィールドだけを
-  更新します。
-- Tab 補完はコマンド、キーワード、設定済みの値（ゾーン、インターフェース、アドレス帳、
-  名前付きアドレス、アドレスセット、アプリケーション、アプリケーションセット、
-  スケジュール、ポリシー、VRF、NAT プール、IPsec プロファイル、脅威情報フィード、BGP
-  ネイバー、RBAC ユーザー）を候補表示します。`?` は現在位置の候補と説明を一覧表示
-  します。
-- 上下キーで履歴を呼び出し、左右キー、Home/End、Backspace/Delete、Ctrl-A/E/K/U/W で
-  現在行を編集できます。
+- 現在の `[edit ...]` の位置は、プロンプトの上の行に表示されます。
+- `edit <path>` で階層に入ります。相対パスは現在の位置に追加されます。最上位
+  からのパスも指定できます。
+- `up` は、名前を含む論理的な階層を 1 つ戻ります。
+  `security zones security-zone trust` からは `security zones` に、
+  `security policies from-zone trust to-zone untrust policy allow-web` からは
+  ゾーンの組に戻ります。`top` は最上位に戻ります。
+- 階層の中では、`set`、`delete`、`activate`、`deactivate`、`insert`、`rename`
+  はその位置からの相対指定になります。
+  `edit security policies from-zone trust to-zone untrust policy allow-web` の
+  中での `set match protocol tcp` は、最上位から完全なコマンドを入力した場合と
+  同じ結果になります。
+- Tab キーは、コマンド、キーワード、設定済みの名前（ゾーン、インターフェース、
+  アドレス、アプリケーション、ポリシーなど）を補完します。`?` は、その位置で
+  入力できる候補を短い説明とともに表示します。
+- キーワードは、一意に決まる範囲で省略できます。複数の候補に一致する省略形は
+  エラーになります。
+- 上下の矢印キーで履歴を呼び出せます。行の編集には、左右の矢印キー、Home、
+  End、Backspace、Delete のほか、Ctrl-A、Ctrl-E、Ctrl-K、Ctrl-U、Ctrl-W が
+  使えます。
+- `run <show コマンド>` は、設定モードから運用コマンドを実行します。
+- `help` は、コマンドの一覧を表示します。
+- `exit` は、設定モードを終了して設定ロックを解放します。運用モードでは、
+  `exit` または `quit` でセッションを終了します。
 
 ## 設定階層
 
@@ -110,7 +124,6 @@ set security nptv6 binding <name> interface <iface> internal <ipv6-prefix> exter
 delete security nptv6 binding <name>
 set security cgnat rule <name> inside-prefix <ipv4-cidr> outside-pool <ip4-start>[-<ip4-end>] block-size <n> [from-zone <zone>] [to-zone <zone>]
 delete security cgnat rule <name>
-show security nat64 | nptv6 | cgnat
 set security screen ids-option <name> <tcp|icmp|udp|ip> <option> ...
 set security zones security-zone <zone> screen <profile>
 set security zones security-zone <zone> host-inbound-traffic system-services <service>... | protocols <protocol>...
@@ -169,9 +182,8 @@ set routing-instances <name> instance-type vrf | route-distinguisher <rd> | vrf-
 set suricata enabled <true|false> | eve-log <path> | block-alerts <true|false> | block-timeout <seconds> | mode <ids|ips|inline> | failure-policy <pass|drop> | inspection-timeout <ms> | verdict-socket <path> | verdict-command <path>
 ```
 
-すべての階層で同じ `edit` / `up` / `top`、相対 `set` / `delete`、階層別 `show` と
-`show | display set`、補完、一意な省略入力が使えます。設定表示と階層別表示はコマンド
-解析と同じ階層定義を使います。例:
+どの階層でも、`edit`、`up`、`top`、相対指定の `set` と `delete`、範囲を絞った
+`show` と `show | display set`、補完、省略形が使えます。
 
 ```
 arca-fw# edit protocols bgp group EBGP neighbor 192.0.2.2
@@ -188,74 +200,49 @@ set address 198.51.100.11
 arca-fw# top
 ```
 
-インターフェースのゾーン割り当ては `show configuration | display set` では
-`security zones security-zone <zone> interfaces <iface>` として表示されますが、
-`edit interfaces <iface>` の階層別表示では同じ階層で再適用できる相対コマンド
-`set zone <zone>` を出力します。
+ポリシーについての補足です。
 
-`match` は `protocol`、`destination-port`、`application`、`application-set`、
-`source-address`、`source-address-book`、`destination-address`、
-`destination-address-book` を受け付けます。`source-address` / `destination-address`
-には IP/CIDR、グローバル名前付きアドレス、アドレスセット、従来のアドレス帳、`any`、
-`[ office-a office-b ]` のようなリストを指定できます。`arca-https` などの組み込み
-アプリケーションは定義なしで利用できます。`match` と `then` は個別に編集でき、一方を
-設定しても他方は置き換わりません。`match` の特定フィールドだけを削除するとその
-フィールドだけが消え、`match` 全体を削除すると一致条件がクリアされ、`then` を削除すると
-アクションとログ指定がクリアされます。`description`、`scheduler-name`、
-`then log session-init` / `then log session-close` も個別に編集できます。
+- `match` には、`protocol`、`destination-port`、`application`、
+  `application-set`、`source-address`、`source-address-book`、
+  `destination-address`、`destination-address-book` を指定できます。
+  `source-address` と `destination-address` には、IP アドレスまたは
+  プレフィックス、グローバルの名前付きアドレス、アドレスセット、アドレス帳、
+  `any`、`[ office-a office-b ]` のような角括弧のリストを指定できます。
+- `match` と `then` は別々のコマンドで入力します。1 つの `set` に両方を書くと
+  `match: unknown keyword "then"` というエラーになりますが、`match` の部分だけ
+  を持つポリシーは作成されます。`then` のコマンドを追加して完成させるか、
+  ポリシーを削除してください。アクションのないポリシーはコミットできません。
+- `match` と `then` は個別に編集できます。`match` の項目を 1 つ削除すると、その
+  項目だけが消えます。`match` を削除するとすべての条件が、`then` を削除すると
+  アクションとログの指定が消えます。
+- `protocol tcp` または `protocol udp` に一致させるポリシーには、
+  `destination-port` も必要です。
+- 参照先の確認は、コマンドの入力時ではなく `commit check` と `commit` で行われ
+  ます。ゾーン、アドレス、アプリケーションを定義する前でもポリシーは入力
+  できますが、定義がそろうまでコミットは拒否されます。
+- ポリシーは、ゾーンの組ごとに設定の順序で評価されます。`insert` は、同じ組の
+  別のポリシーを基準にして順序を入れ替えます。無効化したポリシーは設定に残り、
+  評価の対象から外れます。
+- 組み込みのアプリケーションは、`arca-https`、`arca-http`、`arca-ssh`、
+  `arca-dns`、`arca-icmp` です。
 
-`interfaces` をゾーンの標準キーワードとし、従来の `interface` エイリアスも同じ設定を
-生成します。キーワードとコマンドは一意に決まる省略入力のみ受け付け、`int`
-（`interface` と `interfaces` の両方に一致）のような曖昧な省略は拒否します。
+`set interfaces <iface> zone <zone>` で設定したゾーンの割り当ては、
+`show configuration | display set` では
+`set security zones security-zone <zone> interfaces <iface>` と表示されます。
+`edit interfaces <iface>` の中では、その階層でそのまま再入力できるように、
+相対指定の `set zone <zone>` が表示されます。
 
-ポリシーは from-zone/to-zone の組ごとに設定順で評価されます。`insert` は同じ組の別
-ポリシーを基準に順序を移動します。`deactivate` したポリシーは設定に残り、
-`show security policies` で `inactive` と表示され、ポリシー判定とデータプレーン適用から
-除外されます。
+各ステートメントの働きは、機能別ガイドで説明しています。
+[ポリシー](policies.ja.md)、[NAT](nat.ja.md)、
+[NAT64、NPTv6、CGNAT](nat64.ja.md)、
+[インターフェース、VLAN、ボンド、ブリッジ](network.ja.md)、
+[ルーティング](routing.ja.md)、[スクリーンとゾーン保護](dos.ja.md)、
+[IPsec](ipsec.ja.md)、[WireGuard](wireguard.ja.md)、
+[Suricata](suricata.ja.md)、[脅威情報フィード](threat-feeds.ja.md)、
+[管理アクセス](management.ja.md)、[RBAC と認証](history-rbac.ja.md)、
+[テレメトリ](telemetry.ja.md)を参照してください。
 
-## 表示・差分・読み込み
-
-```
-arca-fw# show configuration | display set
-arca-fw# show | compare
-arca-fw# run show security policies
-```
-
-- `show configuration | display set` は設定モードでは候補設定、運用モードでは稼働設定を
-  `set`/`deactivate` 行として表示します。
-- 設定モードでは `show` と `show | display set` は現在の `[edit ...]` 階層に限定され
-  ます。`show | display set` は相対コマンドを出力し、同じ階層で再適用しても差分は生じ
-  ません。
-- `show | compare` は候補設定と確定済み設定の差分を表示します。
-- 設定モードの `show security policies` は候補設定の表（`STATUS` 列を含む）を表示し、
-  `run show security policies` は稼働中の運用表を表示します。
-- `show security policies diagnostics`（または `show security policy-diagnostics`）は
-  `inactive`、`shadowed`、`unused`、`used`、`active` の分類と、シャドウ元ポリシー・
-  理由を表示します。
-
-`show` と `run show` の出力はパイプで絞り込めます:
-
-```
-show security policies | match allow | except allow-http\s | count
-```
-
-`match <正規表現>` は一致行を残し、`except <正規表現>` は一致行を除き、`count` は
-`Count: <件数>` に置き換えます。
-
-`load` はローカルファイルまたは端末から set 形式の行を読み込み、デーモンへ送ります:
-
-- `load set <file>` と `load set terminal` は既存の候補設定へコマンドを適用します
-  （無関係な設定と既存ポリシー順序は保持され、新規ポリシーは末尾に追加されます）。
-- `load merge <file>` も既存の候補設定へコマンドを適用します。
-- `load override <file>` はファイル内容で候補設定全体を置き換えます。
-
-`load ... terminal` は `EOF` または `.` のみの行（または入力終端）まで読み込みます。
-入力は原子的に適用され、いずれかの行にエラーがある場合は候補設定を変更しません。
-編集コンテキスト内では、相対的な読み込み行に現在のコンテキストを付与してから適用します。
-`show configuration | display set` の出力は読み戻せ、ポリシー順序・有効状態・判定結果が
-保持されます。
-
-## PKI と証明書管理（v0.48）
+### PKI
 
 ```
 set security pki ca <name> certificate <file> [crl <file>] [warn-days <n>]
@@ -264,10 +251,9 @@ delete security pki ca|local <name>
 show security pki
 ```
 
-チェーン／CRL 検証、期限通知、管理サービスと VPN の更新処理は [pki.ja.md](pki.ja.md) を
-参照してください。
+詳しくは [PKI](pki.ja.md) を参照してください。
 
-## QoS とトラフィック制御（v0.47）
+### QoS
 
 ```
 set class-of-service line-rate <kbps>
@@ -279,21 +265,9 @@ show class-of-service
 show security qos
 ```
 
-マーキング、ポリシング、シェーピング、スケジューリング動作は [qos.ja.md](qos.ja.md) を
-参照してください。
+詳しくは [QoS](qos.ja.md) を参照してください。
 
-## Junos 風 CLI の整合性（v0.48.4）
-
-- `edit <path>`、`up`、`top`、独立した `[edit ...]` プロンプト行、`?`／Tab 補完、
-  一意な短縮は共通階層と SRX 階層で動作します。
-- `rollback load <N>` はリビジョン N を候補のみに読み込みます（`rollback N` の
-  エイリアス。arca-firewall の `rollback N` は候補のみ）。
-- `commit confirmed [分]` は分省略時に既定 10 分です。
-- `show configuration | display set` の出力を `load override` で読み戻せ、ポリシー
-  順序・有効状態、QoS、DHCP 設定を保持します。動作と arca-router との差異は
-  [cli-consistency.ja.md](cli-consistency.ja.md) を参照してください。
-
-## DHCP と IPv6 サービス（v0.46）
+### DHCP と IPv6 サービス
 
 ```
 set system services dhcp server <name> interface <iface> pool <start>-<end> gateway <ip> [dns <ip>] [netmask <ip>] [lease-time <s>] [server-id <ip>]
@@ -306,26 +280,112 @@ show system dhcp
 show system router-advertisement
 ```
 
-役割、更新動作、RA プレフィックス導出は [dhcp.ja.md](dhcp.ja.md) を参照してください。
+これらのステートメントは保存と検証の対象になりますが、デーモンは DHCP の
+応答もルーター広告の送信も行いません。詳しくは [DHCP](dhcp.ja.md) を参照して
+ください。
 
-## commit・rollback・ロック
+## 表示、比較、読み込み
 
-候補設定、CLI／NETCONF 共有ロック、`commit check`、`commit`、
-`commit confirmed <分>`、`rollback`、切断・デーモン再起動時の自動ロールバックは従来と
-同じ動作です。
+```
+arca-fw# show configuration | display set
+arca-fw# show | compare
+arca-fw# run show security policies
+```
 
-`commit check detail` は候補設定を検証し、適用前に読み取り専用の影響分析を表示します:
+- `show configuration` は、運用モードではコミット済みの設定を、設定モードでは
+  候補設定を表示します。`| display set` を付けると `set` と `deactivate` の
+  行として、`| display json` と `| display xml` を付けると構造化データとして
+  表示します。どの形式でも秘密情報はマスクされます。
+- 設定モードの `show` と `show | display set` は、現在の `[edit ...]` 以下だけ
+  を表示します。`show | display set` は相対指定のコマンドを出力するので、同じ
+  階層で再入力しても設定は変わりません。
+- `show | compare` は、候補設定とコミット済み設定の差分を表示します。
+  `show | compare rollback <n>` は、過去のリビジョンと比較します。
+- 設定モードの `show security policies` は、候補設定のポリシーを `STATUS` 付き
+  で表示します。稼働中のポリシーは `run show security policies` で確認します。
+- `show security policies diagnostics` は、各ポリシーを `inactive`、
+  `shadowed`、`unused`、`used` のいずれかに分類し、そのポリシーを隠している
+  ポリシーを示します。詳しくは[ポリシー](policies.ja.md#ポリシー診断)を参照して
+  ください。
+- `show security policy-match from-zone <src> to-zone <dst> protocol <p>
+  source <ip> destination <ip> destination-port <port>` は、指定したフローが
+  どのポリシーに一致するかと、その理由を表示します。
 
-- 追加／削除／変更／順序変更されたポリシー
-- 確定済み／候補ポリシーから導出した代表的なテストフローの確定済み・候補判定と
-  適用ルール（判定が変わるフローを強調）
-- 候補判定で拒否される、または別ルールに一致するようになるアクティブセッション
-- 確定済みの `to-zone local` 許可ポリシーから導出した管理アクセス試験フローと候補の
-  `management allowed-source` 変更。管理アクセス喪失の可能性がある場合は
+`show` と `run show` の出力は、パイプで絞り込めます。
+
+```
+show security policies | match allow | except allow-http\s | count
+```
+
+`match <regex>` は一致する行だけを残し、`except <regex>` は一致する行を除き、
+`count` は出力を `Count: <n>` に置き換えます。パターンに空白は含められません。
+`| display json` と `| display xml` は結果全体を出力し、同じ行に書いた
+フィルターは無視されます。`| no-more` は受け付けますが、CLI はもともと出力を
+ページ単位で止めません。
+
+`load` は、`arcafwctl` を実行しているホスト上のファイルまたは端末から set
+コマンドを読み込みます。
+
+- `load set <file>` と `load merge <file>` は、候補設定にコマンドを追加で適用
+  します。ほかの設定とポリシーの順序は保たれ、新しいポリシーは末尾に追加され
+  ます。
+- `load override <file>` は、候補設定全体をファイルの内容で置き換えます。
+- `load set terminal`、`load merge terminal`、`load override terminal` は、
+  `EOF` または `.` だけの行か、入力の終わりまでを読み込みます。
+
+読み込みは全体が 1 つの操作として扱われ、1 行でもエラーがあると候補設定は
+変更されません。階層の中で実行すると、各行はその位置からの相対指定として
+扱われます。`show configuration | display set` の出力は `load override` で
+読み込み直せ、値、ポリシーの順序、無効化の状態が保たれます。ただし、この出力
+では秘密情報がマスクされるため、鍵やパスワードを含む設定を移す場合は
+`arcafwctl backup` と `restore` を使ってください。
+
+## コミット、ロールバック、ロック
+
+すべての CLI セッションとほかの管理インターフェースは、1 つの候補設定を共有
+します。
+
+- `configure` は、そのセッションで設定ロックを取得します。ロックが保持されて
+  いる間、別のセッションが `configure` を実行したり候補設定を編集したり
+  すると、`configuration is locked by <owner>` というエラーになります。ロック
+  は、`exit`、`commit and-quit`、接続の切断で解放されます。候補設定に残した
+  変更は、次のセッションに引き継がれます。
+- `commit check` は、候補設定を反映せずに検証します。
+- `commit` は、候補設定を検証して反映し、新しいリビジョンを記録します。
+  `commit comment <text>` は、リビジョンにコメントを付けます。
+  `commit and-quit` は、コミットが成功した場合に限り設定モードを終了します。
+- `commit confirmed [minutes]` は、候補設定を反映したうえで、制限時間内に
+  `commit` が実行されなければ元の設定に戻します。既定値は 10 分です。制限
+  時間は、接続の切断やデーモンの再起動をまたいで有効です。確認待ちの間に番号
+  なしの `rollback` を実行すると、その場で元の設定に戻ります。編集、
+  `rollback <n>`、`restore`、新たな `commit confirmed` は、
+  `confirmed commit pending; confirm or roll back first` というエラーで拒否
+  されます。
+- `rollback 0` は、未コミットの変更を破棄します。確認待ちでないときは、番号
+  なしの `rollback` も同じ動作です。`rollback <n>` はリビジョン `n` を、
+  `rollback rescue` はレスキュー設定を候補設定に読み込みます。
+  `rollback load <n>` は `rollback <n>` と同じです。いずれも、`commit` する
+  まで稼働中の設定は変わりません。
+- `show system commit` は、リビジョンの一覧を表示します。リビジョン 0 が稼働中
+  の設定です。
+- コミットの反映に失敗すると、デーモンは直前の設定に戻します。それにも失敗
+  した場合、データプレーンは転送を停止します。詳しくは
+  [運用](operations.ja.md#日常の確認)を参照してください。
+
+`commit check detail` は、候補設定を検証したうえで、変更による影響を表示
+します。設定は反映されません。
+
+- 追加、削除、変更、並べ替えのあったポリシー
+- コミット済み設定と候補設定のポリシーから作成した試験フローと、変更前後の
+  アクションおよび一致するルール
+- 候補設定では拒否される、または別のルールに一致することになる既存セッション
+- 管理アクセスを失うおそれの有無。`to-zone local` の許可ポリシーと
+  `management allowed-source` から判定し、おそれがある場合は
   `Management access: WARNING potential loss of management access` と表示
+  します。
 
-ポリシー回帰テスト（v0.45）は、期待する判定を付けた名前付きフローとして設定し、
-`commit check detail` で候補設定に対して実行します:
+ポリシー回帰テストは、名前を付けたフローと期待する判定の組です。
+`commit check detail` は、候補設定に対してこれを評価します。
 
 ```
 arca-fw# set security regression-test https-ok from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 198.51.100.10 destination-port 443 expect permit description allow web
@@ -333,42 +393,70 @@ arca-fw# set security regression-test http-denied from-zone trust to-zone untrus
 arca-fw# commit check detail
 ```
 
-レポートには各テスト名、期待判定・実際の判定・一致したルールを表示します。不一致時は
-試験フローと説明も表示し、`commit check detail` は失敗しますが、候補設定・確定済み
-設定・稼働状態は変更しません。通常の `commit` と `commit check` は回帰テストを
-実行しません。
+結果には、テストごとに期待した判定、実際の判定、一致したルールが表示され
+ます。判定が一致しないテストがあると、`commit check detail` は失敗します。
+`commit` と、`detail` を付けない `commit check` は回帰テストを実行しないため、
+テストが失敗する設定でもコミットはできます。
 
-`commit check detail` はコミット・候補変更・通常コミットの抑止を行いません。通常の
-`commit check` の出力と動作は変更しません。
-
-`commit and-quit` はコミットが成功した場合だけ設定モードを終了し、失敗時は
-候補設定とロックを保持したまま設定モードに残ります。`load` と編集コマンドは、別セッションが
-ロックを保持している場合に共有設定ロックを必要とします。設定モードの `exit` はロックを
-解放します。
-
-`request system configuration rescue save`（admin）はチェックサム付き・モード 0600 の
-復旧用バンドルを `--rescue`（既定 `/var/lib/arca-firewall/rescue.json`）へ保存します。
-`rollback rescue`（operator、共有ロック）は検証後に適用せず候補へ読み込み、
-`show | compare` で確認して `commit`（admin）で管理アクセスを復旧します。CLI の
-`show configuration`、`| display set/json/xml`、compare 出力では秘密情報を伏せます。
+レスキュー設定（`request system configuration rescue save`、
+`rollback rescue`）は、[運用](operations.ja.md#レスキュー設定)で説明して
+います。
 
 ## 従来の短縮構文
 
-以前のリリースで文書化した短縮コマンド（`set zone`、`set interface ... zone ...`、
-`set address-book`、`set application`、`set application-set`、
-`set policy ... match ... then ...`、`set nat`、`set ipsec`、`set suricata`、
-`set management`、`set flow` と各 `delete` 形式）は引き続き利用でき、SRX 階層と
-同じ設定モデルを生成します。
+次の短縮形も受け付け、上記の階層と同じ設定になります。`set zone <zone>`、
+`set interface <iface> zone <zone>`、`set address-book`、`set application`、
+`set application-set`、`set nat`、`set ipsec`、`set flow`、
+`set policy <from-zone> <to-zone> <name> match ... then <permit|deny>` と、
+それぞれの `delete` です。階層形式と違い、短縮形の `set policy` は `match` と
+`then` を 1 つのコマンドで指定します。どちらの形式で入力しても、
+`show configuration | display set` は階層形式で出力します。短縮形と階層形式の
+対応は、[CLI 対応表](cli-comparison.ja.md#正規の構文と従来の短縮構文)に
+まとめています。
 
-## Junos SRX との差異
+## Junos SRX との違い
 
-- 従来のアドレス帳はフラットなアドレス／CIDR ですが、`security address-book global`
-  配下で名前付きアドレス、DNS 名、アドレスセットを利用できます。
-- ポリシー順序は単一の順序付きリストとして保持し、ゾーンの組ごとに先頭一致で評価します。
-- `load set` と `load merge` は現在の候補設定へ set 行を適用し、`load override` は
-  候補設定を置き換えます。ファイルと `load ... terminal` の入力は CLI ホスト側で
-  読み込みます。
-- `edit`、`up`、`top`、Tab 補完、`?`、行編集は `arcafwctl` クライアント側で実装し、
-  デーモンは完全な設定コマンドと現在のコンテキスト（限定表示用）を受け取ります。
-- `deactivate` したポリシーも commit 時の構文・検証対象ですが、フロー判定と
-  VPP／nftables ルール生成では除外されます。
+ここには、実装と照らし合わせて確認した違いだけを挙げています。Junos との
+網羅的な比較ではありません。
+
+設定
+
+- ホスト名は `host-name` ではなく `set system hostname` で設定します。
+- ポリシーのアクションは `permit` と `deny` です。`reject` と `count` は
+  ありません。
+- `match` には `protocol` と `destination-port` を直接指定でき、
+  アプリケーションの指定は必須ではありません。`application any` は定義されて
+  いないので、アプリケーションを限定しない場合は指定を省きます。
+- 組み込みアプリケーションの名前は `junos-*` ではなく `arca-*` です。
+- グローバルポリシーと `default-policy` ステートメントはありません。どの
+  ポリシーにも一致しない通信は、常に拒否されます。
+- ゾーン内のアドレス帳はありません。名前付きアドレスとアドレスセットは
+  `security address-book global` に定義します。
+- `source-nat interface` は使えません。`source-nat address` またはプールを
+  使います。
+- `activate` と `deactivate` を使えるのは、セキュリティポリシーだけです。
+- `groups`、`apply-groups`、`annotate`、`copy`、`wildcard` はありません。
+
+コミットと候補設定
+
+- `configure` は、Junos の `configure exclusive` と同じく、常にそのセッション
+  で設定をロックします。セッション専用の候補設定はありません。
+  `configure private` と `configure exclusive` は受け付けますが、動作は
+  `configure` と同じです。
+- `commit confirmed` の確認待ちの間は、候補設定を編集できません。
+- `commit at` はありません。
+- `load merge` の動作は `load set` と同じです。`load` が読み込めるのは、どの
+  指定でも set コマンドだけです。`show configuration` が出力する波括弧形式は
+  読み込めません。
+
+運用コマンド
+
+- 運用モードの `show configuration` には、パスを指定できません。一部だけを
+  表示するには、設定モードで `edit <path>` に入って `show` を実行するか、
+  `show configuration | display set | match <regex>` を使います。
+- フローに一致するポリシーを調べるコマンドは、`show security match-policies`
+  ではなく `show security policy-match` です。
+- `show version` はありません。バージョンは `arcafwctl --version` で確認
+  します。`clear`、`ping`、`show log`、`show chassis`、
+  `request system reboot` もありません。ホストの Linux のツールを使って
+  ください。
