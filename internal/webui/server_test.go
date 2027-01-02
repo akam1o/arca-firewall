@@ -31,7 +31,6 @@ type fakeEngine struct {
 	lockOwner string
 	calls     []string
 	audit     []string
-	failNext  error
 	trace     TraceResult
 	traceErr  error
 }

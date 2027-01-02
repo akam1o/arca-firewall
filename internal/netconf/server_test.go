@@ -431,7 +431,7 @@ func TestNETCONFRBACDenied(t *testing.T) {
 	eng.mu.Unlock()
 }
 
-func TestConfigXMLIPsecV021RoundTrip(t *testing.T) {
+func TestConfigXMLIPsecRoundTrip(t *testing.T) {
 	c := testConfig()
 	c.IPsecLocalKey = "/etc/arca/local.key"
 	c.IPsecProfiles = []config.IPsecProfile{{
