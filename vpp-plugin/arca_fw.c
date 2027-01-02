@@ -28,6 +28,7 @@
 #include <vnet/plugin/plugin.h>
 #include <vnet/interface.h>
 #include <vnet/feature/feature.h>
+#include <vnet/fib/fib_table.h>
 #include <vnet/ip/ip4_packet.h>
 #include <vnet/ip/ip6_packet.h>
 #include <vnet/ip/ip4_inlines.h>
@@ -1825,6 +1826,19 @@ rule_matches (arca_rule_t *r, u8 from_zone, u8 to_zone, u8 proto, u16 dport,
   if (!cidr_set_contains (&r->dst, family, dst))
     return 0;
   return 1;
+}
+
+/* The lookup nodes read sw_if_index[VLIB_TX] as a FIB index. Returns -1
+   when the table does not exist, so the caller drops instead of routing
+   through the default table. */
+static int
+pbr_steer (vlib_buffer_t *b, u8 family, u32 table)
+{
+  u32 fib = fib_table_find (family == 6 ? FIB_PROTOCOL_IP6 : FIB_PROTOCOL_IP4, table);
+  if (fib == ~0u)
+    return -1;
+  vnet_buffer (b)->sw_if_index[VLIB_TX] = fib;
+  return 0;
 }
 
 static int
@@ -3657,7 +3671,7 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
     arca_key_t k;
     make_key6 (src, dst, sport, dport, proto, vrf6, &k);
     u64 val = 0;
-    int found6 = 0;
+    int found6 = 0, pbr_drop = 0;
     int owner_sh = -1, sidx = -1;
     u32 gen = 0;
     if (hash_lookup (&k, &val) && unpack_session_val (val, &owner_sh, &sidx, &gen)) {
@@ -3674,8 +3688,8 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
                        sport == s->o_dport && dport == s->o_sport);
         if (reverse)
           s->seen_reply = 1;
-        if (!reverse && s->pbr_table)
-          vnet_buffer (b)->sw_if_index[VLIB_TX] = s->pbr_table;
+        if (!reverse && s->pbr_table && pbr_steer (b, 6, s->pbr_table) != 0)
+          pbr_drop = 1;
         s->packets++;
         s->bytes += vlib_buffer_length_in_chain (vm, b);
         s->last_seen = now;
@@ -3689,8 +3703,13 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
     }
     if (!found6) {
       int pbr_table = pbr_lookup (6, from_zone6, proto, dport, src, dst);
-      if (pbr_table)
-        vnet_buffer (b)->sw_if_index[VLIB_TX] = (u32) pbr_table;
+      if (pbr_table && pbr_steer (b, 6, (u32) pbr_table) != 0)
+        pbr_drop = 1;
+    }
+    if (pbr_drop) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
     }
     if (!found6 && !zone_packet_allow (sh, from_zone6, now)) {
       nexts[i] = 0;
@@ -4438,8 +4457,8 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
         forward = 1;
       if (forward) {
         rewrite_packet (b, 0, ip4, proto, s->t_src, s->t_dst, s->t_sport, s->t_dport);
-        if (s->pbr_table)
-          vnet_buffer (b)->sw_if_index[VLIB_TX] = s->pbr_table;
+        if (s->pbr_table && pbr_steer (b, 4, s->pbr_table) != 0)
+          nexts[i] = 0;
       } else {
         rewrite_packet (b, 0, ip4, proto, s->o_dst, s->o_src, s->o_dport, s->o_sport);
         s->seen_reply = 1;
@@ -4453,8 +4472,11 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
       continue;
     }
     int pbr_table = pbr_lookup (4, from_zone, proto, dport, src_b, dst_b);
-    if (pbr_table)
-      vnet_buffer (b)->sw_if_index[VLIB_TX] = (u32) pbr_table;
+    if (pbr_table && pbr_steer (b, 4, (u32) pbr_table) != 0) {
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
     if (!zone_packet_allow (sh, from_zone, now)) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
