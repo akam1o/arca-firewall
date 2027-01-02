@@ -34,8 +34,12 @@ func main() {
 	netconfHostKey := flag.String("netconf-host-key", "/var/lib/arca-firewall/ssh_host_ed25519_key", "NETCONF SSH host key path")
 	netconfAuthorizedKeys := flag.String("netconf-authorized-keys", "/etc/arca-firewall/netconf_authorized_keys", "NETCONF SSH authorized keys file")
 	netconfPassword := flag.String("netconf-password", os.Getenv("ARCA_NETCONF_PASSWORD"), "NETCONF SSH password (prefer authorized keys)")
-	grpcAddr := flag.String("grpc-addr", "127.0.0.1:9444", "gRPC API listen address (empty disables)")
-	gnmiAddr := flag.String("gnmi-addr", "127.0.0.1:9339", "gNMI API listen address (empty disables)")
+	grpcAddr := flag.String("grpc-addr", os.Getenv("ARCA_GRPC_ADDR"), "gRPC API listen address (empty disables)")
+	grpcTLSCert := flag.String("grpc-tls-cert", os.Getenv("ARCA_GRPC_TLS_CERT"), "gRPC API TLS certificate path (required unless the address is loopback)")
+	grpcTLSKey := flag.String("grpc-tls-key", os.Getenv("ARCA_GRPC_TLS_KEY"), "gRPC API TLS private key path")
+	gnmiAddr := flag.String("gnmi-addr", os.Getenv("ARCA_GNMI_ADDR"), "gNMI API listen address (empty disables)")
+	gnmiTLSCert := flag.String("gnmi-tls-cert", os.Getenv("ARCA_GNMI_TLS_CERT"), "gNMI API TLS certificate path (required unless the address is loopback)")
+	gnmiTLSKey := flag.String("gnmi-tls-key", os.Getenv("ARCA_GNMI_TLS_KEY"), "gNMI API TLS private key path")
 	webAddr := flag.String("web-addr", "", "Web UI HTTPS listen address (empty disables)")
 	webTLSCert := flag.String("web-tls-cert", "/etc/arca-firewall/web-tls.crt", "Web UI TLS certificate path")
 	webTLSKey := flag.String("web-tls-key", "/etc/arca-firewall/web-tls.key", "Web UI TLS private key path")
@@ -106,6 +110,7 @@ func main() {
 	if *grpcAddr != "" {
 		grpcServer = grpcapi.NewServer(*grpcAddr, engine, logger)
 		grpcServer.SetAuthService(engine.AuthService())
+		grpcServer.SetTLS(*grpcTLSCert, *grpcTLSKey)
 		if err := grpcServer.Start(); err != nil {
 			logger.Fatalf("start gRPC API: %v", err)
 		}
@@ -115,6 +120,7 @@ func main() {
 	if *gnmiAddr != "" {
 		gnmiServer = gnmi.NewServer(*gnmiAddr, engine, logger)
 		gnmiServer.SetAuthService(engine.AuthService())
+		gnmiServer.SetTLS(*gnmiTLSCert, *gnmiTLSKey)
 		if err := gnmiServer.Start(); err != nil {
 			logger.Fatalf("start gNMI API: %v", err)
 		}

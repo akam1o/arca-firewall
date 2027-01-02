@@ -7,7 +7,12 @@ PartOf=vpp.service
 [Service]
 Type=simple
 Environment=ARCA_NETCONF_ADDR=127.0.0.1:830
-Environment=ARCA_GNMI_ADDR=127.0.0.1:9339
+Environment=ARCA_GRPC_ADDR=
+Environment=ARCA_GRPC_TLS_CERT=
+Environment=ARCA_GRPC_TLS_KEY=
+Environment=ARCA_GNMI_ADDR=
+Environment=ARCA_GNMI_TLS_CERT=
+Environment=ARCA_GNMI_TLS_KEY=
 Environment=ARCA_RESCUE_PATH=/var/lib/arca-firewall/rescue.json
 Environment=ARCA_WEB_ADDR=
 Environment=ARCA_WEB_TLS_CERT=/etc/arca-firewall/web-tls.crt

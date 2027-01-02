@@ -17,11 +17,27 @@ func TestGNMIApplyIdempotentInvalidAndConfig(t *testing.T) {
 	if _, err := e.Execute("commit", "configure"); err != nil {
 		t.Fatal(err)
 	}
+	// With RBAC disabled gNMI is read-only.
+	applyCalls := dp.applyCalls
+	if _, _, _, err := e.GNMIApply("gnmi", func(c *config.Config) error {
+		c.Zones = append(c.Zones, "dmz")
+		return nil
+	}, "gnmi add zone"); err == nil || !strings.Contains(err.Error(), "require RBAC to be enabled") {
+		t.Fatalf("gnmi apply with RBAC disabled: %v", err)
+	}
+	if dp.applyCalls != applyCalls || len(e.Committed.Zones) != 2 {
+		t.Fatalf("gnmi apply with RBAC disabled changed state: zones=%v", e.Committed.Zones)
+	}
+	for _, cmd := range []string{"set system rbac enabled true", "set system rbac user gnmi role admin", "commit"} {
+		if _, err := e.Execute(cmd, "configure"); err != nil {
+			t.Fatalf("%s: %v", cmd, err)
+		}
+	}
 	cfg, hash, rev, err := e.GNMIConfig("gnmi")
 	if err != nil || hash == "" || rev == 0 || len(cfg.Zones) == 0 {
 		t.Fatalf("gnmi config: %+v hash=%q rev=%d err=%v", cfg, hash, rev, err)
 	}
-	applyCalls := dp.applyCalls
+	applyCalls = dp.applyCalls
 	changed, newHash, newRev, err := e.GNMIApply("gnmi", func(c *config.Config) error {
 		c.Zones = append(c.Zones, "dmz")
 		return nil

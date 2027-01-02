@@ -3,14 +3,12 @@ package grpcapi
 
 import (
 	"context"
-	"encoding/base64"
 	"log"
 	"net"
 	"os"
 	"strings"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/akam1o/arca-firewall/internal/auth"
@@ -21,6 +19,7 @@ type Engine interface {
 	ExecuteForAuthorContext(owner, author, line, mode string, ctx []string) (string, error)
 	LoadForAuthor(owner, author, line, content string) (string, error)
 	RestoreForAuthor(owner, author, content string) (string, error)
+	GRPCAuthorize(author, line string) error
 }
 
 // Server serves gRPC management RPCs.
@@ -31,6 +30,8 @@ type Server struct {
 	grpcServer *grpc.Server
 	listener   net.Listener
 	authSvc    *auth.Service
+	certFile   string
+	keyFile    string
 }
 
 // NewServer creates a gRPC API server.
@@ -41,15 +42,22 @@ func NewServer(addr string, engine Engine, logger *log.Logger) *Server {
 	return &Server{addr: addr, engine: engine, logger: logger}
 }
 
+// SetTLS serves the API over TLS with the given certificate and key. TLS is
+// required for any listen address that is not loopback.
+func (s *Server) SetTLS(certFile, keyFile string) { s.certFile, s.keyFile = certFile, keyFile }
+
 // Start listens and serves gRPC requests.
 func (s *Server) Start() error {
-	ln, err := net.Listen("tcp", s.addr)
+	ln, creds, err := Listen(s.addr, s.certFile, s.keyFile)
 	if err != nil {
 		return err
 	}
 	s.listener = ln
-	s.grpcServer = grpc.NewServer()
+	s.grpcServer = grpc.NewServer(creds)
 	s.grpcServer.RegisterService(&firewallServiceDesc, s)
+	if s.authSvc == nil || !s.authSvc.Configured() {
+		s.logger.Printf("gRPC API: no API token or external authentication is configured; every request is rejected until one is committed")
+	}
 	go func() {
 		s.logger.Printf("gRPC API listening on %s", ln.Addr().String())
 		if err := s.grpcServer.Serve(ln); err != nil && err != grpc.ErrServerStopped {
@@ -59,10 +67,11 @@ func (s *Server) Start() error {
 	return nil
 }
 
-// Addr returns the listening address after Start.
-// SetAuthService enables external authentication and scoped API tokens.
+// SetAuthService sets the service that authenticates API tokens and external
+// credentials. Requests are rejected while it has nothing configured.
 func (s *Server) SetAuthService(svc *auth.Service) { s.authSvc = svc }
 
+// Addr returns the listening address after Start.
 func (s *Server) Addr() string {
 	if s.listener == nil {
 		return ""
@@ -140,67 +149,26 @@ func contextField(req *structpb.Struct) []string {
 	return out
 }
 
-// Execute runs a CLI-equivalent command for the gRPC caller.
+// Execute runs a CLI-equivalent command for the authenticated gRPC caller.
 func (s *Server) Execute(ctx context.Context, req *structpb.Struct) (*structpb.Struct, error) {
+	user, err := Authenticate(ctx, s.authSvc, s.engine)
+	if err != nil {
+		return nil, err
+	}
 	line := strings.TrimSpace(stringField(req, "line"))
 	content := stringField(req, "content")
 	mode := stringField(req, "mode")
-	user := strings.TrimSpace(stringField(req, "user"))
-	authHeader := ""
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		if vals := md.Get("authorization"); len(vals) > 0 {
-			authHeader = strings.TrimSpace(vals[0])
-		}
-		if user == "" {
-			if vals := md.Get("x-arca-user"); len(vals) > 0 {
-				user = strings.TrimSpace(vals[0])
-			}
-		}
-	}
-	if s.authSvc != nil && s.authSvc.Configured() {
-		var id auth.Identity
-		var err error
-		switch {
-		case strings.HasPrefix(strings.ToLower(authHeader), "bearer "):
-			id, err = s.authSvc.AuthenticateBearer(auth.BasicHeaderToken(authHeader))
-		case strings.HasPrefix(strings.ToLower(authHeader), "basic "):
-			raw, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(authHeader[6:]))
-			if derr != nil {
-				err = derr
-			} else if parts := strings.SplitN(string(raw), ":", 2); len(parts) == 2 {
-				id, err = s.authSvc.AuthenticateBasic(parts[0], parts[1])
-			} else {
-				err = authError("invalid basic authorization")
-			}
-		default:
-			err = authError("authentication required")
-		}
-		if err != nil {
-			resp := map[string]any{"ok": false, "error": err.Error(), "user": user}
-			return structpb.NewStruct(resp)
-		}
-		if id.Provider != "api-token" {
-			if e, ok := s.engine.(interface {
-				SetExternalIdentity(string, string, []string)
-			}); ok {
-				e.SetExternalIdentity(id.User, id.Role, id.Scopes)
-			}
-		}
-		user = id.User
-	}
-	if user == "" {
-		user = "grpc"
-	}
 	owner := "grpc-" + user
 	var out string
-	var err error
-	switch {
-	case line == "restore":
-		out, err = s.engine.RestoreForAuthor(owner, user, content)
-	case strings.HasPrefix(line, "load "):
-		out, err = s.engine.LoadForAuthor(owner, user, line, content)
-	default:
-		out, err = s.engine.ExecuteForAuthorContext(owner, user, line, mode, contextField(req))
+	if err = s.engine.GRPCAuthorize(user, line); err == nil {
+		switch {
+		case line == "restore":
+			out, err = s.engine.RestoreForAuthor(owner, user, content)
+		case strings.HasPrefix(line, "load "):
+			out, err = s.engine.LoadForAuthor(owner, user, line, content)
+		default:
+			out, err = s.engine.ExecuteForAuthorContext(owner, user, line, mode, contextField(req))
+		}
 	}
 	resp := map[string]any{"ok": err == nil, "output": out, "user": user}
 	if err != nil {
@@ -208,7 +176,3 @@ func (s *Server) Execute(ctx context.Context, req *structpb.Struct) (*structpb.S
 	}
 	return structpb.NewStruct(resp)
 }
-
-type authError string
-
-func (e authError) Error() string { return string(e) }

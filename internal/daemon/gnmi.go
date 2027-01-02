@@ -21,6 +21,10 @@ func (e *Engine) GNMIConfig(author string) (config.Config, string, int, error) {
 func (e *Engine) GNMIApply(author string, mutate func(*config.Config) error, comment string) (bool, string, int, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.rbacRequiredLocked("gNMI"); err != nil {
+		e.appendAuditLocked(author, "commit", "error", err.Error())
+		return false, "", 0, err
+	}
 	if err := e.authorizeLocked(author, "commit"); err != nil {
 		e.appendAuditLocked(author, "commit", "error", err.Error())
 		return false, "", 0, err

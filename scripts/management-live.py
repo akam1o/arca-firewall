@@ -28,7 +28,7 @@ cmd = [sys.argv[1], "-socket", root / "cli-api", "-config", root / "config.json"
        "-netconf-host-key", root / "ssh-key", "-netconf-authorized-keys=",
        "-web-addr=127.0.0.1:9443", "-web-tls-cert", cert, "-web-tls-key", key, "-web-users", root / "users",
        "-rest-addr=127.0.0.1:9445", "-rest-tls-cert", cert, "-rest-tls-key", key,
-       "-rest-users", root / "users"]
+       "-rest-users", root / "users", "-grpc-addr=127.0.0.1:9444", "-gnmi-addr=127.0.0.1:9339"]
 
 
 def rest(data=None, expected=200, user="admin"):
@@ -109,7 +109,9 @@ set policy trust untrust allow-web match protocol udp destination-port 41000 sou
 set policy trust untrust deny-dns then deny
 set system rbac enabled true
 set system rbac default-role read-only
-set system rbac user admin role admin"""
+set system rbac user admin role admin
+set system auth api-token matrix-admin token matrix-admin-token-1 role admin
+set system auth api-token matrix-viewer token matrix-viewer-token-1 role read-only"""
     cli("configure")
     cli("load override", commands)
     cli("commit check")

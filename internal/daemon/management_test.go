@@ -99,6 +99,15 @@ type matrixHTTP struct {
 	client *http.Client
 }
 
+// API tokens used by the gRPC and gNMI legs of the management matrix.
+// scripts/management-live.py commits the same tokens in the isolated lab.
+var matrixTokens = map[string]string{"admin": "matrix-admin-token-1", "viewer": "matrix-viewer-token-1"}
+
+var matrixTokenCommands = []string{
+	"set system auth api-token matrix-admin token matrix-admin-token-1 role admin",
+	"set system auth api-token matrix-viewer token matrix-viewer-token-1 role read-only",
+}
+
 // Run against the isolated daemon if invoked by management-live.py.
 // Ordinary Go tests exercise the same transports with a fake forwarding backend.
 func TestManagementMatrix(t *testing.T) {
@@ -121,11 +130,17 @@ func TestManagementMatrix(t *testing.T) {
 	dp := &fakeDP{}
 	e := setupWebRBACEngine(t, dp)
 	t.Cleanup(e.Close)
+	for _, line := range append(append([]string(nil), matrixTokenCommands...), "commit") {
+		_, err := e.ExecuteForAuthorContext("test", "admin", line, "configure", nil)
+		mustMgmt(t, err)
+	}
 	const addr = "127.0.0.1:0"
 	dir := t.TempDir()
 	nc := netconf.NewServer(netconf.Config{Addr: addr, HostKeyPath: filepath.Join(dir, "host"), Password: "test-only"}, e, e.Logger)
 	gr := grpcapi.NewServer(addr, e, e.Logger)
+	gr.SetAuthService(e.AuthService())
 	gn := gnmisrv.NewServer(addr, e, e.Logger)
+	gn.SetAuthService(e.AuthService())
 	for _, s := range []interface {
 		Start() error
 		Close() error
@@ -175,16 +190,21 @@ func runManagementMatrix(t *testing.T, socket, nc, gr, gn string, web, rest *mat
 	gnc := gnmi.NewGNMIClient(dial(gn))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	// gRPC and gNMI identify the caller by API token. Every call also names
+	// "admin" itself, which must not change the result for the viewer token.
+	as := func(user string) context.Context {
+		return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+matrixTokens[user], "x-arca-user", "admin")
+	}
 	rpc := func(user, line string, ok bool) string {
 		t.Helper()
 		mode := "configure"
 		if strings.HasPrefix(line, "show configuration") {
 			mode = "operational"
 		}
-		req, err := structpb.NewStruct(map[string]any{"user": user, "line": line, "mode": mode})
+		req, err := structpb.NewStruct(map[string]any{"user": "admin", "line": line, "mode": mode})
 		mustMgmt(t, err)
 		var res structpb.Struct
-		mustMgmt(t, g.Invoke(ctx, "/arca.firewall.v1.Firewall/Execute", req, &res))
+		mustMgmt(t, g.Invoke(as(user), "/arca.firewall.v1.Firewall/Execute", req, &res))
 		if res.Fields["ok"].GetBoolValue() != ok {
 			t.Fatalf("grpc %s: %s", line, res.String())
 		}
@@ -193,7 +213,7 @@ func runManagementMatrix(t *testing.T, socket, nc, gr, gn string, web, rest *mat
 	gnSet := func(user, zone string, want codes.Code) {
 		t.Helper()
 		update := &gnmi.Update{Path: &gnmi.Path{Element: []string{"zones", zone}}, Val: &gnmi.TypedValue{Value: &gnmi.TypedValue_JsonIetfVal{JsonIetfVal: []byte(`{}`)}}}
-		_, err := gnc.Set(metadata.AppendToOutgoingContext(ctx, "x-arca-user", user), &gnmi.SetRequest{Update: []*gnmi.Update{update}})
+		_, err := gnc.Set(as(user), &gnmi.SetRequest{Update: []*gnmi.Update{update}})
 		if status.Code(err) != want {
 			t.Fatalf("gNMI %s: want %s, got %v", zone, want, err)
 		}
@@ -229,6 +249,15 @@ func runManagementMatrix(t *testing.T, socket, nc, gr, gn string, web, rest *mat
 	const zonePath = configPath + "/zones/rest-zone"
 	const show = "show configuration | display set"
 	const edit = `<edit-config><target><candidate/></target><default-operation>merge</default-operation><config><hostname>matrix-nc</hostname></config></edit-config>`
+	anonymous := metadata.AppendToOutgoingContext(ctx, "x-arca-user", "admin")
+	probe, err := structpb.NewStruct(map[string]any{"user": "admin", "line": show, "mode": "operational"})
+	mustMgmt(t, err)
+	if err := g.Invoke(anonymous, "/arca.firewall.v1.Firewall/Execute", probe, &structpb.Struct{}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("gRPC without credentials: %v", err)
+	}
+	if _, err := gnc.Get(anonymous, &gnmi.GetRequest{}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("gNMI without credentials: %v", err)
+	}
 	n := managementSSH(t, nc, "admin")
 	view := managementSSH(t, nc, "viewer")
 	view(edit, "permission denied")
@@ -263,8 +292,7 @@ func runManagementMatrix(t *testing.T, socket, nc, gr, gn string, web, rest *mat
 	request(rest, "admin", "PUT", zonePath, "{}", 200)
 	gnSet("admin", "gnmi-zone", codes.OK)
 	gnSet("admin", "gnmi-zone", codes.OK)
-	adminCtx := metadata.AppendToOutgoingContext(ctx, "x-arca-user", "admin")
-	got, err := gnc.Get(adminCtx, &gnmi.GetRequest{})
+	got, err := gnc.Get(as("admin"), &gnmi.GetRequest{})
 	mustMgmt(t, err)
 	state := request(rest, "admin", "GET", configPath, "", 200)
 	snap := request(web, "admin", "GET", "/api/snapshot", "", 200)

@@ -9,12 +9,18 @@ import (
 	"github.com/akam1o/arca-firewall/internal/restapi"
 )
 
-func (e *Engine) restRBACRequiredLocked() error {
+// rbacRequiredLocked rejects changes made through a remote API while RBAC is
+// disabled, so that an authenticated account never writes without a role.
+func (e *Engine) rbacRequiredLocked(api string) error {
 	cfg := e.activeConfigLocked()
 	if cfg.RBAC == nil || !cfg.RBAC.Enabled {
-		return fmt.Errorf("REST configuration changes require RBAC to be enabled")
+		return fmt.Errorf("%s configuration changes require RBAC to be enabled", api)
 	}
 	return nil
+}
+
+func (e *Engine) restRBACRequiredLocked() error {
+	return e.rbacRequiredLocked("REST")
 }
 
 func sameConfig(a, b config.Config) bool {

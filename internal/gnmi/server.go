@@ -3,7 +3,6 @@ package gnmi
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -16,11 +15,11 @@ import (
 	"github.com/openconfig/gnmi/proto/gnmi"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	"github.com/akam1o/arca-firewall/internal/auth"
 	"github.com/akam1o/arca-firewall/internal/config"
+	"github.com/akam1o/arca-firewall/internal/grpcapi"
 	"github.com/akam1o/arca-firewall/internal/yang"
 )
 
@@ -39,6 +38,8 @@ type Server struct {
 	grpcServer *grpc.Server
 	listener   net.Listener
 	authSvc    *auth.Service
+	certFile   string
+	keyFile    string
 }
 
 // NewServer creates a gNMI server.
@@ -49,18 +50,26 @@ func NewServer(addr string, engine Engine, logger *log.Logger) *Server {
 	return &Server{addr: addr, engine: engine, logger: logger}
 }
 
-// SetAuthService enables external authentication and scoped API tokens.
+// SetAuthService sets the service that authenticates API tokens and external
+// credentials. Requests are rejected while it has nothing configured.
 func (s *Server) SetAuthService(svc *auth.Service) { s.authSvc = svc }
+
+// SetTLS serves the API over TLS with the given certificate and key. TLS is
+// required for any listen address that is not loopback.
+func (s *Server) SetTLS(certFile, keyFile string) { s.certFile, s.keyFile = certFile, keyFile }
 
 // Start listens and serves gNMI requests.
 func (s *Server) Start() error {
-	ln, err := net.Listen("tcp", s.addr)
+	ln, creds, err := grpcapi.Listen(s.addr, s.certFile, s.keyFile)
 	if err != nil {
 		return err
 	}
 	s.listener = ln
-	s.grpcServer = grpc.NewServer()
+	s.grpcServer = grpc.NewServer(creds)
 	gnmi.RegisterGNMIServer(s.grpcServer, s)
+	if s.authSvc == nil || !s.authSvc.Configured() {
+		s.logger.Printf("gNMI API: no API token or external authentication is configured; every request is rejected until one is committed")
+	}
 	go func() {
 		s.logger.Printf("gNMI API listening on %s", ln.Addr().String())
 		if err := s.grpcServer.Serve(ln); err != nil && err != grpc.ErrServerStopped {
@@ -87,50 +96,7 @@ func (s *Server) Close() error {
 }
 
 func (s *Server) authorize(ctx context.Context) (string, error) {
-	user := ""
-	authHeader := ""
-	if md, ok := metadata.FromIncomingContext(ctx); ok {
-		if vals := md.Get("x-arca-user"); len(vals) > 0 {
-			user = strings.TrimSpace(vals[0])
-		}
-		if vals := md.Get("authorization"); len(vals) > 0 {
-			authHeader = strings.TrimSpace(vals[0])
-		}
-	}
-	if s.authSvc != nil && s.authSvc.Configured() {
-		var id auth.Identity
-		var err error
-		switch {
-		case strings.HasPrefix(strings.ToLower(authHeader), "bearer "):
-			id, err = s.authSvc.AuthenticateBearer(auth.BasicHeaderToken(authHeader))
-		case strings.HasPrefix(strings.ToLower(authHeader), "basic "):
-			raw, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(authHeader[6:]))
-			if derr != nil {
-				err = derr
-			} else if parts := strings.SplitN(string(raw), ":", 2); len(parts) == 2 {
-				id, err = s.authSvc.AuthenticateBasic(parts[0], parts[1])
-			} else {
-				err = fmt.Errorf("invalid basic authorization")
-			}
-		default:
-			err = fmt.Errorf("authentication required")
-		}
-		if err != nil {
-			return "", status.Error(codes.Unauthenticated, err.Error())
-		}
-		if id.Provider != "api-token" {
-			if e, ok := s.engine.(interface {
-				SetExternalIdentity(string, string, []string)
-			}); ok {
-				e.SetExternalIdentity(id.User, id.Role, id.Scopes)
-			}
-		}
-		user = id.User
-	}
-	if user == "" {
-		user = "gnmi"
-	}
-	return user, nil
+	return grpcapi.Authenticate(ctx, s.authSvc, s.engine)
 }
 
 func pathParts(p *gnmi.Path) []string {
@@ -460,7 +426,7 @@ func (s *Server) Set(ctx context.Context, req *gnmi.SetRequest) (*gnmi.SetRespon
 		return nil
 	}, "gNMI set")
 	if err != nil {
-		if strings.Contains(err.Error(), "permission denied") {
+		if strings.Contains(err.Error(), "permission denied") || strings.Contains(err.Error(), "require RBAC to be enabled") {
 			return nil, status.Error(codes.PermissionDenied, err.Error())
 		}
 		if strings.Contains(err.Error(), "configuration conflict") {

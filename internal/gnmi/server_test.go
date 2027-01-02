@@ -3,6 +3,7 @@ package gnmi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"strings"
@@ -13,8 +14,10 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/akam1o/arca-firewall/internal/auth"
 	"github.com/akam1o/arca-firewall/internal/config"
 	gnmisrv "github.com/akam1o/arca-firewall/internal/gnmi"
 )
@@ -24,16 +27,22 @@ type fakeEngine struct {
 	hash     string
 	revision int
 	applies  int
+	reads    int
 	lastUser string
+	applyErr error
 }
 
 func (f *fakeEngine) GNMIConfig(author string) (config.Config, string, int, error) {
 	f.lastUser = author
+	f.reads++
 	return f.cfg.Clone(), f.hash, f.revision, nil
 }
 
 func (f *fakeEngine) GNMIApply(author string, mutate func(*config.Config) error, comment string) (bool, string, int, error) {
 	f.lastUser = author
+	if f.applyErr != nil {
+		return false, "", 0, f.applyErr
+	}
 	next := f.cfg.Clone()
 	if err := mutate(&next); err != nil {
 		return false, "", 0, err
@@ -55,23 +64,50 @@ func (f *fakeEngine) GNMIApply(author string, mutate func(*config.Config) error,
 	return true, f.hash, f.revision, nil
 }
 
-func startGNMI(t *testing.T, eng *fakeEngine) (gnmi.GNMIClient, func()) {
+const testToken = "gnmi-token-secret-123"
+
+func tokenAuth(tokens map[string]*config.APIToken) *auth.Service {
+	cfg := config.NewDefault()
+	cfg.Auth = &config.AuthConfig{APITokens: tokens}
+	return auth.NewService(func() config.Config { return cfg })
+}
+
+type bearer string
+
+func (b bearer) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
+	return map[string]string{"authorization": "Bearer " + string(b)}, nil
+}
+
+func (bearer) RequireTransportSecurity() bool { return false }
+
+// dialGNMI starts a loopback gNMI server and connects to it. A non-empty
+// token is sent as bearer credentials on every RPC.
+func dialGNMI(t *testing.T, eng *fakeEngine, svc *auth.Service, token string) gnmi.GNMIClient {
 	t.Helper()
 	srv := gnmisrv.NewServer("127.0.0.1:0", eng, log.New(io.Discard, "", 0))
+	if svc != nil {
+		srv.SetAuthService(svc)
+	}
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	conn, err := grpc.DialContext(ctx, srv.Addr(), grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithBlock())
+	t.Cleanup(func() { _ = srv.Close() })
+	opts := []grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}
+	if token != "" {
+		opts = append(opts, grpc.WithPerRPCCredentials(bearer(token)))
+	}
+	conn, err := grpc.NewClient(srv.Addr(), opts...)
 	if err != nil {
-		_ = srv.Close()
 		t.Fatal(err)
 	}
-	return gnmi.NewGNMIClient(conn), func() {
-		_ = conn.Close()
-		_ = srv.Close()
-	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return gnmi.NewGNMIClient(conn)
+}
+
+func startGNMI(t *testing.T, eng *fakeEngine) (gnmi.GNMIClient, func()) {
+	t.Helper()
+	svc := tokenAuth(map[string]*config.APIToken{"automation": {Token: testToken, Role: "admin"}})
+	return dialGNMI(t, eng, svc, testToken), func() {}
 }
 
 func path(elems ...string) *gnmi.Path {
@@ -224,5 +260,120 @@ func TestGNMISubscribeOnceAndFullConfigGet(t *testing.T) {
 	get, err := client.Get(ctx, &gnmi.GetRequest{Path: []*gnmi.Path{path("config")}})
 	if err != nil || len(get.Notification) != 1 || !strings.Contains(string(get.Notification[0].Update[0].Val.GetJsonIetfVal()), `"zones"`) {
 		t.Fatalf("full config get: %+v err=%v", get, err)
+	}
+}
+
+// callAll issues every gNMI RPC once and returns the resulting errors.
+func callAll(ctx context.Context, client gnmi.GNMIClient) map[string]error {
+	errs := map[string]error{}
+	_, errs["Capabilities"] = client.Capabilities(ctx, &gnmi.CapabilityRequest{})
+	_, errs["Get"] = client.Get(ctx, &gnmi.GetRequest{Path: []*gnmi.Path{path("config")}})
+	_, errs["Set"] = client.Set(ctx, &gnmi.SetRequest{Update: []*gnmi.Update{{Path: path("zones", "dmz"), Val: jsonVal("dmz")}}})
+	stream, err := client.Subscribe(ctx)
+	if err == nil {
+		_ = stream.Send(&gnmi.SubscribeRequest{Request: &gnmi.SubscribeRequest_Subscribe{Subscribe: &gnmi.SubscriptionList{
+			Mode:         gnmi.SubscriptionList_ONCE,
+			Subscription: []*gnmi.Subscription{{Path: path("zones")}},
+		}}})
+		_, err = stream.Recv()
+	}
+	errs["Subscribe"] = err
+	return errs
+}
+
+func TestGNMIRejectsUnauthenticated(t *testing.T) {
+	valid := func() map[string]*config.APIToken {
+		return map[string]*config.APIToken{"automation": {Token: testToken, Role: "admin"}}
+	}
+	cases := []struct {
+		name  string
+		svc   *auth.Service
+		token string
+	}{
+		{"no auth service", nil, testToken},
+		{"no authentication configured", tokenAuth(nil), testToken},
+		{"missing credentials", tokenAuth(valid()), ""},
+		{"wrong token", tokenAuth(valid()), "gnmi-token-secret-124"},
+		{"token name instead of secret", tokenAuth(valid()), "automation"},
+		{"revoked token", tokenAuth(map[string]*config.APIToken{"automation": {Token: testToken, Role: "admin", Revoked: true}}), testToken},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.NewDefault()
+			cfg.Zones = []string{"trust"}
+			eng := &fakeEngine{cfg: cfg, hash: "hash-1", revision: 1}
+			client := dialGNMI(t, eng, tc.svc, tc.token)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			ctx = metadata.AppendToOutgoingContext(ctx, "x-arca-user", "admin")
+			for rpc, err := range callAll(ctx, client) {
+				if status.Code(err) != codes.Unauthenticated {
+					t.Errorf("%s: err = %v, want Unauthenticated", rpc, err)
+				}
+			}
+			if eng.reads != 0 || eng.applies != 0 || eng.lastUser != "" {
+				t.Fatalf("engine was reached: %+v", eng)
+			}
+		})
+	}
+}
+
+func TestGNMIIgnoresSelfDeclaredUser(t *testing.T) {
+	cfg := config.NewDefault()
+	cfg.Zones = []string{"trust"}
+	eng := &fakeEngine{cfg: cfg, hash: "hash-1", revision: 1}
+	client, stop := startGNMI(t, eng)
+	defer stop()
+	ctx := metadata.AppendToOutgoingContext(context.Background(), "x-arca-user", "root")
+	if _, err := client.Get(ctx, &gnmi.GetRequest{Path: []*gnmi.Path{path("zones")}}); err != nil {
+		t.Fatal(err)
+	}
+	if eng.lastUser != "token:automation" {
+		t.Fatalf("Get ran as %q, want the token identity", eng.lastUser)
+	}
+	eng.lastUser = ""
+	if _, err := client.Set(ctx, &gnmi.SetRequest{Update: []*gnmi.Update{{Path: path("zones", "dmz"), Val: jsonVal("dmz")}}}); err != nil {
+		t.Fatal(err)
+	}
+	if eng.lastUser != "token:automation" || eng.applies != 1 {
+		t.Fatalf("Set ran as %q applies=%d", eng.lastUser, eng.applies)
+	}
+}
+
+func TestGNMISetDenialIsPermissionDenied(t *testing.T) {
+	for _, msg := range []string{
+		`permission denied: user "token:automation" with role "read-only" cannot perform "commit" (requires "admin")`,
+		"gNMI configuration changes require RBAC to be enabled",
+	} {
+		eng := &fakeEngine{cfg: config.NewDefault(), hash: "hash-1", revision: 1, applyErr: errors.New(msg)}
+		client, stop := startGNMI(t, eng)
+		_, err := client.Set(context.Background(), &gnmi.SetRequest{Update: []*gnmi.Update{{Path: path("zones", "dmz"), Val: jsonVal("dmz")}}})
+		stop()
+		if status.Code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), msg) {
+			t.Fatalf("Set error = %v, want PermissionDenied with %q", err, msg)
+		}
+		if eng.applies != 0 {
+			t.Fatal("denied Set was applied")
+		}
+	}
+}
+
+func TestGNMIRefusesNonLoopbackWithoutTLS(t *testing.T) {
+	for _, addr := range []string{"0.0.0.0:0", ":0"} {
+		srv := gnmisrv.NewServer(addr, &fakeEngine{}, log.New(io.Discard, "", 0))
+		err := srv.Start()
+		if err == nil {
+			_ = srv.Close()
+			t.Fatalf("%s: plaintext listener started on a non-loopback address", addr)
+		}
+		if !strings.Contains(err.Error(), "non-loopback") || srv.Addr() != "" {
+			t.Fatalf("%s: err=%v addr=%q", addr, err, srv.Addr())
+		}
+	}
+	srv := gnmisrv.NewServer("127.0.0.1:0", &fakeEngine{}, log.New(io.Discard, "", 0))
+	srv.SetTLS("/nonexistent/tls.crt", "/nonexistent/tls.key")
+	if err := srv.Start(); err == nil {
+		_ = srv.Close()
+		t.Fatal("listener started with an unreadable certificate")
 	}
 }
