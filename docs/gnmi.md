@@ -4,11 +4,11 @@ English | [日本語](gnmi.ja.md)
 
 Since v0.49.4, Set returns `Aborted` for [configuration conflicts](management-consistency.md) and `PermissionDenied` for RBAC denial. Read the current configuration again before retrying.
 
-v0.39 adds a gNMI server over gRPC for reading and updating the arca-firewall
-configuration using OpenConfig-style paths. It is enabled by `--gnmi-addr`
-(default `127.0.0.1:9339`; pass an empty value to disable) and uses the same
-shared RBAC/auth service as the gRPC API when external authentication is
-configured.
+The gNMI server reads and updates the arca-firewall configuration over gRPC
+using OpenConfig-style paths. It is disabled by default: it listens only when
+`--gnmi-addr` (or `ARCA_GNMI_ADDR`) is set. Every RPC must be authenticated
+through the same API token and external authentication service as the gRPC
+API, and `Set` additionally requires RBAC to be enabled.
 
 ## Supported RPCs
 
@@ -39,12 +39,42 @@ example `/zones/name=trust`. Invalid paths or values return gRPC
 `InvalidArgument`; validation/apply failures return `FailedPrecondition`.
 Partial zone/policy changes preserve unrelated configuration and policy order.
 
+## Enabling the listener
+
+| Flag | Environment variable | Meaning |
+| --- | --- | --- |
+| `--gnmi-addr` | `ARCA_GNMI_ADDR` | Listen address, for example `127.0.0.1:9339`. Empty (default) disables gNMI. |
+| `--gnmi-tls-cert` | `ARCA_GNMI_TLS_CERT` | TLS certificate (PEM). |
+| `--gnmi-tls-key` | `ARCA_GNMI_TLS_KEY` | TLS private key (PEM). |
+
+With the packaged unit, set the variables in `/etc/arca-firewall/web.env` and
+restart `arca-firewalld`. The certificate and key must be given together. With
+them the listener serves TLS 1.2 or later and picks up replaced files on the
+next connection. Without them the listener is plaintext and is accepted only
+on a loopback address: the daemon refuses to start with a non-loopback (or
+wildcard) `--gnmi-addr` and no certificate.
+
 ## Authentication
 
-When the auth service is configured, provide `authorization: Bearer <token>`
-or `authorization: Basic <base64>` metadata (or `x-arca-user` for trusted
-local setups). RBAC/scope checks use the same `show`/`commit` actions as the
-gRPC API. Restrict the listener to loopback or a protected management network.
+Every RPC, including `Capabilities`, must carry `authorization` metadata:
+
+- `authorization: Bearer <token>` with an API token (`set system auth
+  api-token <name> token <secret> role <role>`) or an OIDC token, or
+- `authorization: Basic <base64(user:password)>` verified by the configured
+  RADIUS or TACACS+ servers.
+
+Requests without valid credentials fail with `Unauthenticated`. While neither
+an API token nor external authentication is committed, every request fails
+with `Unauthenticated`; the listener does not fall back to anonymous access.
+The caller's identity is always the authenticated one (`token:<name>` or the
+external user name). `x-arca-user` metadata is ignored.
+
+`Get` and `Subscribe` need the `show` action (read-only role, `read` scope).
+`Set` needs the `commit` action (admin role, `commit` scope) and is refused
+with `PermissionDenied` while `system rbac enabled` is false, as for REST
+configuration changes. A plaintext loopback listener exposes the bearer token
+to every local process that can capture loopback traffic; use TLS when other
+users share the host.
 
 ## Verification (v0.39)
 
@@ -54,6 +84,12 @@ gRPC API. Restrict the listener to loopback or a protected management network.
   unsupported paths.
 - Daemon tests verify `GNMIApply` idempotency, validation failure safety and
   revision/apply behavior.
+- Tests over a real loopback listener verify that RPCs without credentials,
+  with a wrong, revoked or unconfigured token are rejected with
+  `Unauthenticated` before reaching the engine, that `x-arca-user` does not
+  change the identity, that read-only and operator tokens cannot `Set`, that
+  an admin token can, that `Set` is refused while RBAC is disabled, and that a
+  non-loopback address without a certificate does not start.
 
 ## Limitations
 
@@ -63,3 +99,5 @@ gRPC API. Restrict the listener to loopback or a protected management network.
 - `Get /config` returns the committed configuration with secret fields redacted
   (PSKs, private keys, passwords, tokens), so access must still be restricted
   like NETCONF.
+- TLS client certificates are not used as an identity; mTLS client
+  authentication applies to the REST API only.

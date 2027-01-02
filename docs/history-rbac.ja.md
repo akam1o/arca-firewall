@@ -48,7 +48,12 @@ show system audit [limit N]
   `********` へ置換します。
 - 直近 1000 件をデーモン状態ファイルに保持します。
 - 実行者の識別: `arcafwctl --user <name>`（既定は `$USER`）、NETCONF の SSH ユーザー名、
-  gRPC の `user` フィールドまたは `x-arca-user` メタデータ。
+  gRPC／gNMI では認証済みの API トークン（`token:<name>`）または外部ユーザー。
+- CLI ソケットの接続元: Linux ではデーモンが接続ごとに接続元の資格情報を読み取ります。
+  root とデーモン自身のアカウントは `--user` で実行者を指定できます。ソケットを
+  開けるその他のローカルアカウントは、常に自身の OS アカウント名で記録・認可されます。
+  トークンの識別子は API トークン認証を経た場合にのみ成立するため、CLI ソケットでは
+  `token:<name>` という実行者を拒否します。
 
 ## ロールベースアクセス制御（RBAC）
 
@@ -72,8 +77,9 @@ delete system rbac
 
 RBAC が無効（既定）の場合は全ユーザーを許可します。有効時、`users` にないユーザーには
 `default-role`（既定 `read-only`）が適用されます。CLI Unix ソケットサーバ、NETCONF
-RPC、gRPC API、Web UI で検査します（Web UI は RBAC 無効時に Web からの変更をすべて
-拒否します）。
+RPC、gRPC／gNMI API、REST、Web UI で検査します。Web UI、REST、gRPC、gNMI は RBAC
+無効時に設定変更をすべて拒否します。その状態で gRPC から実行できるのは `show`、
+`run show`、`help`、`exit` のみです。
 
 ## 復旧用設定と秘密情報の伏せ字（v0.43）
 
@@ -142,18 +148,48 @@ set system auth api-token ci revoked
   `delete system auth api-token <name>` で即時拒否します。
 - **API サーバ**: REST／Web UI はローカルユーザーファイルの Basic 認証、外部
   RADIUS／TACACS+ の Basic 認証、Bearer API トークン／OIDC、mTLS 設定時の
-  クライアント証明書を受け付けます。gRPC は外部認証設定時に
-  `authorization: Bearer <token>` と `authorization: Basic <base64>` メタデータを
-  受け付け、外部認証未設定時は互換性のため従来の `user`／`x-arca-user` を維持します。
+  クライアント証明書を受け付けます。gRPC と gNMI はすべての RPC に
+  `authorization: Bearer <token>`（API トークンまたは OIDC）か
+  `authorization: Basic <base64>`（RADIUS／TACACS+）のメタデータを要求し、どちらも
+  未設定の間はすべてを `Unauthenticated` で拒否します。
   スコープ付きトークンは GET／Web 表示に `read` スコープを要求し、変更操作は
   エンジン側で残りのスコープを検査します。
+- 外部プロバイダ（RADIUS、TACACS+、OIDC、mTLS）が解決したロールは、その認証から
+  5 分間だけ有効で、認証済みリクエストのたびに更新されます。名前が `token:` で始まる
+  外部アカウントは拒否します。
 - `show configuration | display set` と NETCONF XML は `auth` 設定を往復し、
   人間向け表示・API・監査ログではシークレットとトークンを伏せます。
 
 ## gRPC API
 
-`arca-firewalld --grpc-addr 127.0.0.1:9444`（既定。空で無効）で gRPC サービスを公開
-します:
+gRPC サービスは既定で無効です。`--grpc-addr`（または `ARCA_GRPC_ADDR`）を設定した
+ときだけ待ち受けます。
+
+| フラグ | 環境変数 | 意味 |
+| --- | --- | --- |
+| `--grpc-addr` | `ARCA_GRPC_ADDR` | 待ち受けアドレス（例: `127.0.0.1:9444`）。空（既定）で gRPC は無効です。 |
+| `--grpc-tls-cert` | `ARCA_GRPC_TLS_CERT` | TLS 証明書（PEM）。 |
+| `--grpc-tls-key` | `ARCA_GRPC_TLS_KEY` | TLS 秘密鍵（PEM）。 |
+
+パッケージ付属のユニットでは `/etc/arca-firewall/web.env` に変数を設定し、
+`arca-firewalld` を再起動します。証明書と鍵は必ず両方指定します。指定すると
+TLS 1.2 以降で待ち受け、ファイルを差し替えると次の接続から新しい証明書を使用
+します。指定しない場合は平文となり、ループバックアドレスでのみ許可されます。
+ループバック以外（ワイルドカードを含む）の `--grpc-addr` を証明書なしで指定すると、
+デーモンは起動を拒否します。[gNMI サーバ](gnmi.ja.md)も `--gnmi-addr` で同じ規則に
+従います。
+
+すべてのリクエストに `authorization: Bearer <token>` または `authorization:
+Basic <base64(user:password)>` メタデータが必要です。有効な資格情報のないリクエスト、
+および API トークンも外部認証もコミットされていない間のすべてのリクエストは、gRPC
+ステータス `Unauthenticated` で失敗します。コマンドは認証済みの識別子で実行され、
+リクエストの `user` フィールドや `x-arca-user` メタデータは無視されます。
+
+```
+set system rbac enabled true
+set system auth api-token automation token <secret> role admin
+commit
+```
 
 - サービス: `arca.firewall.v1.Firewall`
 - メソッド: `Execute`
@@ -166,11 +202,10 @@ set system auth api-token ci revoked
 - `mode` (string): `operational` または `configure`
 - `context` (string リスト): 階層表示を絞り込む設定コンテキスト
 - `content` (string): `load ...` や `restore` の内容
-- `user` (string): 実行者／RBAC 識別子。未指定時は `x-arca-user` メタデータ、さらに
-  未指定なら `grpc`
 
 レスポンスフィールド: `ok` (bool)、`output` (string)、`error` (string)、`user`
-(string)。コマンドエラーは `ok: false` と `error` で返します。
+(string、認証済みの識別子)。コマンドエラーと権限エラーは `ok: false` と `error` で
+返します。
 
 標準 protobuf `Struct` メッセージと gRPC 既定の protobuf コーデックを使用し、サーバ
 リフレクションは登録しません。
@@ -180,14 +215,16 @@ set system auth api-token ci revoked
 - リビジョン履歴と監査ログはノードローカルで、HA 同期されません。
 - RBAC 設定はファイアウォール設定の一部として commit されます。有効化する場合は
   admin ユーザーを設定してから commit してください。
-- gRPC は平文 HTTP/2 です。外部認証設定時は Bearer／Basic 認証を利用できますが、
-  gRPC の TLS／mTLS、リフレクション、ストリーミング RPC は未実装です。既定の
-  ループバックまたは保護された管理ネットワーク／プロキシに限定してください。
-  外部認証未設定時は互換性のため呼び出し元のユーザー識別子を信頼します。
+- gRPC と gNMI は TLS クライアント証明書を識別子として使用しません。gRPC の
+  リフレクションとストリーミング RPC は未実装です。平文のループバックリスナーでは、
+  ループバック通信を取得できるローカルプロセスに Bearer トークンが見えます。ホストを
+  他のユーザーと共有する場合は TLS を使用してください。
+- CLI ソケットの接続元資格情報は Linux でのみ読み取ります。その他のプラットフォーム
+  では、実行者を指定できる相手はソケットファイルのパーミッションだけで制限されます。
 - OIDC は Bearer JWT 検証のみで、対話的なブラウザ／認可コードフローやトークン
   イントロスペクションは行いません。失効は短いトークン有効期限に依存します。
   API トークンの失効と mTLS CRL の失効はリクエストごとに確認します。mTLS の CA
   ファイルはサーバ起動時に読み込み、CRL ファイルはリクエストごとに再読み込みします。
-- 外部認証は REST、Web UI、gRPC API の認証に適用されます。CLI Unix ソケットと
+- 外部認証は REST、Web UI、gRPC、gNMI の認証に適用されます。CLI Unix ソケットと
   NETCONF は従来のローカル／SSH 資格情報モデルを維持します。
 - NETCONF の実行者は SSH ユーザー名です。認証は従来の単一資格情報設定を維持します。

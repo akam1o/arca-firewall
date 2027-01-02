@@ -50,8 +50,15 @@ show system audit [limit N]
   `secret` are replaced with `********` in audit details before storage and
   display.
 - The last 1000 entries are kept in the daemon state file.
-- Author identity: `arcafwctl --user <name>` (default `$USER`), NETCONF SSH
-  username, and gRPC `user` field or `x-arca-user` metadata.
+- Author identity: `arcafwctl --user <name>` (default `$USER`), the NETCONF SSH
+  username, and for gRPC and gNMI the authenticated API token (`token:<name>`)
+  or external user.
+- CLI socket peers: on Linux the daemon reads the peer credentials of each
+  connection. root and the daemon's own account may name the author with
+  `--user`; any other local account that can open the socket is always
+  recorded and authorized under its own OS account name. A `token:<name>`
+  author is rejected on the CLI socket, because token identities exist only
+  after API token authentication.
 
 ## Role-based access control
 
@@ -75,7 +82,10 @@ Roles:
 
 When RBAC is disabled (default) all users are allowed. When enabled, users not
 listed in `users` receive `default-role` (default `read-only`). RBAC is
-enforced by the CLI Unix socket server, NETCONF RPCs, the gRPC API and the Web UI (which additionally denies all Web changes while RBAC is disabled).
+enforced by the CLI Unix socket server, NETCONF RPCs, the gRPC and gNMI APIs,
+REST and the Web UI. The Web UI, REST, gRPC and gNMI additionally deny every
+configuration change while RBAC is disabled; over gRPC only `show`, `run show`,
+`help` and `exit` remain available in that state.
 
 ## Rescue configuration and secret redaction (v0.43)
 
@@ -144,18 +154,48 @@ set system auth api-token ci revoked
   `delete system auth api-token <name>`) rejects the token immediately.
 - **API servers**: REST and Web UI accept local users-file Basic auth, external
   RADIUS/TACACS+ Basic auth, Bearer API tokens/OIDC and client certificates
-  (when mTLS is configured). gRPC accepts `authorization: Bearer <token>` and
-  `authorization: Basic <base64>` metadata when external auth is configured;
-  without external auth it retains the legacy trusted `user`/`x-arca-user`
-  behavior for compatibility. Scoped tokens require the `read` scope for GET/
+  (when mTLS is configured). gRPC and gNMI require `authorization: Bearer
+  <token>` (API token or OIDC) or `authorization: Basic <base64>` (RADIUS/
+  TACACS+) metadata on every RPC and reject everything with `Unauthenticated`
+  while neither is configured. Scoped tokens require the `read` scope for GET/
   Web views; state-changing engine paths enforce the remaining scopes.
+- A role resolved by an external provider (RADIUS, TACACS+, OIDC, mTLS) is
+  honoured for 5 minutes after the authentication that produced it and is
+  renewed by every authenticated request. An external account whose name
+  starts with `token:` is denied.
 - `show configuration | display set` and NETCONF XML round-trip the `auth`
   configuration; human/API/audit output masks secrets and tokens.
 
 ## gRPC API
 
-`arca-firewalld --grpc-addr 127.0.0.1:9444` (default; empty disables) exposes
-the gRPC service:
+The gRPC service is disabled by default. It listens only when `--grpc-addr`
+(or `ARCA_GRPC_ADDR`) is set:
+
+| Flag | Environment variable | Meaning |
+| --- | --- | --- |
+| `--grpc-addr` | `ARCA_GRPC_ADDR` | Listen address, for example `127.0.0.1:9444`. Empty (default) disables gRPC. |
+| `--grpc-tls-cert` | `ARCA_GRPC_TLS_CERT` | TLS certificate (PEM). |
+| `--grpc-tls-key` | `ARCA_GRPC_TLS_KEY` | TLS private key (PEM). |
+
+With the packaged unit, set the variables in `/etc/arca-firewall/web.env` and
+restart `arca-firewalld`. The certificate and key must be given together. With
+them the listener serves TLS 1.2 or later and picks up replaced files on the
+next connection. Without them the listener is plaintext and is accepted only
+on a loopback address: the daemon refuses to start with a non-loopback (or
+wildcard) `--grpc-addr` and no certificate. The [gNMI server](gnmi.md) follows
+the same rules with `--gnmi-addr`.
+
+Every request must carry `authorization: Bearer <token>` or `authorization:
+Basic <base64(user:password)>` metadata. Requests without valid credentials,
+and all requests while no API token or external authentication is committed,
+fail with gRPC status `Unauthenticated`. The command runs as the authenticated
+identity; a `user` request field or `x-arca-user` metadata is ignored.
+
+```
+set system rbac enabled true
+set system auth api-token automation token <secret> role admin
+commit
+```
 
 - Service: `arca.firewall.v1.Firewall`
 - Method: `Execute`
@@ -169,11 +209,10 @@ Request fields:
 - `context` (list of strings): configuration hierarchy context for scoped
   `show`
 - `content` (string): content for `load ...` or `restore`
-- `user` (string): author/RBAC identity; falls back to `x-arca-user` metadata
-  and then `grpc`
 
 Response fields: `ok` (bool), `output` (string), `error` (string), `user`
-(string). Command errors are returned in `error` with `ok: false`.
+(string, the authenticated identity). Command and authorization errors are
+returned in `error` with `ok: false`.
 
 The service uses standard protobuf `Struct` messages and gRPC's default
 protobuf codec; server reflection is not registered.
@@ -184,16 +223,18 @@ protobuf codec; server reflection is not registered.
 - RBAC configuration lives in the firewall configuration and is committed like
   other configuration; when enabled, ensure an admin user exists before
   committing RBAC changes.
-- gRPC uses plaintext HTTP/2; bearer/Basic external auth is available when
-  configured, but gRPC TLS/mTLS, reflection and streaming RPCs are not
-  implemented. Bind gRPC to loopback (default) or a protected management
-  network/proxy. Without external auth gRPC trusts the caller-supplied user
-  identity for backward compatibility.
+- gRPC and gNMI do not use TLS client certificates as an identity, and gRPC
+  reflection and streaming RPCs are not implemented. A plaintext loopback
+  listener exposes the bearer token to local processes that can capture
+  loopback traffic; use TLS when other users share the host.
+- Peer credentials of the CLI socket are read on Linux only. On other
+  platforms the socket file permissions are the only control over who may
+  name an author.
 - OIDC uses bearer JWT validation only (no interactive browser/code flow or
   token introspection); revocation relies on short token expiry. API token
   revocation and mTLS CRL revocation are checked on every request. mTLS CA
   files are loaded at server start; CRL files are reloaded per request.
-- External auth applies to REST, Web UI and gRPC API authentication. CLI Unix
+- External auth applies to REST, Web UI, gRPC and gNMI authentication. CLI Unix
   socket and NETCONF keep their existing local/SSH credential model.
 - NETCONF author is the SSH username; password/key authentication remains the
   existing single credential configuration.
