@@ -3,15 +3,15 @@ Version: @VERSION@
 Section: net
 Priority: optional
 Architecture: amd64
-Maintainer: arca-firewall maintainers
+Maintainer: arca-firewall maintainers <akam1o@users.noreply.github.com>
+Homepage: https://github.com/akam1o/arca-firewall
 Depends: vpp (>= 26.10), vpp (<< 26.11), vpp-plugin-core, vpp-crypto-engines, nftables, conntrack, iproute2
 Suggests: suricata, frr, tcpdump, iputils-ping
-Description: VPP-based zone stateful IPv4/IPv6 firewall with IPv4 NAT
- arca-firewall provides zone-based stateful IPv4/IPv6 filtering, IPv4 SNAT,
- DNAT and static NAT, arcafwctl, session logging, Prometheus metrics and
- configuration backup/restore, active/standby HA with witness leasing,
- configuration/session synchronization, IPv4 IKEv2 IPsec VPN, NETCONF over
- SSH with shared configuration locks, Suricata EVE JSON alert integration with
- optional automatic source blocking, management access source restrictions, and
- VPP multi-worker packet processing. Transit traffic uses the arca_fw VPP
- plugin; the management plane uses Linux nftables/conntrack.
+Description: Zone-based stateful firewall on the VPP data plane
+ arca-firewall filters IPv4 and IPv6 transit traffic by zone and policy and
+ applies IPv4 source, destination and static NAT in the arca_fw VPP plugin.
+ Connections to the firewall host itself are filtered with nftables.
+ .
+ This package contains the arca-firewalld daemon, the arcafwctl command line
+ client, the arca_fw VPP plugin and the arcafw-witness lease service.
+ Installing it does not enable or start any service.

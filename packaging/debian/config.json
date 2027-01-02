@@ -2,7 +2,7 @@
   "schema_version": 1,
   "hostname": "arca-fw",
   "zones": ["mgmt"],
-  "interfaces": {"eth0": "mgmt"},
+  "interfaces": {},
   "policies": [
     {"name": "allow-ssh", "from_zone": "mgmt", "to_zone": "local", "protocol": "tcp", "destination_port": 22, "action": "permit"}
   ],

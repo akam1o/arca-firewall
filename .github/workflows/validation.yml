@@ -85,6 +85,8 @@ jobs:
           dpkg-deb --info "$DEB"
           apt-get install -y "./$DEB"
           test "$(dpkg-query -W -f='${Version}' arca-firewall)" = "${VERSION}-1.debian${VERSION_ID}"
+          test "$(stat -c '%a %U:%G' /etc/arca-firewall)" = "750 root:root"
+          test "$(stat -c '%a %U:%G' /etc/arca-firewall/config.json)" = "600 root:root"
           arcafwctl --version | grep -F "$VERSION"
           cmp build/arca_fw_plugin.so /usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so
           bash scripts/vpp-api-smoke.sh

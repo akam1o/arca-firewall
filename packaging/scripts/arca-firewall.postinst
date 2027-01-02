@@ -1,5 +1,48 @@
 #!/bin/sh
 set -e
+set -f
+ETC="${DPKG_ROOT:-}/etc/arca-firewall"
+CONF="$ETC/config.json"
+TEMPLATE="${DPKG_ROOT:-}/usr/share/arca-firewall/config.json"
+
+# default_route_interfaces: the Linux interfaces that carry a default route.
+default_route_interfaces() {
+  { ip -4 -o route show default; ip -6 -o route show default; } 2>/dev/null |
+    awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' | sort -u
+}
+
+# create_config: write the first configuration. Once started, the daemon drops
+# every connection to this host that no policy permits, so the template's SSH
+# policy is bound to the interfaces that carry a default route.
+create_config() {
+  entries=""
+  names=""
+  for name in $(default_route_interfaces); do
+    case "$name" in
+      *[!A-Za-z0-9_.-]*) continue ;;
+    esac
+    entries="${entries:+$entries, }\"$name\": \"mgmt\""
+    names="${names:+$names }$name"
+  done
+  (
+    umask 077
+    sed "s/\"interfaces\": {}/\"interfaces\": {$entries}/" "$TEMPLATE" >"$CONF.dpkg-new"
+  )
+  mv "$CONF.dpkg-new" "$CONF"
+  if [ -n "$names" ]; then
+    echo "arca-firewall: created $CONF; it permits SSH to this host on: $names"
+  else
+    echo "arca-firewall: created $CONF with no interface in zone mgmt because this host has no default route." >&2
+    echo "arca-firewall: add your management interface to a zone in $CONF before you start arca-firewalld; otherwise the daemon drops every connection to this host, including SSH." >&2
+  fi
+}
+
+if [ "$1" = "configure" ]; then
+  [ -e "$CONF" ] || create_config
+  chown root:root "$ETC" "$CONF"
+  chmod 0750 "$ETC"
+  chmod 0600 "$CONF"
+fi
 systemctl daemon-reload || true
 if [ "$1" = "configure" ]; then
   if systemctl is-active --quiet arca-firewalld.service 2>/dev/null; then

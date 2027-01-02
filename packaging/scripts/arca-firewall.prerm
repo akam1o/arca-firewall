@@ -3,5 +3,6 @@ set -e
 if [ "$1" = "remove" ] || [ "$1" = "deconfigure" ]; then
   systemctl stop arca-firewalld.service 2>/dev/null || true
   systemctl stop arca-firewall-vpp-ifaces.service 2>/dev/null || true
+  systemctl stop arcafw-witness.service 2>/dev/null || true
 fi
 exit 0
