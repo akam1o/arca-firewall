@@ -152,7 +152,7 @@ func (c *Config) setSystemAuth(args []string) error {
 	switch kw {
 	case "radius", "tacacs":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: set system auth %s server <host> [port <n>] [secret <s>] [timeout <n>] | user-role <user> role <role> | group-role <group> role <role>", kw)
+			return fmt.Errorf("usage: set system auth %s server <host> [port <n>] secret <s> [timeout <n>] | user-role <user> role <role> | group-role <group> role <role>", kw)
 		}
 		if kw == "radius" {
 			if a.RADIUS == nil {
@@ -323,7 +323,7 @@ func (c *Config) setSystemAuth(args []string) error {
 
 func setAuthServerAndMappings(args []string, servers *[]AuthServer, userRoles, groupRoles map[string]string, defaultPort int) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: server <host> [port <n>] [secret <s>] [timeout <n>] | user-role <user> role <role> | group-role <group> role <role>")
+		return fmt.Errorf("usage: server <host> [port <n>] secret <s> [timeout <n>] | user-role <user> role <role> | group-role <group> role <role>")
 	}
 	if args[0] == "user-role" || args[0] == "group-role" {
 		if len(args) != 4 || args[2] != "role" {
@@ -341,7 +341,7 @@ func setAuthServerAndMappings(args []string, servers *[]AuthServer, userRoles, g
 		return nil
 	}
 	if args[0] != "server" || len(args) < 2 {
-		return fmt.Errorf("usage: server <host> [port <n>] [secret <s>] [timeout <n>]")
+		return fmt.Errorf("usage: server <host> [port <n>] secret <s> [timeout <n>]")
 	}
 	host := args[1]
 	idx := -1
