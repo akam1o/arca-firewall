@@ -18,7 +18,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GO="${GO:-go}"
 PYTHON="${PYTHON:-python3}"
-VERSION="0.49.4"
+VERSION="0.49.5"
 REPORT_DIR="$ROOT/build/validation-report"
 SELF_TEST=0
 while [ $# -gt 0 ]; do

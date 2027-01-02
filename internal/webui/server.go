@@ -25,6 +25,7 @@ import (
 
 	"github.com/akam1o/arca-firewall/internal/auth"
 	"github.com/akam1o/arca-firewall/internal/config"
+	"github.com/akam1o/arca-firewall/internal/dataplane"
 )
 
 // Engine is the daemon interface used by the Web UI server.
@@ -577,15 +578,16 @@ const footerTmpl = `</main>
 </body></html>`
 
 type pageData struct {
-	Title     string
-	Snapshot  Snapshot
-	User      string
-	CSRF      string
-	Owner     string
-	CanEdit   bool
-	CanCommit bool
-	Flash     string
-	FlashErr  bool
+	Capabilities []dataplane.Capability
+	Title        string
+	Snapshot     Snapshot
+	User         string
+	CSRF         string
+	Owner        string
+	CanEdit      bool
+	CanCommit    bool
+	Flash        string
+	FlashErr     bool
 	// sessions
 	Sessions   []Session
 	Total      int
@@ -652,6 +654,10 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request, user st
 	}
 	body := `{{define "x"}}{{end}}
 <h1>Dashboard</h1>
+{{if .Capabilities}}<section><h2>System capabilities</h2>
+<table><thead><tr><th>Feature</th><th>Status</th><th>Required</th><th>Setting</th><th>Reason</th></tr></thead><tbody>
+{{range .Capabilities}}<tr><td>{{.Name}}</td><td>{{if .Available}}available{{else}}unavailable{{end}}</td><td>{{.Required}}</td><td>{{.Setting}}</td><td>{{.Reason}}</td></tr>{{end}}
+</tbody></table></section>{{end}}
 <section>
 <div class="grid">
 <div class="card"><div class="muted">Device</div><div class="big">{{.Snapshot.Dashboard.Hostname}}</div><div class="muted">{{.Snapshot.Dashboard.Version}}</div></div>
@@ -674,7 +680,11 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request, user st
 <h2>Navigate</h2>
 <p><a href="/sessions">Monitor → Sessions</a> · <a href="/zones">Security → Zone Matrix</a> · <a href="/network">Network</a> · <a href="/system">System</a> · <a href="/configuration">Configuration</a></p>
 </section>`
-	s.render(w, body, pageData{Title: "Dashboard", Snapshot: snap, User: user, CSRF: sess.CSRF, Owner: ownerFor(sess)})
+	page := pageData{Title: "Dashboard", Snapshot: snap, User: user, CSRF: sess.CSRF, Owner: ownerFor(sess)}
+	if provider, ok := s.engine.(interface{ WebCapabilities() []dataplane.Capability }); ok {
+		page.Capabilities = provider.WebCapabilities()
+	}
+	s.render(w, body, page)
 }
 
 type sessionQuery struct {

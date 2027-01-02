@@ -33,6 +33,13 @@ func hasCandidate(cands []Candidate, want string) bool {
 	return false
 }
 
+func TestSystemCapabilitiesCompletion(t *testing.T) {
+	_, items := Complete("show system ca", nil, "operational", testDynamic())
+	if !hasCandidate(items, "capabilities") {
+		t.Fatal(items)
+	}
+}
+
 func TestCompletionContexts(t *testing.T) {
 	dyn := testDynamic()
 	cases := []struct {

@@ -918,8 +918,14 @@ func (e *Engine) validateCommitLocked(cfg config.Config) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	if err := e.validateInlineEvaluatorLocked(cfg); err != nil {
-		return err
+	var missing []string
+	for _, row := range e.capabilitiesLocked(cfg, false) {
+		if row.Required && !row.Available {
+			missing = append(missing, row.Setting+": "+row.Reason)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("missing dependencies: %s", strings.Join(missing, "; "))
 	}
 	return e.validatePKILocked(cfg)
 }
@@ -2171,11 +2177,20 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		}
 	}
 	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] != "|" {
-		sub, err := resolveToken(tokens[2], "status", "events", "telemetry", "commit", "audit", "dhcp", "router-advertisement")
+		if tokens[2] == "c" {
+			tokens[2] = "commit"
+		} // preserve the existing abbreviation
+		sub, err := resolveToken(tokens[2], "status", "events", "telemetry", "commit", "audit", "dhcp", "router-advertisement", "capabilities")
 		if err != nil {
 			return "", fmt.Errorf("unknown show system command: %v", err)
 		}
 		tokens[2] = sub
+	}
+	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] == "capabilities" {
+		if len(tokens) != 3 {
+			return "", fmt.Errorf("usage: show system capabilities")
+		}
+		return e.showCapabilitiesLocked(mode, "")
 	}
 	if len(tokens) == 3 && tokens[1] == "system" && tokens[2] == "dhcp" {
 		return e.showDHCPLocked()
@@ -3733,6 +3748,7 @@ const helpText = `Commands:
   request system configuration rescue save  save committed configuration as rescue
   show | compare rollback <N>       diff candidate against revision N (0=committed, 1=previous)
   show system commit                list configuration revisions
+  show system capabilities          check local feature dependencies
   show system audit [limit N]       list audit log entries
   set system rbac enabled <on|off> | default-role <role> | user <name> role <read-only|operator|admin>
   set system services dhcp server <name> interface <iface> pool <start>-<end> gateway <ip> [dns <ip>] [netmask <ip>] [lease-time <s>] [server-id <ip>]

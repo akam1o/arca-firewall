@@ -1,5 +1,6 @@
 """Exercise the real daemon only inside vpp-api-traffic.sh's private namespaces."""
 import base64
+import html
 import json
 import os
 from pathlib import Path
@@ -85,8 +86,8 @@ def iac():
 
 
 def exercise(stream, restart):
-    def cli(line, content=""):
-        req = dict(line=line, mode="operational" if line in ("backup", "configure") else "configure",
+    def cli(line, content="", operational=False):
+        req = dict(line=line, mode="operational" if operational or line in ("backup", "configure") else "configure",
                    author="admin", content=content)
         stream.write(json.dumps(req).encode() + b"\n")
         reply = json.loads(stream.readline())
@@ -114,6 +115,45 @@ set system rbac user admin role admin"""
     cli("commit check")
     cli("commit")
     cli("exit")
+    rows = json.loads(cli("show system capabilities | display json", operational=True))
+    auth = base64.b64encode(b"viewer:pw").decode()
+    request = urllib.request.Request("https://127.0.0.1:9443/", headers={"Authorization": "Basic " + auth})
+    with urllib.request.urlopen(request, context=tls, timeout=10) as response:
+        page = response.read().decode()
+    for row in rows:
+        status = "available" if row["available"] else "unavailable"
+        cells = (row["name"], status, str(row["required"]).lower(), row["setting"], row["reason"])
+        if "".join(f"<td>{value}</td>" for value in cells) not in html.unescape(page):
+            raise RuntimeError(("dashboard mismatch", row))
+    if len(rows) != 9 or not any(r["name"] == "firewall" and r["available"] for r in rows):
+        raise RuntimeError(rows)
+    print("PASS: CLI and viewer dashboard", rows, flush=True)
+    cli("configure")
+    before = rest()
+    for extra, setting, missing in [
+        ("set security nat64 prefix 64:ff9b::/96\nset security nat64 pool 203.0.113.10-203.0.113.12\n"
+         "set security nat64 inside-interface host-edge1\nset security nat64 outside-interface host-edge2",
+         "security nat64", "nat64_plugin.so"),
+        ("set routing frr enabled true", "routing frr enabled", "vtysh"),
+        ("set suricata enabled true\nset suricata mode inline\nset suricata verdict-command /run/arca-traffic/missing",
+         "suricata verdict-command", "evaluator")]:
+        cli("load override", commands + "\n" + extra)
+        for action in ("commit check", "commit"):
+            try:
+                cli(action)
+            except RuntimeError as exc:
+                if setting not in str(exc) or missing not in str(exc):
+                    raise
+                print("PASS:", exc, flush=True)
+            else:
+                raise RuntimeError(("unexpected acceptance", setting))
+        cli("rollback 0")
+    after = rest()
+    if (before["hash"], before["revision"]) != (after["hash"], after["revision"]):
+        raise RuntimeError("failed validation changed running state")
+    cli("commit check")
+    cli("exit")
+    probe("dependencies", 1)
     result = subprocess.run([os.environ["VPP_TEST_DAEMON"], "-test.run=^TestManagementMatrix$",
                              "-test.v", "-test.timeout=45s"], timeout=50, text=True, stdout=subprocess.PIPE)
     print(result.stdout, flush=True)

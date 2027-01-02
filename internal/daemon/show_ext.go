@@ -745,11 +745,14 @@ func (e *Engine) showStructuredLocked(tokens []string, mode string, ctx []string
 		return string(data) + "\n", nil
 	}
 	if kw == "system" && len(tokens) >= 3 {
-		sub, err := resolveToken(tokens[2], "telemetry", "status", "events")
+		sub, err := resolveToken(tokens[2], "telemetry", "status", "events", "capabilities")
 		if err != nil {
 			return "", err
 		}
 		tokens[2] = sub
+		if sub == "capabilities" && len(tokens) == 3 {
+			return e.showCapabilitiesLocked(mode, format)
+		}
 		if sub == "telemetry" {
 			cfg := e.activeConfigLocked()
 			if mode == "configure" {

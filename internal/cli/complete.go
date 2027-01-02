@@ -1053,7 +1053,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		}
 	case "system":
 		if len(args) == 1 {
-			return list(c("status", "daemon status"), c("events", "recent events"), c("telemetry", "IPFIX/Syslog configuration"), c("commit", "configuration revisions"), c("audit", "audit log"))
+			return list(c("status", "daemon status"), c("capabilities", "local feature dependencies"), c("events", "recent events"), c("telemetry", "IPFIX/Syslog configuration"), c("commit", "configuration revisions"), c("audit", "audit log"))
 		}
 		if args[len(args)-1] == "|" {
 			return list(c("match", "include matching lines"), c("except", "exclude matching lines"), c("count", "count lines"))
