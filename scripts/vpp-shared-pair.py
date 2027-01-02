@@ -30,8 +30,14 @@ def until(fn):
     raise RuntimeError("transition timed out")
 
 
+# The managers and the witness refuse to run without a shared token.
+# vpp-shared-run.py hands the same one to the hub and to both nodes.
+token = os.environ["ARCA_PAIR_TOKEN"]
+
+
 def status(path):
-    with urllib.request.urlopen("http://127.0.0.1:"+path, timeout=1) as r:
+    request = urllib.request.Request("http://127.0.0.1:"+path, headers={"Authorization": "Bearer "+token})
+    with urllib.request.urlopen(request, timeout=1) as r:
         return json.load(r)
 
 
@@ -162,7 +168,7 @@ def node(role):
 
 def hub():
     proxy(9500, True)
-    subprocess.Popen(["./witness", "-listen", "127.0.0.1:9500"])
+    subprocess.Popen(["./witness", "-listen", "127.0.0.1:9500"], env=dict(os.environ, ARCA_WITNESS_TOKEN=token))
     endpoints = []
     for i in (1, 2):
         name = f"peer{i}"

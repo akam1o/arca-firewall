@@ -4,6 +4,7 @@ import json
 import os
 import urllib.request
 from pathlib import Path
+import secrets
 import socket
 import subprocess
 import sys
@@ -38,6 +39,10 @@ cfg = root / "fw.conf"
 cfg.write_text(cfg.read_text().split("QOS_LINE")[0] +
                "SNAT translate trust untrust udp 41000 any any 192.0.2.1 45000 45000\n")
 remote = os.environ.get("VPP_TEST_REMOTE_PAIR")
+# The managers and the witness refuse to run without a shared token. Both
+# hosts of a remote run receive the same one from vpp-remote-pair.py.
+token = os.environ["ARCA_PAIR_TOKEN"] if remote else os.environ.get("ARCA_PAIR_TOKEN") or secrets.token_hex(16)
+auth = {"Authorization": "Bearer "+token}
 for node in ((a,) if remote else (b, a)):
     apply(node, "lease", "0")
     apply(node, "load", cfg)
@@ -63,7 +68,8 @@ def automatic():
     children = []
 
     def status(path):
-        with urllib.request.urlopen("http://127.0.0.1:"+path, timeout=.5) as response:
+        request = urllib.request.Request("http://127.0.0.1:"+path, headers=auth)
+        with urllib.request.urlopen(request, timeout=.5) as response:
             return json.load(response)
 
     def until(check):
@@ -78,13 +84,14 @@ def automatic():
         raise RuntimeError("HA transition timed out")
 
     try:
-        children.append(subprocess.Popen([os.environ["VPP_TEST_WITNESS"], "-listen", "127.0.0.1:9500"]))
+        children.append(subprocess.Popen([os.environ["VPP_TEST_WITNESS"], "-listen", "127.0.0.1:9500"],
+                                         env=dict(os.environ, ARCA_WITNESS_TOKEN=token)))
         until(lambda: "holder" in status("9500/lease/status"))
         for node, name, role, port, peer_port in ((a, "a", "active", "9501", "9502"),
                                                   (b, "b", "standby", "9502", "9501")):
             env = dict(os.environ, ARCA_PAIR_CLI=str(node/"cli.sock"), ARCA_PAIR_ID=name,
                        ARCA_PAIR_ROLE=role, ARCA_PAIR_ADDR="127.0.0.1:"+port,
-                       ARCA_PAIR_PEER="http://127.0.0.1:"+peer_port)
+                       ARCA_PAIR_PEER="http://127.0.0.1:"+peer_port, ARCA_PAIR_TOKEN=token)
             children.append(subprocess.Popen([env["VPP_TEST_HA"], "-test.run=^TestPairManagerLive$", "-test.v"], env=env))
         until(lambda: status("9500/lease/status")["holder"] == "a" and
               status("9501/ha/status")["active"] and not status("9502/ha/status")["active"])
@@ -145,7 +152,8 @@ def remote_pair(role):
         subprocess.Popen(["socat", *args])
 
     def status(port, path):
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/{path}", timeout=1) as r:
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/{path}", headers=auth)
+        with urllib.request.urlopen(request, timeout=1) as r:
             return json.load(r)
 
     def until(check):
@@ -164,13 +172,14 @@ def remote_pair(role):
         listener.bind(("127.0.0.1", 9503))
         listener.listen()
         listener.settimeout(15)
-        subprocess.Popen([os.environ["VPP_TEST_WITNESS"], "-listen", "127.0.0.1:9500"])
+        subprocess.Popen([os.environ["VPP_TEST_WITNESS"], "-listen", "127.0.0.1:9500"],
+                         env=dict(os.environ, ARCA_WITNESS_TOKEN=token))
         until(lambda: status(9500, "lease/status")["holder"] == "a")
     else:
         until(lambda: "holder" in status(9500, "lease/status"))
     env = dict(os.environ, ARCA_PAIR_CLI=str(root/"cli.sock"), ARCA_PAIR_ID="a" if primary else "b",
                ARCA_PAIR_ROLE=role, ARCA_PAIR_ADDR="127.0.0.1:9501" if primary else "127.0.0.1:9502",
-               ARCA_PAIR_PEER="http://127.0.0.1:9502" if primary else "")
+               ARCA_PAIR_PEER="http://127.0.0.1:9502" if primary else "", ARCA_PAIR_TOKEN=token)
     manager = subprocess.Popen([env["VPP_TEST_HA"], "-test.run=^TestPairManagerLive$", "-test.v"], env=env)
     if primary:
         until(lambda: status(9501, "ha/status")["active"] and not status(9502, "ha/status")["active"])

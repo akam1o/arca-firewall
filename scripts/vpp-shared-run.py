@@ -1,5 +1,6 @@
 """Run a shared endpoint HA trial with three private VM staging directories."""
 from contextlib import ExitStack
+import secrets
 import shlex
 import subprocess
 import sys
@@ -13,6 +14,8 @@ def launch(host, directory, forwards, command, **kwargs):
 
 
 ah, ad, bh, bd, wh, wd = sys.argv[1:]
+# Shared by both managers and the witness for this run only.
+token = secrets.token_hex(16)
 with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
     forwards = {"hub": [], "a": [], "b": []}
 
@@ -30,14 +33,15 @@ with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
     hub = launch(wh, wd, forwards["hub"],
                  "sudo -n unshare --net --mount --pid --fork --kill-child --mount-proc "
                  "--propagation private bash -ec 'mount -t tmpfs tmpfs /run; "
-                 "ARCA_PRIVATE_PID=1 python3 vpp-shared-pair.py hub; exit 0'", stdout=subprocess.PIPE)
+                 f"ARCA_PRIVATE_PID=1 ARCA_PAIR_TOKEN={token} python3 vpp-shared-pair.py hub; exit 0'",
+                 stdout=subprocess.PIPE)
     stack.callback(hub.kill)
     if hub.stdout.readline().strip() != "HUB_READY":
         raise RuntimeError("witness endpoint startup failed")
     nodes = []
     for role, host, directory in (("b", bh, bd), ("a", ah, ad)):
         child = launch(host, directory, forwards[role],
-                       f"sudo -n env ETHTOOL=./ethtool VPP_TEST_SHARED_PAIR={role} "
+                       f"sudo -n env ETHTOOL=./ethtool VPP_TEST_SHARED_PAIR={role} ARCA_PAIR_TOKEN={token} "
                        "bash vpp-api-traffic.sh arca_fw_plugin.so ./af.test")
         stack.callback(child.kill)
         nodes.append(child)

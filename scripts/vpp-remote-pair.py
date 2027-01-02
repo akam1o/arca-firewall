@@ -1,8 +1,13 @@
 """Run two isolated VPP labs over SSH. Supply active host, dir, standby host, dir."""
+import secrets
 import shlex
 import subprocess
 import sys
 import tempfile
+
+
+# Shared by both managers and the witness for this run only.
+token = secrets.token_hex(16)
 
 
 def run(host, directory, role, forwards, cwd):
@@ -11,7 +16,7 @@ def run(host, directory, role, forwards, cwd):
         "set -e\n"
         "args=()\n"
         "if [[ -x ./ethtool ]]; then args+=(ETHTOOL=$PWD/ethtool); fi\n"
-        f'sudo -n env "${{args[@]}}" VPP_TEST_REMOTE_PAIR={role} '
+        f'sudo -n env "${{args[@]}}" VPP_TEST_REMOTE_PAIR={role} ARCA_PAIR_TOKEN={token} '
         "VPP_TEST_WORKERS=0 VPP_TEST_HA=./ha.test VPP_TEST_WITNESS=./witness "
         "bash vpp-api-traffic.sh arca_fw_plugin.so ./af.test"
     )
