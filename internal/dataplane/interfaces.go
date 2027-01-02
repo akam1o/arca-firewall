@@ -357,6 +357,21 @@ func (d *VPPDataPlane) ensureTunnelInterface(name, src, dst string) error {
 	return nil
 }
 
+// bondVPPMode maps the configured LACP mode to the VPP bond mode and to the
+// member option of "bond add". VPP has no per-bond LACP activity setting:
+// "passive" is a member option, and a static aggregate ("on") is an xor bond.
+func bondVPPMode(mode string) (vppMode string, passive bool, err error) {
+	switch mode {
+	case "", "active":
+		return "lacp", false, nil
+	case "passive":
+		return "lacp", true, nil
+	case "on":
+		return "xor", false, nil
+	}
+	return "", false, fmt.Errorf("lacp mode %q has no VPP bond mode (want active, passive or on)", mode)
+}
+
 func trailingID(name string) int {
 	i := len(name)
 	for i > 0 && name[i-1] >= '0' && name[i-1] <= '9' {
@@ -420,11 +435,36 @@ func (d *VPPDataPlane) reconcileInterfacesWithPrevious(cfg, previous config.Conf
 	}
 	for _, p := range plans {
 		if p.Kind == "bond" {
+			mode, passive, err := bondVPPMode(p.BondMode)
+			if err != nil {
+				return fmt.Errorf("bond %s: %w", p.Name, err)
+			}
+			if old, ok := previous.Bonds[p.Name]; ok && available[p.Name] {
+				oldMode, oldPassive, err := bondVPPMode(old.Mode)
+				switch {
+				case err != nil || oldMode != mode:
+					// VPP fixes the bond mode at creation, so the aggregate is recreated.
+					if err := d.vppCommand("delete", "bond", p.Name); err != nil {
+						return fmt.Errorf("recreate bond %s for lacp mode %s: %w", p.Name, p.BondMode, err)
+					}
+					delete(available, p.Name)
+					for _, s := range p.Subs {
+						delete(available, s.Name)
+					}
+				case oldPassive != passive:
+					// Active/passive is a per-member setting; detach so pass 2 re-adds with the new one.
+					for _, m := range old.Members {
+						if err := d.vppCommand("bond", "del", m); err != nil {
+							return fmt.Errorf("bond del %s for lacp mode %s: %w", m, p.BondMode, err)
+						}
+					}
+				}
+			}
 			if available[p.Name] {
 				continue
 			}
 			id := trailingID(p.Name)
-			if err := d.vppCommand("create", "bond", "mode", "lacp", "id", strconv.Itoa(id)); err != nil && !benignVPPError(err) {
+			if err := d.vppCommand("create", "bond", "mode", mode, "id", strconv.Itoa(id)); err != nil && !benignVPPError(err) {
 				return fmt.Errorf("create bond %s: %w", p.Name, err)
 			}
 			actual := "BondEthernet" + strconv.Itoa(id)
@@ -458,8 +498,16 @@ func (d *VPPDataPlane) reconcileInterfacesWithPrevious(cfg, previous config.Conf
 		if p.Kind == "bond" {
 			members := append([]string(nil), p.Members...)
 			sort.Strings(members)
+			_, passive, err := bondVPPMode(p.BondMode)
+			if err != nil {
+				return fmt.Errorf("bond %s: %w", p.Name, err)
+			}
 			for _, m := range members {
-				if err := d.vppCommand("bond", "add", p.Name, m); err != nil && !benignVPPError(err) {
+				args := []string{"bond", "add", p.Name, m}
+				if passive {
+					args = append(args, "passive")
+				}
+				if err := d.vppCommand(args...); err != nil && !benignVPPError(err) {
 					return fmt.Errorf("bond add %s %s: %w", p.Name, m, err)
 				}
 			}
