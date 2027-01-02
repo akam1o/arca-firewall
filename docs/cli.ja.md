@@ -127,11 +127,11 @@ delete security cgnat rule <name>
 set security screen ids-option <name> <tcp|icmp|udp|ip> <option> ...
 set security zones security-zone <zone> screen <profile>
 set security zones security-zone <zone> host-inbound-traffic system-services <service>... | protocols <protocol>...
-set security ike proposal <name> encryption-algorithm <alg> hash-algorithm <alg> dh-group <group> [lifetime-seconds <n>]
-set security ike policy <name> proposals <proposal>... (pre-shared-key <key> | auth-method rsa-sig certificate <file>)
+set security ike proposal <name> encryption-algorithm <alg> hash-algorithm <alg> dh-group <group> [lifetime-seconds 28800]
+set security ike policy <name> proposals <proposal> (pre-shared-key <key> | auth-method rsa-sig certificate <file>)
 set security ike gateway <name> ike-policy <policy> local-interface <iface> remote-address <ip> [local-address <ip>] [local-id <id>] [remote-id <id>] [nat-traversal false] [udp-encapsulation] [initiator]
 set security ipsec proposal <name> protocol esp encryption-algorithm <alg> authentication-algorithm <alg> [lifetime-seconds <n>]
-set security ipsec policy <name> proposals <proposal>... [perfect-forward-secrecy keys <group>]
+set security ipsec policy <name> proposals <proposal>
 set security ipsec vpn <name> bind-interface st0.0 ike gateway <gateway> ike ipsec-policy <policy> traffic-selector local <cidr> remote <cidr> [zone <zone>] [protocol <p>] [port-range <a-b>] [initiate]
 set security ike remote-access <name> gateway <gateway> ipsec-policy <policy> remote-address <ip> [client-id <id>] client-address <cidr> local-subnet <cidr> zone <zone> [pre-shared-key <secret>] [revoked] [disabled]
 set security wireguard interface <name> listen-port <port> private-key <key> source-address <ip> address <cidr> zone <zone> [mtu <n>] [disabled]
@@ -231,6 +231,16 @@ arca-fw# top
 `set security zones security-zone <zone> interfaces <iface>` と表示されます。
 `edit interfaces <iface>` の中では、その階層でそのまま再入力できるように、
 相対指定の `set zone <zone>` が表示されます。
+
+構文としては受け付けても、データプレーンに反映できないために `commit` が
+拒否するステートメントがあります。IPsec ポリシーの
+`perfect-forward-secrecy keys <group>`、IKE ポリシーまたは IPsec ポリシーの
+2 つ目のプロポーザル、28800 以外の IKE プロポーザルの `lifetime-seconds`、
+および `tcp land`、`tcp syn-flood attack-threshold <n>`、
+`udp flood threshold <n>`、`icmp ip-sweep threshold <n>` 以外のスクリーン
+オプションです。保存済みの設定にこれらが含まれていても読み込めますが、次の
+commit までに削除してください。詳細は [IPsec](ipsec.ja.md) と
+[スクリーンとゾーン保護](dos.ja.md)を参照してください。
 
 各ステートメントの働きは、機能別ガイドで説明しています。
 [ポリシー](policies.ja.md)、[NAT](nat.ja.md)、

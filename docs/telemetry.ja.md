@@ -140,6 +140,8 @@ capture interface host-eth1 protocol tcp source 192.0.2.0/24 destination 198.51.
 - 上限: `max-packets`（既定 1000、最大 100000）、`max-bytes`（既定 1 MiB、最大
   100 MiB）、`snaplen`（既定 128）、`duration` 秒（既定 10、最大 300）。生成 PCAP は
   パケット境界でのみ切り詰め、パケット数・バイト上限を適用します。
+- キャプチャの実行中、`tcpdump` は、デーモンがモード 0700 の専用の一時ディレクトリに
+  開いたファイルへ書き込みます。このディレクトリは終了後に削除されます。
 - ファイルは `/var/lib/arca-firewall/captures/` に 0600 で書き込みます
   （`file <name>` は単純ファイル名）。`capture` には admin ロールが必要です。
   `tcpdump` の導入が必要です（Debian パッケージでは `Suggests: tcpdump`）。

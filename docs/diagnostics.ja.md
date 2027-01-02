@@ -105,7 +105,7 @@ show security flow traceoptions
 
 | オプション | 既定値 | 範囲 | 意味 |
 |---|---|---|---|
-| `file` | なし（必須） | 空白を含まないパス | 記録先のファイル。`/var/lib/arca-firewall/flow-trace.log` のように絶対パスで指定してください。 |
+| `file` | なし（必須） | 空白を含まない絶対パスで、`/var/log/arca-firewall` の直下 | 記録先のファイル。たとえば `/var/log/arca-firewall/flow-trace.log` です。ほかのディレクトリやサブディレクトリにあるファイル、シンボリックリンクまたはディレクトリを指すパスは、`commit` が拒否します。 |
 | `match` | なし（すべてのイベント） | 1 トークン、Go の RE2 構文 | 正規表現に一致する記録だけを残します。 |
 | `records` | 100 | 1～10000 | 記録の最大件数。 |
 | `duration` | 60 | 1～86400 | イベントを記録する秒数。 |
@@ -116,11 +116,11 @@ show security flow traceoptions
 有効化、確認、無効化の例です。
 
 ```text
-arca-fw# set security flow traceoptions file /var/lib/arca-firewall/flow-trace.log match 198\.51\.100\.10 records 200 duration 120
+arca-fw# set security flow traceoptions file /var/log/arca-firewall/flow-trace.log match 198\.51\.100\.10 records 200 duration 120
 arca-fw# commit
 arca-fw# run show security flow traceoptions
 Flow traceoptions:
-  file: /var/lib/arca-firewall/flow-trace.log
+  file: /var/log/arca-firewall/flow-trace.log
   match: 198\.51\.100\.10
   records: 200
   duration: 120s
@@ -141,6 +141,7 @@ traceoptions を設定していない場合、show コマンドは `Flow traceop
 - `records` または `max-size` に達すると記録を止め、`truncated=true` と表示します。
 - 記録はデーモンのメモリーに保持し、新しい記録のたびにファイル全体をモード 0600 で書き直します。ファイルは最初の記録時に作成されます。メモリー上の記録は、デーモンの再起動またはオプションの変更で失われます。ファイルの内容は、次の記録で上書きされるまで残ります。
 - イベントは 1 秒ごとにプラグインから読み出します。
+- `/var/log/arca-firewall` は systemd ユニットがモード 0750 で作成します。保存済みの設定で記録先がほかのディレクトリになっていても、設定は読み込めます。デーモンは起動時に警告をログへ出力し、パスを修正するか traceoptions を削除するまで、次の commit を拒否します。
 
 traceoptions が記録するのはセッションで、パケットではありません。セッションができる前に破棄されたパケット（既定の拒否、スクリーン、ゾーンの制限）は記録されません。
 
@@ -207,7 +208,7 @@ capture zone <zone> …
 | `duration` | 10 | 1～300 秒 |
 | `file` | `capture-<unix time>.pcap` | 英数字、`_`、`.`、`-`。`.pcap` がなければ付加します |
 
-デーモンは Linux インターフェース上で `tcpdump` を実行し、結果を `/var/lib/arca-firewall/captures/` にモード 0600 で書き込みます。`capture zone` は、ゾーンのインターフェースが 1 つだけの場合に使えます。VPP のインターフェース名は、`/etc/arca-firewall/vpp-ifaces.conf` を使って Linux のインターフェース名へ変換します。コマンドは、いずれかの上限に達した時点で結果を返します。
+デーモンは Linux インターフェース上で `tcpdump` を実行します。キャプチャの実行中、`tcpdump` は、デーモンがモード 0700 の専用の一時ディレクトリに開いたファイルへ書き込みます。このディレクトリは終了後に削除されます。結果は `/var/lib/arca-firewall/captures/` にモード 0600 で書き込みます。`capture zone` は、ゾーンのインターフェースが 1 つだけの場合に使えます。VPP のインターフェース名は、`/etc/arca-firewall/vpp-ifaces.conf` を使って Linux のインターフェース名へ変換します。コマンドは、いずれかの上限に達した時点で結果を返します。
 
 ```text
 arca-fw> capture interface eth1 protocol tcp destination 198.51.100.10/32 port 443 duration 20 file web

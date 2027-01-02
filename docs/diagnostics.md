@@ -105,7 +105,7 @@ show security flow traceoptions
 
 | Option | Default | Range | Meaning |
 |---|---|---|---|
-| `file` | none, required | Path without whitespace | File that receives the records. Use an absolute path such as `/var/lib/arca-firewall/flow-trace.log`. |
+| `file` | none, required | Absolute path without whitespace, directly in `/var/log/arca-firewall` | File that receives the records, for example `/var/log/arca-firewall/flow-trace.log`. `commit` refuses a file in another directory or in a subdirectory, and a path that is a symbolic link or a directory. |
 | `match` | none (all events) | One token, Go RE2 syntax | Only records that match the regular expression are kept. |
 | `records` | 100 | 1 to 10000 | Maximum number of records. |
 | `duration` | 60 | 1 to 86400 | Seconds during which events are recorded. |
@@ -116,11 +116,11 @@ The short form `set flow traceoptions …` is accepted as an alias.
 Enable, read and disable:
 
 ```text
-arca-fw# set security flow traceoptions file /var/lib/arca-firewall/flow-trace.log match 198\.51\.100\.10 records 200 duration 120
+arca-fw# set security flow traceoptions file /var/log/arca-firewall/flow-trace.log match 198\.51\.100\.10 records 200 duration 120
 arca-fw# commit
 arca-fw# run show security flow traceoptions
 Flow traceoptions:
-  file: /var/lib/arca-firewall/flow-trace.log
+  file: /var/log/arca-firewall/flow-trace.log
   match: 198\.51\.100\.10
   records: 200
   duration: 120s
@@ -141,6 +141,7 @@ Behaviour:
 - When `records` or `max-size` is reached, recording stops and `truncated=true` is shown.
 - The records are kept in the daemon's memory and the file is rewritten in full on each new record, with mode 0600. The file is created with the first record. The records in memory are lost when the daemon restarts or the options change; the file keeps its last content until the next record overwrites it.
 - Events are read from the plugin once per second.
+- The systemd unit creates `/var/log/arca-firewall` with mode 0750. A stored configuration whose trace file is in another directory still loads; the daemon logs a warning at startup and refuses the next commit until the path is corrected or the traceoptions are deleted.
 
 Traceoptions record sessions, not packets. A packet that is dropped before a session exists (default deny, a screen, a zone limit) produces no record.
 
@@ -207,7 +208,7 @@ capture zone <zone> …
 | `duration` | 10 | 1 to 300 seconds |
 | `file` | `capture-<unix time>.pcap` | Letters, digits, `_`, `.` and `-`; `.pcap` is appended when missing |
 
-The daemon runs `tcpdump` on the Linux interface and writes the result to `/var/lib/arca-firewall/captures/` with mode 0600. `capture zone` works when the zone has exactly one interface; the VPP interface name is translated to the Linux interface through `/etc/arca-firewall/vpp-ifaces.conf`. The command returns when a limit is reached:
+The daemon runs `tcpdump` on the Linux interface. While the capture runs, `tcpdump` writes to a file that the daemon opened in a private temporary directory with mode 0700; the directory is removed afterwards. The result is written to `/var/lib/arca-firewall/captures/` with mode 0600. `capture zone` works when the zone has exactly one interface; the VPP interface name is translated to the Linux interface through `/etc/arca-firewall/vpp-ifaces.conf`. The command returns when a limit is reached:
 
 ```text
 arca-fw> capture interface eth1 protocol tcp destination 198.51.100.10/32 port 443 duration 20 file web

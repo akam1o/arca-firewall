@@ -148,6 +148,9 @@ capture interface host-eth1 protocol tcp source 192.0.2.0/24 destination 198.51.
   1 MiB, max 100 MiB), `snaplen` (default 128), `duration` seconds (default 10,
   max 300). The resulting PCAP is rewritten/truncated only at packet
   boundaries to enforce packet and byte limits.
+- While a capture runs, `tcpdump` writes to a file that the daemon opened in
+  a private temporary directory with mode 0700; the directory is removed
+  afterwards.
 - Files are written with mode 0600 to `/var/lib/arca-firewall/captures/`
   (simple filename via `file <name>`); `capture` requires an admin role.
   `tcpdump` must be installed (`Suggests: tcpdump` in the Debian package).

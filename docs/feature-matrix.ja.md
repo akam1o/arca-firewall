@@ -149,7 +149,7 @@ L5 と L6 に達した機能はありません。L6 は 1.0 の公開後に実�
 | Web UI、REST API、gRPC、gNMI、NETCONF | Experimental | L3 | 判定試験とは別の管理系ラボ試験。最後に実行したのは v0.49.4 です | Web UI、REST API、gRPC、gNMI は既定で無効です。gRPC と gNMI の認証、ログイン試行の制限、セッション数の上限、NETCONF のユーザー名の対応付けは、このラボ試験より後に追加したもので、単体試験だけです（L1）。gNMI にストリーミング購読はありません。NETCONF には startup データストア、`<copy-config>`、kill-session、サブツリーフィルターがありません。 |
 | RBAC、設定履歴、監査ログ | Experimental | L3 | 同じ管理系ラボ試験 | 判定試験に含まれません。設定ファイル内の秘密情報は平文で保存しており、保護はファイルのモード（0600）だけです。 |
 | 外部認証（RADIUS、TACACS+、OIDC ベアラートークン、mTLS）、API トークン | Experimental | L2 | 単体試験 | 実際の認証サーバーを使った試験がありません。gRPC と gNMI では、クライアント証明書を利用者の識別に使いません。 |
-| IPFIX、syslog、SNMPv3、トップトーカー、パケットキャプチャ、サポートバンドル | Experimental | L2 | 単体試験 | SNMP は v3 の読み取り専用で、OID は 13 個、トラップはありません。HMAC-SHA-256 の認証には RFC 7860 の 24 オクテットのタグを使います。キャプチャの実行中、`tcpdump` はモード 0700 の専用ディレクトリに書き込みます。コレクターを使う試験は判定試験にありません。 |
+| IPFIX、syslog、SNMPv3、トップトーカー、パケットキャプチャ、サポートバンドル | Experimental | L2 | 単体試験 | SNMP は v3 の読み取り専用で、OID は 13 個、トラップはありません。HMAC-SHA-256 の認証には RFC 7860 の 24 オクテットのタグを使います。キャプチャの実行中、`tcpdump` はモード 0700 の専用の一時ディレクトリに書き込みます。コレクターを使う試験は判定試験にありません。 |
 | 破棄カウンタ、traceoptions、ワーカー別カウンタ | Experimental | L2 | 単体試験 | 既知の通信と照合する試験が判定試験にありません。 |
 | Terraform プロバイダー、Ansible モジュール | Experimental | L1 | `terraform-provider-tests`、`ansible-py-compile`。判定試験とは別のラボ試験で REST 経由の適用を確認します | REST API に依存します。 |
 
