@@ -24,10 +24,6 @@ type SNMPUser struct {
 	SecurityLevel string `json:"security_level,omitempty"`
 }
 
-var snmpAuthProtocols = []string{"SHA", "SHA-256", "NONE"}
-var snmpPrivProtocols = []string{"AES", "NONE"}
-var snmpSecurityLevels = []string{"noAuthNoPriv", "authNoPriv", "authPriv"}
-
 func normalizeSNMPProtocol(v, def string) string {
 	s := strings.ToUpper(strings.TrimSpace(v))
 	if s == "" {

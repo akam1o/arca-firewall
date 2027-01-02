@@ -735,14 +735,6 @@ func (c *Config) normalizeAuth() {
 	}
 }
 
-// servers helper avoids nil dereference in normalizeAuth.
-func (a *RadiusAuth) servers() []AuthServer {
-	if a == nil {
-		return nil
-	}
-	return a.Servers
-}
-
 func (c Config) RenderAuthSet() string {
 	if c.Auth == nil {
 		return ""

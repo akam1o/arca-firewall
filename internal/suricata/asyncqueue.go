@@ -18,10 +18,6 @@ const (
 	VerdictStateSaturated AsyncQueueState = "saturated"
 )
 
-type asyncVerdictKey struct {
-	req VerdictRequest
-}
-
 // AsyncVerdictQueue is a bounded asynchronous verdict queue and cache. It
 // models the VPP plugin's non-blocking verdict path: forwarding workers submit
 // a flow and never block on external I/O; a single background worker evaluates

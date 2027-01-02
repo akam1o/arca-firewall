@@ -122,13 +122,6 @@ func pathParts(p *gnmi.Path) []string {
 	return append(out, p.Element...)
 }
 
-func splitName(part string) (string, string) {
-	if i := strings.Index(part, "="); i >= 0 {
-		return part[:i], part[i+1:]
-	}
-	return part, ""
-}
-
 func pathString(p *gnmi.Path) string {
 	parts := pathParts(p)
 	if len(parts) == 0 {

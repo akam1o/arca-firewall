@@ -3,8 +3,6 @@
 package dataplane
 
 import (
-	"time"
-
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/routing"
 )
@@ -111,12 +109,4 @@ type Session struct {
 	Expires      int
 	Packets      uint64
 	Bytes        uint64
-}
-
-// FormatSessionExpiry is a helper for tests and session formatting.
-func FormatSessionExpiry(seconds int) string {
-	if seconds < 0 {
-		seconds = 0
-	}
-	return (time.Duration(seconds) * time.Second).String()
 }

@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"fmt"
 	"os/exec"
-	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/routing"
@@ -158,18 +156,3 @@ func (e *Engine) showWANLocked() (string, error) {
 	}
 	return b.String(), nil
 }
-
-// WANStates returns a snapshot of WAN link health for status/metrics.
-func (e *Engine) WANStates() []routing.WANState {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.WANMonitor == nil {
-		return nil
-	}
-	states := e.WANMonitor.States()
-	sort.Slice(states, func(i, j int) bool { return states[i].Name < states[j].Name })
-	return states
-}
-
-// WANProbeTime returns a zero time helper retained for deterministic tests.
-func WANProbeTime(now time.Time) time.Time { return now }
