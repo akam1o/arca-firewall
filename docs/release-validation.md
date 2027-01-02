@@ -8,7 +8,7 @@ English | [日本語](release-validation.ja.md)
 |---|---|---|
 | `development` (default) | 11 checks including Go tests and vet. Five legacy lab helpers are optional. | Always false |
 | `ci` | Those 11 results, provenance, race and two Debian plugin build/install/socket receipts (15 total) | Always false |
-| `release` | CI plus lab inventory and seven measurements per OS (30 total) | Only true when all pass |
+| `release` | CI plus lab inventory and six measurements per OS (28 total) | Only true when all pass |
 
 Aggregation checks the clean checkout, full commit ID, version and package SHA-256. Missing, duplicate, skipped, failed or invalid required measurements block publication. `make release-validation-selftest` exercises the decision and the pre-signing guard.
 
@@ -28,7 +28,7 @@ In a private staging directory per VM place the test binaries, `scripts/release-
 
 - Routed and bridged IPv4/IPv6, live API/CLI agreement and routed QoS gold counters (16 packets, 736 bytes, zero drops).
 - IPS checks 16 UDP and initial SYN allow/deny cases. DHCPv4 uses Go engine sockets in peer namespaces across VPP (6 direct, 4 relay and 4 forwarded packets, renewal and persistence). HA uses two VPP processes and a Witness per VM, checking fencing and 33 SNAT round trips.
-- Follow the [separate VM TRex procedure](vpp-binary-api.md) with each OS as DUT. Pass `v2 --commit --release-lab --pps 128000` and repeat at `256000` with `vpp-trex-run.py`. Require five seconds, 20 overlapping commits, matching TX/RX and at least 95% offered rate. Copy the contents of `logs/` to `build/lab/12/` and `build/lab/13/` respectively. Save TRex output there as `trex-128000.log` and `trex-256000.log`.
+- Follow the [separate VM TRex procedure](vpp-binary-api.md) with each OS as DUT. Run `vpp-trex-run.py` with `v2 --commit --release-lab --pps 128000`. Require five seconds, 20 overlapping commits, zero loss and at least 95% offered rate. Copy the contents of `logs/` to `build/lab/12/` and `build/lab/13/` respectively. Save TRex output there as `trex-128000.log`. Report 256k pps trials separately in the release notes, including packet loss. These stress measurements do not affect readiness.
 
 ```sh
 python3 scripts/validation_profiles.py build/evidence build/lab

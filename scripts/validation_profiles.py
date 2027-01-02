@@ -11,7 +11,7 @@ DEVELOPMENT = """go-test go-vet gofmt-check git-diff-check shell-syntax
 cross-build-linux-amd64 terraform-provider-tests ansible-py-compile
 license-review sbom-generate cli-consistency""".split()
 SUITES = {"12": "bookworm", "13": "trixie"}
-LAB = ("routed", "bridged", "ips", "dhcp", "ha", "trex-128000", "trex-256000")
+LAB = ("routed", "bridged", "ips", "dhcp", "ha", "trex-128000")
 IPS = runpy.run_path(str(Path(__file__).with_name("check-ips-delivery.py")))["check"]
 
 

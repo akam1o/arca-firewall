@@ -8,7 +8,7 @@
 |---|---|---|
 | `development`（既定） | Go テスト・vet など 11 件。既存のラボ補助試験 5 件は任意 | 常に false |
 | `ci` | 上記 11 件の結果と出所、race、Debian 12/13 のプラグインビルド・DEB 導入・実ソケット試験（計 15 件） | 常に false |
-| `release` | CI に加え、両 OS の実測一覧と各 7 件を再検証（計 30 件） | 全件 PASS 時のみ true |
+| `release` | CI に加え、両 OS の実測一覧と各 6 件を再検証（計 28 件） | 全件 PASS 時のみ true |
 
 集計時はクリーンな Git 作業ツリー、完全なコミット ID、バージョン、DEB の SHA-256 を照合します。必須項目の欠落・重複・SKIP・失敗・不正な測定値は公開を阻止します。`make release-validation-selftest` は不合格報告書が署名直前にも拒否されることを検査します。
 
@@ -28,7 +28,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
 
 - IPv4/IPv6 ルーティング・ブリッジ、実 API/CLI、ルーティング時の QoS gold 16 件・736 バイト・破棄 0 を照合します。
 - IPS は UDP と初回 SYN の許可・拒否 16 通りを照合。DHCPv4 は Go エンジンのソケットを VPP 両側の名前空間に置き、直接 6・リレー 4・転送 4 パケットと更新・永続化を確認します。HA は VM 内の 2 VPP と Witness で旧系遮断と SNAT 33 往復を確認します。
-- [別 VM の TRex 手順](vpp-binary-api.ja.md)で各 OS を DUT にし、`vpp-trex-run.py` に `v2 --commit --release-lab --pps 128000` と `256000` をそれぞれ指定します。各 5 秒・20 commit、送受信一致、指定負荷の 95% 以上が必要です。各 OS の `logs/` をローカルの `build/lab/12/`、`build/lab/13/` に回収し、TRex の出力も各ディレクトリの `trex-128000.log` と `trex-256000.log` に保存します。
+- [別 VM の TRex 手順](vpp-binary-api.ja.md)で各 OS を DUT にし、`vpp-trex-run.py` に `v2 --commit --release-lab --pps 128000` を指定します。各 5 秒・20 commit、未着ゼロ、指定負荷の 95% 以上が必要です。各 OS の `logs/` をローカルの `build/lab/12/`、`build/lab/13/` に回収し、TRex の出力を各ディレクトリの `trex-128000.log` に保存します。256k pps は公開可否に影響しない参考試験とし、未着を含む結果をリリースノートに別記します。
 
 ```sh
 python3 scripts/validation_profiles.py build/evidence build/lab

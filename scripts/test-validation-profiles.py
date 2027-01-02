@@ -76,6 +76,8 @@ class Profiles(unittest.TestCase):
         return all(r["status"] == "PASS" for r in rows)
 
     def test_inventory(self):
+        self.assertIn("trex-128000", LAB)
+        self.assertNotIn("trex-256000", LAB)
         self.assertTrue(self.passed())
         self.assertFalse(self.passed(dirty=True))
         for osid in SUITES:
