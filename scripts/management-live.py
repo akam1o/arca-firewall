@@ -24,7 +24,7 @@ subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
 tls = ssl.create_default_context(cafile=str(cert))
 cmd = [sys.argv[1], "-socket", root / "cli-api", "-config", root / "config.json",
        "-state", root / "state.json", "-rescue", root / "rescue.json",
-       "-hooks-dir", root, "-metrics-addr=", "-netconf-password=test-only",
+       "-metrics-addr=", "-netconf-password=test-only",
        "-netconf-host-key", root / "ssh-key", "-netconf-authorized-keys=",
        "-web-addr=127.0.0.1:9443", "-web-tls-cert", cert, "-web-tls-key", key, "-web-users", root / "users",
        "-rest-addr=127.0.0.1:9445", "-rest-tls-cert", cert, "-rest-tls-key", key,
