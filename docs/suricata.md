@@ -1,76 +1,33 @@
-# Suricata EVE JSON integration (v0.10, updated v0.22, v0.37, v0.44 and v0.48.3)
+# Suricata integration
 
 English | [日本語](suricata.ja.md)
 
-**v0.49.2 IPS first-packet delivery: Experimental.** The original VPP worker holds a buffer chain copy and dispatches it back to the inspecting node on allow. Sustained load and failover: NOT_RUN.
+arca-firewall works with a Suricata sensor in two ways. It reads the alerts
+that Suricata writes to its EVE JSON log and can block the reported source
+address or flow in the VPP data plane. In a separate inline mode it holds the
+first packet of a new flow until an external command returns a verdict.
 
-### Live reactive IPS (L4 PASS, Experimental)
+arca-firewall does not embed Suricata and does not mirror traffic to it. You
+run the sensor yourself on a mirror port, a TAP or its own capture interface.
+The package does not install Suricata.
 
-```sh
-sudo env VPP_TEST_WORKERS=2 VPP_TEST_SURICATA=/usr/bin/suricata bash scripts/vpp-ips-live-validation.sh --sensor ./arca_fw_plugin.so ./af.test ./daemon.test
-```
+Blocking from EVE alerts and inline verdicts are both Experimental. The
+support status is listed in the [feature matrix](feature-matrix.md).
 
-`0fc36aa` plus working changes, VPP `26.10.0-58~g939f95e2d`, plugin SHA-256 `e46d99946981eda6f9e4d5e4b22a8e0d4ad9fe2595ac6b8fb7e6ab567dabee41`. Suricata 7.0.10 captured live on `peer2/eth0`. On Debian 12 (0/1/2/4 workers) and 13 (0/1/2), routed and untagged bridged IPv4/IPv6 UDP triggered 28 EVE alerts (SID 9900002). All 28 triggering packets arrived. After the engine applied the flow blocks, 0/28 matching packets and 28/28 alternate-port controls arrived. After three-second expiry, 28/28 matching packets arrived. CLI and Binary API agreed on four sessions per run.
+## Modes
 
-The prior plugin `2b8d917e` parsed `block-flow` as `block` and left the table empty. Check `arca-fw show flow-blocks` and `flow_block_drops` in `arca-fw show datapath` (two per run, separate from default-policy drops). The daemon accepts EVE timestamps such as `+0000` and measures through the VPP reply. The lab calls `PollOnce` and `ExpireSuricataBlocks` explicitly, so its timings include test scheduling. Live TCP, sensor process failure and inline payload verdicts remain untested.
+| Mode | What the firewall does | Source of the decision |
+| --- | --- | --- |
+| `ids` (default) | Logs and counts alerts. Forwarding does not change. | Suricata EVE alerts |
+| `ips` | Blocks the 5-tuple of each alert for `block-timeout` seconds. The packet that caused the alert has already been forwarded. | Suricata EVE alerts |
+| `inline` | Holds the first packet of each new flow that matches a policy with `then permit inspect`, then forwards or drops it. | `verdict-command` |
 
-#### Retrying failed block updates
-
-`Block sync pending: sources=false flows=true` in `show security suricata` indicates an outstanding flow table update. Counts reflect the daemon's desired state. The monitor (normally once per second) removes expired entries before retrying only the failed tables. [API 2.4.0](vpp-binary-api.md) preserves existing blocks on validation failure. Additions and removals can be delayed until retry. The legacy clear-and-add CLI path can also temporarily lose existing blocks.
-
-Add `VPP_TEST_BLOCK_RETRY=1` to `sudo env` above to send an invalid second entry once on addition and once on expiry. API 2.4.0 (`4464a957`) passed all seven routed and bridged configurations (L4). Rejections reported zero applied. Delivery was 0/28 for existing blocks before retry, 0/28 for matching packets after enforcement and 28/28 each for triggers, alternate ports and post-expiry traffic. Tests invoke the monitor function directly and do not measure retry delay. Source retries passed `go test ./internal/daemon -run TestBlockRetry` (L2).
-
-### Daemon verdict integration (L4 PASS, Experimental)
-
-```sh
-sudo env VPP_TEST_WORKERS=2 bash scripts/vpp-ips-live-validation.sh --engine ./arca_fw_plugin.so ./af.test ./daemon.test
-```
-
-Use the [traffic lab binaries](vpp-binary-api.md) and `scripts/vpp-ips-command.py`. One daemon test process commits `then permit inspect` and `failure-policy drop` through the CLI. A second reads the saved configuration and runs the production Unix socket server and command evaluator. The lab loads the rendered configuration unchanged into private VPP. Host management is mocked. A Python command checks flow JSON and simulates decisions.
-
-`0fc36aa` plus working changes, VPP `26.10.0-58~g939f95e2d`, plugin `2b8d917e`, Debian 12 (0/1/2/4 workers) and 13 (0/1/2). Each routed and untagged bridged run used IPv4/IPv6 UDP and initial SYN. `show security suricata` reported 16 requests: 4 allowed and 12 dropped (4 explicit denials, 4 command errors, 4 timeouts at 150 ms). VPP resumed 4, denied 8 and expired 4, with none held. Two uninspected UDP packets passed without requests. CLI and Binary API agreed on six sessions. All 252 attempts matched expectations.
-
-### EVE availability and recovery (L4 PASS)
-
-Add `VPP_TEST_SURICATA=/usr/bin/suricata` to the `sudo env` command above. The same seven configurations used Suricata 7.0.10 extracted into temporary directories with `VPP_TEST_SURICATA_LIB` pointing to their library directory. The test captures one delivered IPv4 UDP datagram, runs Suricata offline on its PCAP and checks that the replacement EVE file produces exactly one alert (SID 9900001) despite an incomplete line in the old file.
-
-With `failure-policy drop`, an unavailable EVE file triggers global inspection blocking, including uninspected policies. The test injects one failed VPP write. The next watcher poll retries without counting another outage. Across 14 routed and bridged runs, IPv4/IPv6 UDP delivery was 28/28 before removal, 0/28 after the retry and 28/28 after recovery. The test calls `PollOnce` directly. A readable regular file can remain after a sensor stops; file availability alone does not establish process health.
-
-### Adapter tests
-
-Each of four socket workers owns 64 request slots and 256 cache entries (64 buckets of four). Forwarding workers reserve slots atomically and retry contention on a later poll. Only the socket thread retires published slots; it waits on a semaphore. Generation checks exclude stale replies after reload. In-flight slots remain occupied until reply or timeout. `INLINE_QUEUE pending` includes requests awaiting replies. Slow replies can delay other flows on that worker; a full queue invokes the configured failure policy.
-
-**Queue validation (L4 PASS):** Same command and seven configurations below, plugin SHA-256 `98ccdac2cf2d806c67cdc03c3bbab0ab3e1d1d7059bd1ac9cf3b02d22dabffd8`. On Debian 13 with two VPP workers, 32 same-flow IPv4 UDP datagrams produced four concurrent requests before (`32297bb3`) and one after. All seven runs on both paths observed one request for the burst and four concurrent requests for four flows assigned to different workers. Denials delivered zero packets. A new request queued before the previous generation's allow arrived was denied independently. All 140 delivery cases including DNAT passed. Throughput and latency under skewed load remain unmeasured.
-
-**IPv4 DNAT follow-up (L4 PASS):** The worker saves the public destination, port, shard, PBR table and NAT name before freeing the provisional session. The adapter sees the translated destination. The same command below on all seven configurations with plugin SHA-256 `32297bb3ef50aaa28eb3b41d3cad011ba6d085ae3ad068f0d3816ba4ddd3b3f9` repeated the 16 cases and both lifecycle tests, plus four routed DNAT cases per run. For `198.51.100.40:41004` → `192.0.2.2:41005`, allowed UDP received one reply from the public endpoint and one allowed SYN completed a connection and graceful close. Neither denied probe arrived. CLI and API showed only the allowed UDP mapping among DNAT flows, with zero NAT failures. Concurrent reuse of the same mapping was not tested.
-
-L4 PASS: `0fc36aa` plus working changes, VPP `26.10.0-58~g939f95e2d`, plugin SHA-256 `3fe87e63664c9e5b6c5c9f9ff2c6c48c8687c4bc48434a8ba8c0f46b908d878d`. Use the [traffic lab binaries](vpp-binary-api.md) and run from the repository:
-
-```sh
-sudo env VPP_TEST_WORKERS=2 VPP_TEST_IPS_LIFECYCLE=1 VPP_TEST_IPS_FAILURE=1 bash scripts/vpp-ips-live-validation.sh --isolated ./arca_fw_plugin.so ./af.test ./daemon.test
-```
-
-**Failure policy (L4 PASS, Experimental):** `0fc36aa` plus working changes, plugin SHA-256 `2b8d917e27bedbbe56afad280850c78746c0144af03d18286d3cb2f96a5ddff2`. With `9f31c1ca`, a routed IPv4 UDP timeout on Debian 13 with two workers dropped the first packet even with `pass`. The fix applies the timeout decision once to the retained copy. `IPS_BUFFER expired` includes both policies; a timeout forwarded under `pass` also increments `resumed`. The retention limit now follows `inspection-timeout` down to 10 ms.
-
-Across all seven configurations, the adapter exercised routed and bridged IPv4/IPv6 UDP and initial TCP SYN at 120 ms, plus IPv4 UDP timeouts at 50 ms. With `pass`, 70 timeouts and 56 disconnects each delivered once. With `drop`, the same 126 cases delivered nothing. All 112 explicit denials across both policies delivered nothing. The 364 checks cover plugin policy updates via `arca-fw update`; a real Suricata outage and overload are untested.
-
-**Deadline regression (L4 PASS):** Queueing, connection, write and partial reads share the packet retention deadline. Expired results cannot populate the verdict cache. On Debian 13 with two VPP workers, plugin `98ccdac2` reused a late allow for the next IPv4 UDP datagram after 300 ms of queueing and 300 ms of reply delay exceeded the 500 ms hold limit. With `9f31c1cacd8e78a6ebeb3228ec3393cb28943f0582dc2ceca2877c5685fdbdac` and the command above, all seven configurations passed both routed and bridged checks. A late allow and a partial reply each led to a fresh request and zero deliveries on denial (28 checks). The adapter used `INLINE_FAILURE drop`; pass-on-failure was not tested.
-
-With a delayed Unix socket adapter and a test rule appended to the rendered configuration, Debian 12 (0/1/2/4 workers) and 13 (0/1/2) passed all 16 cases each. Routed and untagged bridged IPv4/IPv6 each delivered allowed UDP and first SYN once and denied both without delivery. Per path `arca-fw show inline` reported 4 resumed, 4 denied, 0 held; CLI and Binary API snapshots matched. The report derives loss from sends minus receipts. On 4 and 2 workers respectively, routed and bridged IPv4 UDP also passed update during hold (1 cleared, stale allow ignored), overflow (64 held, 1 dropped), and expiry (64 reclaimed, 0 bytes left).
-
-For `scripts/vpp-ips-live-validation.sh`, `ARCA_VPP_IPS_TEST_CMD` must print a JSON array. Example row: `{"family":"ipv4","mode":"routed","packet":"udp","verdict":"allow","sent":1,"received":1,"dropped":0}`. Measure each of the 16 combinations of `ipv4/ipv6` × `routed/bridged` × `udp/syn` × `allow/deny` once. Denied packets require zero received and one dropped. Test reclamation and expiry separately.
-
-v0.10 integrates Suricata alerts into arca-firewall by tailing Suricata's EVE
-JSON log (`eve.json`) and optionally blocking the alert source address in the
-VPP data plane for a configurable time. v0.22 adds reactive IPS mode (blocking
-the triggering flow after an EVE alert) and an inspection failure policy with
-notification. v0.37 adds a synchronous inline IPS mode alongside reactive EVE
-blocking: the VPP plugin holds new flows matching inspect-enabled policies and
-asks the daemon for a per-flow verdict before forwarding the triggering packet.
+The EVE log is read in every mode. `block-alerts true` adds a block on the
+source address of each alert in every mode.
 
 ## Configuration
 
-Suricata integration is configured in the firewall configuration:
+Configure the integration in the top-level `suricata` hierarchy:
 
 ```
 arca-fw# set suricata enabled true
@@ -87,57 +44,37 @@ arca-fw# commit
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `enabled` | `false` | Enable EVE JSON ingestion and inline verdict handling |
-| `eve-log` | `/var/log/suricata/eve.json` | Absolute path to Suricata EVE JSON log |
-| `block-alerts` | `false` | Automatically block the alert source IP (in IDS and reactive IPS modes) |
-| `block-timeout` | `300` | Source/flow block lifetime in seconds (1-86400) |
-| `mode` | `ids` | `ids` logs alerts; `ips` (v0.22) reactively blocks the triggering 5-tuple after an EVE alert; `inline` (v0.37, aliases `sync`, `synchronous`, `inline-ips`) holds new flows for synchronous verdicts |
-| `failure-policy` | `drop` | `drop` (fail closed) or `pass` (fail open) when inspection is unavailable, times out, or fails in `ips`/`inline` mode |
-| `inspection-timeout` | `1000` | Synchronous verdict timeout in milliseconds (10-60000) |
-| `verdict-socket` | `/run/arca-firewall/suricata-verdict.sock` | Absolute Unix socket path where the daemon accepts plugin verdict requests in `inline` mode |
-| `verdict-command` | empty | Required absolute path to an external synchronous verdict helper in `inline` mode (JSON on stdin, `allow`/`pass` or `drop`/`deny` on stdout); `commit check` rejects an evaluator that is missing, not executable, or replaceable by a user other than root |
+| `enabled` | `false` | Turns on EVE log reading and, in `inline` mode, the verdict server. |
+| `eve-log` | `/var/log/suricata/eve.json` | Absolute path of the Suricata EVE JSON log. |
+| `mode` | `ids` | `ids`, `ips` or `inline`. See [Modes](#modes). |
+| `block-alerts` | `false` | Blocks the source address of each alert for `block-timeout` seconds. Applies in every mode. |
+| `block-timeout` | `300` | Lifetime of source and flow blocks in seconds (1-86400). |
+| `failure-policy` | `drop` | `drop` or `pass`. Decides what happens to traffic when inspection is unavailable, fails or times out. Has no effect in `ids` mode. |
+| `inspection-timeout` | `1000` | Time allowed for one inline verdict in milliseconds (10-60000). It is also the longest time a first packet is held. Used in `inline` mode only. |
+| `verdict-socket` | `/run/arca-firewall/suricata-verdict.sock` | Absolute path of the Unix socket on which the daemon answers verdict requests from the plugin. Used in `inline` mode only. |
+| `verdict-command` | empty | Absolute path of the command that returns inline verdicts. Required in `inline` mode and not used in the other modes. |
 
-The failure policy is fail closed unless `pass` is configured. `show security
-suricata` prints the policy in effect. The configuration stores the value
-explicitly, so a configuration saved with `failure-policy pass` keeps passing
-traffic on inspection failure until it is changed with `set suricata
-failure-policy drop`.
+`delete suricata` resets the whole hierarchy to the defaults.
+`delete suricata <setting>` resets one setting.
 
-`delete suricata` resets the whole section to defaults; individual fields can be
-reset with `delete suricata <enabled|eve-log|block-alerts|block-timeout|mode|failure-policy|inspection-timeout|verdict-socket|verdict-command>`.
+The following aliases are accepted on input. The configuration stores the
+names in the left column.
 
-The same settings are available in JSON (`suricata` object) and NETCONF XML
-(`<suricata enabled="..." eve-log="..." block-alerts="..." block-timeout="..." mode="..." failure-policy="..." inspection-timeout="..." verdict-socket="..." verdict-command="..."/>`).
+| Keyword or value | Aliases |
+| --- | --- |
+| `failure-policy` | `fail-policy` |
+| `mode ids` | `detect`, `alert` |
+| `mode ips` | `prevent`, `reactive` |
+| `mode inline` | `sync`, `synchronous`, `inline-ips` |
+| `failure-policy drop` | `fail-closed`, `closed` |
+| `failure-policy pass` | `fail-open`, `open` |
 
-Suricata is not bundled with the package (`Suggests: suricata`). Configure
-Suricata to write EVE JSON alerts to the configured path. The daemon tails the
-file from its end when it first becomes available (existing historical events
-are not replayed), handles partial lines, and resets to the beginning if the
-file is truncated/rotated.
+The same settings are available in JSON (the `suricata` object) and in NETCONF
+XML (`<suricata enabled="..." eve-log="..." block-alerts="..." block-timeout="..." mode="..." failure-policy="..." inspection-timeout="..." verdict-socket="..." verdict-command="..."/>`).
 
-## Alert ingestion and blocking
+### Per-policy inspection
 
-- Only EVE events with `event_type` `alert` or `drop` are processed.
-- Parsed fields include timestamp, signature, signature ID, category, severity,
-  action, source/destination IP and port, protocol, flow ID and input
-  interface.
-- Alerts are logged (`suricata alert ...`), kept in memory (last 200) for
-  `show security suricata`, and counted in Prometheus metrics.
-- `mode ids` (default): alerts are logged and counted. With `block-alerts true`,
-  the alert source IP (IPv4 or IPv6) is added to the VPP `arca_fw` plugin
-  dynamic blocklist for `block-timeout` seconds. This is the v0.10 IDS
-  behavior; the same traffic continues unless blocked.
-- `mode ips`: in addition to logging, the alert's 5-tuple (protocol, source/
-  destination IP and ports) is added to the plugin flow blocklist for
-  `block-timeout` seconds, so the triggering flow and subsequent packets
-  matching that flow are dropped in IPv4/IPv6 prerouting. `block-alerts true`
-  can still be combined to block the whole source IP as well.
-- Repeated alerts refresh the expiry. Expired blocks are removed automatically.
-- The plugin drops packets matching the blocklist in IPv4/IPv6 prerouting,
-  before session lookup. Existing sessions from a blocked source/flow are also
-  dropped while the block is active.
-
-## Synchronous inline IPS (v0.37)
+Inline mode inspects only the policies that you mark:
 
 ```
 arca-fw# set suricata enabled true
@@ -151,302 +88,374 @@ arca-fw# set security policies from-zone trust to-zone untrust policy allow-web 
 arca-fw# commit
 ```
 
-- `mode inline` is offered alongside the v0.22 reactive `mode ips`; `ids` and
-  reactive `ips` behavior are unchanged.
-- Per-policy inspection is enabled with `then inspect` (or
-  `then permit inspect`) and is only valid on permit policies. `delete ... then
-  inspect` clears it. Inactive policies are not inspected. Policies without
-  `inspect` continue to forward normally without a verdict request.
-- `RenderVPPConfig` emits `INLINE_SOCKET <path>`, `INLINE_TIMEOUT_MS <ms>`,
-  `INLINE_FAILURE <pass|drop>` and `INSPECT_RULE <rule-key>` for inspected
-  permit policies. On a new flow matching an inspected rule, the `arca_fw`
-  plugin (IPv4/IPv6 routed postrouting and L2 bridge paths) sends a line request
-  to the daemon's Unix socket and waits up to the configured timeout before
-  creating the session/forwarding the triggering packet:
+- `then permit inspect` sets the action and the mark together. `then inspect`
+  adds the mark to a policy that already permits.
+- `inspect` is valid on permit policies only. `then deny` removes the mark.
+- `delete security policies from-zone <a> to-zone <b> policy <p> then inspect`
+  removes the mark and keeps the action.
+- In `ids` and `ips` mode the mark is stored but has no effect. The plugin
+  receives the list of inspected policies in `inline` mode only.
 
-  `CHECK <family> <proto> <src> <sport> <dst> <dport> <from-zone> <to-zone> <rule-key>`
+### Requirements for `verdict-command`
 
-  The daemon responds `ALLOW` or `DROP`; the plugin drops the packet and does
-  not create a session on `DROP`.
-- The daemon enforces that the matched rule is an active inspected permit
-  policy. Verdict evaluation uses the injected `VerdictEvaluator` when set,
-  otherwise `verdict-command` (invoked with the flow as a JSON object on stdin;
-  stdout must start with `allow`/`pass` or `drop`/`deny`). Without an evaluator
-  or command, inline inspection allows by default.
-- Timeouts and evaluator/command failures use `failure-policy`: `pass` allows
-  the flow, `drop` drops it. Plugin-side socket connect/write/read failures and
-  timeouts use the same policy sent via `INLINE_FAILURE`. A missing/unreadable
-  EVE log in `inline` mode also applies the existing inspection drop gate when
-  `failure-policy drop` is configured.
-- Daemon verdict counters are exposed in `show security suricata` and
-  Prometheus (`arca_firewall_suricata_verdict_requests_total`,
-  `..._allows_total`, `..._drops_total`, `..._failures_total`,
-  `..._timeouts_total`, `..._server_up`); the plugin exposes `vppctl arca-fw
-  show inline` with checks/allows/drops/failures/timeouts.
-- `verdict-command` is the integration point for a synchronous Suricata
-  verdict adapter; arca-firewall still does not embed Suricata or mirror VPP
-  traffic.
+The daemon runs `verdict-command` as root for each inspected flow. `commit
+check` and `commit` therefore refuse `mode inline` unless the command meets all
+of these conditions:
 
-## Evaluator validation and live Suricata coverage (v0.44)
+- It is set, and the path is absolute, without whitespace and without `.` or
+  `..` components.
+- It is a regular, executable file. A symbolic link is refused; configure the
+  file that the link points to.
+- It is owned by root and is not writable by group or others.
+- Every directory from the file up to `/` is owned by root and is not writable
+  by group or others. A directory with the sticky bit is accepted.
 
-- `commit check` and `commit`/`commit confirmed` reject `suricata mode inline`
-  when no evaluator is available: an empty `verdict-command`, a nonexistent
-  command path, or a non-executable file fails validation. Because the daemon
-  runs the command as root for every inspected flow, the command must also be
-  an absolute path to a regular file that is owned by root and not writable by
-  group or others, reached only through root-owned directories that group and
-  others cannot write (a sticky directory is accepted). A symbolic link is
-  refused; configure the file it points to. With an injected
-  `VerdictEvaluator` in tests, the command path check is skipped but config
-  validation still requires `verdict-command` to be set.
-- Tests verify real `verdict-command` execution through the daemon Unix verdict
-  socket (allow/drop), command timeout with `failure-policy drop` and `pass`,
-  evaluator failure counters and status (`Evaluator: command <path>`), in
-  addition to the v0.37 injected-evaluator timeout/failure tests.
-- `scripts/suricata-live-validation.sh` validates a live Suricata installation
-  (`-T` rule test) and, when given `--pcap`/`ARCA_SURICATA_PCAP`, replays traffic
-  and checks for an EVE `ARCA LIVE TEST 443` alert. If Suricata is not installed
-  the script reports `SKIP` without failing host-independent validation.
-- Coverage is intentionally separate:
-  - **New-flow decisions before forwarding** (`mode inline`): arca-firewall's
-    VPP plugin holds the triggering packet and calls the daemon verdict server;
-    the verdict comes from `verdict-command`/injected evaluator. Covered by
-    daemon/config tests and plugin source-hook tests; live VPP forwarding needs
-    the VPP lab and a verdict adapter.
-  - **Packet and stream inspection**: Suricata itself inspects mirrored/TAP or
-    captured traffic and emits EVE alerts/drops; arca-firewall does not embed
-    Suricata or mirror VPP traffic. Covered by the live script above and EVE
-    watcher/reactive IPS tests; live Suricata was not available on the local
-    validation host for this release.
+The check runs at commit. It is not repeated before each execution, so a
+change to the file or its directories after the commit is not detected until
+the next commit.
 
-## Live inspection coverage and timing (v0.48.3)
+## EVE log reading
 
-- Reactive blocking timing: when an alert is applied in `ips` mode (flow block)
-  or with `block-alerts true` (source block), the daemon records the delay from
-  the EVE alert timestamp to block application. `show security suricata` prints
-  last/max/average/count (`Reactive blocking latency`), and Prometheus exposes
-  `arca_firewall_suricata_block_latency_last_ms`,
-  `..._block_latency_max_ms` and `..._block_latency_count_total`.
-- Synchronous new-flow timing: each inline verdict records evaluation latency
-  (`Inline verdict latency: last/max` and
-  `arca_firewall_suricata_verdict_latency_last_ms`/`..._max_ms`), in addition to
-  allow/drop/failure/timeout counters. Failure/timeout behavior continues to
-  follow `failure-policy pass|drop` and is verified by tests for both policies.
-- `scripts/suricata-live-validation.sh` now:
-  - measures PCAP replay time and verifies the EVE alert timestamp for
-    `ARCA LIVE TEST 443`;
-  - accepts `--adapter` / `ARCA_SURICATA_VERDICT_ADAPTER` to run a live
-    synchronous verdict-command adapter with a JSON flow request, checks the
-    allow/drop/deny output (`ARCA_SURICATA_ADAPTER_EXPECT`) and reports adapter
-    response latency;
-  - reports `SKIP` when Suricata or the adapter is unavailable.
-- Coverage remains deliberately separated:
-  - **New-flow decisions before forwarding** (`mode inline`): VPP plugin holds
-    the triggering packet and calls the daemon verdict server; verdict timing and
-    failure policy are verified by daemon tests and the live adapter check.
-  - **Packet content and stream inspection**: Suricata itself inspects
-    mirrored/TAP/captured traffic and emits EVE alerts/drops; arca-firewall does
-    not embed Suricata or mirror VPP traffic. Verified by the live Suricata
-    replay/timestamp check and EVE watcher/reactive IPS tests. Live Suricata is
-    not installed on the host-independent validation host.
+When `enabled` is `true`, the daemon polls `eve-log` every 500 ms.
 
-## Async verdict isolation from forwarding workers (v0.48.9)
+- It starts at the end of the file when the file first becomes available.
+  Events already in the file are not replayed.
+- It processes only events with `event_type` `alert` or `drop`.
+- It waits for the rest of an incomplete line.
+- It starts again from the beginning when the file is replaced or truncated.
+- It reads at most 8 MiB per poll.
 
-- The VPP plugin no longer performs synchronous verdict socket I/O in the
-  forwarding packet path or while holding shard locks. New inspected flows call
-  `inline_verdict_async`, which checks a bounded verdict cache and submits a
-  request to a bounded pending queue (`ARCA_VERDICT_QUEUE_MAX` 256) processed by
-  a dedicated pthread verdict worker.
-- Forwarding workers check slot versions around reads without taking a verdict mutex.
-  While a verdict is pending, the flow is held (no session is created and
-  triggering packets are not forwarded); after the worker caches allow/drop,
-  subsequent packets use the cached verdict. Established sessions and traffic
-  not matching inspected rules are unaffected by verdict delays or outages.
-- Failure policy applies on evaluator delay/timeout, outage and queue
-  saturation: `failure-policy drop` drops (including saturation) and `pass`
-  allows on failure/outage/saturation; saturation increments
-  `inline_queue_drops` and is shown by `vppctl arca-fw show inline` as
-  `INLINE_QUEUE pending=<n> queue_drops=<n>`.
-- Configuration reload increments a verdict generation, clears the verdict
-  cache and pending queue, and discards in-flight worker results from the old
-  generation so stale verdicts cannot resume forwarding after a config change.
-- `internal/suricata.AsyncVerdictQueue` provides a Go model of the bounded
-  queue/cache with tests for delayed evaluation, outage, timeout, saturation and
-  concurrent unrelated flows; plugin source-hook tests verify the async worker,
-  queue/cache bounds, generation reset and that packet paths no longer call the
-  blocking verdict helper.
+Each alert is written to the daemon log as `suricata alert signature=...
+sid=... severity=... category=... src=... dst=... action=...`, counted in the
+metrics and kept in memory for `show security suricata`. The daemon keeps the
+last 200 alerts.
 
-## First-packet buffering for IPS (v0.48.11)
+The log is treated as unavailable when it does not exist, is not a regular
+file or cannot be opened or read. See
+[Inspection failure policy](#inspection-failure-policy).
 
-- `internal/suricata.FirstPacketBuffer` models bounded first-packet buffering
-  for inspected flows awaiting an async verdict: packet count and byte usage
-  are bounded (defaults 64 packets / 256 KiB, configurable wait timeout), allow
-  releases each held UDP datagram or TCP SYN exactly once, drop discards it,
-  and saturation/timeout/configuration-change paths reclaim buffered packets.
-- Tests cover exactly-once allow delivery, never-delivered deny, buffer
-  saturation drop/reclamation, timeout expiry and clear on configuration change.
-- VPP plugin source adds bounded buffer constants/hooks
-  (`ARCA_IPS_BUFFER_MAX_PACKETS`, `ARCA_IPS_BUFFER_MAX_BYTES`,
-  `ips_buffer_account`, `ips_buffer_clear`) and clears buffered state on reload.
+## IDS mode
 
-## Parallel IPS verdicts (v0.48.12)
+`mode ids` logs and counts alerts. It installs no flow blocks and never drops
+traffic because the EVE log is unavailable.
 
-- In the v0.49.2 Go model, capacity and `QueueDepth` include waiting and in-flight requests in the current generation. A duplicate remains pending during evaluation. A distinct flow at capacity gets the failure policy. A pre-reload reply cannot release the new generation's slot for the same flow.
-- `0fc36aa` plus working changes, macOS arm64, L2 PASS: `go test -race -count=100 -timeout=45s -run 'TestAsyncVerdictQueue|TestFirstPacketPipelineResumption' ./internal/suricata`. Tests wait for evaluation to start before checking saturation, duplicates and generation changes. This run covers the Go model only.
-- `AsyncVerdictQueue` supports multiple verdict workers
-  (`NewAsyncVerdictQueueWithWorkers`), indexes pending requests by flow key to
-  suppress duplicate submissions, and keeps cache lookups separate from worker
-  execution. `Submit` never blocks on external I/O.
-- Tests verify concurrent worker execution, duplicate-flow suppression (each
-  flow evaluated once), immediate non-blocking submission under delayed
-  verdicts, and worker startup failure (`workers <= 0`) saturating into the
-  failure policy without blocking forwarding callers.
-- VPP plugin source starts `ARCA_VERDICT_WORKERS` (4) verdict pthreads sharing
-  the bounded queue/cache; source-hook tests verify worker creation.
+With `block-alerts true`, the daemon adds the source address of each alert to
+the source block table of the plugin for `block-timeout` seconds. The address
+can be IPv4 or IPv6. The plugin drops every packet from a blocked source before
+session lookup, so packets of established sessions are dropped too. This
+applies to routed and bridged traffic.
 
-## First-packet buffering and forwarding resumption (v0.48.17)
+## IPS mode
 
-- `FirstPacketPipeline` combines the async verdict queue with the bounded
-  first-packet buffer: pending flows hold their first UDP datagram/TCP SYN,
-  allowed verdicts resume forwarding exactly once without retransmission,
-  denied verdicts drop without forwarding, cached allows forward subsequent
-  packets immediately, and saturation/timeout/config reload reclaim buffered
-  packets.
-- `AsyncVerdictQueue.Reset` advances the verdict generation, clears cache and
-  pending requests, and discards in-flight worker results from the previous
-  generation; `FirstPacketPipeline.Reload` calls it with `FirstPacketBuffer.Clear`
-  so stale verdicts cannot resume forwarding after configuration changes.
-- Tests cover exactly-once UDP/TCP SYN allow, never-delivered deny, cached
-  forwarding, pending non-resumption, reload buffer reclamation and stale
-  in-flight verdict invalidation. The VPP plugin retains bounded buffer hooks
-  and verdict generation reset on reload.
+`mode ips` blocks after the fact. Suricata sees a packet on its own capture
+path, writes an alert, and the daemon reads it on the next poll. The packet
+that caused the alert has already been forwarded.
 
-## Indexed verdict processing and worker failure policy (v0.48.20)
+For each alert the daemon adds the 5-tuple (protocol, source and destination
+address, source and destination port) to the flow block table of the plugin
+for `block-timeout` seconds. Ports are compared for TCP and UDP only. An alert
+whose `proto` field is not `tcp`, `udp`, `icmp` or `icmpv6` (or the protocol
+number 6, 17, 1 or 58) installs no flow block.
 
-- VPP plugin cached verdicts and in-flight requests are indexed by flow-key
-  hash buckets (`ARCA_VERDICT_BUCKETS` 256, `verdict_key_hash`,
-  `verdict_cache_buckets`, `verdict_pending_buckets`) with linked-list chains
-  and duplicate suppression; cache/pending entries are unlinked on reuse/reload.
-- If verdict worker startup fails (`verdict_thread_started == 0`),
-  `inline_verdict_async` applies the configured failure policy directly
-  (`drop` drops, `pass` allows) and increments checks/failures/drops/allows; it
-  never falls back to synchronous socket I/O on forwarding workers.
-- Tests verify indexed verdict/worker-failure source hooks and that a Go queue
-  with zero workers never invokes the evaluator synchronously and saturates into
-  failure policy.
+- The plugin checks the table before session lookup on routed and bridged
+  paths, for IPv4 and IPv6. A match in either direction of the flow is
+  dropped, including packets of an established session. Each drop increments
+  `flow_block_drops`.
+- A repeated alert for the same flow or source renews the expiry. The daemon
+  removes expired blocks once per second.
+- `block-alerts true` blocks the source address as well.
+- The tables hold up to 1,024 flow blocks and 4,096 source prefixes. The
+  source table is shared with threat feed entries. An update that exceeds a
+  limit fails, the daemon logs the error and the table in the plugin keeps
+  its previous content.
+- The daemon replaces a whole table through the VPP Binary API. When an update
+  fails, `show security suricata` prints `Block sync pending: sources=<bool>
+  flows=<bool>` and the daemon tries again once per second. The counts in
+  `show security suricata` are the entries that the daemon wants installed,
+  not the entries that the plugin holds. If the Binary API is not available,
+  the daemon clears the table and adds the entries one by one with `vppctl`;
+  existing blocks are missing while that runs.
+- Leaving `ips` mode removes all flow blocks.
 
-## VPP first-packet buffering integration (v0.48.23)
+The time from the timestamp of the EVE alert to the applied block is recorded
+and shown as `Reactive blocking latency` in `show security suricata`.
 
-- All four routed/bridged IPv4/IPv6 inspection paths call
-  `ips_first_packet_gate`, which uses the async verdict cache/queue and bounded
-  first-packet buffer accounting (`ips_buffer_store`,
-  `ips_buffer_release_allowed`, `ips_buffer_reclaim`, `ips_buffer_resumed`).
-  Allowed cached verdicts resume the held packet on the original worker exactly
-  once; denied/pending packets are not forwarded.
-- Go pipeline tests cover routed/bridged IPv4/IPv6 UDP datagram and initial TCP
-  SYN allow/deny combinations (exactly-once delivery or never-delivered),
-  saturation/timeout reclamation and reload stale-verdict invalidation.
-- Live L4 VPP buffer retention/reinjection validation remains lab-gated; source
-  hook tests verify the gate across all four paths and bounded buffer hooks.
+## Inline mode
 
-## First-packet buffering live integration status (v0.48.25)
+`mode inline` decides on a new flow before its first packet is forwarded. The
+decision comes from `verdict-command`, not from the EVE log. The command
+receives the 5-tuple, the zones and the policy name. It does not receive the
+packet payload. To base the verdict on Suricata, supply a command that asks
+your sensor.
 
-- The VPP gate distinguishes pending (`-1`), explicit deny (`0`) and allow (`>0`):
-  denied packets are dropped without buffering/forwarding, pending packets are
-  retained in bounded per-worker slots (`arca_ips_held_t`, 64 packets / 256 KiB /
-  2 KiB per packet, timeout from `inline_timeout_ms`) with timestamps, and reload
-  clears slots with a new verdict generation.
-- `ips_buffer_release_allowed` matches the held flow and releases it once;
-  `ips_buffer_reclaim_expired_locked` reclaims timed-out slots; saturation and
-  reload counters are tracked.
-- Go pipeline tests cover routed/bridged IPv4/IPv6 UDP/TCP SYN allow-once and
-  deny-none, saturation, timeout and reload stale-verdict invalidation.
-- **Support status: Experimental.** Live VPP L4 validation (actual buffer
-  retention/reinjection on the original worker, exactly-once delivery without
-  retransmission, reclamation on saturation/timeout/config changes across
-  routed and bridged IPv4/IPv6) is **NOT_RUN** locally and requires the
-  Debian/VPP lab with `scripts/vpp-ips-live-validation.sh`. Source-hook and Go
-  model tests are not evidence of live forwarding.
+### First packet
 
-## Inspection failure handling
+The plugin applies the following steps to a packet that has no session and
+matches a policy with `inspect`. This covers routed and bridged traffic, IPv4
+and IPv6. Packets of established sessions and packets that match other
+policies skip these steps.
 
-In `ips` mode the daemon monitors whether the configured EVE log can be opened,
-stat'ed and read. A missing/unreadable log is reported as inspection
-unavailable:
+1. The plugin looks up the flow in its verdict cache. A cached allow forwards
+   the packet and creates the session. A cached drop discards the packet.
+2. Without a cached verdict, the plugin places a request in the verdict queue,
+   keeps a copy of the packet in the hold buffer of the VPP worker that
+   received it, and discards the original. No session is created. One request
+   is queued per flow; further packets of the same flow are held as separate
+   copies.
+3. One of four verdict threads sends the request to the daemon over
+   `verdict-socket` and stores the answer in the cache. Socket I/O does not
+   run on a VPP worker.
+4. The `arca-ips-resume` node on the worker that holds the copy polls once per
+   millisecond. On allow it passes the copy back to the node that received the
+   packet, which forwards it once and creates the session. On drop it frees
+   the copy.
 
-- The daemon logs `suricata inspection unavailable: <reason>` (and
-  `suricata inspection available` on recovery), increments
-  `arca_firewall_suricata_inspection_failures_total`, and shows the state in
-  `show security suricata` / `show system status` and Prometheus metrics.
-- `failure-policy pass` keeps normal forwarding when inspection is
-  unavailable (fail open).
-- `failure-policy drop` (default) installs the VPP plugin inspection drop gate
-  (`arca-fw inspection drop`), dropping all transit IPv4/IPv6 traffic until the
-  log becomes readable again (fail closed). IDS mode never applies the drop
-  gate.
+For IPv4 destination NAT, the request carries the translated destination
+address and port.
 
-## Status and metrics
+A cached verdict is reused for `inspection-timeout` rounded down to seconds,
+with a minimum of two seconds. After that, a packet of a flow that still has no
+session causes a new request.
 
-- `arcafwctl show security suricata` displays mode, failure policy, inspection
-  health, configuration, recent alerts, blocked sources and blocked flows.
-- `arcafwctl show system status` includes Suricata mode/inspection and
-  alert/block/flow counts when enabled.
-- VPP CLI: `vppctl arca-fw show blocks`, `vppctl arca-fw show flow-blocks` and
-  `vppctl arca-fw show inspection` show the plugin state.
-- Prometheus metrics:
-  - `arca_firewall_suricata_alerts_total{signature="...",category="...",severity="..."}`
-  - `arca_firewall_suricata_blocked_sources`
-  - `arca_firewall_suricata_blocks_total`
-  - `arca_firewall_suricata_blocked_flows`
-  - `arca_firewall_suricata_flow_blocks_total`
-  - `arca_firewall_suricata_inspection_healthy`
-  - `arca_firewall_suricata_inspection_failures_total`
-  - `arca_firewall_suricata_mode{mode="ids|ips|inline"}`
-  - `arca_firewall_suricata_verdict_requests_total`
-  - `arca_firewall_suricata_verdict_allows_total`
-  - `arca_firewall_suricata_verdict_drops_total`
-  - `arca_firewall_suricata_verdict_failures_total`
-  - `arca_firewall_suricata_verdict_timeouts_total`
-  - `arca_firewall_suricata_verdict_server_up`
+### Verdict request
 
-## Verification (v0.22)
+The plugin sends one line per flow to the socket, and the daemon answers
+`ALLOW` or `DROP`:
 
-- Automated tests verify IDS mode logs and passes traffic without adding flow
-  blocks, IPS mode blocks the triggering flow, `block-alerts` source blocking
-  still works, inspection health changes toggle the drop gate only in IPS mode
-  with `failure-policy drop`, and flow blocks expire.
-- Watcher tests verify EVE log availability is reported to the engine.
-- Plugin changes (CIDR-aware source blocks, flow blocklist, inspection drop
-  gate) are built against VPP 26.10 headers.
-- v0.37 tests verify inline mode config/validation/round-trip, verdict
-  protocol parsing, Unix socket allow/drop/malformed handling, command
-  evaluator allow/drop/error/timeout behavior, VPP config/plugin hooks for
-  `INLINE_*`/`INSPECT_RULE`, per-policy verdict routing, allow/drop counters,
-  timeout/evaluator failure with `failure-policy pass|drop`, and verdict
-  server shutdown when leaving inline mode.
+```
+CHECK <family> <proto> <src> <sport> <dst> <dport> <from-zone> <to-zone> <rule-key>
+```
 
-## Known limitations
+The daemon runs `verdict-command` once per request and writes one JSON object
+and a newline to its standard input:
 
-- `mode ips` remains EVE-log-driven and reactive: Suricata must inspect traffic
-  via a mirror/TAP or its own capture setup, and arca-firewall does not embed
-  Suricata or mirror VPP traffic to it.
-- `mode ips` blocks the triggering 5-tuple (and optionally the source IP) after
-  the EVE alert is observed, rather than holding the packet for synchronous
-  verdicts. Detection latency is bounded by Suricata's alert output and the
-  daemon's 500 ms EVE polling interval.
-- `mode inline` holds new inspected flows synchronously, but the verdict comes
-  from `verdict-command` or an injected evaluator; a real Suricata verdict
-  adapter must be supplied externally. The plugin's socket request runs while
-  the shard lock is held and blocks the packet path up to `inspection-timeout`;
-  no verdict cache or separate VPP worker node is implemented. Verdict state is
-  not persisted or HA-synchronized.
-- Inspection health is based on EVE log availability/readability, not a
-  Suricata process heartbeat; a running Suricata with a readable but stalled log
-  is considered available.
-- Blocks are in-memory only and are not persisted across daemon/VPP restarts or
-  synchronized over HA.
-- The plugin source blocklist supports IPv4/IPv6 addresses and CIDRs up to 4096
-  entries; additional blocks fail with an error logged by the daemon. Flow
-  blocks are limited to 1024 entries.
-- Blocking is source/flow based; per-signature or per-severity filtering is not
-  implemented.
+```json
+{"family":"ipv4","proto":"tcp","src":"192.0.2.10","src_port":40000,"dst":"198.51.100.20","dst_port":443,"from_zone":"trust","to_zone":"untrust","rule":"trust|untrust|allow-web"}
+```
+
+The first word that the command writes to standard output is the verdict. Case
+is ignored.
+
+| Output | Verdict |
+| --- | --- |
+| `allow`, `pass`, `ok` | Allow |
+| `drop`, `deny`, `block` | Drop |
+| Anything else, no output, or a non-zero exit status | Failure; the failure policy applies |
+
+The command runs in its own process group. When `inspection-timeout` expires,
+the daemon kills the group and applies the failure policy.
+
+The daemon answers `ALLOW` without running the command when the rule in the
+request is not a policy with `inspect` in the active configuration. It answers
+`DROP` to a malformed request. The socket has mode 0660.
+
+### Timeouts, failures and limits
+
+`failure-policy` decides the outcome when no verdict arrives. The default is
+`drop`.
+
+| Event | With `drop` | With `pass` | Counters in `vppctl arca-fw show inline` |
+| --- | --- | --- | --- |
+| The command fails or prints an unknown word | The daemon answers `DROP`; the copy is freed | The daemon answers `ALLOW`; the copy is forwarded | `drops` or `allows`, `IPS_BUFFER denied` or `resumed`; the daemon counts `failures` |
+| The plugin cannot connect to, write to or read from the socket, or the answer is not a verdict | The flow is dropped | The flow is allowed | `failures`, `timeouts` on a timeout, then `drops` or `allows` |
+| No verdict within `inspection-timeout` after the packet was held, for example because the command runs too long | The copy is freed | The copy is forwarded | `IPS_BUFFER expired`; with `pass` also `resumed`; the daemon counts `failures` and `timeouts` when it stopped the command |
+| The verdict queue is full (256 requests, 64 per verdict thread) | The packet is dropped | The packet is forwarded without a verdict | `failures`, `queue_drops`, then `drops` or `allows` |
+| The verdict threads did not start | The packet is dropped | The packet is forwarded without a verdict | `failures`, then `drops` or `allows` |
+| The hold buffer of the worker is full (64 packets or 262,144 bytes), the packet is longer than 2,048 bytes, or the copy cannot be allocated | The packet is dropped | The packet is dropped | `IPS_BUFFER drops` |
+
+The last row does not depend on the failure policy: a first packet that cannot
+be held is lost, and the sender has to retransmit it.
+
+The plugin applies `inspection-timeout` as one deadline for queueing, the
+socket exchange and the hold. An answer that arrives after the deadline is not
+cached.
+
+The daemon always writes the failure policy into the plugin configuration. The
+plugin on its own treats a configuration without that line as `pass`.
+
+### Configuration changes
+
+Each reload of the plugin configuration invalidates the verdict cache and the
+queued requests and frees every held copy (`IPS_BUFFER cleared`). An answer to
+a request from before the reload is ignored. The daemon restarts the verdict
+server when `verdict-socket` or `inspection-timeout` changes and stops it when
+the mode is no longer `inline`.
+
+## Inspection failure policy
+
+In `ips` and `inline` mode the daemon treats an unavailable EVE log as failed
+inspection.
+
+- It logs `suricata inspection unavailable: <reason>`, and `suricata
+  inspection available` on recovery, and increments
+  `arca_firewall_suricata_inspection_failures_total`.
+- With `failure-policy drop`, the daemon sets the inspection gate of the
+  plugin (`arca-fw inspection drop`). The plugin then drops every packet that
+  it processes: routed and bridged, IPv4 and IPv6, packets of established
+  sessions and packets of policies without `inspect`. The gate is removed when
+  the log is readable again.
+- With `failure-policy pass`, forwarding continues.
+- `ids` mode never sets the gate.
+
+The default is `drop`. The configuration stores the value, so a configuration
+that was saved with `failure-policy pass` keeps passing traffic until you
+change it with `set suricata failure-policy drop`. `show security suricata`
+prints the policy in effect.
+
+Availability means that the file can be read. A readable file can remain after
+the sensor has stopped, so the gate does not detect a stopped or stalled
+Suricata process.
+
+In `inline` mode the EVE log is still read. If you use inline verdicts without
+a sensor that writes the log, set `eve-log` to a readable file or set
+`failure-policy pass`; otherwise the gate drops all traffic.
+
+## Status and counters
+
+`show security suricata` prints the daemon's view:
+
+| Line | Content |
+| --- | --- |
+| `Suricata`, `Mode`, `Failure policy` | Configuration in effect |
+| `Inspection` | `available` or `unavailable (<reason>)`, and the number of failures |
+| `EVE log`, `Block alerts` | Path, and source blocking with its timeout |
+| `Blocked sources`, `Blocked flows` | Number of blocks that the daemon wants installed |
+| `Block sync pending` | Printed while a table update is waiting for a retry |
+| `Reactive blocking latency` | Last, maximum and average delay from alert timestamp to block, and the number of samples |
+| `Inline verdict socket`, `Inspection timeout`, `Evaluator`, `Verdict command`, `Inspected policies` | Inline mode only |
+| `Inline verdicts` | `requests`, `allow`, `drop`, `failures`, `timeouts` as counted by the daemon |
+| `Inline verdict latency` | Last and maximum time to evaluate one request |
+
+The alert table and the lists of blocked sources and flows with their expiry
+follow. `show system status` adds one `Suricata:` line with the mode, the
+inspection state and the alert and block counts.
+
+The plugin has its own counters:
+
+| Command | Content |
+| --- | --- |
+| `vppctl arca-fw show inline` | `INLINE` (socket, timeout, failure policy, `checks`, `allows`, `drops`, `failures`, `timeouts`), `INLINE_QUEUE` (`pending`, `queue_drops`) and `IPS_BUFFER` (`held`, `bytes`, `resumed`, `denied`, `expired`, `cleared`, `drops`) |
+| `vppctl arca-fw show datapath` | The `inline_*` counters and `flow_block_drops` |
+| `vppctl arca-fw show blocks` | Source block table |
+| `vppctl arca-fw show flow-blocks` | Flow block table |
+| `vppctl arca-fw show inspection` | `INSPECTION drop` while the gate is set, otherwise `INSPECTION pass` |
+
+Prometheus metrics:
+
+| Metric | Content |
+| --- | --- |
+| `arca_firewall_suricata_alerts_total{signature,category,severity}` | Alerts read from the EVE log |
+| `arca_firewall_suricata_blocked_sources`, `arca_firewall_suricata_blocked_flows` | Current blocks |
+| `arca_firewall_suricata_blocks_total`, `arca_firewall_suricata_flow_blocks_total` | Blocks added |
+| `arca_firewall_suricata_inspection_healthy`, `arca_firewall_suricata_inspection_failures_total` | EVE log availability |
+| `arca_firewall_suricata_mode{mode}` | Configured mode |
+| `arca_firewall_suricata_block_latency_last_ms`, `arca_firewall_suricata_block_latency_max_ms`, `arca_firewall_suricata_block_latency_count_total` | Delay from alert timestamp to block |
+| `arca_firewall_suricata_verdict_requests_total`, `arca_firewall_suricata_verdict_allows_total`, `arca_firewall_suricata_verdict_drops_total`, `arca_firewall_suricata_verdict_failures_total`, `arca_firewall_suricata_verdict_timeouts_total` | Verdicts answered by the daemon |
+| `arca_firewall_suricata_verdict_latency_last_ms`, `arca_firewall_suricata_verdict_latency_max_ms` | Time to evaluate one request |
+| `arca_firewall_suricata_verdict_server_up` | 1 while the verdict socket is listening |
+| `arca_firewall_vpp_inline_checks_total`, `arca_firewall_vpp_inline_allows_total`, `arca_firewall_vpp_inline_drops_total`, `arca_firewall_vpp_inline_queue_drops_total` | Plugin counters from `arca-fw show datapath` |
+
+The plugin counters `failures`, `timeouts` and `IPS_BUFFER` are not exported
+as metrics. Read them with `vppctl arca-fw show inline`.
+
+## Limitations
+
+- arca-firewall does not pass packets or payload to Suricata. In `ips` mode
+  the sensor needs its own copy of the traffic. In `inline` mode the verdict
+  is keyed by 5-tuple and policy and comes from `verdict-command`; no adapter
+  for Suricata is included.
+- In `ips` mode the delay before a block is the time Suricata needs to write
+  the alert plus up to 500 ms of polling. Packets forwarded during that time
+  are not recalled.
+- Inspection health is the readability of the EVE log, not a heartbeat of the
+  Suricata process.
+- Alerts cannot be filtered by signature or severity. Every alert blocks.
+- Source and flow blocks, the verdict cache and held packets exist in memory
+  only. They are not kept across a restart of the daemon or of VPP and are not
+  synchronised to the HA peer.
+- In `inline` mode, inspected flows that hash to the same verdict thread wait
+  behind a slow command. The command runs once per new flow, so its run time
+  limits the rate of new inspected flows.
+- Difference from Junos SRX: SRX configures its built-in IDP under `security
+  idp` and enables it per policy with `then permit application-services idp`.
+  Here the sensor is external, the settings are under the top-level `suricata`
+  hierarchy and a policy is marked with `then permit inspect`.
+
+## Verification
+
+The tests in the first table run with `go test` and need no VPP. The lab
+scripts need a host with VPP 26.10, and for some modes Suricata. None of the
+lab runs has been repeated on the current tree (`NOT_RUN`).
+
+### Unit and model tests
+
+L1 tests check one package. L2 tests run the daemon or the VPP driver against
+a fake data plane or a stand-in `vppctl`.
+
+| Subject | Level | Tests |
+| --- | --- | --- |
+| Settings, aliases, defaults, `then inspect` | L1 | `TestSuricataIPSAndThreatFeedConfig`, `TestSynchronousInlineIPSSuricataAndPolicyConfig`, `TestInspectionFailurePolicyDefaultsToDrop`, `TestInspectionFailurePolicyPassHasToBeConfigured`, `TestStoredInspectionFailurePolicyIsKept` in `internal/config`; `TestConfigXMLSuricataIPSAndThreatFeedRoundTrip` in `internal/netconf` |
+| `verdict-command` file checks | L1 | `TestCheckCommandFileAcceptsRootOwnedExecutable`, `TestCheckCommandFileRejections`, `TestCheckCommandFileStickyDirectoryNeedsTrustedEntryBelow` and the other `TestCheckCommandFile*` tests in `internal/config`; `TestCommitRejectsVerdictCommandThatOthersCanReplace`, `TestCommitCheckDetectsMissingEvaluatorAndCommandVerdicts` in `internal/daemon` |
+| EVE log reading | L1 | `TestWatcherTailsEVELog`, `TestWatcherReplacementAfterOutage` in `internal/suricata` |
+| Verdict socket and command | L1 | `TestVerdictRequestParseFormat`, `TestVerdictServerAllowDropAndMalformed`, `TestCommandEvaluatorVerdictsAndErrors`, `TestCommandEvaluatorDeadlineKillsHelperProcessGroup` in `internal/suricata` |
+| Alerts, blocks, expiry and the inspection gate | L2 | `TestSuricataAlertsBlockAndExpire`, `TestSuricataIDSvsIPSAndInspectionFailurePolicy`, `TestBlockRetry`, `TestInspectionRetry`, `TestSuricataBlockingAndVerdictTimingMetrics` in `internal/daemon` |
+| Inline verdicts, timeout and failure policy in the daemon | L2 | `TestSynchronousInlineIPSPerPolicyVerdictsAndMetrics`, `TestSynchronousInlineIPSTimeoutAndFailurePolicy`, `TestInlineIPSWithoutFailurePolicyDropsWhenInspectionFails` in `internal/daemon` |
+| Plugin configuration and block tables written by the daemon | L2 | `TestRenderVPPConfigSynchronousInlineIPS`, `TestInlineIPSFailsClosedUnlessPassIsConfigured`, `TestSetBlockedSourcesCIDRFlowBlocksAndInspectionPolicy`, `TestFlowValidationBeforeClear`, `TestBlockValidationBeforeClear` in `internal/dataplane` |
+
+No Go test executes the plugin. The first-packet hold, the verdict queue and
+cache and the hold-buffer limits are exercised by the lab scripts only.
+
+### Lab scripts
+
+| Script | Level | What it checks |
+| --- | --- | --- |
+| `scripts/vpp-ips-live-validation.sh --isolated` | L4 | A private VPP instance and a test verdict adapter. The 16 combinations of IPv4 and IPv6, routed and bridged, one UDP datagram and a first TCP SYN, allow and deny. `scripts/check-ips-delivery.py` requires sent 1, received 1, dropped 0 for allow and sent 1, received 0, dropped 1 for deny. This is the `ips` entry of the release gate. |
+| `scripts/vpp-ips-live-validation.sh --engine` | L4 | The daemon's verdict server and `verdict-command` (`scripts/vpp-ips-command.py`) behind a private VPP instance: allow, deny, command error and timeout. With `VPP_TEST_SURICATA` set it also checks the inspection gate when the EVE log disappears and returns. |
+| `scripts/vpp-ips-live-validation.sh --sensor` | L4 | A real Suricata that captures live traffic. Flow blocks after an alert and their expiry, routed and bridged. Not part of the release gate. |
+| `scripts/suricata-live-validation.sh` | L3 | A Suricata installation without VPP or the daemon: the rule test (`suricata -T`), with `--pcap` a replay that has to produce the EVE alert, with `--adapter` one request to a verdict command. Prints `SKIP` when Suricata is not installed. |
+
+Without a mode option, `scripts/vpp-ips-live-validation.sh` checks a running
+VPP. `ARCA_VPP_IPS_TEST_CMD` has to print a JSON array with one row for each
+of the 16 combinations, for example
+`{"family":"ipv4","mode":"routed","packet":"udp","verdict":"allow","sent":1,"received":1,"dropped":0}`.
+The script prints `SKIP` when `vppctl`, the API socket or the test command is
+missing.
+
+### Recorded lab runs
+
+The release gate last ran on v0.50.0. Its `ips` entry passed on Debian 12 and
+Debian 13 with a test verdict adapter and no sensor.
+
+The following results were measured during the development of v0.49.2, with
+VPP `26.10.0-58~g939f95e2d`, on Debian 12 with 0, 1, 2 and 4 VPP workers and
+on Debian 13 with 0, 1 and 2 workers (seven configurations).
+
+- First-packet hold (`--isolated` with `VPP_TEST_IPS_LIFECYCLE=1
+  VPP_TEST_IPS_FAILURE=1`): all 16 cases passed in every configuration. Per
+  path the plugin reported 4 resumed, 4 denied and 0 held. A reload during a
+  hold cleared the held packet and the late allow was ignored. With 64 packets
+  held, the next one was dropped. All 64 were freed on expiry.
+- Failure policy (same run): with `pass`, 70 timeouts and 56 socket
+  disconnects each delivered the packet once. With `drop`, the same 126 cases
+  delivered nothing. 112 explicit denials delivered nothing under either
+  policy.
+- IPv4 destination NAT (same run): for `198.51.100.40:41004` translated to
+  `192.0.2.2:41005`, an allowed UDP datagram and an allowed SYN were delivered
+  and the denied ones were not. A burst of 32 datagrams of one flow produced
+  one request.
+- Daemon verdicts (`--engine`): each run made 16 requests, of which 4 were
+  allowed and 12 dropped (4 denials, 4 command errors, 4 timeouts at 150 ms).
+  The plugin reported 4 resumed, 8 denied and 4 expired. Uninspected packets
+  passed without a request.
+- EVE log availability (`--engine` with Suricata 7.0.10): with
+  `failure-policy drop`, 28 of 28 packets arrived before the log was removed,
+  0 of 28 after, and 28 of 28 after it returned. This included packets of
+  policies without `inspect`.
+- Flow blocks (`--sensor` with Suricata 7.0.10): 28 UDP packets caused 28
+  alerts, and all 28 arrived because blocking follows the alert. With the
+  blocks installed, 0 of 28 matching packets and 28 of 28 packets to another
+  port arrived. After the three-second expiry, 28 of 28 arrived.
+
+Not covered by any run: a real sensor behind `verdict-command`, a stopped
+Suricata process, TCP in `ips` mode, sustained load, and HA failover while
+packets are held.
