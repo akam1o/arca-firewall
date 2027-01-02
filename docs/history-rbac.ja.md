@@ -125,15 +125,31 @@ set system auth api-token ci revoked
 ```
 
 - **RADIUS**（`system auth radius server ...`）: UDP の PAP Access-Request
-  （既定ポート 1812）。`Filter-Id` と `Class` 属性をグループ名として扱い
-  `group-role` で対応付け、`user-role` はユーザー名を直接対応付けます。
-- **TACACS+**（`system auth tacacs server ...`）: TCP の ASCII ログイン（既定
-  ポート 49）で GETDATA のパスワード継続にも対応します。応答メッセージのトークンと
-  設定した `user-role`／`group-role` を RBAC ロールへ対応付けます。
+  （既定ポート 1812）。`secret` は必須です。すべての Access-Request に
+  Message-Authenticator 属性（RFC 3579）を付け、応答は Response Authenticator と
+  応答自身の Message-Authenticator の両方が共有鍵で検証できた場合のみ受け付けます。
+  それ以外の応答は破棄し、`timeout` 以内に有効な応答が届かなければ認証は失敗します。
+  そのため RADIUS サーバは Access-Accept と Access-Reject に
+  Message-Authenticator を付ける必要があります（Blast-RADIUS、CVE-2024-3596 への
+  対策）。`Filter-Id` と `Class` 属性をグループ名として扱い `group-role` で対応付け、
+  `user-role` はユーザー名を直接対応付けます。
+- **TACACS+**（`system auth tacacs server ...`）: TCP の ASCII ログイン
+  （RFC 8907、既定ポート 49）。`secret` は必須です。パケット本体を共有鍵で難読化し、
+  難読化なしと示された応答や、バージョン・種別・セッション ID・シーケンス番号・長さが
+  セッションと一致しない応答は拒否します。ユーザー名は START パケットで、パスワードは
+  GETPASS への応答で送ります。TACACS+ の難読化は完全性を保護しないため、共有鍵は
+  16 文字以上とし、サーバは信頼できる管理ネットワークに置いてください。PASS 応答の
+  メッセージとデータに含まれる語をグループ名として扱い、設定した `user-role`／`group-role` と
+  あわせて RBAC ロールへ対応付けます。
 - **OIDC**（`system auth oidc provider <name> ...`）: Bearer JWT を RS256/RS384/
   RS512 とプロバイダ JWKS（`jwks-url` または OpenID discovery）で検証します。
-  issuer、audience（`client-id`）、expiry/not-before、ユーザー名クレーム、グループ
-  クレームを確認し、ユーザー／グループをロールへ対応付けます。
+  `client-id` は必須で、トークンの `aud` クレームに含まれている必要があります。
+  `exp` は必須で、`nbf` と `iat` は 60 秒までの時刻ずれを許容します。`issuer` と
+  `jwks-url` は認証情報を含まない `https` の URL でなければなりません（`http` は
+  ループバックホストに限り受け付けます）。discovery 文書は設定した issuer を示して
+  いる必要があり、discovery やリダイレクトで得た URL が同じ規則を満たさない場合は
+  鍵を取得しません。issuer、ユーザー名クレーム、グループクレームを確認し、
+  ユーザー／グループをロールへ対応付けます。
 - **mTLS**（`system auth mtls ca <file> [crl <file>]`）: HTTPS サーバは
   `VerifyClientCertIfGiven` でクライアント証明書を要求し、提示された証明書が設定 CA
   に対してクライアント認証用途で検証できる必要があります。CN（なければ email／
@@ -221,6 +237,19 @@ commit
   他のユーザーと共有する場合は TLS を使用してください。
 - CLI ソケットの接続元資格情報は Linux でのみ読み取ります。その他のプラットフォーム
   では、実行者を指定できる相手はソケットファイルのパーミッションだけで制限されます。
+- `secret` のない RADIUS／TACACS+ サーバ、`client-id` のない OIDC プロバイダ、
+  `https` でない OIDC の `issuer`／`jwks-url`（ループバックホストを除く）が残る
+  候補設定の変更は拒否します。`secret` はサーバと同じ `set` 文で、`client-id` は
+  `issuer` と同じ文で指定してください。これらの値がないまま保存された設定は起動時に
+  読み込まれますが、該当するサーバ／プロバイダ経由のログインは失敗し、項目を補うか
+  削除するまで以後の編集は拒否されます。
+- Message-Authenticator のない RADIUS 応答は受け付けず、これを緩和する設定は
+  ありません。この属性を送信できない RADIUS サーバは利用できません。各サーバへの
+  問い合わせはログインごとに 1 回で、再送は行いません。Access-Challenge、
+  RADIUS over TLS、TACACS+ over TLS、TACACS+ の PAP／CHAP 認証種別は未実装です。
+- Basic 認証の資格情報は、いずれかが受け付けるまで、設定した RADIUS サーバ、続いて
+  TACACS+ サーバへ順に提示します。あるサーバが拒否しても残りのサーバへの問い合わせは
+  続きます。
 - OIDC は Bearer JWT 検証のみで、対話的なブラウザ／認可コードフローやトークン
   イントロスペクションは行いません。失効は短いトークン有効期限に依存します。
   API トークンの失効と mTLS CRL の失効はリクエストごとに確認します。mTLS の CA

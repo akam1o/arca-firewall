@@ -91,10 +91,32 @@ set system snmp v3 user monitor auth-protocol SHA-256 auth-password <認証パ�
 
 - 組み込みエージェントは読み取り専用 SNMPv3 で、USM ユーザーに対応します。
   `security-level` は `noAuthNoPriv`、`authNoPriv`、`authPriv`、認証プロトコルは
-  `SHA`（HMAC-SHA-96）と `SHA-256`（HMAC-SHA-256-128）、暗号化は `AES`
-  （AES-128-CFB）です。パスワードは 8 文字以上必要です。
-- 対応 PDU: GetRequest、GetNextRequest、GetBulkRequest、エンジン探索 Report。
-  エンタープライズ `1.3.6.1.4.1.32473` 配下の OID で次を公開します:
+  `SHA`（`usmHMACSHAAuthProtocol`、HMAC-SHA-96、認証タグ 12 オクテット、RFC 3414）と
+  `SHA-256`（`usmHMAC192SHA256AuthProtocol`、HMAC-SHA-256-192、認証タグ
+  24 オクテット、RFC 7860）、暗号化は `AES`（AES-128-CFB、RFC 3826）です。
+  パスワードは 8 文字以上必要です。`noAuthNoPriv` のユーザーはパスワードなしで
+  すべての OID を読み取れるため、検証環境以外では `authNoPriv` か `authPriv` を
+  使用してください。
+- マネージャ側では対応するプロトコルを選択してください。`SHA` には `SHA`、
+  `SHA-256` には 192 ビットタグの SHA-256（net-snmp では `-a SHA-256`、
+  net-snmp 5.8 以降）を指定します。128 ビットに切り詰めた SHA-256 タグを含め、
+  長さの異なるタグを持つ要求には `usmStatsWrongDigests` の Report を返します。
+- ローカライズ鍵は SNMP 設定の commit 時にパスワードから導出し、要求ごとには
+  導出しません。
+- 要求は USM の 150 秒の時間窓に収まっている必要があります。時刻がずれている
+  マネージャには、エージェントの `snmpEngineBoots` と `snmpEngineTime` を含む
+  認証付きの `usmStatsNotInTimeWindows` Report を返し、マネージャはこれを使って
+  再同期します。`snmpEngineBoots` は保存したカウンタではなく、デーモン起動時の
+  システム時刻（2024-01-01 UTC からの秒数）から決めるため、再起動のたびに増加する
+  のはシステム時刻が逆行しない場合に限られます。時刻を同期しておいてください。
+  `snmpEngineTime` はデーモン起動からの秒数で、エージェントの再設定では
+  リセットされません。
+- `engine-id`（16 進表記で 5～32 オクテット）は装置ごとに固有の値を設定して
+  ください。未設定の場合はすべての装置が同じ組み込みエンジン ID を使用し、同じ
+  パスワードから導出されるローカライズ鍵が装置間で同一になります。
+- 対応 PDU: GetRequest、GetNextRequest、GetBulkRequest、USM の Report（エンジン
+  探索、時刻同期、`usmStats` エラーカウンタ）。SetRequest には `noAccess` を
+  返します。エンタープライズ `1.3.6.1.4.1.32473` 配下の OID で次を公開します:
   - `.1.1.0` sysDescr、`.1.2.0` sysName、`.1.3.0` バージョン、
     `.1.4.0` HA 有効、`.1.5.0` HA アクティブ
   - `.2.1.0` アクティブセッション、`.2.2.0` セッション上限、
@@ -155,7 +177,9 @@ arcafwctl support-bundle /tmp/arca-support.tar.gz include-secrets
 - 構造化出力は上記コマンドに対応し、未対応の show コマンドに `display json`／`display xml`
   を付けると明示的なエラーを返します。
 - SNMPv3 は読み取り専用の Get/GetNext/GetBulk と USM SHA/SHA-256・AES-128-CFB に
-  対応します。SNMPv1/v2c、SET、トラップ、追加 MIB は未実装です。
+  対応します。SNMPv1/v2c、SET、トラップ、追加 MIB は未実装です。認証の MD5、
+  SHA-224、SHA-384、SHA-512 と、暗号化の DES、AES-192/256 には対応していません。
+  `snmpEngineBoots` はディスクに保存しません。
 - パケットキャプチャはホストの `tcpdump` コマンドを使用し、指定した Linux／VPP ホスト
   インターフェースで取得します（VPP グラフ内では取得しません）。キャプチャファイルは
   デーモンホストのキャプチャディレクトリに残るため、別途 `scp` などで取得します。

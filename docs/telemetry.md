@@ -95,10 +95,35 @@ set system snmp v3 user monitor auth-protocol SHA-256 auth-password <auth-secret
 
 - The built-in agent is read-only SNMPv3 with USM users:
   `security-level` `noAuthNoPriv`, `authNoPriv` or `authPriv`; auth protocols
-  `SHA` (HMAC-SHA-96) and `SHA-256` (HMAC-SHA-256-128); privacy `AES`
-  (AES-128-CFB). Passwords must be at least 8 characters.
-- Supported PDUs: GetRequest, GetNextRequest, GetBulkRequest and engine
-  discovery Report. Data OIDs under enterprise `1.3.6.1.4.1.32473` expose:
+  `SHA` (`usmHMACSHAAuthProtocol`, HMAC-SHA-96 with a 12-octet authentication
+  tag, RFC 3414) and `SHA-256` (`usmHMAC192SHA256AuthProtocol`,
+  HMAC-SHA-256-192 with a 24-octet tag, RFC 7860); privacy `AES`
+  (AES-128-CFB, RFC 3826). Passwords must be at least 8 characters.
+  A `noAuthNoPriv` user can read every OID without a password; use
+  `authNoPriv` or `authPriv` outside a lab.
+- Managers must select the matching protocol: `SHA` for `SHA`, and SHA-256
+  with the 192-bit tag (net-snmp `-a SHA-256`, available from net-snmp 5.8)
+  for `SHA-256`. A request with a tag of any other length, including a
+  SHA-256 tag truncated to 128 bits, is answered with a
+  `usmStatsWrongDigests` Report.
+- Localized keys are derived from the passwords when the SNMP configuration is
+  committed, not for each request.
+- Requests must fall within the 150-second USM time window. A manager that is
+  out of step receives an authenticated `usmStatsNotInTimeWindows` Report
+  carrying the agent's `snmpEngineBoots` and `snmpEngineTime` and
+  resynchronises from it. `snmpEngineBoots` is derived from the system clock
+  when the daemon starts (seconds since 2024-01-01 UTC) rather than from a
+  stored counter, so it increases across restarts only while the system clock
+  does not move backwards; keep the clock synchronised. `snmpEngineTime`
+  counts from daemon start and is not reset by reconfiguring the agent.
+- Set a unique `engine-id` (5 to 32 octets in hexadecimal) on every device.
+  When it is not configured, every installation uses the same built-in engine
+  ID, and localized keys for the same password are then identical across
+  devices.
+- Supported PDUs: GetRequest, GetNextRequest, GetBulkRequest and USM Report
+  (engine discovery, time synchronisation and the `usmStats` error counters).
+  SetRequest is answered with `noAccess`. Data OIDs under enterprise
+  `1.3.6.1.4.1.32473` expose:
   - `.1.1.0` sysDescr, `.1.2.0` sysName, `.1.3.0` version,
     `.1.4.0` HA enabled, `.1.5.0` HA active
   - `.2.1.0` active sessions, `.2.2.0` session limit,
@@ -164,6 +189,8 @@ arcafwctl support-bundle /tmp/arca-support.tar.gz include-secrets
   commands return an explicit error with `display json`/`display xml`.
 - SNMPv3 supports read-only Get/GetNext/GetBulk with USM SHA/SHA-256 and
   AES-128-CFB; SNMPv1/v2c, SET, traps and additional MIBs are not implemented.
+  MD5, SHA-224, SHA-384 and SHA-512 authentication and DES or AES-192/256
+  privacy are not supported. `snmpEngineBoots` is not stored on disk.
 - Packet capture uses the host `tcpdump` command and captures on the specified
   Linux/VPP host interface; it does not capture inside the VPP graph. Capture
   files remain on the daemon host under the capture directory and must be

@@ -131,15 +131,33 @@ set system auth api-token ci revoked
 ```
 
 - **RADIUS** (`system auth radius server ...`): PAP Access-Request over UDP
-  (default port 1812). `Filter-Id` and `Class` attributes are treated as group
-  names and mapped through `group-role`; `user-role` maps exact usernames.
-- **TACACS+** (`system auth tacacs server ...`): ASCII login over TCP (default
-  port 49), including GETDATA password continuation. Returned message tokens
-  and configured `user-role`/`group-role` entries map to RBAC roles.
+  (default port 1812). `secret` is mandatory. Every Access-Request carries a
+  Message-Authenticator attribute (RFC 3579), and a reply is accepted only when
+  both its Response Authenticator and its own Message-Authenticator verify
+  against the secret. Any other reply is discarded, and the attempt fails when
+  no valid reply arrives within `timeout`. The RADIUS server must therefore
+  send Message-Authenticator in Access-Accept and Access-Reject (the
+  Blast-RADIUS mitigation, CVE-2024-3596). `Filter-Id` and `Class` attributes
+  are treated as group names and mapped through `group-role`; `user-role` maps
+  exact usernames.
+- **TACACS+** (`system auth tacacs server ...`): ASCII login (RFC 8907) over
+  TCP (default port 49). `secret` is mandatory: packet bodies are obfuscated
+  with it, and a reply is rejected when it is marked unobfuscated or when its
+  version, type, session ID, sequence number or lengths do not match the
+  session. The username is sent in the START packet and the password in answer
+  to GETPASS. TACACS+ obfuscation does not protect integrity, so use a secret
+  of at least 16 characters and keep the server on a trusted management
+  network. Words in the message and data of a PASS reply are treated as group names;
+  they and the configured `user-role`/`group-role` entries map to RBAC roles.
 - **OIDC** (`system auth oidc provider <name> ...`): bearer JWT verification
   using RS256/RS384/RS512 and the provider JWKS (explicit `jwks-url` or OpenID
-  discovery). Issuer, audience (`client-id`), expiry/not-before, username claim
-  and groups claim are verified; groups/users map to roles.
+  discovery). `client-id` is mandatory and must appear in the token `aud`
+  claim. `exp` is mandatory; `nbf` and `iat` are accepted with up to 60 seconds
+  of clock skew. `issuer` and `jwks-url` must be `https` URLs without embedded
+  credentials (`http` is accepted only for loopback hosts); the discovery
+  document must name the configured issuer, and keys are not fetched from a
+  discovered or redirected URL that fails the same rule. Issuer, username
+  claim and groups claim are verified; groups/users map to roles.
 - **mTLS** (`system auth mtls ca <file> [crl <file>]`): HTTPS servers request
   client certificates with `VerifyClientCertIfGiven`; the presented certificate
   must verify against the configured CA for client-auth usage. CN (or email/
@@ -230,6 +248,21 @@ protobuf codec; server reflection is not registered.
 - Peer credentials of the CLI socket are read on Linux only. On other
   platforms the socket file permissions are the only control over who may
   name an author.
+- A candidate change is refused when it leaves a RADIUS or TACACS+ server
+  without a `secret`, an OIDC provider without a `client-id`, or an OIDC
+  `issuer`/`jwks-url` that is not `https` (loopback hosts excepted). Give
+  `secret` in the same `set` statement as the server, and `client-id` in the
+  same statement as `issuer`. A configuration saved without these values
+  still loads at startup, but logins through the affected server or provider
+  fail and further edits are refused until the entry is completed or deleted.
+- RADIUS replies without Message-Authenticator are never accepted and there is
+  no setting to relax this, so a RADIUS server that cannot send the attribute
+  cannot be used. Each server is asked once per login (no retransmission).
+  Access-Challenge, RADIUS over TLS, TACACS+ over TLS and the TACACS+
+  PAP/CHAP authentication types are not implemented.
+- Basic credentials are offered to each configured RADIUS server and then each
+  TACACS+ server until one accepts them; a rejection by one server does not
+  stop the remaining servers from being asked.
 - OIDC uses bearer JWT validation only (no interactive browser/code flow or
   token introspection); revocation relies on short token expiry. API token
   revocation and mTLS CRL revocation are checked on every request. mTLS CA
