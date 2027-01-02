@@ -92,10 +92,16 @@ arca-fw# commit
 | `block-alerts` | `false` | Automatically block the alert source IP (in IDS and reactive IPS modes) |
 | `block-timeout` | `300` | Source/flow block lifetime in seconds (1-86400) |
 | `mode` | `ids` | `ids` logs alerts; `ips` (v0.22) reactively blocks the triggering 5-tuple after an EVE alert; `inline` (v0.37, aliases `sync`, `synchronous`, `inline-ips`) holds new flows for synchronous verdicts |
-| `failure-policy` | `pass` | `pass` (fail open) or `drop` (fail closed) when inspection is unavailable, times out, or fails in `ips`/`inline` mode |
+| `failure-policy` | `drop` | `drop` (fail closed) or `pass` (fail open) when inspection is unavailable, times out, or fails in `ips`/`inline` mode |
 | `inspection-timeout` | `1000` | Synchronous verdict timeout in milliseconds (10-60000) |
 | `verdict-socket` | `/run/arca-firewall/suricata-verdict.sock` | Absolute Unix socket path where the daemon accepts plugin verdict requests in `inline` mode |
-| `verdict-command` | empty | Required absolute path to an external synchronous verdict helper in `inline` mode (JSON on stdin, `allow`/`pass` or `drop`/`deny` on stdout); `commit check` rejects a missing/non-executable evaluator |
+| `verdict-command` | empty | Required absolute path to an external synchronous verdict helper in `inline` mode (JSON on stdin, `allow`/`pass` or `drop`/`deny` on stdout); `commit check` rejects an evaluator that is missing, not executable, or replaceable by a user other than root |
+
+The failure policy is fail closed unless `pass` is configured. `show security
+suricata` prints the policy in effect. The configuration stores the value
+explicitly, so a configuration saved with `failure-policy pass` keeps passing
+traffic on inspection failure until it is changed with `set suricata
+failure-policy drop`.
 
 `delete suricata` resets the whole section to defaults; individual fields can be
 reset with `delete suricata <enabled|eve-log|block-alerts|block-timeout|mode|failure-policy|inspection-timeout|verdict-socket|verdict-command>`.
@@ -185,7 +191,12 @@ arca-fw# commit
 
 - `commit check` and `commit`/`commit confirmed` reject `suricata mode inline`
   when no evaluator is available: an empty `verdict-command`, a nonexistent
-  command path, or a non-executable file fails validation. With an injected
+  command path, or a non-executable file fails validation. Because the daemon
+  runs the command as root for every inspected flow, the command must also be
+  an absolute path to a regular file that is owned by root and not writable by
+  group or others, reached only through root-owned directories that group and
+  others cannot write (a sticky directory is accepted). A symbolic link is
+  refused; configure the file it points to. With an injected
   `VerdictEvaluator` in tests, the command path check is skipped but config
   validation still requires `verdict-command` to be set.
 - Tests verify real `verdict-command` execution through the daemon Unix verdict
@@ -367,9 +378,9 @@ unavailable:
   `suricata inspection available` on recovery), increments
   `arca_firewall_suricata_inspection_failures_total`, and shows the state in
   `show security suricata` / `show system status` and Prometheus metrics.
-- `failure-policy pass` (default) keeps normal forwarding when inspection is
+- `failure-policy pass` keeps normal forwarding when inspection is
   unavailable (fail open).
-- `failure-policy drop` installs the VPP plugin inspection drop gate
+- `failure-policy drop` (default) installs the VPP plugin inspection drop gate
   (`arca-fw inspection drop`), dropping all transit IPv4/IPv6 traffic until the
   log becomes readable again (fail closed). IDS mode never applies the drop
   gate.

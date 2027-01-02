@@ -92,10 +92,15 @@ arca-fw# commit
 | `block-alerts` | `false` | アラート送信元 IP を自動ブロック（IDS／リアクティブ IPS） |
 | `block-timeout` | `300` | 送信元／フローブロックの有効時間（秒、1〜86400） |
 | `mode` | `ids` | `ids` は記録のみ。`ips`（v0.22）は EVE アラート観測後に検知 5-tuple を遮断。`inline`（v0.37、エイリアス `sync`、`synchronous`、`inline-ips`）は新規フローを保持して同期判定 |
-| `failure-policy` | `pass` | `ips`／`inline` モードで検査が利用不可・タイムアウト・失敗した場合の転送方針。`pass`（フェイルオープン）または `drop`（フェイルクローズ） |
+| `failure-policy` | `drop` | `ips`／`inline` モードで検査が利用不可・タイムアウト・失敗した場合の転送方針。`drop`（フェイルクローズ）または `pass`（フェイルオープン） |
 | `inspection-timeout` | `1000` | 同期判定のタイムアウト（ミリ秒、10〜60000） |
 | `verdict-socket` | `/run/arca-firewall/suricata-verdict.sock` | `inline` モードでデーモンがプラグインの判定要求を受け付ける Unix ソケットの絶対パス |
-| `verdict-command` | 空 | `inline` モードで必須の外部同期判定ヘルパーの絶対パス（標準入力に JSON、標準出力に `allow`/`pass` または `drop`/`deny`）。`commit check` は未設定／実行不能な評価器を拒否 |
+| `verdict-command` | 空 | `inline` モードで必須の外部同期判定ヘルパーの絶対パス（標準入力に JSON、標準出力に `allow`/`pass` または `drop`/`deny`）。`commit check` は未設定、実行不能、または root 以外のユーザーが置き換えられる評価器を拒否 |
+
+失敗時の方針は、`pass` を設定しない限りフェイルクローズです。`show security suricata` は
+実際に適用される方針を表示します。設定は値を明示的に保存するため、`failure-policy pass`
+で保存された設定は、`set suricata failure-policy drop` で変更するまで検査失敗時に通信を
+通過させ続けます。
 
 `delete suricata` でセクション全体を既定値に戻し、
 `delete suricata <enabled|eve-log|block-alerts|block-timeout|mode|failure-policy|inspection-timeout|verdict-socket|verdict-command>`
@@ -179,7 +184,12 @@ arca-fw# commit
 
 - `commit check` と `commit`／`commit confirmed` は `suricata mode inline` で
   評価器が利用できない場合を拒否します。`verdict-command` 未設定、存在しないパス、
-  実行権限のないファイルは検証エラーになります。テストで `VerdictEvaluator` を注入
+  実行権限のないファイルは検証エラーになります。デーモンは検査対象のフローごとにこの
+  コマンドを root で実行するため、コマンドは root が所有し、グループとその他のユーザーが
+  書き込めない通常ファイルへの絶対パスで、そこへ至るディレクトリもすべて root 所有かつ
+  グループとその他のユーザーが書き込めない必要があります（スティッキービット付き
+  ディレクトリは許可されます）。シンボリックリンクは拒否されるため、リンク先のファイルを
+  設定してください。テストで `VerdictEvaluator` を注入
   した場合はパスの存在確認を省略しますが、設定検証は `verdict-command` 必須のままです。
 - テストでは実際の `verdict-command` をデーモンの Unix 判定ソケット経由で実行し
   （allow／drop）、コマンドタイムアウト時の `failure-policy drop`／`pass`、評価器
@@ -340,8 +350,8 @@ arca-fw# commit
   `suricata inspection available`）をログ出力し、
   `arca_firewall_suricata_inspection_failures_total` を加算し、
   `show security suricata`／`show system status`／Prometheus に状態を表示します。
-- `failure-policy pass`（既定）は検査利用不可でも通常転送を維持します（フェイルオープン）。
-- `failure-policy drop` は VPP プラグインの検査ドロップゲート
+- `failure-policy pass` は検査利用不可でも通常転送を維持します（フェイルオープン）。
+- `failure-policy drop`（既定）は VPP プラグインの検査ドロップゲート
   （`arca-fw inspection drop`）を設定し、ログが再び読めるまで IPv4/IPv6 の通過通信を
   すべて破棄します（フェイルクローズ）。IDS モードではドロップゲートを適用しません。
 
