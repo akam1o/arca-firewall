@@ -224,6 +224,24 @@ for missing in 1.0.1 0.49.0 Unreleased; do
   fi
 done
 
+# The entry of the version being packaged may carry no date; it takes the build date.
+printf '## [3.0.0]\n\n- Undated release.\n\n## [2.5.0]\n\n- Undated older release.\n\n' >"$TMP/undated.md"
+cat "$TMP/CHANGELOG.md" >>"$TMP/undated.md"
+checks=$((checks + 1))
+got=$(bash "$ROOT/scripts/deb-changelog.sh" "$TMP/undated.md" 3.0.0 3.0.0-1 "$maintainer" 2028-03-01)
+[ "$(printf '%s\n' "$got" | sed -n 5p)" = " -- $maintainer  Wed, 01 Mar 2028 00:00:00 +0000" ] || bad "undated entry does not take the build date"
+checks=$((checks + 1))
+case $got in *"(2.5.0)"*) bad "older undated entry was printed" ;; esac
+checks=$((checks + 1))
+if bash "$ROOT/scripts/deb-changelog.sh" "$TMP/undated.md" 3.0.0 3.0.0-1 "$maintainer" >"$TMP/got" 2>"$FAKE_HOST/stderr"; then
+  bad "undated entry was accepted without a build date"
+elif [ -s "$TMP/got" ] || ! grep -Fq "has no date" "$FAKE_HOST/stderr"; then
+  bad "undated entry without a build date: no clear error"
+fi
+checks=$((checks + 1))
+bash "$ROOT/scripts/deb-changelog.sh" "$ROOT/CHANGELOG.md" "$(cat "$ROOT/VERSION")" 0-1 "$maintainer" 2028-03-01 |
+  grep -q '^  \* ' || bad "CHANGELOG.md has no usable entry for the version in VERSION"
+
 if [ "$fails" -ne 0 ]; then
   echo "FAIL: packaging: $fails of $checks checks failed" >&2
   exit 1

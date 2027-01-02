@@ -83,7 +83,8 @@ if [ -f "$ROOT/LICENSE" ]; then
 fi
 if [ -f "$ROOT/CHANGELOG.md" ]; then
   "$ROOT/scripts/deb-changelog.sh" "$ROOT/CHANGELOG.md" "$VERSION" "$DEB_VERSION" \
-    "$(sed -n 's/^Maintainer: //p' "$ROOT/packaging/debian/control")" | gzip -9n >"$DOC/changelog.Debian.gz"
+    "$(sed -n 's/^Maintainer: //p' "$ROOT/packaging/debian/control")" \
+    "$(date -u ${SOURCE_DATE_EPOCH:+-d "@$SOURCE_DATE_EPOCH"} +%F)" | gzip -9n >"$DOC/changelog.Debian.gz"
 fi
 install -m644 "$ROOT/packaging/debian/control" "$STAGE/DEBIAN/control"
 sed -i.bak "s/^Version: .*/Version: $DEB_VERSION/" "$STAGE/DEBIAN/control" && rm -f "$STAGE/DEBIAN/control.bak"
