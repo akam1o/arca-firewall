@@ -1,28 +1,129 @@
-# Automated release validation decisions (v0.48.7)
+# Release validation
 
 English | [日本語](release-validation.ja.md)
 
-## v0.50.0 publication decision
+`make release-validation` runs `scripts/release-validation.sh`. It decides
+whether a commit may be published and writes the decision as JSON, JUnit XML and
+Markdown. A release is published by pushing a tag; the tag workflow repeats the
+whole decision before it signs anything.
 
-| `PROFILE` | Required | `release_ready` |
+## Profiles
+
+| `PROFILE` | Required checks | `release_ready` |
 |---|---|---|
-| `development` (default) | 11 checks including Go tests and vet. Five legacy lab helpers are optional. | Always false |
-| `ci` | Those 11 results, provenance, race and two Debian plugin build/install/socket receipts (15 total) | Always false |
-| `release` | CI plus lab inventory and eight measurements per OS (32 total) | Only true when all pass |
+| `development` (default) | 11 local checks | Always false |
+| `ci` | The 11 development results from the same commit, the race run and one package receipt per Debian release (15) | Always false |
+| `release` | The `ci` checks, the lab inventory and nine lab tests per Debian release (34) | True only when all 34 pass |
 
-### Feature freeze rehearsal
+Every required check must be `PASS`. `FAIL`, `SKIP`, `NOT RUN`, a missing
+result, a duplicate result and a result recorded as optional all block. The exit
+status is `0` and `checks_passed` is `true` only when every required check of
+the selected profile passed.
 
-Name the test interface `fw500` in each namespace. The client sets `gso_max_size 1500` to avoid oversized virtual frames. Disable GRO on the DUT data ports. The v0.48.0 tag has no attached DEB; use its Go binaries and plugin source. For the missing VPP 26.10 `vnet/l2/l2_in_out_feat_arc.h`, supply the exported function declaration from the current plugin. Compare the rendered configuration after each change. Use the original backup for rollback; new settings may be incompatible with older releases.
+## Version
 
-Use disposable, snapshotted Debian 12/13 VMs (4 vCPU, 4 GiB, VPP 26.10, `cpu { main-core 1 }`, two RX queues per port). Install a rebuild of tag `v0.48.0` with a `trust` to `untrust` TCP/5201 permit policy named `bench`. Keep SSH access on a separate management interface. Save `arcafwctl backup /var/tmp/from480` and `arcafwctl show configuration >/var/tmp/orig480`. Stage `old500.deb`, the matching `candidate.deb` and `operational-baseline.sh` in `/var/tmp`. Only on this disposable VM, create `/var/tmp/allow-freeze500`. The rehearsal replaces packages, edits VPP startup and stops services.
+The top-level `VERSION` file is the only version source. `make`, the package
+build, the SBOM and the gate read it. `scripts/check-version.sh` prints it and
+fails when `integrations/ansible/galaxy.yml` carries a different version. Given
+a tag, it also fails unless the tag is `v<VERSION>`; the release workflow runs
+this check first, so a tag that does not match stops before anything is built.
 
-Build `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tcp500 scripts/tcp-baseline.go`. On two separate 1-vCPU Debian endpoints place it in `/var/tmp`, create namespace `freeze500` and route between subnets via the DUT. Run `ip netns exec freeze500 /var/tmp/tcp500 listen 198.18.51.2:5201` on the server. Run `python3 scripts/freeze-lab.py DUT CLIENT SERVER "$SHA" >build/lab/12/freeze.log` using SSH destinations with passwordless sudo; repeat for 13. Restore the snapshots afterwards. Keep the separate TRex regression. The signed lab evidence includes recovery, TCP, upgrade, restore and downgrade results. Security and compatibility checks are covered by the mandatory Go suites; HA additionally requires live Witness handoff.
+## Development profile
 
-Aggregation checks the clean checkout, full commit ID, version and package SHA-256. Missing, duplicate, skipped, failed or invalid required measurements block publication. `make release-validation-selftest` exercises the decision and the pre-signing guard.
+```sh
+make release-validation
+# or
+scripts/release-validation.sh --profile development --report-dir build/validation-report
+```
 
-### Before tagging
+Environment:
 
-Use the Validation run for the same commit. Prepare two dedicated Linux amd64 VMs with VPP 26.10, iproute2, Python 3, ethtool and sudo.
+- `GO` (default `go`), `PYTHON` (default `python3`)
+- `ARCA_ROUTER_DIR`: arca-router checkout for the CLI comparison (default `../arca-router`)
+- `ARCA_VALIDATION_FORCE_SKIP`: comma-separated check names to record as `SKIP`, used to confirm that a skipped required check blocks
+- `KEEP_TMP=1`: keep the temporary build directory
+
+Checks:
+
+- `go-test`, `terraform-provider-tests`: Go tests of the main module and the Terraform provider, judged per test (see below)
+- `go-vet`, `gofmt-check`, `git-diff-check`
+- `cross-build-linux-amd64`: the three binaries for linux/amd64
+- `ansible-py-compile`, `shell-syntax`
+- `license-review`, `sbom-generate`
+- `cli-consistency`: the shared CLI acceptance tests. The arca-router comparison tests another product; without a checkout the script prints `SKIP` for it and names that in its result line
+
+Files written to the report directory:
+
+- `validation-report.json`: environment (OS, host, Go version, commit, dirty flag, time), each check with status, duration, reason and command, summary counts, the blocking list, `checks_passed`, `release_ready` and the per-test Go results in `go_tests`
+- `validation-report.xml`: JUnit XML; a required `SKIP` or `NOT RUN` is written as a failure
+- `validation-report.md`: the same content, including each skipped Go test marked `declared` or `UNEXPECTED`
+
+### Go test results and expected skips
+
+`scripts/go-test-report.py` runs `go test -json` and judges every test. The run
+fails when a test fails, when no test passes, when `go test` exits non-zero, or
+when a test is skipped without being declared for the profile in
+`scripts/expected-skips.json`. A declared entry whose package ran without that
+test also fails the run, so the list cannot keep names of removed tests.
+
+Each entry of `scripts/expected-skips.json` names one test, the profiles in
+which it may skip, what it needs, and under `release` either the lab test that
+runs it or why the release gate does not require it. The tests that the gate
+does not require are:
+
+| Test | Reason |
+|---|---|
+| `TestVPPVLANLive` | Tagged bridging is run by hand with `VPP_TEST_VLAN=1`; the gate covers untagged bridging |
+| `TestIPSEngineLive`, `TestIPSEVELive`, `TestIPSSensorLive` | Suricata IDS/IPS is Experimental; the gate covers first-packet delivery in `ips` |
+| `TestManagementIaC` | The Terraform provider and Ansible collection are Experimental and are not release assets |
+
+## CI profile
+
+`.github/workflows/validation.yml` runs on every push and pull request:
+
+- `go`: the self-test, the development profile and `go test -race ./...` judged per test with the `ci` skip list.
+- `vpp`: Debian 12 and 13 containers. `scripts/ci-install-vpp.sh` installs VPP 26.10 and refuses any package file whose SHA-256 is not in `scripts/vpp-packages.sha256`. FD.io publishes VPP 26.10 for Debian 12 only, so the Debian 13 package is built and tested against the same Debian 12 VPP build. `scripts/build-plugin.sh` builds the plugin with `-Wall -Wextra`, treats implicit declarations and incompatible integer or pointer conversions as errors, and fails when the result has no generated binary API. The job then builds the package, installs it, checks the installed version, the modes of `/etc/arca-firewall` and `config.json`, and the installed plugin, and runs `scripts/vpp-api-smoke.sh` against a real VPP socket.
+- `ci`: `make release-validation PROFILE=ci` over the artifacts of both jobs.
+
+The `ci` profile requires:
+
+- `development-provenance`: the development report is for this commit and version, from a clean tree, with `checks_passed` true, and its Go results contain no failure and no undeclared skip
+- `go-race`: the race run is for this commit and its results meet the same rule
+- `plugin-deb-install-api-debian12`, `plugin-deb-install-api-debian13`: the install receipt names this commit and the package matches its `SHA256SUMS`
+
+### Package contents
+
+`scripts/build-deb.sh` adds to `/usr/share/doc/arca-firewall`:
+
+- `THIRD-PARTY-NOTICES`: the licence files of Go and of every Go module linked into the binaries. The build fails when a module has no licence file.
+- `changelog.Debian.gz`, made from `CHANGELOG.md` when that file exists. The version being built must then have a `## [<version>] - YYYY-MM-DD` section with at least one entry.
+- `copyright`, a copy of the top-level `LICENSE` when that file exists. Tag builds set `REQUIRE_LICENSE=1`, which makes a missing `LICENSE` an error.
+
+## Release thresholds
+
+`scripts/release-gate.json` declares what a release must meet. Changing it is a
+reviewed change like any other; the gate reads the file from the tagged commit.
+
+| Field | Meaning |
+|---|---|
+| `upgrade_from` | The earlier release that the rehearsal upgrades from and downgrades to. Must be lower than `VERSION` |
+| `tcp.min_mbps` | Minimum TCP throughput in Mbps for 0, 1 and 2 VPP workers |
+| `tcp.min_cps` | Minimum new TCP connections per second |
+| `tcp.max_p99_ms` | Maximum p99 connection latency |
+| `recovery.max_daemon_restart_ms`, `recovery.max_vpp_restart_ms` | Maximum time until the service answers again after a restart |
+| `ha.max_failover_ms` | Maximum HA failover time |
+
+`lab_profile` states the VM the values apply to and `derived_from` how they were
+chosen. The values are regression bounds for that VM, not performance claims for
+other hardware. In the measurements they were derived from, two workers were
+slower than one worker on Debian 12, and one worker was slower than none on
+Debian 13; the floors do not require throughput to grow with the worker count.
+
+## Lab procedure before tagging
+
+Use the Validation run of the commit that will be tagged. Both Debian releases
+are measured on dedicated, snapshotted amd64 VMs with VPP 26.10, iproute2,
+Python 3, ethtool and passwordless sudo.
 
 ```sh
 gh run download "$RUN_ID" -D build/evidence
@@ -32,108 +133,111 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o daemon.test ./internal/daemo
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
 ```
 
-In a private staging directory per VM place the test binaries, `scripts/release-lab.sh`, `scripts/vpp-*`, executable `./ethtool`, and the matching candidate DEB and `SHA256SUMS`. Strip the `dist/` prefix in the staged checksum file. Run `bash release-lab.sh "$SHA" 0.50.0`. Discard incomplete logs.
+### Functional tests
 
-- Record [consistency and resource alarms](dataplane-health.md) in `alarms.log`; also verify HA synchronization and the running configuration fingerprint.
+In a private staging directory on each VM place the three test binaries,
+`scripts/release-lab.sh`, `scripts/vpp-*`, an executable `./ethtool`, and the package and `SHA256SUMS` from the matching
+`candidate-*` artifact. Strip the `dist/` prefix in the staged checksum file.
+Run `bash release-lab.sh "$SHA" "$(cat VERSION)"` and copy `logs/*.log` to
+`build/lab/12/` or `build/lab/13/`. Discard the logs of an interrupted run.
 
-- Routed and bridged IPv4/IPv6, live API/CLI agreement and routed QoS gold counters (16 packets, 736 bytes, zero drops).
-- IPS checks 16 UDP and initial SYN allow/deny cases. DHCPv4 uses Go engine sockets in peer namespaces across VPP (6 direct, 4 relay and 4 forwarded packets, renewal and persistence). HA uses two VPP processes and a Witness per VM, checking fencing and 33 SNAT round trips.
-- Follow the [separate VM TRex procedure](vpp-binary-api.md) with each OS as DUT. Run `vpp-trex-run.py` with `v2 --commit --release-lab --pps 128000`. Require five seconds, 20 overlapping commits, zero loss and at least 95% offered rate. Copy the contents of `logs/` to `build/lab/12/` and `build/lab/13/` respectively. Save TRex output there as `trex-128000.log`. Report 256k pps trials separately in the release notes, including packet loss. These stress measurements do not affect readiness.
+| Log | Content |
+|---|---|
+| `routed`, `bridged` | IPv4 and IPv6 permit, block, fence, renew, expire and default deny with one packet each; binary API and CLI agreement with two workers; routed QoS counters (16 packets, 736 bytes, no drops); bridge setup |
+| `writes` | Lease, block, session delta and NAT rule writes over the binary API and the nine `arca-fw show` commands |
+| `ips` | 16 first-packet cases (UDP and initial SYN, allow and deny, IPv4 and IPv6, routed and bridged), each delivered once or not at all |
+| `dhcp` | DHCPv4 through VPP: 6 direct, 4 relayed and 4 forwarded packets, renewal and persistence |
+| `ha` | Two VPP instances and a witness: fencing, 33 SNAT round trips after failover, failover time, synchronisation |
+| `alarms` | [Resource and consistency alarms](dataplane-health.md) raised and cleared at their thresholds |
+
+### TRex
+
+Follow the [separate-VM TRex procedure](vpp-binary-api.md) with each Debian
+release as DUT, using the staging directory left by `release-lab.sh`. Run
+`vpp-trex-run.py` with `v2 --commit --release-lab --pps 128000` and save its
+output as `build/lab/<12|13>/trex-128000.log`. The gate requires five seconds at
+128,000 pps with at least 95% of the offered rate, no missing packet, and 20
+commits that overlap the traffic.
+
+### Upgrade rehearsal
+
+The rehearsal replaces packages, edits the VPP startup configuration and stops
+services. Run it only on a disposable VM (4 vCPU, 4 GiB, `cpu { main-core 1 }`,
+two RX queues per data port, GRO off on the data ports, SSH on a separate
+management interface).
+
+1. Install the `upgrade_from` release on the DUT with a `trust` to `untrust` TCP/5201 permit policy named `bench`. If that release has no published package, build one from its tag; its package version must be exactly the `upgrade_from` value. Building the 0.48.0 plugin against VPP 26.10 needs the declaration that `vnet/l2/l2_in_out_feat_arc.h` no longer provides, taken from the current plugin.
+2. In `/var/tmp` on the DUT save `arcafwctl backup previous.backup` and `arcafwctl show configuration >previous.conf`, and place `previous.deb`, the matching `candidate.deb` and `scripts/operational-baseline.sh`. Create `/var/tmp/allow-freeze`; the script refuses to run without it.
+3. Build `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tcp-baseline scripts/tcp-baseline.go` and place it in `/var/tmp` on two separate 1-vCPU endpoints. On each, create the namespace `freeze` with the test interface `fw0` and route between the subnets through the DUT. On the server run `ip netns exec freeze /var/tmp/tcp-baseline listen 198.18.51.2:5201`.
+4. From the checkout run `python3 scripts/freeze-lab.py DUT CLIENT SERVER "$SHA" >build/lab/12/freeze.log` with SSH destinations, then the same for 13. Restore the snapshots afterwards.
+
+The script upgrades to the candidate, restores the earlier backup, measures
+service recovery and TCP with 0, 1 and 2 workers, downgrades again and compares
+the rendered configuration after every step. Keep the earlier backup for a real
+rollback: a configuration that uses settings of the newer release may not load
+in the older one.
+
+### Collecting the evidence
 
 ```sh
 python3 scripts/validation_profiles.py build/evidence build/lab
 make release-validation PROFILE=release
 ```
 
-Review raw logs and the public contents of `build/evidence/lab-evidence.json`. After publication approval attach that file to the GitHub Release draft before pushing the tag. Measurement provenance relies on trusted lab operators. Tag CI rechecks the results before signing and publishing. Physical NICs, VM power failure, sustained load and live DHCPv6-PD links are outside this gate.
+The first command checks every log against the thresholds and writes
+`build/evidence/lab-evidence.json` and `build/evidence/lab-logs.tar.gz`. Review
+the logs, create a draft GitHub Release for the tag, attach both files to it and
+then push the tag.
 
-`make release-validation` runs development checks. The exit code and JSON `checks_passed` reflect mandatory development results. Earlier figures below describe historical decisions.
+## What the lab evidence shows
 
-`make release-validation` runs `scripts/release-validation.sh`, aggregates
-mandatory and optional checks, and writes release readiness reports in JSON,
-JUnit XML and Markdown.
+Each log starts with the commit, version, Debian release and package SHA-256 it
+was measured with, a host record (host name, OS, kernel, VPP version) and start
+and end times. `lab-evidence.json` holds, per test, that host record, the times,
+the SHA-256 of the raw log and the measurement lines. The `release` profile
+does not trust the summary: it reads each raw log from `lab-logs.tar.gz`,
+derives the entry again, applies the thresholds and requires the result to equal
+the attached entry. The package hash in the log must be the hash of the package
+that the tag workflow built. Any log that contains `SKIP`, `FAIL` or `NOT RUN`
+is rejected. Both files are published and signed with the other assets, so the
+measurements behind a release can be read by anyone.
 
-## Usage
+This does not prove where the logs came from. They are text files attached by a
+person who may edit the draft release; the host record and the times are written
+by the lab host itself, and nothing attests the hardware or that the package was
+the one under test. The gate therefore detects incomplete, inconsistent, stale
+or below-threshold evidence, and relies on the person who attaches the logs for
+their origin.
 
-```
-make release-validation
-# or
-scripts/release-validation.sh --version 0.48.7 --report-dir build/validation-report
-```
+## Tagging and publication
 
-Environment:
+`.github/workflows/release.yml` runs on a `v*` tag:
 
-- `GO` (default `go`), `PYTHON` (default `python3`)
-- `ARCA_ROUTER_DIR` optional arca-router checkout for CLI comparison tests
-- `ARCA_VALIDATION_FORCE_SKIP` comma-separated mandatory check names to mark
-  `SKIP` (used to test blocking behavior)
-- `KEEP_TMP=1` keeps the cross-build temporary directory
+1. `version`: the tag must match `VERSION`.
+2. `validate`: the whole Validation workflow for the tagged commit.
+3. `publish`: requires a draft release, downloads `lab-evidence.json` and `lab-logs.tar.gz` from it, runs `make release-validation PROFILE=release` and requires `release_ready` for this commit and version. It then assembles the packages, checksums, SBOMs, licence review, reports and lab files, signs each with keyless Sigstore and publishes the release. See [release-automation.md](release-automation.md).
 
-## Checks and readiness
+A changed commit produces different packages, so it needs a new lab run.
 
-Mandatory checks (all must be `PASS`; `FAIL`, `SKIP`, `NOT RUN` or missing
-checks block release):
+## Outside the gate
 
-- `go-test`, `go-vet`, `gofmt-check`
-- `cross-build-linux-amd64`
-- `terraform-provider-tests`, `ansible-py-compile`
-- `shell-syntax`, `git-diff-check`
-- `cli-consistency` (shared CLI acceptance tests; optional arca-router
-  comparison inside the script)
-- `license-review`, `sbom-generate` (dependency license review and CycloneDX
-  SBOM generation added in v0.49.0)
-
-Optional lab checks (reported, may `SKIP`/`FAIL` without blocking release):
-
-- `dhcp-ipv6-live-validation`
-- `qos-live-validation`
-- `suricata-live-validation`
-- `vpp-binary-api-validation`
-- `vpp-ips-live-validation`
-
-Reports include:
-
-- environment: OS, hostname, Go version, git commit/dirty, timestamp, version
-- individual check name, mandatory flag, status (`PASS`, `FAIL`, `SKIP`,
-  `NOT RUN`), duration, reason for omission/failure, command
-- summary counts for mandatory and optional checks
-- blocking check list and `release_ready` boolean
-
-Files written to the report directory:
-
-- `validation-report.json`
-- `validation-report.xml` (JUnit XML; mandatory SKIP/NOT RUN is emitted as a
-  failure so CI systems block on it)
-- `validation-report.md`
-
-Exit status is `0` only when every mandatory check is `PASS`; any mandatory
-`FAIL`, `SKIP`, `NOT RUN` or missing check exits non-zero and reports
-`release_ready: false`.
+Physical NICs, VM power loss, sustained load, live DHCPv6-PD links, tagged
+bridging and the Experimental features listed above are not measured by this
+gate. 256,000 pps trials are reported in the release notes, including loss, and
+do not affect readiness.
 
 ## Self-test
 
-```
+```sh
 make release-validation-selftest
-# or scripts/release-validation-selftest.sh
 ```
 
-Runs `--self-test` with synthetic mandatory pass, mandatory skip/fail and
-optional skip checks, verifies a non-zero exit and that JSON, JUnit XML and
-Markdown report `NOT READY`, `release_ready: false`, and the mandatory skip as
-a blocking/failure entry. The local v0.48.7 validation passed this self-test and
-`make release-validation` reported `pass=9 fail=0 skip=3 notrun=0 ready=true`
-(the three optional lab checks skipped on the local host because root/VPP/
-Suricata are unavailable).
+It needs Go and Python but no VPP or lab, and checks that:
 
-
-## v0.49.0 release profile and distribution
-
-`make release-validation` remains the development profile; its JSON
-`checks_passed` reports whether mandatory development checks passed, while
-`release_ready` stays `false` for development. For v0.49.3–v0.49.6 the `release` profile
-in `release.yml` calls `validation.yml` on the release tag and requires every
-mandatory development check and all CI jobs to pass. Label unverified features Experimental.
-From v0.49.7, live traffic, HA and performance checks are also required.
-The GitHub Release workflow runs the Debian 12/13 package build/install/VPP
-API smoke matrix and publishes checksums, SBOM, license review, validation
-reports and Sigstore signatures; see [release-automation.md](release-automation.md).
+- a report with a skipped or failed required check exits non-zero and is written as not ready in all three formats
+- `check-version.sh` rejects a tag or collection version that differs from `VERSION`
+- `scripts/test-validation-profiles.py`: the profile decisions reject missing, duplicate, downgraded, below-threshold, mismatched and tampered evidence, undeclared Go skips, and a report that is not ready before signing
+- `scripts/test-vpp-ifaces.sh`: the interface setup script reports rejected VPP commands, with a stand-in `vppctl`
+- `scripts/test-packaging.sh`: the maintainer scripts create and keep the configuration with the intended modes and never enable or start a service, and the Debian changelog conversion
+- the IPS delivery matrix accepts the complete result and rejects incomplete ones
+- release asset assembly produces checksums, manifest and SBOMs

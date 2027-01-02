@@ -1,28 +1,128 @@
-# リリース判定の自動化（v0.48.7）
+# リリース判定
 
 [English](release-validation.md) | 日本語
 
-## v0.50.0 の公開判定
+`make release-validation` は `scripts/release-validation.sh` を実行します。対象
+コミットを公開できるかを判定し、結果を JSON、JUnit XML、Markdown に出力します。
+リリースはタグの push で公開します。タグのワークフローは署名の前に判定全体を
+やり直します。
 
-| `PROFILE` | 必須条件 | `release_ready` |
+## プロファイル
+
+| `PROFILE` | 必須チェック | `release_ready` |
 |---|---|---|
-| `development`（既定） | Go テスト・vet など 11 件。既存のラボ補助試験 5 件は任意 | 常に false |
-| `ci` | 上記 11 件の結果と出所、race、Debian 12/13 のプラグインビルド・DEB 導入・実ソケット試験（計 15 件） | 常に false |
-| `release` | CI に加え、両 OS の実測一覧と各 8 件を再検証（計 32 件） | 全件 PASS 時のみ true |
+| `development`（既定） | ローカルの 11 件 | 常に false |
+| `ci` | 同一コミットの開発用 11 件の結果、race 実行、Debian 各版のパッケージ受領記録（計 15 件） | 常に false |
+| `release` | `ci` の全件、ラボ一覧、Debian 各版のラボ試験 9 件（計 34 件） | 34 件すべて PASS の場合のみ true |
 
-### 機能凍結時の検証
+必須チェックはすべて `PASS` が必要です。`FAIL`、`SKIP`、`NOT RUN`、結果の欠落、
+重複、任意扱いに変えられた結果はいずれも公開を阻止します。選択したプロファイルの
+必須チェックがすべて合格した場合のみ、終了コードが `0`、`checks_passed` が
+`true` になります。
 
-名前空間内の試験用インターフェースは `fw500` とします。仮想 NIC の過大なフレームを避けるため送信側で `gso_max_size 1500` を指定し、DUT データポートは GRO を無効にします。v0.48.0 に添付 DEB がないため当時の Go バイナリとプラグインソースを使用し、VPP 26.10 で欠落する `vnet/l2/l2_in_out_feat_arc.h` に現行プラグインと同じ外部関数宣言を補います。各変更後に設定表示を照合します。新版固有の設定は旧版と互換性がない場合があるので、切り戻し用に旧版のバックアップを保管してください。
+## バージョン
 
-スナップショット取得済みの検証専用 Debian 12/13 VM（4 vCPU、4 GiB、VPP 26.10、`cpu { main-core 1 }`、各ポート RX 2 キュー）に `v0.48.0` タグの再ビルド版を導入。管理 SSH を別ポートで許可し、trust → untrust の TCP/5201 許可ポリシー `bench` を設定します。`arcafwctl backup /var/tmp/from480` と `arcafwctl show configuration >/var/tmp/orig480` を保存。`/var/tmp` に `old500.deb`、該当 OS の `candidate.deb`、`operational-baseline.sh` を配置し、専用 VM に限り `/var/tmp/allow-freeze500` を作成します。試験はパッケージの入れ替え、VPP 起動設定変更、サービス停止を伴います。
+最上位の `VERSION` ファイルが唯一のバージョン情報です。`make`、パッケージ作成、
+SBOM、判定はこのファイルを読みます。`scripts/check-version.sh` はその値を表示し、
+`integrations/ansible/galaxy.yml` のバージョンが異なる場合は失敗します。タグを
+引数に渡すと、タグが `v<VERSION>` でない場合にも失敗します。リリースワークフローは
+最初にこの確認を実行するため、一致しないタグでは何もビルドせずに止まります。
 
-`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tcp500 scripts/tcp-baseline.go` を実行し、別々の 1 vCPU Debian 端点 2 台の `/var/tmp` に配置。名前空間 `freeze500` の間を DUT 経由でルーティングし、受信側で `ip netns exec freeze500 /var/tmp/tcp500 listen 198.18.51.2:5201` を起動。非対話 sudo 対応の SSH 接続先を指定し `python3 scripts/freeze-lab.py DUT CLIENT SERVER "$SHA" >build/lab/12/freeze.log` を実行。13 も同様に測定後、スナップショットから復元します。別 VM の TRex 回帰も必須です。復旧・TCP・更新・復元・切り戻しの実測を署名対象に含めます。セキュリティと互換性は必須 Go 試験、HA はさらに Witness 切り替えで確認します。
+## 開発用プロファイル
 
-集計時はクリーンな Git 作業ツリー、完全なコミット ID、バージョン、DEB の SHA-256 を照合します。必須項目の欠落・重複・SKIP・失敗・不正な測定値は公開を阻止します。`make release-validation-selftest` は不合格報告書が署名直前にも拒否されることを検査します。
+```sh
+make release-validation
+# または
+scripts/release-validation.sh --profile development --report-dir build/validation-report
+```
 
-### タグ作成前の手順
+環境変数:
 
-同じコミットの Validation 実行を使います。Linux amd64 の専用 VM 2 台で VPP 26.10、iproute2、Python 3、ethtool、sudo を用意します。
+- `GO`（既定 `go`）、`PYTHON`（既定 `python3`）
+- `ARCA_ROUTER_DIR`: CLI 比較に使う arca-router のチェックアウト（既定 `../arca-router`）
+- `ARCA_VALIDATION_FORCE_SKIP`: `SKIP` として記録するチェック名（カンマ区切り）。必須チェックの SKIP が公開を阻止することの確認に使用
+- `KEEP_TMP=1`: ビルド用一時ディレクトリを残す
+
+チェック:
+
+- `go-test`、`terraform-provider-tests`: 本体モジュールと Terraform プロバイダーの Go テスト。テスト単位で判定（後述）
+- `go-vet`、`gofmt-check`、`git-diff-check`
+- `cross-build-linux-amd64`: linux/amd64 向けの 3 バイナリ
+- `ansible-py-compile`、`shell-syntax`
+- `license-review`、`sbom-generate`
+- `cli-consistency`: 共通 CLI 受入テスト。arca-router との比較は別製品のテストであり、チェックアウトがない場合は `SKIP` と表示し、結果行にもその旨を出力
+
+レポートディレクトリに出力するファイル:
+
+- `validation-report.json`: 環境（OS、ホスト、Go バージョン、コミット、dirty、時刻）、各チェックの状態・所要時間・理由・コマンド、集計、阻止要因の一覧、`checks_passed`、`release_ready`、テスト単位の Go 結果 `go_tests`
+- `validation-report.xml`: JUnit XML。必須の `SKIP`／`NOT RUN` は failure として出力
+- `validation-report.md`: 同じ内容。SKIP した Go テストごとに `declared` または `UNEXPECTED` を表示
+
+### Go テストの結果と想定 SKIP
+
+`scripts/go-test-report.py` は `go test -json` を実行し、テストごとに判定します。
+テストの失敗、合格したテストが 0 件、`go test` の非ゼロ終了、および
+`scripts/expected-skips.json` でそのプロファイルに宣言されていない SKIP は
+不合格です。宣言したテストが、そのパッケージを実行しても存在しなかった場合も
+不合格となるため、削除済みのテスト名を一覧に残せません。
+
+`scripts/expected-skips.json` の各項目は、テスト名、SKIP を認めるプロファイル、
+必要な環境、および `release` 欄に、そのテストを実行するラボ試験か、リリース判定で
+必須としない理由を記載します。リリース判定で必須としないテストは次のとおりです。
+
+| テスト | 理由 |
+|---|---|
+| `TestVPPVLANLive` | タグ付きブリッジは `VPP_TEST_VLAN=1` を指定して手動で実行。判定はタグなしブリッジを対象とする |
+| `TestIPSEngineLive`、`TestIPSEVELive`、`TestIPSSensorLive` | Suricata IDS/IPS は Experimental。初回パケットの配送は `ips` で確認 |
+| `TestManagementIaC` | Terraform プロバイダーと Ansible コレクションは Experimental で、リリース資産に含まれない |
+
+## CI プロファイル
+
+`.github/workflows/validation.yml` は push と pull request のたびに実行します。
+
+- `go`: 自己試験、開発用プロファイル、`go test -race ./...`（`ci` の想定 SKIP 一覧でテスト単位に判定）。
+- `vpp`: Debian 12 と 13 のコンテナ。`scripts/ci-install-vpp.sh` が VPP 26.10 を導入し、SHA-256 が `scripts/vpp-packages.sha256` にないパッケージファイルを拒否します。FD.io は VPP 26.10 を Debian 12 向けにのみ公開しているため、Debian 13 のパッケージも同じ Debian 12 向け VPP でビルド・試験します。`scripts/build-plugin.sh` は `-Wall -Wextra` でプラグインをビルドし、暗黙の宣言と互換性のない整数・ポインター変換をエラーとし、生成された Binary API を含まない成果物を不合格にします。続いてパッケージを作成・導入し、導入されたバージョン、`/etc/arca-firewall` と `config.json` のモード、導入されたプラグインを確認し、実 VPP ソケットに対して `scripts/vpp-api-smoke.sh` を実行します。
+- `ci`: 両ジョブの成果物に対して `make release-validation PROFILE=ci` を実行。
+
+`ci` プロファイルの必須項目:
+
+- `development-provenance`: 開発用報告書が対象コミット・バージョンのもので、作業ツリーがクリーン、`checks_passed` が true、Go の結果に失敗と未宣言の SKIP がない
+- `go-race`: race 実行が対象コミットのもので、結果が同じ条件を満たす
+- `plugin-deb-install-api-debian12`、`plugin-deb-install-api-debian13`: 導入記録が対象コミットを示し、パッケージが `SHA256SUMS` と一致する
+
+### パッケージの内容
+
+`scripts/build-deb.sh` は `/usr/share/doc/arca-firewall` に次を追加します。
+
+- `THIRD-PARTY-NOTICES`: Go 本体と、バイナリにリンクされる全 Go モジュールのライセンスファイル。ライセンスファイルのないモジュールがあるとビルドは失敗します。
+- `changelog.Debian.gz`: `CHANGELOG.md` がある場合に生成。その場合、ビルドするバージョンの `## [<version>] - YYYY-MM-DD` セクションと 1 件以上の項目が必要です。
+- `copyright`: 最上位の `LICENSE` がある場合にその写し。タグのビルドは `REQUIRE_LICENSE=1` を設定し、`LICENSE` がなければエラーにします。
+
+## リリースの閾値
+
+`scripts/release-gate.json` はリリースが満たすべき値を宣言します。変更は他の
+変更と同じくレビュー対象で、判定はタグ付きコミットのファイルを読みます。
+
+| 項目 | 意味 |
+|---|---|
+| `upgrade_from` | 更新リハーサルの更新元かつ切り戻し先となる過去のリリース。`VERSION` より小さいこと |
+| `tcp.min_mbps` | VPP ワーカー 0、1、2 それぞれの TCP スループット下限（Mbps） |
+| `tcp.min_cps` | TCP 新規接続数の下限（毎秒） |
+| `tcp.max_p99_ms` | 接続遅延 p99 の上限 |
+| `recovery.max_daemon_restart_ms`、`recovery.max_vpp_restart_ms` | 再起動後にサービスが応答するまでの時間の上限 |
+| `ha.max_failover_ms` | HA 切り替え時間の上限 |
+
+`lab_profile` は値の前提となる VM、`derived_from` は値の決め方を示します。これらは
+その VM での退行検出用の境界であり、他のハードウェアでの性能を示すものでは
+ありません。算出元の実測では、Debian 12 でワーカー 2 がワーカー 1 より遅く、
+Debian 13 でワーカー 1 がワーカー 0 より遅い結果でした。下限値はワーカー数に
+応じたスループットの増加を要求しません。
+
+## タグ作成前のラボ手順
+
+タグを付けるコミットの Validation 実行を使います。Debian 両版を、スナップショット
+取得済みの専用 amd64 VM で測定します。VPP 26.10、iproute2、Python 3、ethtool、
+パスワードなしの sudo が必要です。
 
 ```sh
 gh run download "$RUN_ID" -D build/evidence
@@ -32,94 +132,105 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o daemon.test ./internal/daemo
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
 ```
 
-各 VM の専用ディレクトリに上記バイナリ、`scripts/release-lab.sh`、`scripts/vpp-*`、実行可能な `./ethtool`、対応する `candidate-*` の DEB と `SHA256SUMS` を配置。チェックサムの `dist/` を取り除き、`bash release-lab.sh "$SHA" 0.50.0` を実行します。異常終了したログを再利用しないでください。
+### 機能試験
 
-- [整合性と警報](dataplane-health.ja.md)の実測を `alarms.log` に記録し、HA 同期と稼働設定の一致も確認します。
+各 VM の専用ディレクトリに、上記 3 つのテストバイナリ、
+`scripts/release-lab.sh`、`scripts/vpp-*`、実行可能な `./ethtool`、対応する
+`candidate-*` 成果物のパッケージと `SHA256SUMS` を配置します。配置した
+チェックサムファイルから `dist/` を取り除きます。
+`bash release-lab.sh "$SHA" "$(cat VERSION)"` を実行し、`logs/*.log` を
+`build/lab/12/` または `build/lab/13/` に回収します。中断した実行のログは破棄します。
 
-- IPv4/IPv6 ルーティング・ブリッジ、実 API/CLI、ルーティング時の QoS gold 16 件・736 バイト・破棄 0 を照合します。
-- IPS は UDP と初回 SYN の許可・拒否 16 通りを照合。DHCPv4 は Go エンジンのソケットを VPP 両側の名前空間に置き、直接 6・リレー 4・転送 4 パケットと更新・永続化を確認します。HA は VM 内の 2 VPP と Witness で旧系遮断と SNAT 33 往復を確認します。
-- [別 VM の TRex 手順](vpp-binary-api.ja.md)で各 OS を DUT にし、`vpp-trex-run.py` に `v2 --commit --release-lab --pps 128000` を指定します。各 5 秒・20 commit、未着ゼロ、指定負荷の 95% 以上が必要です。各 OS の `logs/` をローカルの `build/lab/12/`、`build/lab/13/` に回収し、TRex の出力を各ディレクトリの `trex-128000.log` に保存します。256k pps は公開可否に影響しない参考試験とし、未着を含む結果をリリースノートに別記します。
+| ログ | 内容 |
+|---|---|
+| `routed`、`bridged` | IPv4/IPv6 の許可、遮断、フェンス、更新、失効、既定拒否を各 1 パケットで確認。ワーカー 2 での Binary API と CLI の一致。ルーティング時の QoS カウンタ（16 パケット、736 バイト、破棄 0）。ブリッジ設定 |
+| `writes` | Binary API によるリース、遮断、セッション差分、NAT ルールの書き込みと、`arca-fw show` の 9 コマンド |
+| `ips` | 初回パケット 16 通り（UDP と初回 SYN、許可と拒否、IPv4 と IPv6、ルーティングとブリッジ）。許可は一度だけ配送、拒否は未配送 |
+| `dhcp` | VPP 経由の DHCPv4: 直接 6、リレー 4、転送 4 パケット、更新と永続化 |
+| `ha` | 2 つの VPP と Witness: 旧系の遮断、切り替え後の SNAT 33 往復、切り替え時間、同期 |
+| `alarms` | [リソースと整合性の警報](dataplane-health.ja.md)が閾値で発生・解除されること |
+
+### TRex
+
+[別 VM の TRex 手順](vpp-binary-api.ja.md)に従い、各 Debian 版を DUT とし、
+`release-lab.sh` が残した配置ディレクトリを使います。`vpp-trex-run.py` に
+`v2 --commit --release-lab --pps 128000` を指定し、出力を
+`build/lab/<12|13>/trex-128000.log` に保存します。判定には、128,000 pps で 5 秒間、
+指定負荷の 95% 以上、未着 0、通信と重なる 20 回の commit が必要です。
+
+### 更新リハーサル
+
+リハーサルはパッケージの入れ替え、VPP 起動設定の編集、サービスの停止を伴います。
+破棄できる VM（4 vCPU、4 GiB、`cpu { main-core 1 }`、データポートごとに RX 2 キュー、
+データポートの GRO 無効、SSH は別の管理インターフェース）でのみ実行します。
+
+1. DUT に `upgrade_from` のリリースを導入し、`trust` から `untrust` への TCP/5201 許可ポリシー `bench` を設定します。そのリリースに公開パッケージがない場合はタグからビルドします。パッケージのバージョンは `upgrade_from` の値と完全に一致させます。0.48.0 のプラグインを VPP 26.10 でビルドするには、`vnet/l2/l2_in_out_feat_arc.h` が提供しなくなった宣言を現行プラグインから補います。
+2. DUT の `/var/tmp` に `arcafwctl backup previous.backup` と `arcafwctl show configuration >previous.conf` を保存し、`previous.deb`、対応する `candidate.deb`、`scripts/operational-baseline.sh` を配置します。`/var/tmp/allow-freeze` を作成します。このファイルがなければスクリプトは実行を拒否します。
+3. `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tcp-baseline scripts/tcp-baseline.go` を実行し、別々の 1 vCPU 端点 2 台の `/var/tmp` に配置します。各端点に名前空間 `freeze` と試験用インターフェース `fw0` を作成し、サブネット間を DUT 経由でルーティングします。サーバー側で `ip netns exec freeze /var/tmp/tcp-baseline listen 198.18.51.2:5201` を起動します。
+4. チェックアウトから、SSH 接続先を指定して `python3 scripts/freeze-lab.py DUT CLIENT SERVER "$SHA" >build/lab/12/freeze.log` を実行し、13 も同様に実行します。終了後にスナップショットから復元します。
+
+スクリプトは候補版へ更新し、旧版のバックアップを復元し、サービスの復旧時間と
+ワーカー 0、1、2 での TCP を測定し、旧版へ切り戻します。各段階の後に設定表示を
+照合します。実運用の切り戻しに備えて旧版のバックアップを保管してください。
+新版固有の設定を含む構成は旧版で読み込めない場合があります。
+
+### 証跡の収集
 
 ```sh
 python3 scripts/validation_profiles.py build/evidence build/lab
 make release-validation PROFILE=release
 ```
 
-測定者は元ログと `build/evidence/lab-evidence.json` の公開内容を確認します。公開承認後に同ファイルを GitHub Release ドラフトに添付してからタグを push します。実測値の出所は権限を持つ測定者を信頼します。タグ CI が再度照合し、署名して公開します。物理 NIC、VM 電源断、長時間負荷や DHCPv6-PD の実回線はこの判定の対象外です。
+1 つ目のコマンドは全ログを閾値と照合し、`build/evidence/lab-evidence.json` と
+`build/evidence/lab-logs.tar.gz` を作成します。ログを確認し、タグ用の GitHub
+Release ドラフトを作成して両ファイルを添付してから、タグを push します。
 
-`make release-validation` は開発用。終了コードと JSON の `checks_passed` は開発用必須試験の成否を示す。末尾の旧版の数値は当時の判定結果。
+## ラボ証跡が示すこと
 
-`make release-validation` は `scripts/release-validation.sh` を実行し、必須・任意の
-試験を集計して、公開可否を JSON、JUnit XML、Markdown で出力します。
+各ログの先頭には、測定に使ったコミット、バージョン、Debian 版、パッケージの
+SHA-256、ホスト記録（ホスト名、OS、カーネル、VPP バージョン）、開始・終了時刻が
+あります。`lab-evidence.json` は試験ごとに、そのホスト記録、時刻、元ログの
+SHA-256、測定行を保持します。`release` プロファイルは要約を信用しません。
+`lab-logs.tar.gz` から元ログを読み、項目を再導出して閾値を適用し、添付された
+項目と一致することを要求します。ログ内のパッケージハッシュは、タグの
+ワークフローがビルドしたパッケージのハッシュと一致する必要があります。`SKIP`、
+`FAIL`、`NOT RUN` を含むログは拒否します。両ファイルは他の資産とともに署名して
+公開するため、リリースの根拠となった測定を誰でも読めます。
 
-## 使い方
+これはログの出所を証明しません。ログは Release ドラフトを編集できる人が添付する
+テキストファイルであり、ホスト記録と時刻はラボのホスト自身が書いたものです。
+ハードウェアや、試験対象が当該パッケージであったことを保証する仕組みは
+ありません。したがって判定が検出するのは、不足、不整合、古い、または閾値未満の
+証跡であり、出所はログを添付する人を信頼します。
 
-```
-make release-validation
-# または
-scripts/release-validation.sh --version 0.48.7 --report-dir build/validation-report
-```
+## タグ付けと公開
 
-環境変数:
+`.github/workflows/release.yml` は `v*` タグで実行します。
 
-- `GO`（既定 `go`）、`PYTHON`（既定 `python3`）
-- `ARCA_ROUTER_DIR` 任意の arca-router チェックアウト（CLI 比較試験用）
-- `ARCA_VALIDATION_FORCE_SKIP` 必須チェック名のカンマ区切り。該当チェックを `SKIP` に
-  して公開判定が失敗することを試験するために使用
-- `KEEP_TMP=1` クロスビルド用一時ディレクトリを保持
+1. `version`: タグが `VERSION` と一致すること。
+2. `validate`: タグ付きコミットに対する Validation ワークフロー全体。
+3. `publish`: Release ドラフトの存在を要求し、そこから `lab-evidence.json` と `lab-logs.tar.gz` を取得して `make release-validation PROFILE=release` を実行し、対象コミット・バージョンで `release_ready` であることを要求します。その後、パッケージ、チェックサム、SBOM、ライセンスレビュー、報告書、ラボのファイルをまとめ、それぞれを Sigstore のキーレス署名で署名して公開します。[release-automation.ja.md](release-automation.ja.md) を参照してください。
 
-## チェックと公開可否
+コミットが変わるとパッケージも変わるため、ラボ測定をやり直す必要があります。
 
-必須チェック（すべて `PASS` が必要。`FAIL`、`SKIP`、`NOT RUN`、欠落は公開を阻止）:
+## 判定の対象外
 
-- `go-test`、`go-vet`、`gofmt-check`
-- `cross-build-linux-amd64`
-- `terraform-provider-tests`、`ansible-py-compile`
-- `shell-syntax`、`git-diff-check`
-- `license-review`、`sbom-generate`（v0.49.0 のライセンスレビューと CycloneDX SBOM 生成）
-- `cli-consistency`（共通 CLI 受入試験。スクリプト内で任意の arca-router 比較を実行）
-
-任意のラボチェック（報告対象。`SKIP`／`FAIL` でも公開を阻止しない）:
-
-- `dhcp-ipv6-live-validation`
-- `qos-live-validation`
-- `suricata-live-validation`
-- `vpp-binary-api-validation`
-- `vpp-ips-live-validation`
-
-レポートには次を含みます:
-
-- 環境: OS、ホスト名、Go バージョン、git コミット／dirty、時刻、バージョン
-- 個別チェック: 名前、必須フラグ、状態（`PASS`、`FAIL`、`SKIP`、`NOT RUN`）、所要時間、
-  未実施／失敗理由、コマンド
-- 必須／任意ごとの集計
-- 公開を阻止するチェック一覧と `release_ready` 真偽値
-
-出力ファイル:
-
-- `validation-report.json`
-- `validation-report.xml`（JUnit XML。必須の `SKIP`／`NOT RUN` は failure として出力し
-  CI で公開を阻止）
-- `validation-report.md`
-
-`checks_passed` は選択したプロファイルの必須チェックがすべて `PASS` の場合のみ `true` となり、その場合に
-終了コード `0` です。必須の `FAIL`、`SKIP`、`NOT RUN`、欠落がある場合は非ゼロで終了します。
-開発用の `release_ready` は `false` です。v0.49.3～v0.49.6 の `release` 判定では
-`release.yml` が同じタグで `validation.yml` を呼び出し、開発用必須試験と CI 全件が合格した場合のみ配布用報告書で `true` とします。
-検証が残る機能は Experimental です。v0.49.7 以降は実通信・HA・性能試験を含む判定が必要です。GitHub Release ワークフローは
-Debian 12/13 のパッケージ作成・導入・VPP API スモークマトリクスを実行し、チェックサム、
-SBOM、ライセンスレビュー、検証報告書、Sigstore 署名を公開します。詳細は
-[release-automation.ja.md](release-automation.ja.md) を参照してください。
+物理 NIC、VM の電源断、長時間負荷、DHCPv6-PD の実回線、タグ付きブリッジ、上記の
+Experimental 機能はこの判定では測定しません。256,000 pps の試験は未着を含めて
+リリースノートに記載し、公開可否には影響しません。
 
 ## 自己試験
 
-```
+```sh
 make release-validation-selftest
-# または scripts/release-validation-selftest.sh
 ```
 
-合成した必須成功、必須スキップ／失敗、任意スキップのチェックで `--self-test` を実行し、
-非ゼロ終了と JSON／JUnit XML／Markdown の `NOT READY`、`release_ready: false`、必須
-スキップの阻止／failure 記載を確認します。v0.48.7 のローカル検証では自己試験が成功し、
-`make release-validation` は `pass=9 fail=0 skip=3 notrun=0 ready=true` を報告しました
-（ローカルホストでは root／VPP／Suricata がないため任意のラボチェック 3 件がスキップ）。
+Go と Python が必要ですが、VPP とラボは不要です。次を確認します。
+
+- 必須チェックに SKIP または失敗がある報告書が非ゼロで終了し、3 形式すべてで公開不可と出力されること
+- `check-version.sh` が、`VERSION` と異なるタグやコレクションのバージョンを拒否すること
+- `scripts/test-validation-profiles.py`: プロファイルの判定が、欠落、重複、任意への格下げ、閾値未満、不一致、改変された証跡、未宣言の Go の SKIP、および署名前の公開不可の報告書を拒否すること
+- `scripts/test-vpp-ifaces.sh`: インターフェース設定スクリプトが、VPP に拒否されたコマンドを報告すること（代用の `vppctl` を使用）
+- `scripts/test-packaging.sh`: メンテナースクリプトが設定を意図したモードで作成・保持し、サービスを有効化も起動もしないこと、および Debian changelog への変換
+- IPS 配送の組み合わせが、完全な結果を受理し、不完全な結果を拒否すること
+- リリース資産の作成が、チェックサム、マニフェスト、SBOM を生成すること
