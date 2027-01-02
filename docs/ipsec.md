@@ -27,7 +27,7 @@ set security ike policy ike_pol proposals ike_prop pre-shared-key <pre-shared-ke
 set security ike gateway site_b_gw ike-policy ike_pol local-interface host-ens20 local-address 192.0.2.1 remote-address 198.51.100.2 initiator
 
 set security ipsec proposal esp_prop protocol esp encryption-algorithm aes-gcm-256 authentication-algorithm none lifetime-seconds 3600
-set security ipsec policy ipsec_pol proposals esp_prop perfect-forward-secrecy keys group15
+set security ipsec policy ipsec_pol proposals esp_prop
 set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ipsec-policy ipsec_pol traffic-selector local 192.0.2.0/24 remote 198.51.100.0/24 initiate
 ```
 
@@ -37,8 +37,11 @@ set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ips
   (`aes-256-cbc`, `aes-192-cbc`, `aes-128-cbc`, `aes-256-gcm`,
   `aes-128-gcm`), `hash-algorithm` (`sha-256`, `sha-384`, `sha-512`, `sha-1`,
   `none`), `dh-group` (`group14`, `group15`, `group16`, `group19`, `group20`,
-  `group21`, `group2`, `group5`) and `lifetime-seconds` (60..86400).
-- `security ike policy <name>` references one or more `proposals`, and sets
+  `group21`, `group2`, `group5`) and `lifetime-seconds`. VPP IKEv2 has no IKE
+  SA lifetime, so a commit accepts only the default of 28800 seconds; delete
+  any other value.
+- `security ike policy <name>` references one proposal (`proposals <name>`),
+  and sets
   `pre-shared-key <key>` (or `pre-shared-key ascii-text <key>`), or
   `auth-method rsa-sig certificate <peer-cert-file>` (using the global
   `set security ipsec local-key`).
@@ -49,9 +52,20 @@ set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ips
   interface's `tunnel source` / `tunnel destination`; when both are present they
   must match.
 - `security ipsec proposal <name>` sets `protocol esp`, encryption and
-  authentication algorithms, and lifetime. `security ipsec policy <name>`
-  references one or more proposals and optional
-  `perfect-forward-secrecy keys <group>`.
+  authentication algorithms, and `lifetime-seconds` (60..86400, default 3600),
+  which is applied as the lifetime of the ESP child SAs (see
+  [SA lifetime and rekeying](#sa-lifetime-and-rekeying)).
+  `security ipsec policy <name>` references one proposal.
+- A VPP IKEv2 profile offers one IKE and one ESP transform set and has no DH
+  group for child SAs. A commit therefore refuses an IKE or IPsec policy with
+  more than one proposal and an IPsec policy with
+  `perfect-forward-secrecy keys <group>`, naming the statement to delete. The
+  syntax is still parsed, so a stored configuration that contains these
+  statements loads, is reported in the daemon log at startup and can be
+  edited; it cannot be committed again until they are removed. SRX difference:
+  Junos negotiates several proposals and PFS groups; here each policy carries
+  exactly one transform set and child SAs are rekeyed without a new DH
+  exchange.
 - `security ipsec vpn <name>` binds `bind-interface st0.0` (st<N> or st<N>.0),
   `ike gateway <gateway>`, `ike ipsec-policy <policy>`, one or more
   `traffic-selector local <cidr> remote <cidr>` pairs, optional `zone`,
@@ -241,6 +255,40 @@ The package depends on `vpp-crypto-engines`, which provides the synchronous
 crypto handlers required by VPP IPsec. Restart VPP after installing/upgrading
 the crypto engine package.
 
+## SA lifetime and rekeying
+
+For a profile derived from `security ipsec vpn` or `security ike
+remote-access`, the IPsec proposal's `lifetime-seconds` is sent to VPP as
+`ikev2 profile set <profile> sa-lifetime <seconds> 10 30 0`:
+
+- the ESP child SA lifetime is `<seconds>` plus up to 10 seconds of jitter;
+- a rekey that receives no answer is repeated every 30 seconds;
+- there is no byte limit.
+
+VPP starts the rekey only on the side that initiated the SA (`initiator` /
+`initiate`). A responder keeps its SAs until the peer rekeys or deletes them,
+so set the lifetime on the initiating side. Legacy `security ipsec profile`
+entries have no proposal and no lifetime keyword; VPP's default applies to
+them. The IKE SA itself has no lifetime in VPP IKEv2 and is not re-established
+on a timer.
+
+## Handling of keys
+
+- Pre-shared keys are masked as `********` in `show`, `show | display set`,
+  `show | compare`, the audit log, REST/web output and support bundles, and in
+  any error the daemon reports for a failed VPP command.
+- The daemon configures VPP through `vppctl`, and the pre-shared key is one of
+  the command's arguments (`ikev2 profile set <profile> auth shared-key-mic
+  string <key>`). While that command runs, a local user who can list processes
+  can read the key from the process table. Restrict shell access to the
+  firewall host accordingly.
+- VPP writes every CLI command, including this one, to its CLI log when
+  `unix { log <file> }` is configured in `startup.conf`. Keep that file
+  readable by root only, or leave the option out.
+- `vppctl show ikev2 profile` prints the key in clear.
+- VPP expands `$` and `\` in CLI input before it stores the key. Use
+  pre-shared keys made of letters, digits and other punctuation.
+
 ## Status and operations
 
 - `arcafwctl show security ike` lists IKE proposals, policies and gateways;
@@ -306,10 +354,11 @@ the crypto engine package.
   supported through WireGuard. IKEv2 CA-chain/CRL/OCSP revocation is not
   implemented; revocation uses `revoked`/`disabled`/delete and tears down the
   profile/tunnel.
-- Transforms are configurable through IKE/IPsec proposals, but the VPP 26.10
-  IKEv2 profile CLI does not expose per-profile SA lifetimes or PFS group
-  selection in this integration; those values are stored and rendered for
-  configuration compatibility while VPP uses its defaults.
+- Transforms are configurable through IKE/IPsec proposals, one transform set
+  per policy. PFS for child SAs, more than one proposal per policy and an IKE
+  SA lifetime cannot be expressed by a VPP 26.10 IKEv2 profile and are refused
+  at commit. The ESP lifetime is applied, but only the initiating side starts
+  a rekey.
 - Certificate authentication uses a single global local private key and a
   configured peer certificate (public key) per profile; CA chains, CRL/OCSP and
   multiple local keys are not implemented. IKEv2 AUTH uses RSA signatures and

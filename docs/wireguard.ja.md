@@ -86,6 +86,19 @@ WireGuard セッションを即時切断します。インターフェース削�
 `disabled` 状態を表示し、メトリクスは `arca_firewall_wireguard_interfaces` と
 `arca_firewall_wireguard_peers` を公開します。
 
+## 鍵の取り扱い
+
+- インターフェースの秘密鍵とピアの事前共有鍵は、`show`、`show | display set`、
+  `show | compare`、監査ログ、REST／Web の出力、サポートバンドル、および VPP コマンドの
+  失敗時にデーモンが報告するエラーの中で `********` としてマスクされます。
+- デーモンは `vppctl` を通じて VPP を設定し、どちらの鍵も上記のコマンドの引数になります。
+  コマンドの実行中は、プロセス一覧を参照できるローカルユーザーがプロセステーブルから鍵を
+  読み取れます。ファイアウォールホストへのシェルアクセスはそれを前提に制限してください。
+- `startup.conf` に `unix { log <file> }` を設定している場合、VPP はこれらを含む
+  すべての CLI コマンドを CLI ログへ書き込みます。このファイルを root だけが読めるように
+  するか、このオプションを設定しないでください。
+- `vppctl show wireguard interface` は秘密鍵を平文で表示します。
+
 ## 制約
 
 - 本連携の VPP WireGuard は IPv4 の外側エンドポイントと IPv4 の内側アドレス／

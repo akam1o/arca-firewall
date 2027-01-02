@@ -25,7 +25,7 @@ set security ike policy ike_pol proposals ike_prop pre-shared-key <事前共有�
 set security ike gateway site_b_gw ike-policy ike_pol local-interface host-ens20 local-address 192.0.2.1 remote-address 198.51.100.2 initiator
 
 set security ipsec proposal esp_prop protocol esp encryption-algorithm aes-gcm-256 authentication-algorithm none lifetime-seconds 3600
-set security ipsec policy ipsec_pol proposals esp_prop perfect-forward-secrecy keys group15
+set security ipsec policy ipsec_pol proposals esp_prop
 set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ipsec-policy ipsec_pol traffic-selector local 192.0.2.0/24 remote 198.51.100.0/24 initiate
 ```
 
@@ -35,8 +35,10 @@ set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ips
   `aes-192-cbc`、`aes-128-cbc`、`aes-256-gcm`、`aes-128-gcm`）、
   `hash-algorithm`（`sha-256`、`sha-384`、`sha-512`、`sha-1`、`none`）、
   `dh-group`（`group14`、`group15`、`group16`、`group19`、`group20`、`group21`、
-  `group2`、`group5`）、`lifetime-seconds`（60〜86400）に対応します。
-- `security ike policy <name>` は 1 つ以上の `proposals` を参照し、
+  `group2`、`group5`）、`lifetime-seconds` に対応します。VPP の IKEv2 には IKE SA の
+  ライフタイムがないため、コミットで受け付けるのは既定値の 28800 秒だけです。それ以外の
+  値は削除してください。
+- `security ike policy <name>` は 1 つのプロポーザル（`proposals <name>`）を参照し、
   `pre-shared-key <key>`（`pre-shared-key ascii-text <key>` も可）または
   `auth-method rsa-sig certificate <peer-cert-file>`（グローバル
   `set security ipsec local-key` を使用）を設定します。
@@ -47,8 +49,17 @@ set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ips
   インターフェースの `tunnel source`／`tunnel destination` から解決されます。
   両方を指定した場合は一致している必要があります。
 - `security ipsec proposal <name>` は `protocol esp`、暗号化／認証アルゴリズム、
-  ライフタイムを設定します。`security ipsec policy <name>` は 1 つ以上の
-  プロポーザルと任意の `perfect-forward-secrecy keys <group>` を参照します。
+  `lifetime-seconds`（60〜86400、既定 3600）を設定します。ライフタイムは ESP の
+  子 SA のライフタイムとして適用されます（[SA のライフタイムとリキー](#sa-のライフタイムとリキー)
+  を参照）。`security ipsec policy <name>` は 1 つのプロポーザルを参照します。
+- VPP の IKEv2 プロファイルが提示できる変換方式は IKE と ESP それぞれ 1 組で、子 SA 用の
+  DH グループはありません。そのため、複数のプロポーザルを持つ IKE／IPsec ポリシーと、
+  `perfect-forward-secrecy keys <group>` を持つ IPsec ポリシーはコミット時に拒否され、
+  削除すべき設定が示されます。構文の解析は引き続き行うため、これらを含む保存済みの設定は
+  読み込めます。デーモンは起動時にログへ記録し、設定は編集できますが、削除するまで
+  再度コミットすることはできません。SRX との差異: Junos は複数のプロポーザルと PFS
+  グループをネゴシエートしますが、本製品では各ポリシーが変換方式を 1 組だけ持ち、子 SA は
+  新しい DH 交換なしでリキーされます。
 - `security ipsec vpn <name>` は `bind-interface st0.0`（`st<N>` または
   `st<N>.0`）、`ike gateway <gateway>`、`ike ipsec-policy <policy>`、1 つ以上の
   `traffic-selector local <cidr> remote <cidr>`、任意の `zone`、`protocol`／
@@ -235,6 +246,38 @@ VPP IKEv2 の CLI トークンパーサはハイフンを受け付けないた�
 `vpp-crypto-engines` に依存します。暗号エンジンパッケージの導入・更新後は VPP を
 再起動してください。
 
+## SA のライフタイムとリキー
+
+`security ipsec vpn` または `security ike remote-access` から導出されたプロファイルでは、
+IPsec プロポーザルの `lifetime-seconds` を
+`ikev2 profile set <profile> sa-lifetime <seconds> 10 30 0` として VPP へ送ります:
+
+- ESP の子 SA のライフタイムは `<seconds>` に最大 10 秒のジッターを加えた値です。
+- 応答のないリキーは 30 秒ごとに再送されます。
+- バイト数による上限はありません。
+
+VPP がリキーを開始するのは SA を開始した側（`initiator`／`initiate`）だけです。
+レスポンダは相手がリキーまたは削除するまで SA を保持するため、ライフタイムは開始側で
+設定してください。従来の `security ipsec profile` にはプロポーザルもライフタイムの
+キーワードもなく、VPP の既定値が適用されます。VPP の IKEv2 では IKE SA 自体に
+ライフタイムがなく、タイマーによる再確立は行われません。
+
+## 鍵の取り扱い
+
+- 事前共有鍵は `show`、`show | display set`、`show | compare`、監査ログ、REST／Web の
+  出力、サポートバンドル、および VPP コマンドの失敗時にデーモンが報告するエラーの中で
+  `********` としてマスクされます。
+- デーモンは `vppctl` を通じて VPP を設定し、事前共有鍵はそのコマンドの引数の 1 つに
+  なります（`ikev2 profile set <profile> auth shared-key-mic string <key>`）。この
+  コマンドの実行中は、プロセス一覧を参照できるローカルユーザーがプロセステーブルから鍵を
+  読み取れます。ファイアウォールホストへのシェルアクセスはそれを前提に制限してください。
+- `startup.conf` に `unix { log <file> }` を設定している場合、VPP はこのコマンドを含む
+  すべての CLI コマンドを CLI ログへ書き込みます。このファイルを root だけが読めるように
+  するか、このオプションを設定しないでください。
+- `vppctl show ikev2 profile` は鍵を平文で表示します。
+- VPP は鍵を保存する前に、CLI 入力中の `$` と `\` を展開します。事前共有鍵には英数字と
+  それ以外の記号を使用してください。
+
 ## 状態と運用
 
 - `arcafwctl show security ike` で IKE プロポーザル、ポリシー、ゲートウェイを表示し、
@@ -299,10 +342,10 @@ VPP IKEv2 の CLI トークンパーサはハイフンを受け付けないた�
   ゾーンのプロファイルです。動的エンドポイントのロードウォリアーは WireGuard で
   対応します。IKEv2 の CA チェーン／CRL／OCSP 失効は未実装で、失効は
   `revoked`／`disabled`／削除によりプロファイル／トンネルを切断します。
-- 変換方式は IKE／IPsec プロポーザルで設定できますが、VPP 26.10 の IKEv2
-  プロファイル CLI はプロファイル単位の SA ライフタイムや PFS グループ選択を
-  この連携で公開していないため、これらの値は設定互換のため保持・表示し、VPP は
-  既定値を使用します。
+- 変換方式は IKE／IPsec プロポーザルで設定でき、ポリシーごとに 1 組です。子 SA の PFS、
+  ポリシーあたり複数のプロポーザル、IKE SA のライフタイムは VPP 26.10 の IKEv2
+  プロファイルでは表現できないため、コミット時に拒否されます。ESP のライフタイムは
+  適用されますが、リキーを開始するのは開始側だけです。
 - 証明書認証はグローバルな単一ローカル秘密鍵とプロファイルごとの相手証明書（公開鍵）を
   使用します。CA チェーン、CRL/OCSP、複数ローカル鍵は未対応です。IKEv2 AUTH は RSA
   署名を使用し、証明書チェーンは送信しません。

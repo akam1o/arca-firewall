@@ -90,6 +90,21 @@ wireguard` displays interfaces, peers, allowed IPs and `active`/`revoked`/
 `disabled` states; metrics export `arca_firewall_wireguard_interfaces` and
 `arca_firewall_wireguard_peers`.
 
+## Handling of keys
+
+- The interface private key and peer preshared keys are masked as `********`
+  in `show`, `show | display set`, `show | compare`, the audit log, REST/web
+  output and support bundles, and in any error the daemon reports for a failed
+  VPP command.
+- The daemon configures VPP through `vppctl`, and both keys are arguments of
+  the commands shown above. While such a command runs, a local user who can
+  list processes can read the key from the process table. Restrict shell
+  access to the firewall host accordingly.
+- VPP writes every CLI command, including these, to its CLI log when
+  `unix { log <file> }` is configured in `startup.conf`. Keep that file
+  readable by root only, or leave the option out.
+- `vppctl show wireguard interface` prints the private key in clear.
+
 ## Limitations
 
 - VPP WireGuard in this integration uses IPv4 outer endpoints and IPv4 inner
