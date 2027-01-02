@@ -33,6 +33,8 @@ ConfigurationDirectory=arca-firewall
 ConfigurationDirectoryMode=0750
 StateDirectory=arca-firewall
 StateDirectoryMode=0750
+LogsDirectory=arca-firewall
+LogsDirectoryMode=0750
 Restart=on-failure
 RestartSec=2
 
