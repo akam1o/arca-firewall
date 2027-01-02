@@ -1153,7 +1153,7 @@ func TestShowZoneProtectionAndMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "trust") || !strings.Contains(out, "192.0.2.0/24") || !strings.Contains(out, "anti-spoof") && !strings.Contains(out, "on") {
+	if !strings.Contains(out, "trust") || !strings.Contains(out, "192.0.2.0/24") || !strings.Contains(out, "ANTI-SPOOF") {
 		t.Fatalf("zone protection output missing fields:\n%s", out)
 	}
 	var trustLine string
@@ -1163,7 +1163,7 @@ func TestShowZoneProtectionAndMetrics(t *testing.T) {
 		}
 	}
 	fields := strings.Fields(trustLine)
-	if len(fields) < 12 || strings.Join(fields[len(fields)-4:], ",") != "2,3,4,5" {
+	if len(fields) < 12 || fields[6] != "on" || strings.Join(fields[len(fields)-4:], ",") != "2,3,4,5" {
 		t.Fatalf("unexpected zone protection counters line: %q\n%s", trustLine, out)
 	}
 	metrics, err := e.Metrics()
