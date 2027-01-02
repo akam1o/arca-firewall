@@ -157,14 +157,16 @@ func TestSyncServerRequiresToken(t *testing.T) {
 
 func TestStartRefusesUnusableToken(t *testing.T) {
 	for name, token := range map[string]string{"empty": "", "blank": "  ", "placeholder": placeholderToken} {
-		ifaces := &fakeIfaces{}
+		// The node was forwarding without HA before HA was enabled.
+		ifaces := &fakeIfaces{up: true}
+		dp := &fakeDP{lease: -1}
 		m := NewManager(Config{
 			Enabled: true, Token: token, NodeID: "fw-a", Preferred: "active",
 			ListenAddr: "127.0.0.1:0", WitnessURL: heldWitness(t),
 			IfacesConf: filepath.Join(t.TempDir(), "none"),
 			Heartbeat:  50 * time.Millisecond, StandbyTimeout: 100 * time.Millisecond,
 			LeaseTTL: time.Second, PluginLease: 2,
-		}, newTestEngine(t, &fakeDP{}), ifaces, log.New(io.Discard, "", 0))
+		}, newTestEngine(t, dp), ifaces, log.New(io.Discard, "", 0))
 		err := m.Start()
 		if err == nil {
 			m.Stop()
@@ -173,8 +175,11 @@ func TestStartRefusesUnusableToken(t *testing.T) {
 		if !strings.Contains(err.Error(), "ARCA_HA_TOKEN") {
 			t.Fatalf("%s token: error does not name the setting: %v", name, err)
 		}
-		if m.listener != nil || ifaces.demotes != 0 {
-			t.Fatalf("%s token: manager touched the listener or the interfaces before refusing", name)
+		if m.listener != nil {
+			t.Fatalf("%s token: sync listener was opened", name)
+		}
+		if dp.Lease() != 0 || ifaces.isUp() {
+			t.Fatalf("%s token: refused node keeps forwarding: lease=%d ifaces.up=%v", name, dp.Lease(), ifaces.isUp())
 		}
 	}
 }

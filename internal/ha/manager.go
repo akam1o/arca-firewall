@@ -323,6 +323,15 @@ func (m *Manager) Start() error {
 	if !m.cfg.Enabled {
 		return nil
 	}
+	m.start = time.Now()
+	// Fence before validating so a node whose HA settings are refused does
+	// not keep forwarding without a lease.
+	if err := m.engine.SetLease(0); err != nil {
+		m.logger.Printf("set initial lease: %v", err)
+	}
+	if err := m.ifaces.Demote(); err != nil {
+		m.logger.Printf("initial demote: %v", err)
+	}
 	if err := m.prepare(); err != nil {
 		return err
 	}
@@ -330,16 +339,9 @@ func (m *Manager) Start() error {
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", m.cfg.ListenAddr, err)
 	}
-	m.start = time.Now()
 	m.mu.Lock()
 	m.maintenance = m.maintenanceRequested()
 	m.mu.Unlock()
-	if err := m.engine.SetLease(0); err != nil {
-		m.logger.Printf("set initial lease: %v", err)
-	}
-	if err := m.ifaces.Demote(); err != nil {
-		m.logger.Printf("initial demote: %v", err)
-	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ha/sync", m.handleSync)
