@@ -33,7 +33,9 @@ if tx.sendto(payload, public) != len(payload):
 count = 0
 while select.select([rx], [], [], 0.25)[0]:
     data, peer = rx.recvfrom(2048)
-    if data != payload or peer[:2] != (translated or (src, 42000)):
+    # Port 0 stands for any port a source NAT without a port range may choose.
+    host, source_port = translated or (src, 42000)
+    if data != payload or peer[0] != host or (peer[1] != source_port if source_port else peer[1] < 1024):
         raise RuntimeError((data, peer))
     if pcap:
         frame = capture.recv(65535)

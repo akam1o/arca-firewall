@@ -91,6 +91,9 @@ deadline = time.monotonic() + 0.25
 accepted = bool(select.select([server], [], [], 0.25)[0])
 if accepted:
     conn, peer = server.accept()
+    # Port 0 stands for any port a source NAT without a port range may choose.
+    if translated[1] == 0 and peer[1] >= 1024:
+        translated = (translated[0], peer[1])
     if peer[:2] != translated:
         raise RuntimeError(peer)
     client.settimeout(0.25)

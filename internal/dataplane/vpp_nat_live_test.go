@@ -3,6 +3,7 @@ package dataplane
 import (
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,14 @@ func TestVPPHostConstraints(t *testing.T) {
 	if entries[0] != "192.0.2.2" || entries[1] != "2001:db8::2" {
 		t.Fatal("render mutated address book")
 	}
+}
+
+func translatedPort(got, want string) bool {
+	if want != "0" {
+		return got == want
+	}
+	port, err := strconv.Atoi(got)
+	return err == nil && port >= 1024 && port <= 65535
 }
 
 // All flows start on the wire. Only cleanup uses the HA writer.
@@ -49,10 +58,16 @@ func TestVPPNATRulesLive(t *testing.T) {
 		for _, proto := range []string{"udp", "tcp"} {
 			name := tc.kind + "-" + proto
 			initial := counters()
-			args := []string{os.Getenv("ARCA_TEST_UDP_HELPER"), src, dst, tc.listen, name, tc.peer, "42000", tc.public, tc.port}
+			// Source NAT without a port range picks a port from 1024-65535;
+			// the helpers take 0 for "any of those".
+			udpPort, tcpPort := "42000", tc.sport
+			if tc.kind == "snat" {
+				udpPort, tcpPort = "0", "0"
+			}
+			args := []string{os.Getenv("ARCA_TEST_UDP_HELPER"), src, dst, tc.listen, name, tc.peer, udpPort, tc.public, tc.port}
 			want := "1"
 			if proto == "tcp" {
-				args = []string{os.Getenv("ARCA_TEST_TCP_HELPER"), src, dst, "1", "fin-server", tc.sport, tc.peer, tc.sport, tc.listen, tc.public, tc.port}
+				args = []string{os.Getenv("ARCA_TEST_TCP_HELPER"), src, dst, "1", "fin-server", tc.sport, tc.peer, tcpPort, tc.listen, tc.public, tc.port}
 				want = "sent=1 received=1 accepted=1"
 			}
 			out, err := exec.CommandContext(t.Context(), "python3", args...).CombinedOutput()
@@ -64,7 +79,7 @@ func TestVPPNATRulesLive(t *testing.T) {
 				found := false
 				for _, s := range rows {
 					if s.Src == src && s.SrcPort == "42000" && s.Dst == tc.public && s.DstPort == tc.port &&
-						s.TransSrc == tc.peer && s.TransSrcPort == "42000" && s.TransDst == dst && s.TransDstPort == tc.listen {
+						s.TransSrc == tc.peer && translatedPort(s.TransSrcPort, udpPort) && s.TransDst == dst && s.TransDstPort == tc.listen {
 						found = true
 					}
 				}
