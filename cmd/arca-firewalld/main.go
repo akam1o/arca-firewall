@@ -28,7 +28,7 @@ func main() {
 	configPath := flag.String("config", "/etc/arca-firewall/config.json", "committed configuration path")
 	statePath := flag.String("state", "/var/lib/arca-firewall/state.json", "persistent state path")
 	rescuePath := flag.String("rescue", "/var/lib/arca-firewall/rescue.json", "rescue configuration path")
-	hookDir := flag.String("hooks-dir", "/run/arca-firewall", "directory for test fault-injection hooks")
+	flag.String("hooks-dir", "", "deprecated: ignored")
 	metricsAddr := flag.String("metrics-addr", "127.0.0.1:9101", "Prometheus metrics HTTP listen address (empty disables)")
 	netconfAddr := flag.String("netconf-addr", "127.0.0.1:830", "NETCONF over SSH listen address (empty disables)")
 	netconfHostKey := flag.String("netconf-host-key", "/var/lib/arca-firewall/ssh_host_ed25519_key", "NETCONF SSH host key path")
@@ -54,7 +54,7 @@ func main() {
 	logger := log.New(os.Stderr, "arca-firewalld: ", log.LstdFlags)
 	dp := dataplane.NewVPPDataPlane()
 	defer dp.Close()
-	engine, err := daemon.NewEngine(*configPath, *statePath, *hookDir, dp, logger)
+	engine, err := daemon.NewEngine(*configPath, *statePath, dp, logger)
 	if err != nil {
 		logger.Fatalf("initialize engine: %v", err)
 	}

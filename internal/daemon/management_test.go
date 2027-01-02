@@ -434,7 +434,7 @@ func TestManagementRestore(t *testing.T) {
 		t.Fatal("restored backend/candidate mismatch")
 	}
 	e.Close()
-	reopened, err := NewEngine(filepath.Join(dir, "config.json"), filepath.Join(dir, "state.json"), filepath.Join(dir, "hooks"), &fakeDP{}, nil)
+	reopened, err := NewEngine(filepath.Join(dir, "config.json"), filepath.Join(dir, "state.json"), &fakeDP{}, nil)
 	mustMgmt(t, err)
 	defer reopened.Close()
 	if !sameConfig(reopened.Committed, want) {

@@ -164,7 +164,7 @@ func (w *testWitness) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 func newTestEngine(t *testing.T, dp *fakeDP) *daemon.Engine {
 	t.Helper()
 	dir := t.TempDir()
-	e, err := daemon.NewEngine(filepath.Join(dir, "config.json"), filepath.Join(dir, "state.json"), dir, dp, log.New(io.Discard, "", 0))
+	e, err := daemon.NewEngine(filepath.Join(dir, "config.json"), filepath.Join(dir, "state.json"), dp, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -58,7 +58,6 @@ type Engine struct {
 	ConfigPath string
 	StatePath  string
 	RescuePath string
-	HookDir    string
 	DP         dataplane.DataPlane
 	Logger     *log.Logger
 	Version    string
@@ -147,14 +146,13 @@ type Engine struct {
 
 // NewEngine loads persisted state and applies the active configuration. It
 // installs a fail-closed forwarding rule before restoring policy.
-func NewEngine(configPath, statePath, hookDir string, dp dataplane.DataPlane, logger *log.Logger) (*Engine, error) {
+func NewEngine(configPath, statePath string, dp dataplane.DataPlane, logger *log.Logger) (*Engine, error) {
 	if logger == nil {
 		logger = log.New(os.Stderr, "arca-firewalld: ", log.LstdFlags)
 	}
 	e := &Engine{
 		ConfigPath:           configPath,
 		StatePath:            statePath,
-		HookDir:              hookDir,
 		DP:                   dp,
 		Logger:               logger,
 		Committed:            config.NewDefault(),
@@ -551,39 +549,12 @@ func (e *Engine) activeConfigLocked() config.Config {
 	return e.Committed
 }
 
-func (e *Engine) hookExists(name string) bool {
-	if e.HookDir == "" {
-		return false
-	}
-	_, err := os.Stat(filepath.Join(e.HookDir, name))
-	return err == nil
-}
-
 // applyWithRestore applies next. On failure it restores previous; if restore
 // fails too it installs the fail-closed forwarding rule and logs a critical
 // error.
 func (e *Engine) applyWithRestore(next, previous config.Config) error {
-	if e.hookExists("fail-apply") {
-		_ = os.Remove(filepath.Join(e.HookDir, "fail-apply"))
-		err := fmt.Errorf("injected apply failure")
-		e.Logger.Printf("apply failed: %v", err)
-		if e.hookExists("fail-restore") {
-			e.installFailClosedLocked("injected restore failure")
-			return fmt.Errorf("apply failed: %v; restore failed: injected restore failure", err)
-		}
-		if rerr := e.DP.Apply(previous, next); rerr != nil {
-			e.installFailClosedLocked(rerr.Error())
-			return fmt.Errorf("apply failed: %v; restore failed: %v", err, rerr)
-		}
-		e.Logger.Printf("previous configuration restored after apply failure")
-		return fmt.Errorf("apply failed: %v (previous configuration restored)", err)
-	}
 	if err := e.DP.Apply(next, previous); err != nil {
 		e.Logger.Printf("apply failed: %v; restoring previous configuration", err)
-		if e.hookExists("fail-restore") {
-			e.installFailClosedLocked("injected restore failure")
-			return fmt.Errorf("apply failed: %v; restore failed: injected restore failure", err)
-		}
 		if rerr := e.DP.Apply(previous, previous); rerr != nil {
 			e.installFailClosedLocked(rerr.Error())
 			return fmt.Errorf("apply failed: %v; restore failed: %v", err, rerr)

@@ -84,7 +84,7 @@ func qosLabEngine(t *testing.T) (*Engine, string) {
 
 func newTrafficEngine(t *testing.T, dir string) *Engine {
 	t.Helper()
-	e, err := NewEngine(dir+"/config.json", dir+"/state.json", dir+"/hooks", &fakeDP{}, nil)
+	e, err := NewEngine(dir+"/config.json", dir+"/state.json", &fakeDP{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

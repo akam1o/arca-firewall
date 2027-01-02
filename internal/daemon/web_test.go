@@ -209,7 +209,7 @@ func TestWebCommitConfirmedCheckAndRollbackPersistence(t *testing.T) {
 		t.Fatal("confirm did not clear pending")
 	}
 	dp2 := &fakeDP{}
-	e2, err := NewEngine(e.ConfigPath, e.StatePath, e.HookDir, dp2, log.New(io.Discard, "", 0))
+	e2, err := NewEngine(e.ConfigPath, e.StatePath, dp2, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestWebCommitConfirmedCheckAndRollbackPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	dp3 := &fakeDP{}
-	e3, err := NewEngine(e2.ConfigPath, e2.StatePath, e2.HookDir, dp3, log.New(io.Discard, "", 0))
+	e3, err := NewEngine(e2.ConfigPath, e2.StatePath, dp3, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}

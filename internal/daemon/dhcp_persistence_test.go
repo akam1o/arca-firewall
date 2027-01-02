@@ -78,7 +78,7 @@ func TestDHCPLeaseAndPersistenceAcrossEngineRestart(t *testing.T) {
 	// Restart engine 60 seconds later using the same persisted config/state.
 	now = now.Add(60 * time.Second)
 	dp2 := &fakeDP{}
-	e2, err := NewEngine(e.ConfigPath, e.StatePath, e.HookDir, dp2, log.New(io.Discard, "", 0))
+	e2, err := NewEngine(e.ConfigPath, e.StatePath, dp2, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}

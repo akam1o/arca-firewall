@@ -3,8 +3,6 @@ package daemon
 import (
 	"io"
 	"log"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -121,9 +119,7 @@ func TestRESTApplyIdempotentInvalidAndFailureSafe(t *testing.T) {
 		t.Fatalf("second identical apply not idempotent: %+v err=%v applyCalls=%d rev=%d", res, err, dp.applyCalls, res.Revision)
 	}
 	// Data-plane apply failure restores previous running config and keeps committed config.
-	if err := os.WriteFile(filepath.Join(e.HookDir, "fail-apply"), []byte("1"), 0644); err != nil {
-		t.Fatal(err)
-	}
+	dp.failApply = true
 	failing := e.Committed.Clone()
 	failing.Hostname = "should-not-stick"
 	if _, err := e.RESTApply("admin", failing, "failing"); err == nil || !strings.Contains(err.Error(), "apply failed") {

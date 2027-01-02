@@ -29,7 +29,6 @@ type fakeDP struct {
 	failApply      bool
 	failRestore    bool
 	applyCalls     int
-	restoreFails   bool
 	counters       map[string]uint64
 	sessions       []dataplane.Session
 	events         []dataplane.SessionEvent
@@ -113,9 +112,7 @@ func newTestEngine(t *testing.T, dp *fakeDP) (*Engine, string) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.json")
 	statePath := filepath.Join(dir, "state.json")
-	hookDir := filepath.Join(dir, "hooks")
-	_ = os.MkdirAll(hookDir, 0755)
-	e, err := NewEngine(cfgPath, statePath, hookDir, dp, nil)
+	e, err := NewEngine(cfgPath, statePath, dp, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +223,7 @@ func TestConfirmedCommitConfirmedBeforeDeadline(t *testing.T) {
 
 func TestApplyFailureRestoresPrevious(t *testing.T) {
 	dp := &fakeDP{}
-	e, dir := newTestEngine(t, dp)
+	e, _ := newTestEngine(t, dp)
 	setBasic(t, e)
 	if _, err := e.Execute("commit", "configure"); err != nil {
 		t.Fatal(err)
@@ -235,7 +232,7 @@ func TestApplyFailureRestoresPrevious(t *testing.T) {
 	if _, err := e.Execute("set policy trust untrust allow-http match protocol tcp destination-port 80 then permit", "configure"); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.WriteFile(filepath.Join(dir, "hooks", "fail-apply"), []byte("1"), 0644)
+	dp.failApply = true
 	if _, err := e.Execute("commit", "configure"); err == nil {
 		t.Fatal("expected commit failure")
 	}
@@ -434,7 +431,7 @@ func TestSessionEventsLogged(t *testing.T) {
 
 func TestRestoreFailureStopsForwarding(t *testing.T) {
 	dp := &fakeDP{}
-	e, dir := newTestEngine(t, dp)
+	e, _ := newTestEngine(t, dp)
 	setBasic(t, e)
 	if _, err := e.Execute("commit", "configure"); err != nil {
 		t.Fatal(err)
@@ -442,8 +439,8 @@ func TestRestoreFailureStopsForwarding(t *testing.T) {
 	if _, err := e.Execute("set policy trust untrust allow-http match protocol tcp destination-port 80 then permit", "configure"); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.WriteFile(filepath.Join(dir, "hooks", "fail-apply"), []byte("1"), 0644)
-	_ = os.WriteFile(filepath.Join(dir, "hooks", "fail-restore"), []byte("1"), 0644)
+	dp.failApply = true
+	dp.failRestore = true
 	if _, err := e.Execute("commit", "configure"); err == nil {
 		t.Fatal("expected commit failure")
 	}
@@ -1390,7 +1387,7 @@ func TestConfigHistoryCommitCommentRollbackCompare(t *testing.T) {
 		t.Fatalf("compare rollback 2 failed: %v\n%s", err, out)
 	}
 	// Persisted history survives reload.
-	e2, err := NewEngine(e.ConfigPath, e.StatePath, e.HookDir, dp, log.New(io.Discard, "", 0))
+	e2, err := NewEngine(e.ConfigPath, e.StatePath, dp, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1651,7 +1648,7 @@ func TestThreatFeedRetainsLastGoodAndPersists(t *testing.T) {
 	fetchErr = errors.New("offline")
 	e.PollThreatFeeds()
 	dp2 := &fakeDP{}
-	e2, err := NewEngine(e.ConfigPath, e.StatePath, e.HookDir, dp2, log.New(io.Discard, "", 0))
+	e2, err := NewEngine(e.ConfigPath, e.StatePath, dp2, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}

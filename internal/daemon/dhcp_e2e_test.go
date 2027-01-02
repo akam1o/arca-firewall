@@ -181,7 +181,7 @@ func TestDHCPv4EndToEndUDPDirectRelayRenewal(t *testing.T) {
 	}
 	// Persisted leases remain after engine restart.
 	seconds.Add(1)
-	e2, err := NewEngine(e.ConfigPath, e.StatePath, e.HookDir, &fakeDP{}, log.New(io.Discard, "", 0))
+	e2, err := NewEngine(e.ConfigPath, e.StatePath, &fakeDP{}, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
