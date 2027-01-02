@@ -14,6 +14,8 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
+      - name: Install net-snmp for the SNMPv3 manager interoperability tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends snmp
       - run: make release-validation-selftest
       - run: make release-validation
       - name: Race-test every package and judge each test

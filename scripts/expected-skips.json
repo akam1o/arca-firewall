@@ -175,6 +175,22 @@
       ],
       "needs": "Terraform and ansible-core",
       "release": "not required: the Terraform provider and Ansible collection are Experimental and are not release assets"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/snmp.TestSNMPv3NetSNMPManagerInterop",
+      "profiles": [
+        "development"
+      ],
+      "needs": "net-snmp snmpget",
+      "release": "run by the ci profile, whose runner installs net-snmp"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/snmp.TestSNMPv3NetSNMPManagerInteropSHA256",
+      "profiles": [
+        "development"
+      ],
+      "needs": "net-snmp snmpget 5.8 or later",
+      "release": "run by the ci profile, whose runner installs net-snmp"
     }
   ]
 }

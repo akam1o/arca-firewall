@@ -9,17 +9,17 @@ import (
 	"time"
 )
 
-// TestSNMPv3NetSNMPManagerInterop queries the agent with the net-snmp snmpget
-// command when it is installed. An authentication protocol that the installed
-// net-snmp does not know is skipped.
-func TestSNMPv3NetSNMPManagerInterop(t *testing.T) {
+// netSNMPGet returns a function that queries a test agent with the net-snmp
+// snmpget command, or skips the test when the command is not installed.
+func netSNMPGet(t *testing.T) (*Agent, func(t *testing.T, args ...string) (string, error)) {
+	t.Helper()
 	snmpget, err := exec.LookPath("snmpget")
 	if err != nil {
 		t.Skip("net-snmp snmpget is not installed")
 	}
 	agent, _ := startTestAgent(t, testSNMPConfig())
 	dir := t.TempDir()
-	run := func(t *testing.T, args ...string) (string, error) {
+	return agent, func(t *testing.T, args ...string) (string, error) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -30,29 +30,28 @@ func TestSNMPv3NetSNMPManagerInterop(t *testing.T) {
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
-	cases := []struct {
-		name string
-		args []string
-	}{
-		{"SHA authNoPriv", []string{"-u", "sha-auth", "-l", "authNoPriv", "-a", "SHA", "-A", "authpass123"}},
-		{"SHA authPriv AES", []string{"-u", "sha-priv", "-l", "authPriv", "-a", "SHA", "-A", "authpass123", "-x", "AES", "-X", "privpass123"}},
-		{"SHA-256 authNoPriv", []string{"-u", "sha256-auth", "-l", "authNoPriv", "-a", "SHA-256", "-A", "authpass123"}},
-		{"SHA-256 authPriv AES", []string{"-u", "sha256-priv", "-l", "authPriv", "-a", "SHA-256", "-A", "authpass123", "-x", "AES", "-X", "privpass123"}},
+}
+
+func checkNetSNMPValues(t *testing.T, out string, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("snmpget: %v\n%s", err, out)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			out, err := run(t, tc.args...)
-			if strings.Contains(out, "Invalid authentication protocol") {
-				t.Skip("the installed snmpget does not support this authentication protocol")
-			}
-			if err != nil {
-				t.Fatalf("snmpget: %v\n%s", err, out)
-			}
-			if !strings.Contains(out, `.1.3.6.1.4.1.32473.1.1.0 = STRING: "arca-firewall"`) || !strings.Contains(out, ".1.3.6.1.4.1.32473.2.2.0 = Counter32: 42") {
-				t.Fatalf("unexpected snmpget output:\n%s", out)
-			}
-		})
+	if !strings.Contains(out, `.1.3.6.1.4.1.32473.1.1.0 = STRING: "arca-firewall"`) || !strings.Contains(out, ".1.3.6.1.4.1.32473.2.2.0 = Counter32: 42") {
+		t.Fatalf("unexpected snmpget output:\n%s", out)
 	}
+}
+
+func TestSNMPv3NetSNMPManagerInterop(t *testing.T) {
+	agent, run := netSNMPGet(t)
+	t.Run("SHA authNoPriv", func(t *testing.T) {
+		out, err := run(t, "-u", "sha-auth", "-l", "authNoPriv", "-a", "SHA", "-A", "authpass123")
+		checkNetSNMPValues(t, out, err)
+	})
+	t.Run("SHA authPriv AES", func(t *testing.T) {
+		out, err := run(t, "-u", "sha-priv", "-l", "authPriv", "-a", "SHA", "-A", "authpass123", "-x", "AES", "-X", "privpass123")
+		checkNetSNMPValues(t, out, err)
+	})
 	t.Run("wrong authentication password", func(t *testing.T) {
 		before := agent.stats.wrongDigests.Load()
 		out, err := run(t, "-u", "sha-auth", "-l", "authNoPriv", "-a", "SHA", "-A", "not-the-password")
@@ -69,4 +68,18 @@ func TestSNMPv3NetSNMPManagerInterop(t *testing.T) {
 			t.Fatalf("snmpget succeeded with a wrong privacy password:\n%s", out)
 		}
 	})
+}
+
+// TestSNMPv3NetSNMPManagerInteropSHA256 needs net-snmp 5.8 or later, the
+// first release that knows HMAC-SHA-256.
+func TestSNMPv3NetSNMPManagerInteropSHA256(t *testing.T) {
+	_, run := netSNMPGet(t)
+	noPriv := []string{"-u", "sha256-auth", "-l", "authNoPriv", "-a", "SHA-256", "-A", "authpass123"}
+	out, err := run(t, noPriv...)
+	if strings.Contains(out, "Invalid authentication protocol") {
+		t.Skip("the installed snmpget does not support SHA-256")
+	}
+	checkNetSNMPValues(t, out, err)
+	out, err = run(t, "-u", "sha256-priv", "-l", "authPriv", "-a", "SHA-256", "-A", "authpass123", "-x", "AES", "-X", "privpass123")
+	checkNetSNMPValues(t, out, err)
 }
