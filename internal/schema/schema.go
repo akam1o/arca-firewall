@@ -984,7 +984,7 @@ func build() *Node {
 		},
 	})
 
-	classOfService := kw("class-of-service", "QoS classification, marking, policing and shaping",
+	classOfService := kw("class-of-service", "QoS classification, marking and rate limits",
 		leaf("line-rate", "kbps", "", "line rate"),
 		leaf("default-forwarding-class", "name", "", "default forwarding class"),
 		inst("forwarding-class", "name", "", "QoS forwarding class",

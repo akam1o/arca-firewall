@@ -13,8 +13,8 @@ const (
 	DefaultQoSBurst      = 1500 // bytes
 )
 
-// QoSConfig configures class-of-service classification, DSCP marking,
-// policing and shaping.
+// QoSConfig configures class-of-service classification, DSCP marking and
+// the two rate limits of a class. Both limits drop; nothing is queued.
 type QoSConfig struct {
 	LineRate               int                         `json:"line_rate,omitempty"`
 	DefaultForwardingClass string                      `json:"default_forwarding_class,omitempty"`

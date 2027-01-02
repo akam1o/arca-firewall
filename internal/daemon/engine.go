@@ -3853,7 +3853,7 @@ const helpText = `Commands:
   show system telemetry             IPFIX/Syslog exporter configuration
   show system dhcp                  DHCPv4 server/relay/client and DHCPv6-PD status
   show system router-advertisement  IPv6 router advertisements and delegated prefixes
-  show class-of-service            QoS classes, classifiers, DSCP marking, shaping, policing and VPP counters
+  show class-of-service            QoS classes, classifiers, DSCP marking, rate limits and VPP counters
   show security qos                 alias for show class-of-service
   show security pki                 PKI certificate/CRL validity, expiration alerts and renewal state
   show security nat                 NAT rules, translation attempts and failures

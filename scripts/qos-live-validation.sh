@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Live VPP QoS validation helper for v0.48.2.
+# Live VPP QoS helper: prints what a running plugin reports. It compares nothing
+# with the configuration, so its PASS lines are not a QoS test.
 #
 # Usage:
 #   ARCA_QOS_IFACE=<vpp-interface> scripts/qos-live-validation.sh
@@ -10,10 +11,7 @@
 #   ARCA_QOS_IPERF_SERVER optional iperf3 server for throughput/drop measurement
 #   ARCA_QOS_IPERF_SECONDS measurement duration (default 5)
 #
-# The host-independent release validation covers classification, DSCP marking,
-# token-bucket policing/shaping and per-class counters in Go tests and VPP
-# source-hook tests. This script verifies the live VPP plugin when available and
-# prints SKIP if VPP tools/lab access are missing.
+# Prints SKIP if VPP tools or lab access are missing.
 set -euo pipefail
 
 if ! command -v vppctl >/dev/null 2>&1; then
