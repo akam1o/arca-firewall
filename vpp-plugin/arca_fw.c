@@ -253,7 +253,8 @@ typedef struct {
   u32 queue_limit;
   u64 tokens;
   u64 police_tokens;
-  u32 last_us;
+  u64 last_us;
+  u64 police_last_us;
   u64 packets;
   u64 bytes;
   u64 drops;
@@ -1190,29 +1191,43 @@ qos_resolve (arca_fw_main_t *cfg, char *err, int err_len)
   return 0;
 }
 
+/* Token bucket in bytes. The clock is in microseconds: a whole-second clock
+   refills at most burst_bytes per second whatever the configured rate. */
 static void
-qos_refill (u64 *tokens, u32 *last, u32 rate_kbps, u32 burst_bytes, u32 now)
+qos_refill (u64 *tokens, u64 *last_us, u32 rate_kbps, u32 burst_bytes, u64 now_us)
 {
   if (burst_bytes == 0)
     burst_bytes = 1500;
-  if (*last == 0) {
+  if (*last_us == 0) {
     *tokens = burst_bytes;
-    *last = now;
+    *last_us = now_us;
     return;
   }
-  u32 delta = now > *last ? now - *last : 0;
-  if (delta > 0 && rate_kbps > 0) {
-    u64 add = ((u64) rate_kbps * 1000 / 8) * delta;
-    *tokens += add;
-    if (*tokens > burst_bytes)
-      *tokens = burst_bytes;
-    *last = now;
+  if (rate_kbps == 0 || now_us <= *last_us)
+    return;
+  u64 rate_bytes = (u64) rate_kbps * 125;
+  u64 delta = now_us - *last_us;
+  u64 secs = delta / 1000000, frac = delta % 1000000;
+  if (secs > burst_bytes / rate_bytes) {
+    *tokens = burst_bytes;
+    *last_us = now_us;
+    return;
+  }
+  u64 add = rate_bytes * secs + rate_bytes * frac / 1000000;
+  if (add == 0)
+    return; /* keep the clock so intervals shorter than one byte add up */
+  *tokens += add;
+  if (*tokens >= burst_bytes) {
+    *tokens = burst_bytes;
+    *last_us = now_us;
+  } else {
+    *last_us += add * 1000000 / rate_bytes;
   }
 }
 
 static int
 qos_apply (vlib_main_t *vm, vlib_buffer_t *b, int family, ip4_header_t *ip4,
-           ip6_header_t *ip6, u8 proto, u16 dport, const u8 *src, const u8 *dst, u32 now)
+           ip6_header_t *ip6, u8 proto, u16 dport, const u8 *src, const u8 *dst)
 {
   if (!__atomic_load_n (&fw_main.qos_enabled, __ATOMIC_RELAXED))
     return 1;
@@ -1258,9 +1273,10 @@ qos_apply (vlib_main_t *vm, vlib_buffer_t *b, int family, ip4_header_t *ip4,
     }
   }
   u32 len = vlib_buffer_length_in_chain (vm, b);
+  u64 now = (u64) (vlib_time_now (vm) * 1e6) + 1;
   clib_spinlock_lock (&fw_main.qos_class_locks[idx]);
   if (qc->police_rate_kbps > 0) {
-    qos_refill (&qc->police_tokens, &qc->last_us, qc->police_rate_kbps, qc->police_burst_bytes, now);
+    qos_refill (&qc->police_tokens, &qc->police_last_us, qc->police_rate_kbps, qc->police_burst_bytes, now);
     if (qc->police_tokens < len) {
       qc->drops++;
       clib_spinlock_unlock (&fw_main.qos_class_locks[idx]);
@@ -3401,6 +3417,7 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
     fw_main.qos_classes[qi].tokens = fw_main.qos_classes[qi].burst_bytes;
     fw_main.qos_classes[qi].police_tokens = fw_main.qos_classes[qi].police_burst_bytes;
     fw_main.qos_classes[qi].last_us = 0;
+    fw_main.qos_classes[qi].police_last_us = 0;
     fw_main.qos_classes[qi].packets = 0;
     fw_main.qos_classes[qi].bytes = 0;
     fw_main.qos_classes[qi].drops = 0;
@@ -3634,9 +3651,11 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
     u16 sport, dport;
     int has_ports;
     u8 icmp_type, tcp_flags;
-    if (parse_packet6 (b, 0, &ip6, &proto, src, dst, &sport, &dport, &has_ports, &icmp_type, &tcp_flags, NULL) != 0)
+    if (parse_packet6 (b, 0, &ip6, &proto, src, dst, &sport, &dport, &has_ports, &icmp_type, &tcp_flags, NULL) != 0) {
+      nexts[i] = 0;
       continue;
-    if (__atomic_load_n (&fw_main.qos_enabled, __ATOMIC_RELAXED) && !qos_apply (vm, b, 6, NULL, ip6, proto, dport, src, dst, now)) {
+    }
+    if (__atomic_load_n (&fw_main.qos_enabled, __ATOMIC_RELAXED) && !qos_apply (vm, b, 6, NULL, ip6, proto, dport, src, dst)) {
       nexts[i] = 0;
       continue;
     }
@@ -3753,8 +3772,12 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
-    if ((b->flags & VNET_BUFFER_F_LOCALLY_ORIGINATED) || rx == ~0u || rx == 0 || rx >= ARCA_MAX_IFACES)
+    if ((b->flags & VNET_BUFFER_F_LOCALLY_ORIGINATED) || rx == ~0u || rx == 0)
       continue;
+    if (rx >= ARCA_MAX_IFACES) {
+      nexts[i] = 0;
+      continue;
+    }
     ip6_header_t *ip6;
     u8 proto, src[16], dst[16];
     u16 sport, dport;
@@ -4395,7 +4418,7 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
     u8 src_b[4], dst_b[4];
     u32_to_bytes (src, src_b);
     u32_to_bytes (dst, dst_b);
-    if (__atomic_load_n (&fw_main.qos_enabled, __ATOMIC_RELAXED) && !qos_apply (vm, b, 4, ip4, NULL, proto, dport, src_b, dst_b, now)) {
+    if (__atomic_load_n (&fw_main.qos_enabled, __ATOMIC_RELAXED) && !qos_apply (vm, b, 4, ip4, NULL, proto, dport, src_b, dst_b)) {
       nexts[i] = 0;
       continue;
     }
@@ -4574,8 +4597,12 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
-    if ((b->flags & VNET_BUFFER_F_LOCALLY_ORIGINATED) || rx == ~0u || rx == 0 || rx >= ARCA_MAX_IFACES)
+    if ((b->flags & VNET_BUFFER_F_LOCALLY_ORIGINATED) || rx == ~0u || rx == 0)
       continue;
+    if (rx >= ARCA_MAX_IFACES) {
+      nexts[i] = 0;
+      continue;
+    }
     ip4_header_t *ip4;
     u8 proto;
     u32 cur_src, cur_dst;
