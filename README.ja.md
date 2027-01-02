@@ -154,7 +154,11 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
-### 装置の機能診断（v0.49.5 配布候補）
+### 設定と稼働状態の差分検知（v0.49.6 配布候補）
+
+`show system configuration-drift` で VPP、nftables、FRR の管理対象を照合します。`request system reconcile` で差分を確認し、管理者が確認値を指定して復旧できます。[対象範囲と復旧手順](docs/configuration-drift.ja.md)
+
+### 装置の機能診断（v0.49.5）
 
 `show system capabilities` と Web UI の Dashboard で、利用可否・必須条件・理由を確認できます。[診断例と検証範囲](docs/capabilities.ja.md)
 
@@ -1144,7 +1148,7 @@ Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
 . /etc/os-release
-sudo dpkg -i "dist/arca-firewall_0.49.5-1.debian${VERSION_ID}_amd64.deb"
+sudo dpkg -i "dist/arca-firewall_0.49.6-1.debian${VERSION_ID}_amd64.deb"
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

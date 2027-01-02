@@ -2,6 +2,8 @@
 
 English | [日本語](cli-consistency.ja.md)
 
+v0.49.6 adds [operational drift review and confirmed repair](configuration-drift.md). The existing `show system c` and `show system co` abbreviations still select commit history.
+
 Since v0.49.4, [while confirmation is pending](management-consistency.md), use `commit` to confirm or plain `rollback` to cancel. `rollback 0` is rejected during this interval.
 
 v0.48.4 records the shared CLI behavior with arca-router and verifies

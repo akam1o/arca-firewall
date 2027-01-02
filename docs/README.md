@@ -2,6 +2,8 @@
 
 English | [日本語](README.ja.md)
 
+[Configuration drift and recovery](configuration-drift.md)
+
 [Device capabilities and commit diagnostics](capabilities.md)
 
 [Management consistency: conflict handling and Debian 12/13 results](management-consistency.md)
