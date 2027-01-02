@@ -5,6 +5,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/md5"
 	"crypto/rand"
 	"crypto/rsa"
@@ -341,12 +342,16 @@ func startRADIUS(t *testing.T, secret, password string) int {
 				}
 				pos += l
 			}
-			resp := make([]byte, 20)
+			resp := make([]byte, 38)
 			resp[0], resp[1] = code, req[1]
-			binary.BigEndian.PutUint16(resp[2:4], 20)
+			binary.BigEndian.PutUint16(resp[2:4], 38)
+			copy(resp[4:20], req[4:20])
+			resp[20], resp[21] = 80, 18
+			mac := hmac.New(md5.New, []byte(secret))
+			mac.Write(resp)
+			copy(resp[22:38], mac.Sum(nil))
 			h := md5.New()
-			h.Write(resp[:4])
-			h.Write(req[4:20])
+			h.Write(resp)
 			h.Write([]byte(secret))
 			copy(resp[4:20], h.Sum(nil))
 			_, _ = conn.WriteToUDP(resp, addr)
