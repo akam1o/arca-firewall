@@ -22,7 +22,7 @@ func (d *refusingDP) SyncRoutes(routes []routing.RouteEntry) error {
 	_ = d.fakeDP.SyncRoutes(routes)
 	d.pending = nil
 	if d.refuse {
-		d.pending = errors.New("sync route 10.5.0.0/16 via 192.0.2.2|eth2|5|0|0: ip route: Nonexistent table id 5")
+		d.pending = errors.New("sync route 10.5.0.0/16 table 5 via 192.0.2.2 eth2: ip route: Nonexistent table id 5")
 	}
 	return d.pending
 }

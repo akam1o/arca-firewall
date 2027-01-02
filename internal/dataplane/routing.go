@@ -238,12 +238,13 @@ func (d *VPPDataPlane) SyncRoutes(routes []routing.RouteEntry) error {
 				continue
 			}
 			p := desired[prefix][key]
+			args := routePathArgs("add", prefix, p)
+			shown := strings.Join(args[3:], " ")
 			if err := missingTable[p.Table]; err != nil {
-				failures = append(failures, fmt.Sprintf("sync route %s via %s: %v", prefix, routePathKey(p), err))
+				failures = append(failures, fmt.Sprintf("sync route %s: %v", shown, err))
 				continue
 			}
 			_, _ = d.vppctl(routePathArgs("del", prefix, p)...)
-			args := routePathArgs("add", prefix, p)
 			out, err := d.vppctl(args...)
 			if err == nil {
 				err = vppRejection(args, out)
@@ -252,7 +253,7 @@ func (d *VPPDataPlane) SyncRoutes(routes []routing.RouteEntry) error {
 				}
 			}
 			if err := commandError(out, err); err != nil {
-				failures = append(failures, fmt.Sprintf("sync route %s via %s: %v", prefix, routePathKey(p), err))
+				failures = append(failures, fmt.Sprintf("sync route %s: %v", shown, err))
 				continue
 			}
 			if d.routedPrefixes[prefix] == nil {

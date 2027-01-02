@@ -48,8 +48,8 @@ func TestSyncRoutesReportsRouteRefusedForMissingTable(t *testing.T) {
 		t.Fatal("routes into tables VPP does not have were reported as installed")
 	}
 	for _, want := range []string{
-		"sync route 0.0.0.0/0 via 198.51.100.1|eth1|1000|0|0: ip route: Nonexistent table id 1000",
-		"sync route 10.5.0.0/16 via 192.0.2.2|eth2|5|0|0: ip route: Nonexistent table id 5",
+		"sync route 0.0.0.0/0 table 1000 via 198.51.100.1 eth1: ip route: Nonexistent table id 1000",
+		"sync route 10.5.0.0/16 table 5 via 192.0.2.2 eth2: ip route: Nonexistent table id 5",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error missing %q:\n%v", want, err)
