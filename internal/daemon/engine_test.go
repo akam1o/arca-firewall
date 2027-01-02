@@ -1656,3 +1656,51 @@ func TestThreatFeedRetainsLastGoodAndPersists(t *testing.T) {
 		t.Fatalf("persisted feed not applied on restart: %v", dp2.blocked)
 	}
 }
+
+func TestConfigurationFilesArePrivate(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "etc", "config.json")
+	statePath := filepath.Join(dir, "lib", "state.json")
+	for _, path := range []string{cfgPath, statePath, cfgPath + ".tmp"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{}\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e, err := NewEngine(cfgPath, statePath, &fakeDP{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode := func(path string) os.FileMode {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Mode().Perm()
+	}
+	// Files written world-readable by an earlier release are tightened at
+	// startup, before any commit rewrites them.
+	if got := mode(cfgPath); got != 0600 {
+		t.Fatalf("existing configuration mode = %04o, want 0600", got)
+	}
+	if got := mode(statePath); got != 0600 {
+		t.Fatalf("existing state mode = %04o, want 0600", got)
+	}
+	setBasic(t, e)
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	// The leftover 0644 temporary file must not decide the final mode.
+	if got := mode(cfgPath); got != 0600 {
+		t.Fatalf("committed configuration mode = %04o, want 0600", got)
+	}
+	if got := mode(statePath); got != 0600 {
+		t.Fatalf("committed state mode = %04o, want 0600", got)
+	}
+	if _, err := os.Stat(cfgPath + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("temporary configuration left behind: %v", err)
+	}
+}

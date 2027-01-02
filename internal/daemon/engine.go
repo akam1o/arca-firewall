@@ -183,6 +183,7 @@ func NewEngine(configPath, statePath string, dp dataplane.DataPlane, logger *log
 	if e.Now == nil {
 		e.Now = time.Now
 	}
+	e.restrictSecretFiles()
 	if err := e.load(); err != nil {
 		e.Logger.Printf("warning: loading state: %v", err)
 	}
@@ -490,7 +491,7 @@ func (e *Engine) persistFilesLocked(writeConfig bool) error {
 		}
 	}
 	st := persistentState{Committed: e.Committed, Candidate: e.Candidate, Pending: e.Pending, Revisions: e.Revisions, AuditLog: e.AuditLog, AuditSeq: e.auditSeq, ThreatFeeds: feedCopy, DHCP: dhcpSnap}
-	if err := os.MkdirAll(filepath.Dir(e.StatePath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(e.StatePath), 0750); err != nil {
 		return err
 	}
 	// State includes up to 100 complete revisions. Avoid a second pass
@@ -516,22 +517,53 @@ func (e *Engine) persistFilesLocked(writeConfig bool) error {
 	if !writeConfig {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(e.ConfigPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(e.ConfigPath), 0750); err != nil {
 		return err
 	}
 	cfgData, err := e.Committed.Marshal()
 	if err != nil {
 		return err
 	}
-	return atomicWrite(e.ConfigPath, cfgData, 0644)
+	return atomicWrite(e.ConfigPath, cfgData, 0600)
 }
 
+// atomicWrite replaces path with data. The mode is set explicitly because a
+// leftover temporary file keeps the mode it was created with.
 func atomicWrite(path string, data []byte, mode os.FileMode) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, mode); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp)
+	err = f.Chmod(mode)
+	if err == nil {
+		_, err = f.Write(data)
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// restrictSecretFiles removes group and other access from the configuration
+// and state files, which hold credentials, left by releases that wrote the
+// configuration world-readable.
+func (e *Engine) restrictSecretFiles() {
+	for _, path := range []string{e.ConfigPath, e.StatePath} {
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 == 0 {
+			continue
+		}
+		if err := os.Chmod(path, 0600); err != nil {
+			e.Logger.Printf("warning: restricting %s: %v", path, err)
+			continue
+		}
+		e.Logger.Printf("restricted %s to mode 0600 (was %04o)", path, info.Mode().Perm())
+	}
 }
 
 func (e *Engine) clearFailClosedLocked() {
