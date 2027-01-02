@@ -66,7 +66,13 @@ set interfaces ae0 unit 7 zone trust
 - `ether-options 802.3ad <ae>` で物理メンバーを集約へ追加します。メンバーは unit を
   持たない物理インターフェースである必要があり、複数の集約へ所属できません。
 - `aggregated-ether-options lacp active|passive|on` で LACP モードを設定します。
-  デーモンは VPP ボンドを LACP モードで作成し、`bond add` でメンバーを接続します。
+  `active` と `passive` は LACP ボンド（`create bond mode lacp`）を作成します。
+  `passive` では各メンバーを `bond add <bond> <member> passive` で接続するため、
+  メンバーは LACPDU に応答しますが、自分からはネゴシエーションを開始しません。
+  `on` は LACP を使わない静的な集約（`create bond mode xor`）を作成します。VPP の
+  ボンドモードは作成時に固定されるため、`on` と LACP モードの間で変更するとボンドを
+  削除して作り直し、`active` と `passive` の間で変更するとメンバーを切り離して
+  再接続します。いずれも集約上の通信が一時的に途切れます。
 - 従来の `set interfaces bond0 lacp mode active members ens19 ens20` 構文も互換
   エイリアスとして利用でき、従来形式で表示されます。
 
@@ -92,7 +98,7 @@ set interfaces st0 unit 0 zone untrust
 インターフェースを次の順で反映します:
 
 1. ホストインターフェース（`create host-interface v2 name <linux-if>`）、ボンド
-   （`create bond mode lacp id <id>`）、トンネル（`create ipip tunnel ...`）を作成し、
+   （`create bond mode lacp|xor id <id>`）、トンネル（`create ipip tunnel ...`）を作成し、
    必要なら設定名へリネーム
 2. ボンドメンバー接続、パケット MTU 設定、IPv4／IPv6 アドレス割り当て、インターフェース
    の up 化
@@ -134,7 +140,10 @@ set interfaces bond0 lacp mode active members ens19 ens20 zone trust
 set interfaces bond0 vrf blue
 ```
 
-- モードは `active`、`passive`、`on`（省略時 `active`）です。
+- モードは `active`、`passive`、`on`（省略時 `active`）です。`active` と `passive` は
+  LACP でネゴシエーションします（`passive` は対向の LACPDU に応答するだけです）。
+  `on` は LACPDU を送信しない静的な集約のため、対向も LACP なしで設定する必要が
+  あります。
 - メンバーは重複不可で、複数のボンドへ所属できません。
 - ボンドインターフェースはゾーンへ割り当てます（`zone` キーワードまたは
   `set security zones security-zone <zone> interfaces bond0`）。
@@ -179,6 +188,22 @@ set interfaces host-eth2.100 vrf red
   ポート割り当ても送信元 VRF ごとに分離されます。
 - HA のセッション同期は VRF ID を含みます。VRF ID を持たない旧形式のスナップショットは
   VRF 0 として受け付けます。
+
+**制限: VRF はルーティングを分離しません。** VRF ID が分離するのはファイアウォールの
+セッションと SNAT の状態だけです。デーモンは VPP の FIB テーブルを作成せず
+（`ip table add <id>`、`ip6 table add <id>`）、インターフェースをそのテーブルへ
+割り当てません（`set interface ip table <iface> <id>`）。そのため、すべての
+インターフェースは既定の FIB に残り、VRF インターフェースから届いたパケットは
+メインのルーティングテーブルで転送されます。異なる VRF で重複するプレフィックスを
+別々にルーティングすることはできません。
+
+ネクストホップが VRF インターフェース上にある経路は、`ip route add <prefix> table
+<id> via ...` として VPP へ送られます。テーブルがデーモンの外で作成されていない限り、
+VPP はこの経路を拒否します（`ip route: Nonexistent table id <id>`）。拒否された経路は
+インストール済みとして扱われません。`show security routing` に `Routing error: sync
+route <prefix> table <id> via <next-hop> <iface>: ...` が表示され、メトリクス
+`arca_firewall_routing_healthy` が 0 になり、次に経路が変化したときに再度試行
+されます。それ以外の経路は通常どおりインストールされます。
 
 ## 透過型ブリッジファイアウォール（v0.33）
 

@@ -73,9 +73,34 @@ set routing-instances BLUE interface eth2
 - `routing-instances <name>` は `instance-type vrf`、`route-distinguisher`、
   `vrf-target [import|export]`、`vrf-import`、`vrf-export`、`interface`、`table`
   を設定します。VRF に割り当てたインターフェースは VPP ルート反映時にそのテーブル ID
-  を使用し、`table` を省略した場合は空きテーブル ID を自動割り当てします。
+  を使用し、`table` を省略した場合は空きテーブル ID を自動割り当てします。VRF を
+  利用する前に[ルーティングインスタンスの制限](#ルーティングインスタンスの制限)を
+  確認してください。
 - 同じ階層は最上位からも `edit` 後からも利用でき、`show`／`show | display set` の
   階層表示、補完、`?`、一意な省略入力は共通スキーマから生成されます。
+
+### ルーティングインスタンスの制限
+
+ルーティングインスタンスは受け付けられ、保存・表示されますが、データプレーンに独立した
+ルーティングテーブルは作られません:
+
+- デーモンは VPP の FIB テーブルを作成せず（`ip table add <id>`、
+  `ip6 table add <id>`）、インスタンスのインターフェースをそのテーブルへ割り当てません
+  （`set interface ip table <iface> <id>`）。すべてのインターフェースは既定の FIB に
+  残るため、VRF インターフェースへ入った通信はメインテーブルで転送され、重複する
+  プレフィックスを分離できません。
+- VRF インターフェースへ解決された経路は `ip route add <prefix> table <id> via ...`
+  として送られます。テーブルが存在しない間、VPP はこの経路を拒否します
+  （`ip route: Nonexistent table id <id>`）。[ルート同期エラー](#ルート同期エラー)を
+  参照してください。
+- 生成される FRR 設定には `vrf <name>`／`exit-vrf` だけが含まれます。
+  `route-distinguisher`、`vrf-target`、`vrf-import`、`vrf-export` は描画されず、
+  学習ルートは FRR の既定 VRF からのみ読み取ります。
+- VRF テーブル ID はファイアウォールプラグインへ渡され、プラグインはセッションと SNAT の
+  ポート割り当てを VRF ごとに分離します（[network.ja.md](network.ja.md) を参照）。
+
+SRX との差異: Junos の `vrf` ルーティングインスタンスは独自の転送テーブルを持ちますが、
+本製品ではファイアウォールの状態を区別するラベルとしてのみ働きます。
 
 ## マルチ WAN・ポリシーベースルーティング（v0.34）
 
@@ -125,6 +150,12 @@ set routing-options policy-based-route web \
   `show security wan` が回線状態、有効 PBR ルール、エラーを表示し、Prometheus は
   `arca_firewall_wan_link_healthy{link}`、`arca_firewall_wan_probes_total{link,result}`、
   `arca_firewall_policy_routes` を公開します。
+- デーモンは WAN ごとの VPP FIB テーブルを作成しません（`ip table add <id>`、
+  `ip6 table add <id>`）。WAN テーブルが存在しない間、VPP はそのテーブルの
+  デフォルトルートを拒否し、拒否は[ルート同期エラー](#ルート同期エラー)のとおり報告され、
+  PBR ルールや固定済みセッションがそのテーブルへ送る通信にはルートがありません。
+  最も優先度の高い正常 WAN を経由するメインテーブルのデフォルトルートは別に登録される
+  ため、PBR ルールに一致しない通信のフェイルオーバーは WAN テーブルに依存しません。
 
 ### フェイルオーバー・既存セッション・戻り経路・SNAT
 
@@ -180,8 +211,8 @@ arca-fw# commit
 | コマンド | 意味 |
 | --- | --- |
 | `set routing frr enabled <true\|false>` | デーモン管理の FRR 設定とルート同期を有効化／無効化 |
-| `set routing frr config-file <path>` | デーモンが書き込む FRR 設定ファイル（既定 `/etc/frr/frr.conf`） |
-| `set routing frr reload-command <path>` | `<path> --reload <config-file>` として実行するリロードスクリプト（既定 `/usr/lib/frr/frr-reload.py`） |
+| `set routing frr config-file <path>` | デーモンが書き込む FRR 設定ファイル（既定 `/etc/frr/frr.conf`）。`/etc/frr` 直下のファイルに限ります |
+| `set routing frr reload-command <path>` | `<path> --reload <config-file>` として実行するリロードスクリプト（既定 `/usr/lib/frr/frr-reload.py`）。root 所有で root だけが置き換えられる実行ファイルに限ります |
 | `set routing frr sync-routes <true\|false>` | 学習した BGP／OSPF／ISIS ルートを VPP FIB へ同期（既定 true） |
 | `set routing bgp local-as <asn>` | ローカル BGP AS 番号 |
 | `set routing bgp router-id <ipv4>` | BGP ルーター ID |
@@ -243,8 +274,24 @@ FRR 設定の書き込みまたはリロードに失敗した場合、コミッ�
 すると最小限の FRR 設定を書き込んでリロードし、管理していたルーティング設定を
 撤回します。ルート同期も停止し、管理していたルートを VPP FIB から削除します。
 
+デーモンは FRR 設定の書き込みとリロードコマンドの実行を root で行うため、FRR を
+有効にするコミットは両方のパスを検査します:
+
+- `config-file` は空白、`.`／`..`、連続するスラッシュを含まない絶対パスで、`/etc/frr`
+  直下のファイルを指す必要があります。そのパスに既存のエントリがある場合は通常ファイルで
+  なければならず、シンボリックリンクやディレクトリは使えません。ファイルは同じ
+  ディレクトリの一時ファイルへ書き込んでからリネームして配置します。
+- `reload-command` は、root が所有し、グループとその他のユーザーが書き込めない通常の
+  実行ファイルへの絶対パスである必要があります。そこへ至るすべてのディレクトリも root
+  所有で、グループとその他のユーザーが書き込めない必要があります（スティッキービット付き
+  ディレクトリは許可されます）。シンボリックリンクは拒否されるため、リンク先のファイルを
+  設定してください。理由は `show system capabilities` の `FRR` 行に表示されます。
+
+別の `config-file` を指す保存済みの設定は引き続き読み込めます。デーモンは起動時に
+その問題をログへ記録し、パスを修正するまで次のコミットを拒否します。
+
 FRR 本体は同梱しません（Debian パッケージでは `Suggests: frr`）。FRR を導入し、
-設定したリロードスクリプトが存在してデーモンから実行可能であることを確認してください。
+設定したリロードスクリプトが存在して上記の条件を満たすことを確認してください。
 生成設定のインターフェース名はファイアウォールの `interfaces` マップと一致する FRR の
 インターフェース名を使用します（VPP 連携では FRR の VPP プラグインや Linux/VPP
 対応付けで見えるインターフェース名を使用します）。
@@ -266,6 +313,28 @@ FRR 本体は同梱しません（Debian パッケージでは `Suggests: frr`�
 5. 管理対象ルート全体を `vppctl ip route del/add <prefix> [table <id>] via <next-hop>
    <interface> [weight <n>] [preference <n>]` で VPP FIB へ同期。撤回時は
    arca-firewall が以前管理していたパスだけを削除し、IPsec ルートには触れません
+
+### ルート同期エラー
+
+`vppctl` は VPP がコマンドを拒否しても正常終了するため、デーモンは追加する経路ごとに
+VPP の応答を確認します。拒否されたパスはインストール済みとして記録されず、残りのパスは
+そのまま同期され、拒否はまとめて報告されます:
+
+```
+Routing error: sync route 10.20.0.0/16 table 10 via 192.0.2.2 host-eth2: ip route: Nonexistent table id 10
+```
+
+- パスが拒否されている間は、コマンドを送ったポーリングの時だけでなく継続して
+  `show security routing` にエラーが表示され、`arca_firewall_routing_healthy` が 0 に
+  なります。デーモンのログには、エラーが発生または変化したときに一度だけ記録されます。
+- 表示される拒否は最大 5 件で、それ以降は `and <n> more` と表示されます。
+- VPP がテーブルが存在しないと応答した場合、同じ同期の中ではそのテーブルの他のパスを
+  送りません。
+- 拒否されたパスは、経路または設定が変化した後の次の同期で再度送られ、受け付けられると
+  エラーは消えます。デーモンはポーリングごとの再試行は行いません。
+
+主な原因は、VPP に存在しない VRF または WAN のテーブルへの経路です
+（[ルーティングインスタンスの制限](#ルーティングインスタンスの制限)を参照）。
 
 VPP ルートが選択されたルートのインターフェースを指すため、ルート変更後は VPP の
 インターフェースゾーンと通常のゾーンペアポリシーが転送を決定します。例えばプレフィックスが
@@ -347,9 +416,15 @@ VPP ルートが選択されたルートのインターフェースを指すた�
 - FRR は外部プロセスです。arca-firewall は設定を生成し設定済みの `frr-reload.py`
   互換コマンドでリロードしますが、FRR 本体の同梱やデーモン／ユニット管理は行いません。
 - ルート同期は next-hop IP と出力インターフェース
-  （`ip route ... via <next-hop> <interface> [table <id>]`）を設定し、ECMP パスと
+  （`ip route ... [table <id>] via <next-hop> <interface>`）を設定し、ECMP パスと
   VRF テーブル ID にも対応します。next-hop の VPP 隣接（ARP/ND/neighbor）はその
   インターフェース経由で到達可能である必要があります。
+- ルーティングインスタンスと WAN リンクの VPP FIB テーブルは作成されず、インターフェースも
+  割り当てられません。これらのテーブルへの経路は VPP に拒否され、ルーティングエラーとして
+  報告されます。ルーティングインスタンスはルーティングを分離せず、`route-distinguisher`、
+  `vrf-target`、`vrf-import`、`vrf-export` は FRR へ描画されません。
+- 経路のパスごとに `vppctl` プロセスを起動して登録するため、大きなテーブルの同期時間は
+  パス数に比例して増えます。
 - 同期対象は BGP、OSPF/OSPFv3、IS-IS の動的ルートと設定済み静的ルートです。
   connected、kernel、blackhole、FRR 管理の静的ルートは同期しません。
 - prefix-list と policy-statement は arca-firewall 設定で定義し、FRR の route-map／
@@ -363,5 +438,6 @@ VPP ルートが選択されたルートのインターフェースを指すた�
   使用します。
 - ルートテーブルと変更カウンタはメモリ上のみで、デーモン再起動後は FRR から再学習し、
   HA 同期は行いません（各ノードが FRR を実行します）。
-- FRR 設定とルート同期はデーモンプロセスが行うため、`/etc/frr` と `frr-reload.py` の
-  権限がデーモンユーザーに必要です。
+- FRR 設定とルート同期はデーモンプロセスが行うため、`/etc/frr` はデーモンユーザーが
+  書き込める必要があり、リロードコマンドは FRR コマンドの節で述べた所有者の条件を満たす
+  必要があります。

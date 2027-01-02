@@ -75,11 +75,33 @@ set routing-instances BLUE interface eth2
   `route-distinguisher`, `vrf-target [import|export]`, `vrf-import`,
   `vrf-export`, `interface` and `table`. Interfaces bound to a VRF use its
   table ID for VPP route installation; if `table` is omitted a free table ID is
-  allocated.
+  allocated. See [Routing instance limitations](#routing-instance-limitations)
+  before relying on a VRF.
 - The same hierarchies work from the top level or after `edit`; scoped
   `show`/`show | display set`, completion, `?` and unambiguous abbreviations
   are generated from the shared schema.
 
+### Routing instance limitations
+
+A routing instance is accepted, stored and displayed, but it does not give a
+separate routing table in the data plane:
+
+- The daemon does not create the VPP FIB table (`ip table add <id>`,
+  `ip6 table add <id>`) and does not bind the instance's interfaces to it
+  (`set interface ip table <iface> <id>`). All interfaces stay in the default
+  FIB, so traffic entering a VRF interface is forwarded with the main table and
+  overlapping prefixes cannot be kept apart.
+- Routes resolved to a VRF interface are sent as `ip route add <prefix> table
+  <id> via ...`. VPP refuses them while the table does not exist (`ip route:
+  Nonexistent table id <id>`); see [Route sync errors](#route-sync-errors).
+- The generated FRR configuration contains only `vrf <name>` / `exit-vrf`.
+  `route-distinguisher`, `vrf-target`, `vrf-import` and `vrf-export` are not
+  rendered, and learned routes are read from FRR's default VRF only.
+- The VRF table ID is passed to the firewall plugin, which keeps sessions and
+  SNAT port allocation separate per VRF (see [network.md](network.md)).
+
+SRX difference: on Junos a `vrf` routing instance has its own forwarding
+table; here it only labels firewall state.
 ## Multi-WAN and policy-based routing (v0.34)
 
 ```
@@ -132,6 +154,14 @@ set routing-options policy-based-route web \
   Prometheus exports `arca_firewall_wan_link_healthy{link}`,
   `arca_firewall_wan_probes_total{link,result}` and
   `arca_firewall_policy_routes`.
+- The daemon does not create the per-WAN VPP FIB tables (`ip table add <id>`,
+  `ip6 table add <id>`). While a WAN table does not exist, VPP refuses its
+  default route, the refusal is reported as described under
+  [Route sync errors](#route-sync-errors), and traffic that a PBR rule or a
+  pinned session sends to that table has no route there. The main-table
+  default route via the highest-priority healthy WAN is installed
+  independently, so failover of traffic that no PBR rule matches does not
+  depend on the WAN tables.
 
 ### Failover, established sessions, return paths and SNAT
 
@@ -191,8 +221,8 @@ Commands:
 | Command | Meaning |
 | --- | --- |
 | `set routing frr enabled <true\|false>` | Enable/disable daemon-managed FRR config and route sync |
-| `set routing frr config-file <path>` | FRR config file written by the daemon (default `/etc/frr/frr.conf`) |
-| `set routing frr reload-command <path>` | Reload script run as `<path> --reload <config-file>` (default `/usr/lib/frr/frr-reload.py`) |
+| `set routing frr config-file <path>` | FRR config file written by the daemon (default `/etc/frr/frr.conf`); must be a file directly in `/etc/frr` |
+| `set routing frr reload-command <path>` | Reload script run as `<path> --reload <config-file>` (default `/usr/lib/frr/frr-reload.py`); must be a root-owned executable that only root can replace |
 | `set routing frr sync-routes <true\|false>` | Synchronize learned BGP/OSPF/ISIS routes into the VPP FIB (default true) |
 | `set routing bgp local-as <asn>` | Local BGP AS number |
 | `set routing bgp router-id <ipv4>` | BGP router ID |
@@ -256,8 +286,26 @@ fail-safe apply path. When FRR is disabled, the daemon writes a minimal FRR
 config and reloads it to withdraw managed routing configuration; route sync
 stops and previously managed routes are removed from the VPP FIB.
 
+The daemon writes the FRR config and runs the reload command as root, so a
+commit that enables FRR checks both paths:
+
+- `config-file` must be an absolute path without whitespace, `.`/`..` or
+  repeated slashes, naming a file directly in `/etc/frr`. An existing entry at
+  that path must be a regular file, not a symbolic link or a directory. The
+  file is written to a temporary name in the same directory and renamed into
+  place.
+- `reload-command` must be an absolute path to a regular executable file that
+  is owned by root and not writable by group or others. Every directory
+  leading to it must be root-owned and not writable by group or others (a
+  sticky directory is accepted). A symbolic link is refused; configure the file
+  it points to. `show system capabilities` lists the reason in the `FRR` row.
+
+A stored configuration that already names another `config-file` still loads;
+the daemon logs the problem at startup and the next commit is refused until
+the path is corrected.
+
 FRR is not bundled (`Suggests: frr` in the Debian package). Install FRR and
-make sure the configured reload script exists and is executable by the daemon.
+make sure the configured reload script exists and meets the rules above.
 The generated config uses FRR interface names matching the firewall
 `interfaces` map (for VPP integration, use the interface names visible to FRR,
 for example through FRR's VPP plugin or Linux/VPP mapping).
@@ -281,6 +329,30 @@ enabled; static routes are also synchronized when FRR is disabled):
    `vppctl ip route del/add <prefix> [table <id>] via <next-hop> <interface>
    [weight <n>] [preference <n>]`. Only paths previously managed by
    arca-firewall are removed on withdrawal; IPsec routes are untouched.
+
+### Route sync errors
+
+`vppctl` exits successfully even when VPP refuses a command, so the daemon
+reads VPP's answer for every route it adds. A refused path is not recorded as
+installed, the remaining paths are still synchronized, and the refusals are
+reported together:
+
+```
+Routing error: sync route 10.20.0.0/16 table 10 via 192.0.2.2 host-eth2: ip route: Nonexistent table id 10
+```
+
+- `show security routing` prints the error and `arca_firewall_routing_healthy`
+  is 0 for as long as a path is refused, not only during the poll that sent the
+  command. The daemon log records the error once when it appears or changes.
+- At most five refusals are listed, followed by `and <n> more`.
+- When VPP answers that a table does not exist, the other paths of that table
+  are not sent in the same synchronization.
+- Refused paths are sent again at the next synchronization that follows a
+  route or configuration change, and the error clears when they are accepted.
+  The daemon does not retry on every poll.
+
+The usual cause is a route into a VRF or WAN table that does not exist in VPP
+(see [Routing instance limitations](#routing-instance-limitations)).
 
 Because the VPP route points to the interface of the active route, VPP's
 interface zone and the normal zone-pair policy decide forwarding after a route
@@ -367,9 +439,16 @@ mapping.
   reloads it via the configured `frr-reload.py`-compatible command. It does not
   embed FRR or manage FRR daemons/unit lifecycle.
 - Route synchronization installs the next-hop IP and output interface
-  (`ip route ... via <next-hop> <interface> [table <id>]`), including ECMP
+  (`ip route ... [table <id>] via <next-hop> <interface>`), including ECMP
   paths and VRF table IDs. The VPP adjacency for the next hop (ARP/ND/neighbor)
   must still be reachable through that interface.
+- VPP FIB tables for routing instances and WAN links are not created and
+  interfaces are not bound to them; routes into such a table are refused by
+  VPP and reported as a routing error. A routing instance does not isolate
+  routing, and its `route-distinguisher`, `vrf-target`, `vrf-import` and
+  `vrf-export` are not rendered to FRR.
+- Each route path is installed with its own `vppctl` process, so the time to
+  synchronize a large table grows with the number of paths.
 - BGP, OSPF/OSPFv3 and IS-IS dynamic routes plus configured static routes are
   synchronized; connected, kernel, blackhole and FRR-managed static routes are
   not synchronized.
@@ -385,5 +464,6 @@ mapping.
   FRR version.
 - Route table and change counters are in-memory; they are re-learned from FRR
   after daemon restart and are not HA-synchronized (each node runs FRR).
-- FRR config and route sync are applied by the daemon process; permissions on
-  `/etc/frr` and `frr-reload.py` must allow the daemon user.
+- FRR config and route sync are applied by the daemon process; `/etc/frr` must
+  be writable by the daemon user and the reload command must meet the
+  ownership rules described under the FRR commands.

@@ -72,9 +72,14 @@ set interfaces ae0 unit 7 zone trust
 - `ether-options 802.3ad <ae>` adds a physical member to an aggregate.
   Members must be physical interfaces without units and cannot belong to two
   aggregates.
-- `aggregated-ether-options lacp active|passive|on` sets the LACP mode. The
-  daemon creates the VPP bond in LACP mode and attaches members with `bond
-  add`.
+- `aggregated-ether-options lacp active|passive|on` sets the LACP mode.
+  `active` and `passive` create an LACP bond (`create bond mode lacp`);
+  `passive` attaches each member with `bond add <bond> <member> passive`, so
+  the member answers LACPDUs but does not start negotiation. `on` creates a
+  static aggregate without LACP (`create bond mode xor`). VPP fixes the bond
+  mode at creation: changing between `on` and an LACP mode deletes and
+  recreates the bond, and changing between `active` and `passive` detaches and
+  re-attaches the members. Both interrupt traffic on the aggregate.
 - The existing `set interfaces bond0 lacp mode active members ens19 ens20`
   syntax remains available as a compatibility alias and still renders in its
   legacy form.
@@ -102,7 +107,7 @@ On apply/startup, the daemon reconciles interfaces before loading the plugin
 policy configuration:
 
 1. create host interfaces (`create host-interface v2 name <linux-if>`), bonds
-   (`create bond mode lacp id <id>`) and tunnels (`create ipip tunnel ...`),
+   (`create bond mode lacp|xor id <id>`) and tunnels (`create ipip tunnel ...`),
    renaming them to the configured logical names when needed;
 2. attach bond members, set packet MTU, assign IPv4/IPv6 addresses and bring
    interfaces up;
@@ -146,7 +151,10 @@ set interfaces bond0 lacp mode active members ens19 ens20 zone trust
 set interfaces bond0 vrf blue
 ```
 
-- Modes: `active`, `passive` or `on` (default `active`).
+- Modes: `active`, `passive` or `on` (default `active`). `active` and
+  `passive` negotiate LACP (a passive bond only answers the peer's LACPDUs);
+  `on` is a static aggregate that sends no LACPDUs, so the peer must also be
+  configured without LACP.
 - Members must be unique and cannot belong to multiple bonds.
 - The bond interface is assigned to a zone (either in the `zone` keyword or
   with `set security zones security-zone <zone> interfaces bond0`).
@@ -194,6 +202,22 @@ set interfaces host-eth2.100 vrf red
   source VRF.
 - HA session synchronization includes the VRF IDs; older session snapshots
   without them remain accepted with VRF 0.
+
+**Limitation: a VRF does not isolate routing.** The VRF ID separates only the
+firewall's session and SNAT state. The daemon does not create the VPP FIB
+table (`ip table add <id>`, `ip6 table add <id>`) and does not bind the
+interface to it (`set interface ip table <iface> <id>`), so every interface
+stays in the default FIB and packets from a VRF interface are forwarded with
+the main routing table. Overlapping prefixes in different VRFs cannot be
+routed separately.
+
+Routes whose next hop is on a VRF interface are sent to VPP as `ip route add
+<prefix> table <id> via ...`. Unless the table was created outside the daemon,
+VPP refuses them (`ip route: Nonexistent table id <id>`). A refused route is
+not counted as installed: `show security routing` prints `Routing error: sync
+route <prefix> table <id> via <next-hop> <iface>: ...`, the metric
+`arca_firewall_routing_healthy` is 0, and the route is attempted again at the
+next route change. The remaining routes are still installed.
 
 ## Transparent bridge firewall (v0.33)
 
