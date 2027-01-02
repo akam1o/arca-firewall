@@ -249,7 +249,7 @@ run_package_change() {
 run_candidate() {
   local upgrade_deb="${1:-${ARCA_BASELINE_CANDIDATE_UPGRADE:-}}"
   local downgrade_deb="${2:-${ARCA_BASELINE_CANDIDATE_DOWNGRADE:-}}"
-  say "candidate: starting v0.26 operational baseline sequence"
+  say "candidate: starting operational baseline sequence"
   check_health
   run_load
   run_recovery
