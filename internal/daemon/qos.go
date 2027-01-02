@@ -6,20 +6,7 @@ import (
 	"strings"
 
 	"github.com/akam1o/arca-firewall/internal/dataplane"
-	"github.com/akam1o/arca-firewall/internal/qos"
 )
-
-// RunQoSSimulation classifies, marks, polices and schedules packets using the
-// active class-of-service configuration without changing runtime state.
-func (e *Engine) RunQoSSimulation(packets []qos.Packet) (qos.Report, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	engine, err := qos.New(e.activeConfigLocked())
-	if err != nil {
-		return qos.Report{}, err
-	}
-	return engine.Process(packets), nil
-}
 
 func (e *Engine) showQoSLocked() (string, error) {
 	cfg := e.activeConfigLocked()

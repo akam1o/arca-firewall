@@ -19,6 +19,22 @@ import (
 	"time"
 )
 
+// waitForTimeout only bounds how long a broken implementation can stall a
+// test; passing tests never wait this long.
+const waitForTimeout = 30 * time.Second
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(waitForTimeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("condition not reached")
+}
+
 func TestVerdictRequestParseFormat(t *testing.T) {
 	req := VerdictRequest{Family: 4, Proto: "tcp", Src: "192.0.2.10", SrcPort: 12345, Dst: "198.51.100.10", DstPort: 443, FromZone: "trust", ToZone: "untrust", Rule: "trust|untrust|allow-web"}
 	line := FormatVerdictRequest(req)

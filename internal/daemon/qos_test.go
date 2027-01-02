@@ -6,10 +6,8 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/akam1o/arca-firewall/internal/dataplane"
-	"github.com/akam1o/arca-firewall/internal/qos"
 )
 
 func TestQoSOperationalCounters(t *testing.T) {
@@ -238,7 +236,7 @@ func TestQoSCommandLive(t *testing.T) {
 	}
 }
 
-func TestDaemonClassOfServiceStatusAndSimulation(t *testing.T) {
+func TestDaemonClassOfServiceStatus(t *testing.T) {
 	dp := &fakeDP{}
 	e, _ := newTestEngine(t, dp)
 	e.Logger = log.New(io.Discard, "", 0)
@@ -279,29 +277,6 @@ func TestDaemonClassOfServiceStatusAndSimulation(t *testing.T) {
 	alias, err := e.Execute("show security qos", "operational")
 	if err != nil || alias != out {
 		t.Fatalf("show security qos alias: %v\n%s", err, alias)
-	}
-	base := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
-	var packets []qos.Packet
-	for i := 0; i < 10; i++ {
-		packets = append(packets, qos.Packet{
-			Length: 1500, DSCP: 0, Protocol: "tcp", DstPort: 443, Arrival: base,
-		})
-	}
-	packets = append(packets, qos.Packet{
-		Length: 200, DSCP: 0, Protocol: "udp", DstPort: 5060, Arrival: base.Add(50 * time.Millisecond),
-	})
-	rep, err := e.RunQoSSimulation(packets)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rep.Classes["best-effort"].PacketsOut != 4 || rep.Classes["best-effort"].QueueDrops != 6 {
-		t.Fatalf("bulk result: %+v", rep.Classes["best-effort"])
-	}
-	if rep.Classes["voice"].PacketsOut != 1 || rep.Classes["voice"].DSCPCounts[46] != 1 {
-		t.Fatalf("voice result: %+v", rep.Classes["voice"])
-	}
-	if rep.Classes["best-effort"].DSCPCounts[10] != 4 {
-		t.Fatalf("bulk DSCP result: %+v", rep.Classes["best-effort"])
 	}
 	// Removing QoS config disables the service and clears status.
 	if _, err := e.Execute("delete class-of-service classifier bulk-tcp", "configure"); err != nil {

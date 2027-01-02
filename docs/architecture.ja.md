@@ -387,7 +387,7 @@ HA は、2 台のノードと 1 台以上の witness によるアクティブ／
 | `internal/ha` | HA マネージャー、witness クライアント、ピア同期 |
 | `internal/netconf`、`internal/gnmi`、`internal/grpcapi`、`internal/restapi`、`internal/webui`、`internal/yang` | 管理インターフェースと、組み込みの YANG モデル |
 | `internal/auth`、`internal/pki` | 認証バックエンドとロールの対応付け。証明書と鍵 |
-| `internal/routing`、`internal/qos`、`internal/dhcp` | FRR 設定の生成と経路の同期。QoS モデル。DHCP と RA のモデル |
+| `internal/routing`、`internal/dhcp` | FRR 設定の生成と経路の同期。DHCP と RA のモデル |
 | `internal/suricata`、`internal/threatfeed`、`internal/telemetry`、`internal/snmp`、`internal/capture` | EVE の追跡と判定サーバー、フィード、Syslog と IPFIX、SNMP エージェント、パケットキャプチャ |
 | `vpp-plugin/` | プラグインのソース、Binary API 定義、CMake ビルド |
 | `packaging/` | Debian の control ファイル、メンテナースクリプト、systemd ユニット、環境ファイルの例 |

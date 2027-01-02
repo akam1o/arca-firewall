@@ -399,7 +399,7 @@ failover procedures are in [ha.md](ha.md).
 | `internal/ha` | HA manager, witness client and peer synchronisation |
 | `internal/netconf`, `internal/gnmi`, `internal/grpcapi`, `internal/restapi`, `internal/webui`, `internal/yang` | Management interfaces and the embedded YANG model |
 | `internal/auth`, `internal/pki` | Authentication back ends and role mapping; certificates and keys |
-| `internal/routing`, `internal/qos`, `internal/dhcp` | FRR rendering and route synchronisation; QoS model; DHCP and RA model |
+| `internal/routing`, `internal/dhcp` | FRR rendering and route synchronisation; DHCP and RA model |
 | `internal/suricata`, `internal/threatfeed`, `internal/telemetry`, `internal/snmp`, `internal/capture` | EVE tailing and verdict server, feeds, Syslog and IPFIX, SNMP agent, packet capture |
 | `vpp-plugin/` | Plugin source, Binary API definition and CMake build |
 | `packaging/` | Debian control file, maintainer scripts, systemd units, environment file examples |
