@@ -22,12 +22,13 @@ arca-firewalld --web-addr 127.0.0.1:9443 \
   auth or configured external auth (RADIUS/TACACS+ Basic, Bearer API tokens/OIDC,
   optional mTLS client certificates); `Start` refuses to listen without a
   certificate/key and at least one local user or configured external auth.
-- The users file (mode 0600) has one `username:password` or
-  `username:sha256:<hex>` entry per line (`#` comments allowed).
+- The users file (mode 0600) has one `username:<bcrypt hash>` entry per line
+  (`#` comments allowed); see "Users file, login throttling and sessions"
+  below.
 - The Debian service passes `ARCA_WEB_ADDR`, `ARCA_WEB_TLS_CERT`,
   `ARCA_WEB_TLS_KEY` and `ARCA_WEB_USERS` (see `web.env.example`).
-- Sessions use an HttpOnly/Secure/SameSite cookie and a per-session CSRF token.
-  Mutating requests require the CSRF token even for administrators.
+- Sessions use an HttpOnly/Secure/SameSite=Strict cookie and a per-session CSRF
+  token. Mutating requests require the CSRF token even for administrators.
 - Web changes require RBAC to be enabled (`set system rbac enabled true`) and an
   appropriate role: `operator` for lock/edit/compare/commit check, `admin` for
   commit/commit confirmed/confirm. Reads are available to any authenticated
@@ -39,6 +40,83 @@ arca-firewalld --web-addr 127.0.0.1:9443 \
 - Pending confirmed commits are shown on every page with the server deadline,
   countdown and confirm action; rollback/confirmation behavior uses the existing
   daemon pending-commit timer and persisted state.
+
+## Users file, login throttling and sessions
+
+### Users file
+
+Each line of the users file is `username:<stored password>`. Store a bcrypt
+hash; `htpasswd` from `apache2-utils` prints a line in the expected form:
+
+```
+htpasswd -nBC 12 alice
+alice:$2y$12$...
+```
+
+| Stored password | Handling |
+|-----------------|----------|
+| `$2a$`, `$2b$` or `$2y$` bcrypt hash, cost 10 to 16 | Accepted. |
+| bcrypt hash with a cost below 10 | Accepted; a warning is logged at start. |
+| bcrypt hash with a cost above 16, or a malformed hash | The whole file is rejected (see below). |
+| `sha256:<hex>` (unsalted SHA-256) | Still read; a warning is logged at start for each such user. |
+| Any other text (plaintext password) | Still read; a warning is logged at start for each such user. |
+
+The warnings name the user, for example
+`Web UI users file: user "carol" has a legacy unsalted sha256 password; replace it with a bcrypt hash`.
+bcrypt uses at most the first 72 bytes of a password. The file is read when the
+daemon starts; restart the daemon after changing it. When the file is missing,
+empty or rejected, the daemon exits at start; if external authentication is
+configured it starts without local users instead. The REST API reads its users
+file in the same format.
+
+### Login throttling
+
+There is no login form: the browser sends HTTP Basic credentials (or a Bearer
+API token) with every request and the server verifies them every time. Failed
+attempts are counted per source (one IPv4 address, or one IPv6 /64) and per user
+name:
+
+- The fifth failure locks out the source and the user name for 30 seconds. Each
+  further failure doubles the lockout, up to 15 minutes.
+- While locked out, requests are answered with `429 Too Many Requests` and a
+  `Retry-After` header, without checking the credentials.
+- A successful login clears the counters of that source and user. Counters are
+  also dropped after 15 minutes without a failure.
+- A source from which a user logged in during the last 10 minutes is not held
+  back by a lockout of that user name caused from another source.
+- Invalid API tokens count against the source. Client-certificate logins are
+  not throttled.
+- The start of each lockout is logged and recorded in the audit log as
+  `web-login`.
+
+The source is the address of the TCP peer, so clients behind one NAT or reverse
+proxy share a counter. The failure table holds at most 4096 entries.
+
+### Sessions
+
+The session cookie (`arca_web_session`; `HttpOnly`, `Secure`,
+`SameSite=Strict`) carries the CSRF token and the configuration lock owner. It
+never authenticates on its own: a request with a cookie and no valid credentials
+gets `401`, and a session is used only by the user it was created for.
+
+- A session is created when an authenticated user opens a page or calls
+  `GET /api/session`. Other API requests without a session are served without
+  storing one; requests that change state need the CSRF token of a stored
+  session.
+- A session ends after 30 minutes without a request, 8 hours after it was
+  created, or at logout.
+- A user has at most 16 sessions and the server at most 1024; when a limit is
+  reached the least recently used session is ended.
+- When a session ends, its configuration lock is released.
+
+### Response headers and request size
+
+Every response carries `X-Content-Type-Options: nosniff`,
+`X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
+`Cache-Control: no-store` and a `Content-Security-Policy` that restricts
+content to the Web UI's own origin and forbids framing. Request bodies are
+limited to 8 MiB; a request that declares a larger body is answered with
+`413`.
 
 ## Trace traffic from the dashboard
 

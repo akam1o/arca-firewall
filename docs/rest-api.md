@@ -19,10 +19,30 @@ arca-firewalld --rest-addr 127.0.0.1:9445 \
   --rest-users /etc/arca-firewall/web_users
 ```
 
-- HTTPS (TLS 1.2+) and HTTP Basic authentication are mandatory; `Start`
-  refuses to listen without a certificate/key and at least one user.
-- The users file (mode 0600) contains `username:password` or
-  `username:sha256:<hex>` entries (`#` comments allowed).
+- HTTPS (TLS 1.2+) is mandatory and authentication uses local users-file Basic
+  auth or configured external auth (RADIUS/TACACS+ Basic, Bearer API tokens/OIDC,
+  optional mTLS client certificates); `Start` refuses to listen without a
+  certificate/key and at least one local user or configured external auth.
+- The users file (mode 0600) has one `username:<bcrypt hash>` entry per line
+  (`#` comments allowed). The format, the handling of legacy plaintext and
+  `sha256:<hex>` entries and the start-up warnings are those of the
+  [Web UI](web-ui.md) users file; warnings are logged with the prefix
+  `REST API users file:`.
+- Failed logins are throttled per source (one IPv4 address, or one IPv6 /64)
+  and per user name: the fifth failure starts a 30-second lockout that doubles
+  with each further failure up to 15 minutes. Locked-out requests get `429`
+  with a `Retry-After` header and their credentials are not checked. Invalid
+  API tokens count against the source; client-certificate logins are not
+  throttled. The start of each lockout is logged and recorded in the audit log
+  as `rest-login`. The rules are those of the [Web UI](web-ui.md), but the two
+  servers count separately.
+- The API is stateless: it sets no cookie and keeps no session, and credentials
+  are verified on every request. Responses carry
+  `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
+- An API token whose scopes allow neither validation nor commit can only use
+  `GET`; any other method is answered with `403` before the request body is
+  read.
+- Request bodies are limited to 8 MiB; a larger body is answered with `413`.
 - The Debian service passes `ARCA_REST_ADDR`, `ARCA_REST_TLS_CERT`,
   `ARCA_REST_TLS_KEY` and `ARCA_REST_USERS` (defaults point at the Web UI
   certificate/users; see `web.env.example`).
@@ -119,9 +139,13 @@ object for policies); a missing object returns `exists:false` rather than 404.
 
 - `200`: success (including `changed:false` and validation results)
 - `400`: malformed JSON/config, unsupported format, or invalid configuration
-- `401`: missing/invalid HTTP Basic credentials
-- `403`: RBAC disabled for writes/validation, or insufficient role
+- `401`: missing or invalid credentials
+- `403`: RBAC disabled for writes/validation, insufficient role, or a token
+  scope that does not allow the request
 - `409`: stale `expected_hash`/`If-Match` or other configuration conflict
+- `413`: request body larger than 8 MiB
+- `429`: too many failed logins from this source or for this user; retry after
+  the number of seconds in `Retry-After`
 - `500`: data-plane apply/persist failure
 
 ## Examples

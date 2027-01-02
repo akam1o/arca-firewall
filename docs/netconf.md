@@ -16,8 +16,11 @@ The server listens on `--netconf-addr` (default `127.0.0.1:830`) and uses:
   `/var/lib/arca-firewall/ssh_host_ed25519_key`, generated automatically).
 - Authorized keys: `--netconf-authorized-keys` (default
   `/etc/arca-firewall/netconf_authorized_keys`, OpenSSH `authorized_keys`
-  format).
-- Optional password: `--netconf-password` or `ARCA_NETCONF_PASSWORD`.
+  format). Each key is bound to the user names it may log in as; see
+  [Users and keys](#users-and-keys).
+- Optional password: `--netconf-password` or `ARCA_NETCONF_PASSWORD`. Prefer
+  the environment variable: a command-line argument is visible in the process
+  list.
 
 The Debian package sets `ARCA_NETCONF_ADDR=127.0.0.1:830` in
 `arca-firewalld.service` and loads `/etc/arca-firewall/netconf.env` if present
@@ -30,7 +33,7 @@ To expose NETCONF on the management network:
 ARCA_NETCONF_ADDR=0.0.0.0:830
 
 # /etc/arca-firewall/netconf_authorized_keys
-ssh-ed25519 AAAA... netconf-client
+principals="alice" ssh-ed25519 AAAA... alice@workstation
 
 sudo systemctl restart arca-firewalld
 ```
@@ -42,6 +45,66 @@ plane, add a management permit rule for TCP/830 as well:
 set policy mgmt local allow-netconf match protocol tcp destination-port 830 then permit
 commit
 ```
+
+### Users and keys
+
+The SSH user name is the author of every NETCONF operation: it is written to
+the audit log and selects the role under `system rbac`
+(`set system rbac user alice role admin`; see
+[history-rbac.md](history-rbac.md)). The server therefore accepts a user name
+only from a key that is bound to it.
+
+```
+# /etc/arca-firewall/netconf_authorized_keys
+principals="alice" ssh-ed25519 AAAA... alice@workstation
+principals="deploy,backup" ssh-ed25519 AAAA... automation
+ssh-ed25519 AAAA... shared
+```
+
+- `principals="name[,name...]"` in front of a key lists the user names that key
+  may log in as. A login with that key under any other name is refused.
+- A key without `principals` can log in only as the user `netconf`.
+- The password, when one is configured, can log in only as the user `netconf`.
+  Without a configured password the server does not offer password
+  authentication.
+- User names follow the `system rbac user` syntax: a letter or digit followed
+  by letters, digits, `_`, `.` or `-`, at most 64 characters.
+- `restrict`, `no-pty`, `no-port-forwarding`, `no-agent-forwarding`,
+  `no-x11-forwarding`, `no-user-rc` and their positive forms are accepted and
+  have no effect: the server offers only the `netconf` subsystem.
+- A line with any other option (`from=`, `command=`, `environment=`,
+  `expiry-time=`, `cert-authority`, ...), with an invalid user name in
+  `principals` or with a key that cannot be parsed is ignored: the server
+  cannot enforce what the option asks for, so the key cannot log in.
+- The file is read at every login; changes take effect without a restart. At
+  start the daemon logs each ignored line and each key without `principals`,
+  for example
+  `netconf authorized keys /etc/arca-firewall/netconf_authorized_keys: line 3 has no principals option; the key can log in only as "netconf"`.
+
+To give the shared user `netconf` more than the default role, add
+`set system rbac user netconf role <role>`. While RBAC is disabled every
+authenticated user may perform every operation.
+
+Wrong passwords are counted per source (one IPv4 address, or one IPv6 /64).
+The fifth failure refuses password logins from that source for 30 seconds; each
+further failure doubles the time, up to 15 minutes. Key logins from the same
+source are not affected. The start of each lockout is logged and recorded in
+the audit log as `netconf-login`.
+
+### Limits
+
+| Limit | Value | When it is reached |
+|-------|-------|--------------------|
+| Authentication attempts per connection | 3 | The server disconnects with `too many authentication failures`. |
+| SSH handshake, including authentication | 20 seconds | The connection is closed. |
+| Time without a request | 30 minutes | The connection is closed and its lock released. SSH keepalives do not count as requests. |
+| Connections | 64 in total, 8 per source address | Further connections are closed before the SSH handshake. |
+| NETCONF sessions | 32 in total, 4 per connection | The `netconf` subsystem or the channel is refused. |
+| Message size | 16 MiB | The server replies with a `too-big` `<rpc-error>` and closes the session. |
+
+Failed logins, handshake timeouts, idle closes and refused connections are
+written to the daemon log with the peer address. Refusals caused by a
+connection or session limit are logged at most once every 10 seconds.
 
 ## Protocol
 
@@ -74,7 +137,9 @@ Advertised capabilities include:
 Unsupported operations return an `<rpc-error>` with
 `operation-not-supported`; validation failures return `invalid-value` or
 `operation-failed` with the validation message. Lock conflicts return
-`lock-denied`.
+`lock-denied`. A message larger than 16 MiB, in chunked or `]]>]]>` framing,
+returns `too-big` and ends the session; the size declared in a chunk header is
+checked before any of the chunk is read.
 
 ### Partial `edit-config` (v0.39)
 
@@ -195,8 +260,13 @@ Paramiko clients:
   other sections must still be updated with a legacy full replacement.
 - No startup datastore, copy-config, kill-session or subtree filtering. Locks
   are in-memory per daemon and not synchronized across HA nodes.
-- Authentication is SSH public key and/or a single shared password from
-  configuration; there is no per-user authorization or NETCONF ACL.
+- Authentication is SSH public key and/or a single shared password. Users
+  exist only as `principals` on authorized keys; authorization is the
+  `system rbac` role of the SSH user name, and there is no NETCONF ACL (NACM).
+  SSH certificates and the `from=`, `command=` and `expiry-time=` key options
+  are not supported.
+- The connection, session, message-size and time limits are fixed and cannot
+  be configured.
 - The default listener is loopback only; exposing it on the management network
   requires changing `ARCA_NETCONF_ADDR` and permitting TCP/830 in the
   management plane.

@@ -15,8 +15,11 @@ YANG モデルと、ゾーン・ポリシー・インターフェース・ホス
 - ホスト鍵: `--netconf-host-key`（既定
   `/var/lib/arca-firewall/ssh_host_ed25519_key`。存在しなければ自動生成）
 - 許可鍵: `--netconf-authorized-keys`（既定
-  `/etc/arca-firewall/netconf_authorized_keys`、OpenSSH `authorized_keys` 形式）
-- 任意のパスワード: `--netconf-password` または `ARCA_NETCONF_PASSWORD`
+  `/etc/arca-firewall/netconf_authorized_keys`、OpenSSH `authorized_keys` 形式）。
+  各鍵は、その鍵でログインできるユーザー名に結び付けます。
+  [ユーザーと鍵](#ユーザーと鍵) を参照してください。
+- 任意のパスワード: `--netconf-password` または `ARCA_NETCONF_PASSWORD`。
+  コマンドライン引数はプロセス一覧から見えるため、環境変数を使ってください。
 
 Debian パッケージの `arca-firewalld.service` は
 `ARCA_NETCONF_ADDR=127.0.0.1:830` を設定し、存在すれば
@@ -30,7 +33,7 @@ Debian パッケージの `arca-firewalld.service` は
 ARCA_NETCONF_ADDR=0.0.0.0:830
 
 # /etc/arca-firewall/netconf_authorized_keys
-ssh-ed25519 AAAA... netconf-client
+principals="alice" ssh-ed25519 AAAA... alice@workstation
 
 sudo systemctl restart arca-firewalld
 ```
@@ -42,6 +45,62 @@ sudo systemctl restart arca-firewalld
 set policy mgmt local allow-netconf match protocol tcp destination-port 830 then permit
 commit
 ```
+
+### ユーザーと鍵
+
+SSH のユーザー名は、すべての NETCONF 操作の実行者になります。監査ログに記録され、
+`system rbac` のロールを決めます（`set system rbac user alice role admin`。
+[history-rbac.ja.md](history-rbac.ja.md) 参照）。そのためサーバは、ユーザー名に
+結び付けられた鍵からのログインだけをそのユーザー名で受け付けます。
+
+```
+# /etc/arca-firewall/netconf_authorized_keys
+principals="alice" ssh-ed25519 AAAA... alice@workstation
+principals="deploy,backup" ssh-ed25519 AAAA... automation
+ssh-ed25519 AAAA... shared
+```
+
+- 鍵の前に書く `principals="name[,name...]"` は、その鍵でログインできるユーザー名の
+  一覧です。その鍵で他のユーザー名を指定したログインは拒否します。
+- `principals` のない鍵は、ユーザー `netconf` としてのみログインできます。
+- パスワードを設定している場合、パスワードではユーザー `netconf` としてのみログイン
+  できます。パスワードを設定していなければ、サーバはパスワード認証を提示しません。
+- ユーザー名は `system rbac user` と同じ構文です。英数字で始まり、英数字、`_`、`.`、
+  `-` が続く 64 文字以内の名前です。
+- `restrict`、`no-pty`、`no-port-forwarding`、`no-agent-forwarding`、
+  `no-x11-forwarding`、`no-user-rc` とその肯定形は受け付けますが、効果はありません。
+  サーバが提供するのは `netconf` サブシステムだけです。
+- それ以外のオプション（`from=`、`command=`、`environment=`、`expiry-time=`、
+  `cert-authority` など）を持つ行、`principals` に不正なユーザー名を含む行、鍵を解析
+  できない行は無視します。オプションが求める制限をサーバが強制できないため、その鍵
+  ではログインできません。
+- ファイルはログインのたびに読み込むため、変更は再起動なしで反映されます。デーモンは
+  起動時に、無視した行と `principals` のない鍵をログに記録します。例:
+  `netconf authorized keys /etc/arca-firewall/netconf_authorized_keys: line 3 has no principals option; the key can log in only as "netconf"`
+
+共有ユーザー `netconf` に既定ロール以外を与えるには
+`set system rbac user netconf role <role>` を追加します。RBAC が無効の間は、認証済みの
+すべてのユーザーがすべての操作を実行できます。
+
+パスワードの誤りは送信元（IPv4 アドレス 1 個、または IPv6 の /64）ごとに数えます。
+5 回目の失敗でその送信元からのパスワードログインを 30 秒間拒否し、以後は失敗のたびに
+2 倍になり、上限は 15 分です。同じ送信元からの鍵によるログインには影響しません。
+ロックアウトの開始はログに記録し、監査ログに `netconf-login` として残します。
+
+### 上限
+
+| 上限 | 値 | 達したときの動作 |
+|------|----|------------------|
+| 1 接続あたりの認証試行 | 3 回 | サーバは `too many authentication failures` で切断します。 |
+| SSH ハンドシェイク（認証を含む） | 20 秒 | 接続を閉じます。 |
+| 要求のない時間 | 30 分 | 接続を閉じ、そのロックを解放します。SSH キープアライブは要求として数えません。 |
+| 接続数 | 全体で 64、送信元アドレスあたり 8 | 超過した接続は SSH ハンドシェイクの前に閉じます。 |
+| NETCONF セッション数 | 全体で 32、1 接続あたり 4 | `netconf` サブシステムまたはチャネルを拒否します。 |
+| メッセージサイズ | 16 MiB | `too-big` の `<rpc-error>` を返し、セッションを閉じます。 |
+
+ログインの失敗、ハンドシェイクのタイムアウト、無操作による切断、拒否した接続は、
+相手のアドレスとともにデーモンのログに記録します。接続数またはセッション数の上限に
+よる拒否の記録は 10 秒に 1 回までです。
 
 ## プロトコル
 
@@ -73,7 +132,9 @@ SSH サブシステム `netconf` 開始後、サーバとクライアントは R
 
 未対応操作は `operation-not-supported` の `<rpc-error>`、検証失敗は
 `invalid-value` または `operation-failed` と検証メッセージを返します。ロック競合は
-`lock-denied` を返します。
+`lock-denied` を返します。16 MiB を超えるメッセージは、チャンクフレーミングでも
+`]]>]]>` フレーミングでも `too-big` を返してセッションを終了します。チャンクヘッダーが
+宣言するサイズは、チャンクを読み込む前に検査します。
 
 ### 部分 `edit-config`（v0.39）
 
@@ -189,8 +250,11 @@ Debian 13 amd64、v0.9.0 パッケージ、VPP 26.10、OpenSSH／Paramiko クラ
   その他のセクションは従来の全体置換で更新する必要があります。
 - startup データストア、copy-config、kill-session、サブツリーフィルタは未対応です。
   ロックはデーモンごとのメモリ上のみで HA 同期されません。
-- 認証は SSH 公開鍵および／または設定された単一の共有パスワードです。ユーザー単位の
-  認可や NETCONF ACL はありません。
+- 認証は SSH 公開鍵および／または単一の共有パスワードです。ユーザーは許可鍵の
+  `principals` としてのみ存在し、認可は SSH ユーザー名に対する `system rbac` の
+  ロールで行います。NETCONF ACL（NACM）はありません。SSH 証明書と、鍵オプション
+  `from=`、`command=`、`expiry-time=` は未対応です。
+- 接続数、セッション数、メッセージサイズ、時間の上限は固定で、設定では変更できません。
 - 既定の待ち受けはループバックのみです。管理ネットワークへ公開するには
   `ARCA_NETCONF_ADDR` を変更し、管理プレーンで TCP/830 を許可する必要があります。
 - NETCONF はローカルノードに対して動作します。HA 構成では、設定がスタンバイへ同期
