@@ -173,8 +173,10 @@ set system auth api-token ci revoked
 - 外部プロバイダ（RADIUS、TACACS+、OIDC、mTLS）が解決したロールは、その認証から
   5 分間だけ有効で、認証済みリクエストのたびに更新されます。名前が `token:` で始まる
   外部アカウントは拒否します。
-- `show configuration | display set` と NETCONF XML は `auth` 設定を往復し、
-  人間向け表示・API・監査ログではシークレットとトークンを伏せます。
+- set コマンドと NETCONF XML では、`auth` 設定のすべてを入力できます。
+  `show configuration` の各表示形式、NETCONF の `get-config`、REST と Web の出力、
+  監査ログでは、シークレットとトークンを伏せます。シークレットを含む設定を移す場合は、
+  `arcafwctl backup` と `restore` を使ってください。
 
 ## gRPC API
 

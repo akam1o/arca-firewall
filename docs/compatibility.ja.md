@@ -90,7 +90,8 @@ CLI 以外の管理 API は、現在すべて Experimental です。以下の規
 
 - パッケージ名は `arca-firewall` です。ファイル名は `arca-firewall_<version>-1.debian<major>_amd64.deb` の形式です。
 - [導入ガイド](install.ja.md)に挙げている実行ファイルのパス、ユニット名、設定ファイルのパスは、同じメジャーバージョンの間は保ちます。
-- `/etc/arca-firewall/config.json` と `/etc/arca-firewall/vpp-ifaces.conf` は conffile です。更新しても、ホスト上の内容が保持されます。
+- conffile は `/etc/arca-firewall/vpp-ifaces.conf` だけです。更新しても、ホスト上の内容が保持されます。
+- `/etc/arca-firewall/config.json` はパッケージに含まれません。導入スクリプトが、このファイルが存在しないときに `/usr/share/arca-firewall/config.json` から作成します。更新で置き換えたり削除したりすることはありません。
 - パッケージを導入または更新しても、サービスの有効化や起動は行いません。更新時に `arca-firewalld` を再起動するのは、動作中だった場合だけです。
 
 ## 非推奨
@@ -122,3 +123,45 @@ CLI 以外の管理 API は、現在すべて Experimental です。以下の規
 - 0.x のリリースはすべて `schema_version` 1 を使い、追加されたフィールドには既定値があります。古い 0.x のリリースが書いた設定とバックアップは、新しいリリースに読み込めます。
 - 0.48.0 から 0.50.0 への更新と、0.48.0 への切り戻しは、Debian 12 と Debian 13 のリリース判定試験で確認しています。それ以外の経路は試験していません。
 - 非推奨の警告を出すリリースは、まだありません。
+
+### 0.50.0 より後の変更
+
+以下の変更はソースツリーにあり、まだリリースには含まれていません。上記の最初の規則のとおり、0.50.0 との互換性を崩す変更です。0.50.0 が書いた設定とバックアップは、引き続き読み込めます。項目ごとの対処は[運用](operations.ja.md#0500-以前からの更新)に、すべての変更は[変更履歴](../CHANGELOG.ja.md)にあります。0.50.0 からの更新は、このツリーではラボで実行していません（`NOT_RUN`）。
+
+既定値の変更:
+
+- gRPC と gNMI は、`ARCA_GRPC_ADDR` と `ARCA_GNMI_ADDR` を設定しないかぎり無効です。0.50.0 は `127.0.0.1:9444` と `127.0.0.1:9339` で待ち受けていました。
+- パッケージのウィットネスのユニットは `127.0.0.1:9500` で待ち受けます。0.50.0 は、すべてのアドレスで待ち受けていました。
+- ポート範囲を指定していない送信元 NAT は、送信元ポートを 1024-65535 の範囲に変換します。0.50.0 は送信元ポートを保持していました。
+- 新しく作る設定では、インライン IPS の失敗時ポリシーは `drop` です。0.50.0 が保存した設定では `pass` が維持されます。
+- `lacp on` の bond は LACP を使わない静的な bond になり、`lacp passive` の bond は LACP に応答するだけになります。0.50.0 は、どのモードでも LACP を能動的にネゴシエートしていました。
+
+読み込めるものの、次の `commit` が拒否される保存済みの設定:
+
+- `secret` のない RADIUS または TACACS+ のサーバー。そのサーバーを使うログインは失敗します。
+- `client-id` のない OIDC プロバイダー、および `issuer` か `jwks-url` が `https` でない OIDC プロバイダー（ループバックのホストを除きます）。
+- `tcp land`、`tcp syn-flood attack-threshold`、`udp flood threshold`、`icmp ip-sweep threshold` 以外のスクリーンのオプション。
+- IPsec の `perfect-forward-secrecy`、IKE または IPsec のポリシーの 2 つ目のプロポーザル、28800 以外の IKE の `lifetime-seconds`。
+- `/etc/frr` の外を指す `routing frr config-file` と、`/var/log/arca-firewall` の外を指すフロートレースのファイル。
+- `routing frr reload-command` と Suricata の `verdict-command` のうち、root が所有し、グループとその他のユーザーが書き込めない通常ファイルになっていないもの。
+
+変更が必要な対向装置とクライアント:
+
+- gRPC と gNMI のクライアントは、すべての要求を API トークン、または RADIUS か TACACS+ の資格情報で認証します。`user` フィールドと `x-arca-user` は無視されます。
+- `read` スコープだけの REST トークンは、`GET` 以外のすべての要求に対して `403` を受け取ります。
+- `principals` のない NETCONF の鍵と共有パスワードは、ユーザー `netconf` としてだけログインできます。`from=`、`command=`、`environment=`、`expiry-time=`、`cert-authority` を含む鍵の行は無視されます。
+- CLI ソケットでは、root 以外のローカルアカウントは、自身のアカウント名でだけ操作できます。
+- HA には、両方のノードの `ARCA_HA_TOKEN` と、すべてのウィットネスの `ARCA_WITNESS_TOKEN` が必要です。ループバック以外では、`ARCA_HA_INSECURE_PLAINTEXT=1` と `ARCA_WITNESS_INSECURE_PLAINTEXT=1` を設定しないかぎり、TLS も必要です。0.50.0 は HTTP だけを使うので、0.50.0 のノードと新しいノードが同期できるのは、この 2 つを設定し、両方に同じトークンを設定した場合だけです。設定シーケンスを記録しているノードは、シーケンスを持たない 0.50.0 のノードからの同期を拒否します。
+- RADIUS サーバーは Message-Authenticator を送る必要があり、TACACS+ サーバーは応答を難読化する必要があります。OIDC のトークンには `exp` が必要です。
+- `SHA-256` を使う SNMPv3 のマネージャーは、RFC 7860 の 24 オクテットのタグを送る必要があります。
+- Web UI と REST のユーザーファイルには、bcrypt ハッシュを記載します。古い形式も引き続き受け付けますが、ログに警告が記録されます。
+- Ansible モジュール `arca_firewall_info` は、`no_log: true` がないと `include_secrets: true` を拒否します。
+
+ファイル、サービス、出力:
+
+- `config.json` は conffile ではなくなりました。[パッケージ](#パッケージ)を参照してください。
+- `config.json` と `state.json` のモードは 0600、それらのディレクトリのモードは 0750 です。これより広いモードは、デーモンが起動時に狭めます。
+- `arca-firewall-vpp-ifaces` は、`vpp-ifaces.conf` に不正な行がある場合と、VPP がコマンドを拒否した場合に失敗します。bond のモードは `active` と `passive` 以外を拒否します。
+- `fail-apply` と `fail-restore` のファイルは読み込まれず、`--hooks-dir` は無視されます。
+- `show security routing` は、VPP が拒否した経路を `Routing error: ...` として報告し、拒否されている間、`arca_firewall_routing_healthy` は 0 になります。0.50.0 は、そのような経路を導入済みとして記録していました。デーモンは、ルーティングインスタンスとマルチ WAN の回線に対応する VPP のテーブルを作成しません。そのため、VPP はそれらのテーブルへの経路を拒否します。
+- IKE の事前共有鍵と WireGuard の鍵は、`show configuration | display set`、監査ログ、Web UI、REST、サポートバンドルでマスクされます。

@@ -140,8 +140,11 @@ versioned with the product and are Experimental.
   `arca-firewall_<version>-1.debian<major>_amd64.deb`.
 - Paths of binaries, unit names and configuration files listed in the
   [installation guide](install.md) are kept within a major version.
-- `/etc/arca-firewall/config.json` and `/etc/arca-firewall/vpp-ifaces.conf`
-  are conffiles. Upgrades keep the local versions.
+- `/etc/arca-firewall/vpp-ifaces.conf` is the only conffile. Upgrades keep the
+  local version.
+- `/etc/arca-firewall/config.json` is not part of the package. The
+  installation script creates it from `/usr/share/arca-firewall/config.json`
+  when it is missing, and an upgrade never replaces or removes it.
 - Installing or upgrading the package does not enable or start services. An
   upgrade restarts `arca-firewalld` only when it was running.
 
@@ -192,3 +195,86 @@ For 0.x, including the current 0.50.0:
   exercised by the release gate on Debian 12 and Debian 13. Other paths are
   not tested.
 - No release has deprecation warnings yet.
+
+### Changes after 0.50.0
+
+The changes below are in the source tree and not in a release yet. They break
+compatibility with 0.50.0, as the first rule above allows. Configurations and
+backups written by 0.50.0 still load. What to do for each item is in
+[operations](operations.md#upgrading-from-0500-or-earlier), and the complete
+list is in the [changelog](../CHANGELOG.md). The upgrade from 0.50.0 has not
+been run in the lab for this tree (`NOT_RUN`).
+
+Defaults that changed:
+
+- gRPC and gNMI are disabled unless `ARCA_GRPC_ADDR` and `ARCA_GNMI_ADDR` are
+  set. 0.50.0 listened on `127.0.0.1:9444` and `127.0.0.1:9339`.
+- The packaged witness unit listens on `127.0.0.1:9500`. 0.50.0 listened on
+  every address.
+- Source NAT without a port range translates the source port into 1024-65535.
+  0.50.0 kept the source port.
+- The inline IPS failure policy of a new configuration is `drop`. A
+  configuration stored by 0.50.0 keeps `pass`.
+- A bond with `lacp on` is a static bond without LACP, and one with
+  `lacp passive` only answers LACP. 0.50.0 negotiated LACP actively in every
+  mode.
+
+Stored settings that still load and that the next `commit` refuses:
+
+- A RADIUS or TACACS+ server without `secret`; logins through it fail.
+- An OIDC provider without `client-id`, or with an `issuer` or `jwks-url` that
+  is not `https` (loopback hosts excepted).
+- Every screen option other than `tcp land`, `tcp syn-flood
+  attack-threshold`, `udp flood threshold` and `icmp ip-sweep threshold`.
+- IPsec `perfect-forward-secrecy`, a second proposal in an IKE or IPsec
+  policy, and an IKE `lifetime-seconds` other than 28800.
+- `routing frr config-file` outside `/etc/frr` and a flow trace file outside
+  `/var/log/arca-firewall`.
+- `routing frr reload-command` and the Suricata `verdict-command` when the
+  file is not a root-owned regular file that group and others cannot write.
+
+Peers and clients that must change:
+
+- gRPC and gNMI clients authenticate every request with an API token or
+  RADIUS or TACACS+ credentials. The `user` field and `x-arca-user` are
+  ignored.
+- A REST token with only the `read` scope gets `403` for every request other
+  than `GET`.
+- A NETCONF key without `principals` and the shared password log in only as
+  the user `netconf`. Key lines with `from=`, `command=`, `environment=`,
+  `expiry-time=` or `cert-authority` are ignored.
+- On the CLI socket a local account other than root acts only under its own
+  account name.
+- HA needs `ARCA_HA_TOKEN` on both nodes and `ARCA_WITNESS_TOKEN` on every
+  witness, and TLS beyond loopback unless `ARCA_HA_INSECURE_PLAINTEXT=1` and
+  `ARCA_WITNESS_INSECURE_PLAINTEXT=1` are set. 0.50.0 speaks only HTTP, so a
+  0.50.0 node and a newer node synchronize only with these two settings and
+  the same token on both. A node that has recorded a configuration sequence
+  refuses the syncs of a 0.50.0 node, which carry none.
+- A RADIUS server must send Message-Authenticator, a TACACS+ server must
+  obfuscate its replies, and an OIDC token must carry `exp`.
+- An SNMPv3 manager that uses `SHA-256` must send the 24-octet tag of
+  RFC 7860.
+- Users files for the Web UI and REST hold bcrypt hashes. The older formats
+  are still accepted, with a warning in the log.
+- The Ansible module `arca_firewall_info` refuses `include_secrets: true`
+  without `no_log: true`.
+
+Files, services and output:
+
+- `config.json` is no longer a conffile; see [Packages](#packages).
+- `config.json` and `state.json` have mode 0600 and their directories mode
+  0750. The daemon tightens wider modes at start.
+- `arca-firewall-vpp-ifaces` fails when a line of `vpp-ifaces.conf` is invalid
+  or VPP refuses a command, and refuses a bond mode other than `active` and
+  `passive`.
+- The files `fail-apply` and `fail-restore` are not read, and `--hooks-dir` is
+  ignored.
+- `show security routing` reports a route that VPP refuses as
+  `Routing error: ...` and `arca_firewall_routing_healthy` is 0 while it is
+  refused. 0.50.0 recorded such a route as installed. The daemon creates no
+  VPP table for a routing instance or a multi-WAN link, so VPP refuses the
+  routes into such a table.
+- IKE pre-shared keys and WireGuard keys are masked in
+  `show configuration | display set`, the audit log, the Web UI, REST and the
+  support bundle.

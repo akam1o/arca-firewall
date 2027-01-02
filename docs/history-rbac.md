@@ -181,8 +181,10 @@ set system auth api-token ci revoked
   honoured for 5 minutes after the authentication that produced it and is
   renewed by every authenticated request. An external account whose name
   starts with `token:` is denied.
-- `show configuration | display set` and NETCONF XML round-trip the `auth`
-  configuration; human/API/audit output masks secrets and tokens.
+- Set commands and NETCONF XML express the complete `auth` configuration as
+  input. `show configuration` in every display form, NETCONF `get-config`,
+  the REST and Web output and the audit log mask secrets and tokens, so a
+  configuration with secrets is copied with `arcafwctl backup` and `restore`.
 
 ## gRPC API
 

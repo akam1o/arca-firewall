@@ -163,12 +163,14 @@ Plan a maintenance window. For an active/standby pair, see
    arcafwctl --version
    sudo arcafwctl show system status
    sudo arcafwctl backup /root/backup-before-upgrade.json
+   sudo arcafwctl save /root/config.set
    sudo tar -C / -czf /root/files-before-upgrade.tar.gz \
      etc/arca-firewall var/lib/arca-firewall etc/vpp/startup.conf
    ```
 
    Keep the package of the installed version as well; you need it to roll
-   back.
+   back. When the installed version is 0.50.0 or earlier, also work through
+   [Upgrading from 0.50.0 or earlier](#upgrading-from-0500-or-earlier) now.
 
 3. Verify the new package as described in the
    [installation guide](install.md#verify-the-release).
@@ -180,9 +182,15 @@ Plan a maintenance window. For an active/standby pair, see
      -i arca-firewall_<version>-1.debian<major>_amd64.deb
    ```
 
+   `/etc/arca-firewall/vpp-ifaces.conf` is the only configuration file that
+   `dpkg` manages, and the options above keep your version of it.
    `sudo apt install ./arca-firewall_<version>-1.debian<major>_amd64.deb`
-   does the same and asks what to do if a configuration file differs from the
-   packaged one; answer that you keep the installed version.
+   does the same and may ask what to do with `vpp-ifaces.conf`; answer that
+   you keep the installed version. `/etc/arca-firewall/config.json` is not
+   part of the package: the installation script creates it only when it is
+   missing and never replaces it. The script sets `/etc/arca-firewall` to
+   mode 0750 and `config.json` to mode 0600, and restarts `arca-firewalld`
+   when it is running.
 
 5. Restart VPP. The interface service and the daemon restart with it:
 
@@ -202,11 +210,155 @@ Plan a maintenance window. For an active/standby pair, see
    ```
 
    The last command compares the configuration with the set commands saved
-   before the upgrade and prints nothing when they are identical. Then pass
-   traffic and check `show security flow session`.
+   before the upgrade and prints nothing when they are identical. After an
+   upgrade from 0.50.0 it prints the lines with IKE pre-shared keys and
+   WireGuard keys, because the newer release masks them. Then pass traffic
+   and check `show security flow session`.
 
 Until VPP is restarted, the old plugin keeps running with the new daemon.
 That combination is not supported.
+
+### Upgrading from 0.50.0 or earlier
+
+Releases after 0.50.0 change defaults and refuse settings that 0.50.0
+accepted. Work through this list before you install the package. A stored
+configuration still loads in every case below; the items say where a service
+stays down, a login fails or the next `commit` is refused until you act. This
+upgrade has not been run in the lab for the current tree (`NOT_RUN`).
+
+Management interfaces:
+
+- **gRPC and gNMI** are disabled unless an address is configured. 0.50.0
+  listened on `127.0.0.1:9444` (gRPC) and `127.0.0.1:9339` (gNMI) by default.
+  To keep them, set `ARCA_GRPC_ADDR` and `ARCA_GNMI_ADDR` in
+  `/etc/arca-firewall/web.env`. An address that is not a loopback address also
+  needs `ARCA_GRPC_TLS_CERT` and `ARCA_GRPC_TLS_KEY` (`ARCA_GNMI_TLS_CERT` and
+  `ARCA_GNMI_TLS_KEY`); without them the daemon does not start.
+- Every gRPC and gNMI request needs `authorization: Bearer <api token>` or
+  `authorization: Basic` credentials of a RADIUS or TACACS+ user. The `user`
+  request field and the `x-arca-user` metadata are ignored, and a
+  configuration change needs a role that permits it. Create an API token for
+  each client (`set system auth api-token <name> token <secret> role <role>`)
+  and configure it in the client. See [history and RBAC](history-rbac.md) and
+  [gNMI](gnmi.md).
+- **Web UI and REST users file**: entries are bcrypt hashes. Create each line
+  with `htpasswd -nBC 12 <user>`. Entries in the older formats still log in,
+  and the daemon logs a warning for each at start; replace them. A bcrypt
+  cost above 16 makes the daemon reject the file.
+- A REST token with only the `read` scope gets `403` for every request other
+  than `GET`. Give automation that changes configuration a token with the
+  scopes it needs.
+- **NETCONF**: a key in `netconf_authorized_keys` without `principals` logs in
+  only as the user `netconf`, and so does the shared password. Put
+  `principals="<user>[,<user>...]"` in front of each key that logs in under
+  another name. Lines with `from=`, `command=`, `environment=`,
+  `expiry-time=` or `cert-authority` are ignored; remove the option or the
+  key cannot log in. See [NETCONF](netconf.md).
+- **CLI socket**: a local account other than root is recorded and authorized
+  under its own account name, whatever `--user` says. Run scripts that name
+  another author as root.
+- The files `fail-apply` and `fail-restore` are no longer read, and
+  `--hooks-dir` is accepted and ignored. Remove the flag from your own unit
+  files.
+
+High availability:
+
+- `ARCA_HA_TOKEN` is mandatory on both nodes and `ARCA_WITNESS_TOKEN` on every
+  witness, with the same value. With an empty value or the example value, a
+  daemon with `ARCA_HA_ENABLED=1` and the witness do not start, and the node
+  stays fenced.
+- A listener or URL that is not on a loopback address needs TLS:
+  `ARCA_HA_TLS_CERT`, `ARCA_HA_TLS_KEY` and `ARCA_HA_TLS_CA` with `https://`
+  peer and witness URLs on the nodes, `ARCA_WITNESS_TLS_CERT` and
+  `ARCA_WITNESS_TLS_KEY` on the witnesses. `ARCA_HA_INSECURE_PLAINTEXT=1` and
+  `ARCA_WITNESS_INSECURE_PLAINTEXT=1` allow HTTP instead and are insecure.
+- The packaged witness unit listens on `127.0.0.1:9500` unless
+  `ARCA_WITNESS_LISTEN` in `/etc/arca-firewall/witness.env` names another
+  address. 0.50.0 listened on every address.
+- Edit `ha.env` on both nodes and `witness.env` on every witness before you
+  install the package. A running daemon or witness reads its file only when
+  it starts.
+- 0.50.0 speaks only HTTP between the nodes and to the witnesses, so a pair
+  cannot move to TLS one node at a time. Either upgrade both nodes and the
+  witnesses in one maintenance window with TLS configured, or upgrade node by
+  node with the two `INSECURE_PLAINTEXT` settings and move to TLS afterwards
+  as described under [TLS](ha.md#tls).
+- Upgrade the standby node first, as in the rolling upgrade procedure in
+  [high availability](ha.md). A node that runs 0.50.0 without a token sends
+  none, so the upgraded standby refuses its syncs until the other node is
+  upgraded.
+- After a rollback to 0.50.0, delete `/var/lib/arca-firewall/ha-sync.json` on
+  both nodes; stop the daemon first on a node that still runs the newer
+  release. 0.50.0 sends no configuration sequence, and a node that has
+  recorded one refuses its syncs.
+
+Authentication servers and SNMP:
+
+- **RADIUS and TACACS+**: every server needs a `secret`. A stored server
+  without one still loads, but logins through it fail and every further
+  `commit` is refused until the secret is set or the server is deleted. Check
+  with `show configuration | display set | match "radius|tacacs"` before the
+  upgrade.
+- A RADIUS server must send Message-Authenticator in its replies. Replies
+  without it are rejected and there is no setting to relax this.
+- A TACACS+ server must obfuscate its replies with the shared secret. A reply
+  marked as unobfuscated is rejected.
+- **OIDC**: a provider needs `client-id`, `issuer` and `jwks-url` must be
+  `https` (loopback hosts excepted), and a token without `exp` is rejected.
+  Complete the provider before the upgrade.
+- **SNMPv3** with `auth-protocol SHA-256` uses the 24-octet tag of RFC 7860.
+  Select SHA-256 with the 192-bit tag in the manager (net-snmp `-a SHA-256`,
+  net-snmp 5.8 or later). A manager that sends a 16-octet tag no longer
+  authenticates.
+
+Files and packaging:
+
+- The daemon keeps `config.json` and `state.json` at mode 0600 and their
+  directories at mode 0750, and tightens wider modes at start with a log
+  line. Accounts other than root that read these files lose access; use
+  `arcafwctl` instead.
+- `arca-firewall-vpp-ifaces` fails when a line of `vpp-ifaces.conf` is invalid
+  or VPP refuses a command, and it refuses a bond mode other than `active`
+  and `passive`. An invalid line means that nothing is applied. The daemon
+  still starts after a failure, so check
+  `systemctl is-active arca-firewall-vpp-ifaces` after the upgrade.
+- The Ansible module `arca_firewall_info` refuses `include_secrets: true`
+  unless the task also sets `no_log: true`.
+
+Data plane:
+
+- **Source NAT** without a port range translates the source port into
+  1024-65535. 0.50.0 kept the source port. Configure `port-range` where a
+  peer expects a particular range.
+- **Inline IPS**: a new configuration drops traffic when inspection fails. A
+  configuration stored by 0.50.0 keeps `failure-policy pass`; set
+  `failure-policy drop` to fail closed.
+- **Screens**: `commit` refuses every screen option that the plugin does not
+  enforce. `show security screen` marks such stored options
+  `(not enforced)`; delete them before the next change. The options that stay
+  are listed in [CLI](cli.md).
+- **IPsec**: `commit` refuses `perfect-forward-secrecy`, a second proposal in
+  a policy and an IKE `lifetime-seconds` other than 28800. Delete them. The
+  `lifetime-seconds` of an IPsec proposal now takes effect: the initiator
+  rekeys the ESP SA when it expires.
+- **Bonds**: `lacp on` creates a static bond without LACP, and `passive`
+  only answers LACP. 0.50.0 negotiated LACP actively in every mode. Make the
+  peer match, or set `active`.
+- **FRR and Suricata commands**: `routing frr reload-command` and the
+  Suricata `verdict-command` must be root-owned regular files that group and
+  others cannot write, not symbolic links. Otherwise `commit` is refused.
+- **Output files**: `routing frr config-file` must be a file directly in
+  `/etc/frr`, and the flow trace file a file directly in
+  `/var/log/arca-firewall`. A stored path elsewhere still loads with a
+  warning at start, and the next `commit` is refused until it is corrected.
+- **Routes that VPP refuses** are reported: `show security routing` prints
+  `Routing error: ...` and `arca_firewall_routing_healthy` is 0. 0.50.0
+  recorded them as installed. The daemon creates no VPP table for a routing
+  instance or a multi-WAN link, so VPP refuses the routes into such a table
+  and an alert on this metric fires.
+- **Keys**: `show configuration | display set`, the audit log, the Web UI,
+  REST and the support bundle mask IKE pre-shared keys and WireGuard keys.
+  Use `arcafwctl backup` for a copy that can be restored.
 
 ## Rollback to the previous release
 
@@ -278,6 +430,11 @@ guarantees.
 | `systemctl restart arca-firewalld` until `show system status` answers | 1,054 ms | 1,030 ms |
 | `systemctl restart vpp` until services and plugin answer | 1,306 ms | 1,294 ms |
 | Downgrade to 0.48.0, configuration file unchanged, services active | Pass | Pass |
+
+The gate fails when the daemon restart takes longer than 2,500 ms or the VPP
+restart longer than 3,000 ms; the limits are in `scripts/release-gate.json`.
+The numbers above were measured before these limits existed, and no lab run
+has been judged against them yet.
 
 Other upgrade paths, upgrades of HA pairs, and the expiry of `commit
 confirmed` on a live system are not part of the gate. Throughput measurements

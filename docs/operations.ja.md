@@ -118,11 +118,12 @@ arca-fw# commit
    arcafwctl --version
    sudo arcafwctl show system status
    sudo arcafwctl backup /root/backup-before-upgrade.json
+   sudo arcafwctl save /root/config.set
    sudo tar -C / -czf /root/files-before-upgrade.tar.gz \
      etc/arca-firewall var/lib/arca-firewall etc/vpp/startup.conf
    ```
 
-   導入済みのバージョンのパッケージも残しておきます。切り戻しに必要です。
+   導入済みのバージョンのパッケージも残しておきます。切り戻しに必要です。導入済みのバージョンが 0.50.0 以前の場合は、この時点で [0.50.0 以前からの更新](#0500-以前からの更新)の各項目も確認します。
 
 3. [導入ガイド](install.ja.md#リリースの検証)に従って、新しいパッケージを検証します。
 
@@ -133,7 +134,7 @@ arca-fw# commit
      -i arca-firewall_<version>-1.debian<major>_amd64.deb
    ```
 
-   `sudo apt install ./arca-firewall_<version>-1.debian<major>_amd64.deb` でも導入できます。この場合、設定ファイルがパッケージのものと異なると、どちらを使うかを尋ねられます。導入済みのファイルを残すほうを選んでください。
+   `dpkg` が管理する設定ファイルは `/etc/arca-firewall/vpp-ifaces.conf` だけです。上記のオプションを付けると、ホスト上の内容が保持されます。`sudo apt install ./arca-firewall_<version>-1.debian<major>_amd64.deb` でも導入できます。この場合、`vpp-ifaces.conf` の扱いを尋ねられることがあります。導入済みのファイルを残すほうを選んでください。`/etc/arca-firewall/config.json` はパッケージに含まれません。導入スクリプトは、このファイルが存在しないときだけ作成し、既存のファイルを置き換えることはありません。導入スクリプトは、`/etc/arca-firewall` のモードを 0750 に、`config.json` のモードを 0600 に設定し、`arca-firewalld` が動作中であれば再起動します。
 
 5. VPP を再起動します。インターフェース設定のサービスとデーモンも、あわせて再起動されます。
 
@@ -152,9 +153,59 @@ arca-fw# commit
    sudo arcafwctl save - | diff /root/config.set -
    ```
 
-   最後のコマンドは、更新前に保存した set コマンドと現在の設定を比較します。同じであれば何も表示されません。続けて実際に通信を流し、`show security flow session` を確認します。
+   最後のコマンドは、更新前に保存した set コマンドと現在の設定を比較します。同じであれば何も表示されません。0.50.0 から更新した場合は、IKE の事前共有鍵と WireGuard の鍵を含む行が表示されます。新しいリリースでは、これらの鍵がマスクされるためです。続けて実際に通信を流し、`show security flow session` を確認します。
 
 VPP を再起動するまでは、古いプラグインと新しいデーモンの組み合わせで動作します。この組み合わせはサポートしていません。
+
+### 0.50.0 以前からの更新
+
+0.50.0 より後のリリースでは、既定値が変わり、0.50.0 が受け付けていた設定の一部を拒否します。パッケージを導入する前に、次の各項目を確認してください。以下のどの場合も、保存済みの設定は読み込めます。各項目には、対処するまでサービスが起動しない、ログインに失敗する、次の `commit` が拒否される、といった影響を示しています。この更新は、現在のツリーではラボで実行していません（`NOT_RUN`）。
+
+管理インターフェース:
+
+- **gRPC と gNMI** は、アドレスを設定しないかぎり無効です。0.50.0 は、既定で `127.0.0.1:9444`（gRPC）と `127.0.0.1:9339`（gNMI）で待ち受けていました。使い続ける場合は、`/etc/arca-firewall/web.env` に `ARCA_GRPC_ADDR` と `ARCA_GNMI_ADDR` を設定します。ループバック以外のアドレスには、`ARCA_GRPC_TLS_CERT` と `ARCA_GRPC_TLS_KEY`（gNMI は `ARCA_GNMI_TLS_CERT` と `ARCA_GNMI_TLS_KEY`）も必要です。設定しないと、デーモンは起動しません。
+- gRPC と gNMI のすべての要求に、`authorization: Bearer <api token>`、または RADIUS か TACACS+ のユーザーの `authorization: Basic` 資格情報が必要です。要求の `user` フィールドと `x-arca-user` メタデータは無視されます。設定の変更には、それを許可するロールが必要です。クライアントごとに API トークンを作成し（`set system auth api-token <name> token <secret> role <role>`）、クライアントに設定してください。[履歴と RBAC](history-rbac.ja.md) と [gNMI](gnmi.ja.md) を参照してください。
+- **Web UI と REST のユーザーファイル**: 各行は bcrypt ハッシュです。`htpasswd -nBC 12 <user>` で作成します。古い形式の行でもログインできますが、デーモンは起動時に行ごとに警告を記録します。置き換えてください。bcrypt のコストが 16 を超える行があると、デーモンはファイルを拒否します。
+- `read` スコープだけの REST トークンは、`GET` 以外のすべての要求に対して `403` を受け取ります。設定を変更する自動化には、必要なスコープを持つトークンを使ってください。
+- **NETCONF**: `netconf_authorized_keys` の鍵のうち `principals` がないものは、ユーザー `netconf` としてだけログインできます。共有パスワードも同じです。ほかの名前でログインする鍵には、先頭に `principals="<user>[,<user>...]"` を付けてください。`from=`、`command=`、`environment=`、`expiry-time=`、`cert-authority` を含む行は無視されます。オプションを取り除かないと、その鍵ではログインできません。[NETCONF](netconf.ja.md) を参照してください。
+- **CLI ソケット**: root 以外のローカルアカウントは、`--user` の指定にかかわらず、自身のアカウント名で記録され、認可されます。ほかの実行者名を指定するスクリプトは、root で実行してください。
+- `fail-apply` と `fail-restore` のファイルは読み込まれなくなりました。`--hooks-dir` は受け付けますが、無視されます。独自のユニットファイルからは、このフラグを削除してください。
+
+高可用性:
+
+- `ARCA_HA_TOKEN` は両方のノードで、`ARCA_WITNESS_TOKEN` はすべてのウィットネスで必須です。同じ値を設定します。値が空、または例示の値のままの場合、`ARCA_HA_ENABLED=1` のデーモンとウィットネスは起動せず、ノードはフェンスされたままになります。
+- ループバック以外のアドレスで待ち受ける場合と、ループバック以外を指す URL には、TLS が必要です。ノードには `ARCA_HA_TLS_CERT`、`ARCA_HA_TLS_KEY`、`ARCA_HA_TLS_CA` を設定し、ピアとウィットネスの URL を `https://` にします。ウィットネスには `ARCA_WITNESS_TLS_CERT` と `ARCA_WITNESS_TLS_KEY` を設定します。`ARCA_HA_INSECURE_PLAINTEXT=1` と `ARCA_WITNESS_INSECURE_PLAINTEXT=1` を設定すると HTTP のまま使えますが、安全ではありません。
+- パッケージのウィットネスのユニットは、`/etc/arca-firewall/witness.env` の `ARCA_WITNESS_LISTEN` で別のアドレスを指定しないかぎり、`127.0.0.1:9500` で待ち受けます。0.50.0 は、すべてのアドレスで待ち受けていました。
+- パッケージを導入する前に、両方のノードの `ha.env` と、すべてのウィットネスの `witness.env` を編集します。動作中のデーモンとウィットネスがファイルを読むのは、起動時だけです。
+- 0.50.0 は、ノード間とウィットネスへの通信に HTTP だけを使います。そのため、1 ノードずつ TLS に移行することはできません。TLS を設定したうえで、両方のノードとウィットネスを 1 回の作業時間帯で更新するか、2 つの `INSECURE_PLAINTEXT` を設定して 1 ノードずつ更新し、その後で [TLS](ha.ja.md#tls) の説明に従って TLS に移行します。
+- [高可用性](ha.ja.md)のローリング更新手順のとおり、スタンバイのノードから更新します。トークンを設定していない 0.50.0 のノードはトークンを送らないので、更新済みのスタンバイは、もう一方のノードを更新するまで同期を拒否します。
+- 0.50.0 に切り戻した後は、両方のノードで `/var/lib/arca-firewall/ha-sync.json` を削除します。新しいリリースで動作しているノードでは、先にデーモンを停止してください。0.50.0 は設定シーケンスを送らないので、シーケンスを記録しているノードは、その同期を拒否します。
+
+認証サーバーと SNMP:
+
+- **RADIUS と TACACS+**: すべてのサーバーに `secret` が必要です。`secret` のないサーバーを含む保存済みの設定は読み込めますが、そのサーバーを使うログインは失敗し、`secret` を設定するかサーバーを削除するまで、以降の `commit` はすべて拒否されます。更新前に `show configuration | display set | match "radius|tacacs"` で確認してください。
+- RADIUS サーバーは、応答に Message-Authenticator を付ける必要があります。付いていない応答は拒否され、これを緩める設定はありません。
+- TACACS+ サーバーは、共有鍵で応答を難読化する必要があります。難読化なしと示された応答は拒否されます。
+- **OIDC**: プロバイダーには `client-id` が必要です。`issuer` と `jwks-url` は `https` でなければなりません（ループバックのホストを除きます）。`exp` のないトークンは拒否されます。更新前に、プロバイダーの設定を補ってください。
+- **SNMPv3** の `auth-protocol SHA-256` は、RFC 7860 の 24 オクテットのタグを使います。マネージャー側では、192 ビットのタグを使う SHA-256 を選択してください（net-snmp では `-a SHA-256`。net-snmp 5.8 以降）。16 オクテットのタグを送るマネージャーは、認証に失敗するようになります。
+
+ファイルとパッケージ:
+
+- デーモンは、`config.json` と `state.json` のモードを 0600 に、それらのディレクトリのモードを 0750 に保ちます。これより広いモードは、起動時にログを残して狭めます。root 以外のアカウントでこれらのファイルを読んでいる場合は、読めなくなります。代わりに `arcafwctl` を使ってください。
+- `arca-firewall-vpp-ifaces` は、`vpp-ifaces.conf` に不正な行がある場合と、VPP がコマンドを拒否した場合に失敗します。bond のモードは `active` と `passive` 以外を拒否します。不正な行が 1 つでもあると、何も反映されません。失敗してもデーモンは起動するので、更新後に `systemctl is-active arca-firewall-vpp-ifaces` で確認してください。
+- Ansible モジュール `arca_firewall_info` は、タスクに `no_log: true` も設定しないかぎり、`include_secrets: true` を拒否します。
+
+データプレーン:
+
+- **送信元 NAT**: ポート範囲を指定していない場合、送信元ポートを 1024-65535 の範囲に変換します。0.50.0 は送信元ポートを保持していました。通信相手が特定の範囲を前提とする場合は、`port-range` を設定してください。
+- **インライン IPS**: 新しく作る設定では、検査に失敗した通信を破棄します。0.50.0 が保存した設定では `failure-policy pass` が維持されます。検査の失敗時に破棄するには、`failure-policy drop` を設定してください。
+- **スクリーン**: `commit` は、プラグインが適用しないスクリーンのオプションをすべて拒否します。`show security screen` は、保存済みのそのようなオプションに `(not enforced)` と表示します。次の変更までに削除してください。使い続けられるオプションは [CLI](cli.ja.md) に挙げています。
+- **IPsec**: `commit` は、`perfect-forward-secrecy`、ポリシーの 2 つ目のプロポーザル、28800 以外の IKE の `lifetime-seconds` を拒否します。削除してください。IPsec プロポーザルの `lifetime-seconds` は実際に適用されるようになりました。期限が来ると、イニシエーター側が ESP SA を鍵更新します。
+- **bond**: `lacp on` は、LACP を使わない静的な bond を作成します。`passive` は LACP に応答するだけです。0.50.0 は、どのモードでも LACP を能動的にネゴシエートしていました。対向装置の設定を合わせるか、`active` を設定してください。
+- **FRR と Suricata のコマンド**: `routing frr reload-command` と Suricata の `verdict-command` は、root が所有し、グループとその他のユーザーが書き込めない通常ファイルでなければなりません。シンボリックリンクは使えません。条件を満たさないと、`commit` は拒否されます。
+- **出力ファイル**: `routing frr config-file` は `/etc/frr` の直下のファイル、フロートレースのファイルは `/var/log/arca-firewall` の直下のファイルでなければなりません。ほかの場所を指す保存済みの設定は読み込めますが、起動時に警告が記録され、修正するまで次の `commit` は拒否されます。
+- **VPP が拒否した経路**を報告するようになりました。`show security routing` に `Routing error: ...` と表示され、`arca_firewall_routing_healthy` は 0 になります。0.50.0 は、導入済みとして記録していました。デーモンは、ルーティングインスタンスとマルチ WAN の回線に対応する VPP のテーブルを作成しません。そのため、VPP はそれらのテーブルへの経路を拒否し、このメトリクスを監視するアラートが発報します。
+- **鍵**: `show configuration | display set`、監査ログ、Web UI、REST、サポートバンドルでは、IKE の事前共有鍵と WireGuard の鍵がマスクされます。復元できる複製が必要な場合は、`arcafwctl backup` を使ってください。
 
 ## 前のリリースへの切り戻し
 
@@ -215,5 +266,7 @@ sudo systemctl start arca-firewalld
 | `systemctl restart arca-firewalld` から `show system status` が応答するまで | 1,054 ms | 1,030 ms |
 | `systemctl restart vpp` からサービスとプラグインが応答するまで | 1,306 ms | 1,294 ms |
 | 0.48.0 への切り戻し。設定ファイルに変化がなく、サービスが動作中であること | 合格 | 合格 |
+
+デーモンの再起動に 2,500 ms、VPP の再起動に 3,000 ms を超える時間がかかると、判定試験は不合格になります。上限は `scripts/release-gate.json` で定めています。上表の値はこの上限を定める前に測定したもので、上限に照らして判定したラボの実行はまだありません。
 
 これ以外の更新経路、HA 構成での更新、実機での `commit confirmed` の期限切れは、判定試験に含まれません。スループットの測定値は[性能](performance.ja.md)にあります。
