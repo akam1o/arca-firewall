@@ -1,12 +1,161 @@
-# NAT pools, twice NAT and hairpin NAT (v0.20)
+# NAT: source, destination and static NAT, rule-sets, pools, twice NAT and hairpin NAT
 
 English | [日本語](nat.ja.md)
 
-**v0.49.2 (Experimental):** [Live checks](vpp-binary-api.md) on Debian 12/13 exercised TCP and UDP DNAT from `198.51.100.40:41004` to `192.0.2.2:41005`. The permit policy matched the translated destination. A separate SNAT rule translated `192.0.1.2` to `192.0.1.9` for port 41006. These checks exclude pools, twice NAT and hairpin NAT.
+The firewall plugin translates IPv4 addresses and ports of routed traffic:
+source NAT, destination NAT, static one-to-one NAT, and the combination of
+source and destination NAT in one rule (twice NAT and hairpin NAT). The
+support status of each feature is defined in the
+[feature matrix](feature-matrix.md):
 
-v0.20 extends IPv4 NAT with named SNAT address pools, combined source and
-destination translation (twice NAT), and hairpin NAT for internal clients
-reaching internal servers through a public address.
+| Feature | Status |
+| --- | --- |
+| IPv4 source NAT and destination NAT | Stable |
+| Static NAT, NAT pools, twice NAT, hairpin NAT | Experimental |
+| IPv6 NAT (NAT66, NAPT66) | Not supported |
+
+NAT64, NPTv6 and CGNAT are described in
+[NAT64, NPTv6 and CGNAT](nat64.md).
+
+## How a packet is translated
+
+The first packet of a flow passes these steps. Later packets and replies use
+the session that the first packet created.
+
+1. Destination translation, before the policy lookup. The plugin walks the
+   NAT rules in order and applies the first destination, static, twice or
+   hairpin rule that matches. Only the ingress zone is known at this point.
+2. Route lookup and policy lookup. The policy sees the original source
+   address and the translated destination address and port. Write the policy
+   for the translated destination.
+3. Source translation, after the policy permits the flow. CGNAT rules are
+   checked first. Then the plugin walks the NAT rules in order and applies
+   the first source, static, twice or hairpin rule that matches.
+4. Replies are translated back from the session.
+
+- All NAT rules form one ordered list. `show security nat` prints it in
+  evaluation order. The rules of a rule-set stay together, in the order in
+  which you created them. A new rule-set or named rule goes to the end of the
+  list. There is no `insert` command for NAT rules: to move a rule, delete it
+  and enter it again.
+- NAT handles TCP, UDP and ICMP. For ICMP only the addresses are translated;
+  the identifier is not changed.
+- A rule cannot use `protocol icmpv6` or `protocol esp`.
+- NAT applies to routed traffic between two zones. It does not apply to
+  bridged traffic or to traffic for the firewall itself (`local` cannot be a
+  NAT zone).
+- A commit that removes a rule closes the sessions that used it. A commit
+  that changes its match, its translation, its pool addresses or its port
+  range does the same. `show system events` shows the close reason
+  `nat-removed` or `nat-changed`.
+
+## Source NAT
+
+```
+set security nat pool web-pool address 198.51.100.1
+set security nat source rule-set internet from zone trust
+set security nat source rule-set internet to zone untrust
+set security nat source rule-set internet rule host match source-address 192.0.2.10/32 protocol tcp destination-port 443
+set security nat source rule-set internet rule host then source-nat address 198.51.100.9
+set security nat source rule-set internet rule lan match source-address 192.0.2.0/24
+set security nat source rule-set internet rule lan then source-nat pool web-pool
+```
+
+Syntax:
+
+```
+set security nat source rule-set <name> from zone <zone>
+set security nat source rule-set <name> to zone <zone>
+set security nat source rule-set <name> rule <rule> match <condition> ...
+set security nat source rule-set <name> rule <rule> then source-nat address <ip> [port-range <start>-<end>]
+set security nat source rule-set <name> rule <rule> then source-nat pool <pool> [port-range <start>-<end>]
+```
+
+| `match` condition | Meaning |
+| --- | --- |
+| `source-address <cidr\|name>` | Source IPv4 address, prefix or address-book name |
+| `destination-address <cidr\|name>` | Destination IPv4 address, prefix or address-book name |
+| `source-address-book <name>`, `destination-address-book <name>` | Address book, named explicitly |
+| `protocol <tcp\|udp\|icmp\|any>` | Protocol. The default is `any`. `tcp` and `udp` need `destination-port` |
+| `destination-port <port>` | Destination port, 1-65535 |
+| `application <name>` | An application or application-set, instead of `protocol` and `destination-port` |
+
+- A rule matches when the flow enters through `from zone`, leaves through
+  `to zone` and meets every condition. A rule without conditions matches
+  every flow between the two zones.
+- `from zone` is required. When `to zone` is missing and the configuration
+  has exactly one other zone, that zone is used.
+- `source-nat address` takes one IPv4 address. `source-nat pool` takes a
+  [NAT pool](#nat-pools). `source-nat interface` is not supported.
+- TCP and UDP source ports are always translated; see
+  [Source port translation](#source-port-translation).
+- Put the narrower rule first. In the example, `host` must come before `lan`,
+  because `lan` also matches `192.0.2.10`.
+- The firewall does not answer ARP for a translated address (there is no
+  proxy ARP). Route the address to the firewall on the neighbouring router,
+  or use an address that the firewall owns.
+
+## Destination NAT
+
+```
+set security nat destination rule-set inbound from zone untrust
+set security nat destination rule-set inbound to zone trust
+set security nat destination rule-set inbound rule web match destination-address 198.51.100.10 protocol tcp destination-port 443
+set security nat destination rule-set inbound rule web then destination-nat address 192.0.2.20 port 8443
+set security policies from-zone untrust to-zone trust policy allow-web match protocol tcp destination-port 8443 destination-address 192.0.2.20
+set security policies from-zone untrust to-zone trust policy allow-web then permit
+```
+
+Syntax:
+
+```
+set security nat destination rule-set <name> from zone <zone>
+set security nat destination rule-set <name> to zone <zone>
+set security nat destination rule-set <name> rule <rule> match <condition> ...
+set security nat destination rule-set <name> rule <rule> then destination-nat address <ip> [port <port>]
+set security nat destination rule-set <name> rule <rule> then destination-nat pool <pool> [port <port>]
+```
+
+- The `match` conditions are those of [source NAT](#source-nat). They are
+  compared with the packet before translation.
+- A destination rule matches on the ingress zone only. `to zone` must name a
+  zone, but it is not compared with the zone that the packet leaves through.
+- Without `port`, the destination port is not changed.
+- `destination-nat pool` uses the first address of the pool. The other
+  addresses and the pool's port range are not used.
+- The policy must permit the translated destination address and port, as in
+  the example.
+
+## Static NAT
+
+```
+set security nat static rule-set servers from zone untrust
+set security nat static rule-set servers to zone trust
+set security nat static rule-set servers rule mail match destination-address 203.0.113.10
+set security nat static rule-set servers rule mail then static-nat prefix 192.0.2.40
+```
+
+Syntax:
+
+```
+set security nat static rule-set <name> from zone <zone>
+set security nat static rule-set <name> to zone <zone>
+set security nat static rule-set <name> rule <rule> match destination-address <external-ip>
+set security nat static rule-set <name> rule <rule> then static-nat prefix <internal-ip>
+```
+
+- A static rule maps one external IPv4 address to one internal IPv4 address
+  in both directions. `from zone` is the external zone and `to zone` is the
+  internal zone.
+- A flow that enters through the external zone for the external address gets
+  the internal address as its destination. A flow from the internal address
+  that goes from the internal zone to the external zone gets the external
+  address as its source.
+- Ports are not translated.
+- Both addresses are single addresses. `static-nat prefix` accepts a `/32`
+  suffix and removes it; other prefix lengths are rejected.
+- `destination-address` is the only `match` condition. A static rule cannot
+  be limited to a protocol or a port.
 
 ## NAT pools
 
@@ -14,35 +163,84 @@ reaching internal servers through a public address.
 set security nat pool web-pool address 198.51.100.1
 set security nat pool web-pool address 198.51.100.2
 set security nat pool web-pool port-range 40000-40100
-set security nat snat snat-pool from-zone trust to-zone untrust protocol tcp destination-port 443 translate source-pool web-pool
 delete security nat pool web-pool address 198.51.100.2
-delete security nat pool web-pool
 ```
 
-- A pool contains up to 16 IPv4 addresses and an optional default port range.
-- An SNAT rule uses `translate source-pool <name>` instead of `translate source
-  <ip>`. A rule `port-range` overrides the pool default range.
-- New sessions select the first pool address that has a free translated port.
-  When all pool addresses/ports are exhausted, the new flow is dropped and the
-  NAT translation failure counter is incremented; existing sessions are
-  preserved.
-- `show security nat` displays `pool:<name>` for pool translations and
-  `show security nat` / Prometheus report NAT translation failures.
+Syntax: `set security nat pool <name> address <ip>` and
+`set security nat pool <name> port-range <start>-<end>`.
+
+- A pool holds 1 to 16 single IPv4 addresses and an optional port range.
+  Ranges and prefixes are not accepted as pool addresses.
+- The addresses are kept in text order, not in the order of entry and not in
+  numeric order: `198.51.100.10` comes before `198.51.100.9`.
+- Source NAT tries the addresses in that order and uses the first one that
+  has a free port in the range. For ICMP it always uses the first address.
+- Destination NAT uses the first address only.
+- Source and destination rules share one set of pool names.
+  `set security nat source pool ...` and
+  `set security nat destination pool ...` are accepted and create the same
+  pool as `set security nat pool ...`.
+- `delete security nat pool <name> address <ip>` removes one address.
+  Removing the last address removes the pool.
+  `delete security nat pool <name>` removes the pool. A commit fails while a
+  rule still refers to a pool that does not exist.
 
 ## Source port translation
 
-Source NAT (`snat`, `twice`, `hairpin` and `source` rule-set rules) shares one
-translated address between many flows, so it always translates the source
-port. The port is taken from the first range that is configured:
+Source NAT shares one translated address between many flows, so it always
+translates the TCP or UDP source port. This applies to rules of a `source`
+rule-set and to `snat`, `twice` and `hairpin` rules. The port is taken from
+the first range that is configured:
 
 1. the rule's `port-range`;
 2. for a pool rule, the pool's `port-range`;
 3. otherwise 1024-65535.
 
-The original source port is therefore not preserved, including when no
-`port-range` is configured. `show security nat` prints the range in effect
-(for example `source 198.51.100.1:1024-65535`). Static NAT maps addresses one
-to one and does not translate ports.
+- The original source port is not preserved, also when no `port-range` is
+  configured. `show security nat` prints the range in effect, for example
+  `source 198.51.100.1:1024-65535`.
+- A port of a translated address is used by one session at a time for each
+  protocol, whatever the destination. One address with the default range
+  carries at most 64512 TCP sessions and 64512 UDP sessions.
+- When no port is free, the new flow is dropped and counted as a NAT
+  translation failure. Existing sessions are not affected. With a pool, this
+  happens when every address of the pool is full.
+- Static NAT and destination NAT do not change the source port.
+
+## Named rules
+
+Source, destination and static NAT can also be written as one statement per
+rule. Twice NAT and hairpin NAT exist in this form only.
+
+```
+set security nat snat out-web from-zone trust to-zone untrust protocol tcp destination-port 443 translate source 198.51.100.1
+set security nat snat out-pool from-zone trust to-zone untrust protocol udp destination-port 53 translate source-pool web-pool port-range 50000-50999
+set security nat dnat in-api from-zone untrust to-zone trust protocol tcp destination-port 443 destination-address 198.51.100.11 translate destination 192.0.2.21 translate-port 8443
+set security nat static dns internal-zone trust external-zone untrust internal-address 192.0.2.53 external-address 203.0.113.53
+```
+
+| Statement | Fields |
+| --- | --- |
+| `set security nat snat <name>` | `from-zone`, `to-zone`, match fields, `translate source <ip>` or `translate source-pool <pool>`, optional `port-range <start>-<end>` |
+| `set security nat dnat <name>` | `from-zone`, `to-zone`, match fields, `translate destination <ip>`, optional `translate-port <port>` |
+| `set security nat static <name>` | `internal-zone`, `external-zone`, `internal-address`, `external-address` |
+| `set security nat twice <name>`, `set security nat hairpin <name>` | `from-zone`, `to-zone`, match fields, `translate source <ip>`, `translate destination <ip>`, optional `translate-port <port>` and `port-range <start>-<end>` |
+
+- The match fields are `source-address`, `destination-address`,
+  `source-address-book`, `destination-address-book`, `protocol`,
+  `destination-port` and `application`, with the meaning given under
+  [Source NAT](#source-nat).
+- A named rule behaves like the rule-set rule of the same kind. Named rules
+  and rule-sets are stored as entered; one form is not converted into the
+  other. A named `dnat` rule cannot use a pool.
+- Entering a statement with an existing name changes the given fields of
+  that rule.
+- `set nat ...` without `security` is accepted as an alias.
+- `show configuration | display set` lists rule-sets before named rules. A
+  configuration that is loaded from this output evaluates the rule-set rules
+  first, whatever the order was before.
+- `delete security nat <snat|dnat|static|twice|hairpin> <name>` removes a
+  named rule.
 
 ## Twice NAT
 
@@ -50,15 +248,16 @@ to one and does not translate ports.
 set security nat twice twice-web from-zone trust to-zone untrust protocol tcp destination-port 8080 destination-address 203.0.113.10 translate source 192.0.2.1 translate destination 10.0.0.20 translate-port 80
 ```
 
-- A `twice` rule matches original source/destination and translates both the
-  destination (before policy evaluation, like DNAT) and the source (after
-  policy permits, like SNAT).
-- Policy lookup sees the original source and the translated destination/port.
-- Reverse packets are translated back using the same session entry, providing
-  bidirectional translation.
-- The destination translation port is `translate-port` (or unchanged if not
-  set); the translated source port is taken from the rule's `port-range`, or
-  from 1024-65535 when none is configured.
+- A `twice` rule matches the original source and destination. It translates
+  the destination before the policy lookup, like destination NAT, and the
+  source after the policy permits the flow, like source NAT.
+- The policy sees the original source and the translated destination and
+  port.
+- Without `translate-port`, the destination port is not changed. The source
+  port is taken from the rule's `port-range`, or from 1024-65535.
+- The source translation uses one address. A pool is not accepted.
+- The destination part matches on the ingress zone only. The source part is
+  applied only when the flow also leaves through `to-zone`.
 
 ## Hairpin NAT
 
@@ -68,75 +267,141 @@ set security policies from-zone trust to-zone trust policy allow-hairpin match p
 set security policies from-zone trust to-zone trust policy allow-hairpin then permit
 ```
 
-- `hairpin` uses the same bidirectional translation behavior as `twice`; it is
-  typically used when the source and destination zones are the same (for
-  example trust-to-trust) and an internal client connects to the firewall's
-  external/public address.
-- The packet is destination-translated before policy evaluation and
-  source-translated after policy permit, so the internal server's reply returns
-  through the firewall and is translated back for the client.
-- Routing/neighbor resolution to the translated internal address must be
-  configured on the firewall (for example a route via the internal interface
-  and, on VPP, the corresponding adjacency/neighbor entry).
+- Use a `hairpin` rule when an internal client reaches an internal server
+  through the server's public address, so that both are in the same zone.
+- A `hairpin` rule is processed exactly like a `twice` rule. The
+  configuration does not check that `from-zone` and `to-zone` are equal.
+- The source translation makes the server answer to the firewall, which
+  translates the reply back for the client.
+- A policy from the zone to itself must permit the translated destination,
+  as in the example.
+- The plugin translates; it does not route. The firewall needs a route and a
+  neighbour entry for the translated internal address.
 
-## Packet tracing and display
-
-- `show security packet-trace` / `show security flow trace` predict
-  `snat-pool`, `twice` and `hairpin` translations alongside policy decisions.
-- `show configuration | display set` round-trips pools and all NAT rule kinds.
-
-## NAT rule sets (v0.27.1)
-
-NAT rules can also be grouped into ordered rule-sets under
-`security nat source`, `destination` and `static`:
+## Deleting rule-set configuration
 
 ```
-set security nat source pool web-pool address 198.51.100.1
-set security nat source rule-set rs1 from zone trust
-set security nat source rule-set rs1 to zone untrust
-set security nat source rule-set rs1 rule broad match source-address 192.0.2.0/24 protocol tcp destination-port 443
-set security nat source rule-set rs1 rule broad then source-nat pool web-pool
-set security nat source rule-set rs1 rule narrow match source-address 192.0.2.10/32 protocol tcp destination-port 443
-set security nat source rule-set rs1 rule narrow then source-nat address 198.51.100.9
-
-set security nat destination pool in-pool address 192.0.2.20
-set security nat destination rule-set ds1 from zone untrust
-set security nat destination rule-set ds1 to zone trust
-set security nat destination rule-set ds1 rule first match destination-address 198.51.100.10 destination-port 443
-set security nat destination rule-set ds1 rule first then destination-nat pool in-pool
-
-set security nat static rule-set ss1 from zone untrust
-set security nat static rule-set ss1 to zone trust
-set security nat static rule-set ss1 rule first match destination-address 203.0.113.10
-set security nat static rule-set ss1 rule first then static-nat prefix 192.0.2.40
+delete security nat source rule-set internet rule lan match source-address
+delete security nat source rule-set internet rule lan then
+delete security nat source rule-set internet rule lan
+delete security nat source rule-set internet to zone untrust
+delete security nat source rule-set internet
 ```
 
-- `source` rule-set rules use `then source-nat pool <pool>` or
-  `then source-nat address <ip>` (optional `port-range <start>-<end>`; see
-  [Source port translation](#source-port-translation)).
-- `destination` rule-set rules use `then destination-nat pool <pool>` or
-  `then destination-nat address <ip>` (optional `port <port>`). Destination
-  pools reuse the existing `security nat pool` model; the first pool address
-  is used for single-address VPP DNAT translation.
-- `static` rule-set rules match `destination-address <external-ip>` and use
-  `then static-nat prefix <internal-ip>`. The rule-set `from zone` is the
-  external zone and `to zone` is the internal zone; if `to zone` is omitted
-  and only one other zone exists, it is inferred.
-- Rules are evaluated in rule-set order and in rule order within each
-  rule-set. The order is preserved by `show configuration | display set`,
-  `show security packet-trace`, `show security nat` and the VPP plugin
-  configuration. The first matching rule in a rule-set wins.
-- `set security nat source pool ...` and `set security nat destination pool ...`
-  are accepted as aliases for `set security nat pool ...`.
-- `delete security nat <source|destination|static> rule-set <rs> [rule <name> [match ...|then] | from|to zone <zone>]`
-  removes a rule-set, a rule or selected fields.
+- The same forms exist for `destination` and `static` rule-sets.
+- `match` without a field name clears every condition of the rule.
+- Deleting `protocol`, `destination-port` or `application` clears all three
+  and sets the protocol back to `any`.
+- `then` clears the translation. The rule then fails validation until you
+  set a new translation.
+- Deleting a rule-set deletes its rules.
+
+## Show commands
+
+```
+arca-fw> show security nat
+NAT RULE  TYPE    ZONES            MATCH                                      TRANSLATION                       ATTEMPTS
+host      snat    trust->untrust   tcp/443 src 192.0.2.10/32                  source 198.51.100.9:1024-65535    12
+lan       snat    trust->untrust   any src 192.0.2.0/24                       source pool:web-pool:40000-40100  340
+web       dnat    untrust->trust   tcp/443 dst 198.51.100.10                  destination 192.0.2.20:8443       25
+mail      static  untrust<->trust  untrust:203.0.113.10 <-> trust:192.0.2.40  203.0.113.10 <-> 192.0.2.40       3
+NAT translation failures: 0 (conntrack insert_failed)
+```
+
+| Column | Meaning |
+| --- | --- |
+| `TYPE` | `snat`, `dnat`, `static`, `twice` or `hairpin`. Rules of a `source` rule-set show `snat`, rules of a `destination` rule-set show `dnat` |
+| `ZONES` | `from->to`, or `external<->internal` for static NAT |
+| `MATCH` | Protocol and destination port, or the application, then the address conditions |
+| `TRANSLATION` | The translated address or `pool:<name>`, with the source port range in effect or the destination port |
+| `ATTEMPTS` | New flows that matched the rule. The counter starts again from 0 when the rule changes or VPP restarts |
+
+- The last line is the number of new flows that were dropped because no
+  translation could be allocated. The text in parentheses is a fixed label.
+- `ATTEMPTS` is kept by rule name. Rules with the same name in different
+  rule-sets show the same value, and a rule that matches an application-set
+  shows the count of one member only. Give each rule a name of its own.
+- A twice or hairpin rule counts in `ATTEMPTS` when its destination part
+  matches.
+
+Other commands:
+
+| Command | Shows |
+| --- | --- |
+| `show security flow session` | Live sessions with the translated source and destination |
+| `show security flow trace ...`, `show security packet-trace ...` | The predicted NAT rule and translated addresses for a flow; see [Flow diagnostics](diagnostics.md). The prediction names the first pool address and no source port |
+| `show security flow drop-statistics` | `nat-translation-failures` |
+| `show system alarms` | `nat-ports` at 80% and 95% use of the fullest source port range; see [Data plane health](dataplane-health.md) |
+| `show configuration \| display set` | Pools, rule-sets and named rules as `set` statements |
+
+The daemon reads the failure counter every second and writes
+`NAT translation failure: <n> new failure(s)` to its log when the counter
+has grown. The Prometheus series is
+`arca_firewall_nat_translation_failures_total`.
 
 ## Limitations
 
-- NAT pools are IPv4-only. Destination NAT pools use the first pool address for DNAT translation.
-- Twice/hairpin rules use a single source translation address (not a pool).
-- Hairpin routing and ARP/neighbor setup for the translated internal address are
-  environment responsibilities; the plugin performs translation, not routing.
-- Existing sessions keep their allocated pool address/port until expiry even if
-  the pool is edited; removed NAT rules still invalidate related sessions on
-  config reload.
+- IPv4 only. IPv6 packets are not translated by these rules.
+- The plugin holds 256 NAT entries. A rule uses one entry, or one entry for
+  each member when it matches an application-set. The daemon does not check
+  this limit; the plugin rejects a configuration that exceeds it.
+- No NAT on bridged paths and none for traffic to the firewall itself.
+- There are no application-layer gateways. Addresses inside the payload,
+  such as in FTP or SIP, are not translated.
+- The ICMP identifier is not translated. Two internal hosts that use the same
+  identifier towards the same destination through one translated address
+  cannot be told apart.
+- Pools hold at most 16 addresses. Destination NAT uses the first address of
+  a pool only, without load balancing.
+- Twice and hairpin rules use one source address and exist as named rules
+  only.
+- There is no proxy ARP for translated addresses.
+- NAT rules cannot be reordered with `insert`.
+- With HA, the translated addresses and ports are part of the synchronised
+  session; see [High availability](ha.md).
+
+### Differences from Junos SRX
+
+- `source-nat interface` and `source-nat off` are not supported. Use
+  `source-nat address` or a pool.
+- Source NAT with a single address is written as `then source-nat address
+  <ip>`; SRX needs a pool for this.
+- Pools are defined as `security nat pool <name> address <ip>`, one address
+  per statement, and are shared between source and destination NAT. SRX
+  defines `security nat source pool` and `security nat destination pool`
+  separately and accepts ranges and prefixes.
+- Source NAT always translates the port. There is no `port no-translation`,
+  no `address-persistent` and no `overflow-pool`.
+- `match` takes `protocol`, `destination-port` and `application` directly. A
+  rule has one source and one destination condition, not a list.
+- Static NAT maps single addresses. Prefix-to-prefix mapping is not
+  supported.
+- A rule-set has one `from zone` and one `to zone`. `from interface`,
+  `from routing-instance` and their `to` forms are not supported.
+- There is no `proxy-arp` configuration.
+- The named `snat`, `dnat`, `static`, `twice` and `hairpin` statements do not
+  exist on SRX.
+
+## Verification
+
+The levels are defined in the [feature matrix](feature-matrix.md). Nothing
+beyond the Go tests has been run on the current tree: every check against
+VPP below is a past result or `NOT_RUN`.
+
+| Check | Level | Covers |
+| --- | --- | --- |
+| `TestNATRuleSetsOrderingRenderAndTrace`, `TestNATRuleSetStaticInfersToZoneAndRejectsBadPools`, `TestNATPoolsTwiceAndHairpinConfig`, `TestPolicyFirstMatchAndNATTranslationEquivalence` (`internal/config`) | L1 | Parsing, validation, rule order, rendering and the flow prediction for rule-sets, pools, twice and hairpin rules |
+| `TestNATRuleSetAndScreenCompletion` (`internal/cli`), `TestNATRuleSetScreenAndHostInboundXMLRoundTrip` (`internal/netconf`) | L1 | Completion of the rule-set hierarchy and the NETCONF XML round trip |
+| `TestSourceNATWithoutPortRangeTranslatesIntoTheDefaultRange`, `TestStaticAndDestinationNATCarryNoSourcePortRange`, `TestDefaultSourcePortRangeIsNotWrittenIntoTheConfiguration`, `TestNATListingShowsTheEffectiveSourcePortRange` (`internal/dataplane`) | L1 | The source port range that the daemon writes for the plugin and shows in `show security nat` |
+| `TestRenderVPPConfigAddressBookAppSetAndNAT`, `TestRenderVPPConfigNATRuleSetsAndScreens`, `TestRenderNATPoolsTwiceHairpin`, `TestTraceFlowPoolTwiceHairpin` (`internal/dataplane`) | L2 | The NAT lines written for the plugin, for every rule kind |
+| `TestShowSecurityScreenAndNATRuleSets` (`internal/daemon`) | L2 | `show security nat` with a stand-in data plane |
+| `TestVPPNATRulesLive` (`internal/dataplane`), run by `scripts/vpp-api-traffic.sh` in the release gate | L4 | TCP and UDP through VPP: destination NAT from `198.51.100.40:41004` to `192.0.2.2:41005`, with the policy matching the translated destination, and source NAT from `192.0.1.2` to `192.0.1.9`. Passed on v0.50.0, Debian 12 and 13. `NOT_RUN` on the current tree |
+| Release gate entries `ha` and `ips` | L4 | `ha`: source NAT of a UDP session that is synchronised to the standby. `ips`: destination NAT. Passed on v0.50.0. `NOT_RUN` on the current tree |
+
+- The default source port range (1024-65535 when no `port-range` is
+  configured) was introduced after the v0.50.0 run. It has unit tests only
+  and has not been run on VPP.
+- Port exhaustion, the `nat-translation-failures` counter under load and the
+  log message have not been run with traffic.
+- Static NAT, pools, twice NAT and hairpin NAT have no test with traffic
+  (L3 and L4 `NOT_RUN`).

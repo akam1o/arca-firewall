@@ -1,12 +1,160 @@
-# NAT プール・Twice NAT・ヘアピン NAT（v0.20）
+# NAT: 送信元 NAT・宛先 NAT・静的 NAT・ルールセット・プール・Twice NAT・ヘアピン NAT
 
 [English](nat.md) | 日本語
 
-**v0.49.2（Experimental）:** Debian 12/13 の[実通信試験](vpp-binary-api.ja.md)で TCP・UDP の `198.51.100.40:41004` を `192.0.2.2:41005` へ DNAT し、変換後の宛先で許可ポリシーに一致することを確認した。別の SNAT ルールでは宛先ポート 41006 の通信で `192.0.1.2` を `192.0.1.9` に変換した。プール・Twice NAT・ヘアピン NAT はこの試験の対象外。
+ファイアウォールプラグインは、ルーティングする通信の IPv4 アドレスとポートを
+変換します。対象は、送信元 NAT、宛先 NAT、1 対 1 の静的 NAT、送信元と宛先を
+1 つのルールで変換する Twice NAT とヘアピン NAT です。各機能の対応状況は
+[機能対応表](feature-matrix.ja.md)で定義しています。
 
-v0.20 では IPv4 NAT に、名前付き SNAT アドレスプール、送信元・宛先の同時変換
-（Twice NAT）、内部クライアントが公開アドレス経由で内部サーバへ接続するヘアピン NAT
-を追加しました。
+| 機能 | 区分 |
+| --- | --- |
+| IPv4 の送信元 NAT と宛先 NAT | Stable |
+| 静的 NAT、NAT プール、Twice NAT、ヘアピン NAT | Experimental |
+| IPv6 NAT（NAT66、NAPT66） | 未対応 |
+
+NAT64、NPTv6、CGNAT は
+[NAT64、NPTv6、CGNAT](nat64.ja.md)で説明します。
+
+## パケットが変換される流れ
+
+フローの最初のパケットは、次の手順で処理されます。後続のパケットと応答は、
+最初のパケットが作成したセッションを使います。
+
+1. ポリシーの検索より前に、宛先を変換します。プラグインは NAT ルールを順に
+   調べ、最初に一致した宛先 NAT、静的 NAT、Twice NAT、ヘアピン NAT のルールを
+   適用します。この時点で分かっているのは、入力側のゾーンだけです。
+2. 経路とポリシーを検索します。ポリシーが見るのは、変換前の送信元アドレスと、
+   変換後の宛先アドレスおよびポートです。ポリシーは変換後の宛先に対して
+   記述してください。
+3. ポリシーがフローを許可した後に、送信元を変換します。最初に CGNAT ルールを
+   調べます。次に NAT ルールを順に調べ、最初に一致した送信元 NAT、静的 NAT、
+   Twice NAT、ヘアピン NAT のルールを適用します。
+4. 応答は、セッションの情報を使って逆方向に変換します。
+
+- すべての NAT ルールは、順序を持つ 1 つのリストになります。
+  `show security nat` は、このリストを評価順に表示します。ルールセットの
+  ルールは、作成した順にまとまって並びます。新しいルールセットと名前付き
+  ルールは、リストの末尾に入ります。NAT ルールには `insert` コマンドが
+  ありません。ルールを移動するには、削除してから入力し直してください。
+- NAT は TCP、UDP、ICMP を扱います。ICMP ではアドレスだけを変換し、識別子は
+  変更しません。
+- ルールに `protocol icmpv6` と `protocol esp` は指定できません。
+- NAT は、2 つのゾーンの間でルーティングする通信に適用します。ブリッジする
+  通信と、ファイアウォール自身に宛てた通信には適用しません（`local` は NAT の
+  ゾーンに指定できません）。
+- ルールを削除する commit を行うと、そのルールを使っていたセッションは
+  閉じられます。ルールの一致条件、変換内容、プールのアドレス、ポート範囲を
+  変更する commit でも同じです。終了理由の `nat-removed` と `nat-changed` は
+  `show system events` で確認できます。
+
+## 送信元 NAT
+
+```
+set security nat pool web-pool address 198.51.100.1
+set security nat source rule-set internet from zone trust
+set security nat source rule-set internet to zone untrust
+set security nat source rule-set internet rule host match source-address 192.0.2.10/32 protocol tcp destination-port 443
+set security nat source rule-set internet rule host then source-nat address 198.51.100.9
+set security nat source rule-set internet rule lan match source-address 192.0.2.0/24
+set security nat source rule-set internet rule lan then source-nat pool web-pool
+```
+
+構文:
+
+```
+set security nat source rule-set <name> from zone <zone>
+set security nat source rule-set <name> to zone <zone>
+set security nat source rule-set <name> rule <rule> match <condition> ...
+set security nat source rule-set <name> rule <rule> then source-nat address <ip> [port-range <start>-<end>]
+set security nat source rule-set <name> rule <rule> then source-nat pool <pool> [port-range <start>-<end>]
+```
+
+| `match` の条件 | 意味 |
+| --- | --- |
+| `source-address <cidr\|name>` | 送信元の IPv4 アドレス、プレフィックス、またはアドレス帳の名前 |
+| `destination-address <cidr\|name>` | 宛先の IPv4 アドレス、プレフィックス、またはアドレス帳の名前 |
+| `source-address-book <name>`、`destination-address-book <name>` | アドレス帳を明示して指定します |
+| `protocol <tcp\|udp\|icmp\|any>` | プロトコル。既定値は `any` です。`tcp` と `udp` には `destination-port` が必要です |
+| `destination-port <port>` | 宛先ポート（1～65535） |
+| `application <name>` | アプリケーションまたはアプリケーションセット。`protocol` と `destination-port` の代わりに指定します |
+
+- ルールは、フローが `from zone` から入り、`to zone` から出て、すべての条件を
+  満たすときに一致します。条件のないルールは、2 つのゾーンの間のすべての
+  フローに一致します。
+- `from zone` は必須です。`to zone` がなく、設定にほかのゾーンが 1 つだけ
+  ある場合は、そのゾーンを使います。
+- `source-nat address` には IPv4 アドレスを 1 つ指定します。
+  `source-nat pool` には [NAT プール](#nat-プール)を指定します。
+  `source-nat interface` には対応していません。
+- TCP と UDP の送信元ポートは常に変換します。
+  [送信元ポートの変換](#送信元ポートの変換)を参照してください。
+- 範囲の狭いルールを先に置いてください。この例では、`lan` も `192.0.2.10` に
+  一致するため、`host` を `lan` より前に置く必要があります。
+- ファイアウォールは、変換後のアドレスに対する ARP に応答しません（プロキシ
+  ARP はありません）。隣接するルーターでそのアドレスをファイアウォールに
+  向けるか、ファイアウォールが持つアドレスを使ってください。
+
+## 宛先 NAT
+
+```
+set security nat destination rule-set inbound from zone untrust
+set security nat destination rule-set inbound to zone trust
+set security nat destination rule-set inbound rule web match destination-address 198.51.100.10 protocol tcp destination-port 443
+set security nat destination rule-set inbound rule web then destination-nat address 192.0.2.20 port 8443
+set security policies from-zone untrust to-zone trust policy allow-web match protocol tcp destination-port 8443 destination-address 192.0.2.20
+set security policies from-zone untrust to-zone trust policy allow-web then permit
+```
+
+構文:
+
+```
+set security nat destination rule-set <name> from zone <zone>
+set security nat destination rule-set <name> to zone <zone>
+set security nat destination rule-set <name> rule <rule> match <condition> ...
+set security nat destination rule-set <name> rule <rule> then destination-nat address <ip> [port <port>]
+set security nat destination rule-set <name> rule <rule> then destination-nat pool <pool> [port <port>]
+```
+
+- `match` の条件は[送信元 NAT](#送信元-nat)と同じです。変換前のパケットと
+  比較します。
+- 宛先 NAT のルールは、入力側のゾーンだけで一致を判定します。`to zone` には
+  ゾーンを指定する必要がありますが、パケットが出ていくゾーンとは比較
+  しません。
+- `port` を指定しない場合、宛先ポートは変更しません。
+- `destination-nat pool` は、プールの先頭のアドレスを使います。ほかの
+  アドレスとプールのポート範囲は使いません。
+- この例のように、ポリシーで変換後の宛先アドレスとポートを許可する必要が
+  あります。
+
+## 静的 NAT
+
+```
+set security nat static rule-set servers from zone untrust
+set security nat static rule-set servers to zone trust
+set security nat static rule-set servers rule mail match destination-address 203.0.113.10
+set security nat static rule-set servers rule mail then static-nat prefix 192.0.2.40
+```
+
+構文:
+
+```
+set security nat static rule-set <name> from zone <zone>
+set security nat static rule-set <name> to zone <zone>
+set security nat static rule-set <name> rule <rule> match destination-address <external-ip>
+set security nat static rule-set <name> rule <rule> then static-nat prefix <internal-ip>
+```
+
+- 静的 NAT のルールは、外部の IPv4 アドレス 1 つと内部の IPv4 アドレス 1 つを
+  双方向に対応付けます。`from zone` が外部ゾーン、`to zone` が内部ゾーンです。
+- 外部ゾーンから入り、外部アドレスに宛てたフローは、宛先が内部アドレスに
+  なります。内部アドレスから出て、内部ゾーンから外部ゾーンへ向かうフローは、
+  送信元が外部アドレスになります。
+- ポートは変換しません。
+- どちらのアドレスも単一のアドレスです。`static-nat prefix` は、末尾の `/32`
+  を受け付けて取り除きます。ほかのプレフィックス長は拒否します。
+- `match` の条件は `destination-address` だけです。静的 NAT のルールを
+  プロトコルやポートで絞ることはできません。
 
 ## NAT プール
 
@@ -14,33 +162,84 @@ v0.20 では IPv4 NAT に、名前付き SNAT アドレスプール、送信元�
 set security nat pool web-pool address 198.51.100.1
 set security nat pool web-pool address 198.51.100.2
 set security nat pool web-pool port-range 40000-40100
-set security nat snat snat-pool from-zone trust to-zone untrust protocol tcp destination-port 443 translate source-pool web-pool
 delete security nat pool web-pool address 198.51.100.2
-delete security nat pool web-pool
 ```
 
-- プールは最大 16 個の IPv4 アドレスと任意の既定ポート範囲を持ちます。
-- SNAT ルールは `translate source <ip>` の代わりに `translate source-pool <name>`
-  を使用します。ルール側の `port-range` はプールの既定範囲を上書きします。
-- 新規セッションは、空き変換ポートがある最初のプールアドレスを選択します。全アドレス／
-  ポートが枯渇すると新規フローを破棄して NAT 変換失敗カウンタを加算し、既存セッションは
-  維持します。
-- `show security nat` はプール変換を `pool:<name>` と表示し、NAT 変換失敗件数を
-  `show security nat`／Prometheus で確認できます。
+構文: `set security nat pool <name> address <ip>` と
+`set security nat pool <name> port-range <start>-<end>`。
+
+- プールは、単一の IPv4 アドレスを 1～16 個と、任意のポート範囲を持ちます。
+  プールのアドレスに範囲とプレフィックスは指定できません。
+- アドレスは文字列の順に並びます。入力した順でも数値の順でもありません。
+  `198.51.100.10` は `198.51.100.9` より前になります。
+- 送信元 NAT は、この順にアドレスを試し、範囲内に空きポートがある最初の
+  アドレスを使います。ICMP では常に先頭のアドレスを使います。
+- 宛先 NAT は、先頭のアドレスだけを使います。
+- 送信元 NAT と宛先 NAT のルールは、プールの名前を共有します。
+  `set security nat source pool ...` と
+  `set security nat destination pool ...` も受け付け、
+  `set security nat pool ...` と同じプールを作成します。
+- `delete security nat pool <name> address <ip>` はアドレスを 1 つ削除します。
+  最後のアドレスを削除すると、プールも削除されます。
+  `delete security nat pool <name>` はプールを削除します。存在しないプールを
+  参照するルールが残っていると、commit は失敗します。
 
 ## 送信元ポートの変換
 
-送信元 NAT（`snat`、`twice`、`hairpin`、および `source` ルールセットのルール）は 1 つの
-変換後アドレスを多数のフローで共有するため、送信元ポートを常に変換します。ポートは、
-次のうち最初に設定されている範囲から選ばれます:
+送信元 NAT は、1 つの変換後アドレスを多数のフローで共有するため、TCP と UDP の
+送信元ポートを常に変換します。対象は、`source` ルールセットのルールと、
+`snat`、`twice`、`hairpin` のルールです。ポートは、次のうち最初に設定されて
+いる範囲から選びます。
 
 1. ルールの `port-range`
 2. プールを使うルールでは、プールの `port-range`
-3. いずれもなければ 1024-65535
+3. どちらもない場合は 1024-65535
 
-そのため、`port-range` を設定していない場合も含め、元の送信元ポートは維持されません。
-`show security nat` は有効な範囲を表示します（例: `source 198.51.100.1:1024-65535`）。
-スタティック NAT はアドレスを 1 対 1 で対応付け、ポートは変換しません。
+- `port-range` を設定していない場合も含め、元の送信元ポートは維持しません。
+  `show security nat` は、有効な範囲を表示します（例:
+  `source 198.51.100.1:1024-65535`）。
+- 変換後アドレスの 1 つのポートは、宛先にかかわらず、プロトコルごとに同時に
+  1 つのセッションだけが使います。既定の範囲では、1 つのアドレスで扱える
+  セッションは、TCP と UDP それぞれ 64512 個までです。
+- 空きポートがない場合、新しいフローを破棄し、NAT 変換の失敗として数えます。
+  既存のセッションには影響しません。プールを使う場合は、プールのすべての
+  アドレスに空きがなくなったときに発生します。
+- 静的 NAT と宛先 NAT は、送信元ポートを変更しません。
+
+## 名前付きルール
+
+送信元 NAT、宛先 NAT、静的 NAT は、ルールごとに 1 つの文で記述することも
+できます。Twice NAT とヘアピン NAT は、この形式でだけ設定できます。
+
+```
+set security nat snat out-web from-zone trust to-zone untrust protocol tcp destination-port 443 translate source 198.51.100.1
+set security nat snat out-pool from-zone trust to-zone untrust protocol udp destination-port 53 translate source-pool web-pool port-range 50000-50999
+set security nat dnat in-api from-zone untrust to-zone trust protocol tcp destination-port 443 destination-address 198.51.100.11 translate destination 192.0.2.21 translate-port 8443
+set security nat static dns internal-zone trust external-zone untrust internal-address 192.0.2.53 external-address 203.0.113.53
+```
+
+| 文 | 項目 |
+| --- | --- |
+| `set security nat snat <name>` | `from-zone`、`to-zone`、一致条件、`translate source <ip>` または `translate source-pool <pool>`、任意で `port-range <start>-<end>` |
+| `set security nat dnat <name>` | `from-zone`、`to-zone`、一致条件、`translate destination <ip>`、任意で `translate-port <port>` |
+| `set security nat static <name>` | `internal-zone`、`external-zone`、`internal-address`、`external-address` |
+| `set security nat twice <name>`、`set security nat hairpin <name>` | `from-zone`、`to-zone`、一致条件、`translate source <ip>`、`translate destination <ip>`、任意で `translate-port <port>` と `port-range <start>-<end>` |
+
+- 一致条件は `source-address`、`destination-address`、
+  `source-address-book`、`destination-address-book`、`protocol`、
+  `destination-port`、`application` です。意味は[送信元 NAT](#送信元-nat)の
+  説明と同じです。
+- 名前付きルールは、同じ種類のルールセットのルールと同じように動作します。
+  名前付きルールとルールセットは、入力した形式のまま保存され、一方の形式を
+  もう一方に変換することはありません。名前付きの `dnat` ルールでは、プールを
+  使えません。
+- 既存の名前で文を入力すると、そのルールの指定した項目を変更します。
+- `security` を省いた `set nat ...` も、エイリアスとして受け付けます。
+- `show configuration | display set` は、ルールセットを名前付きルールより前に
+  出力します。この出力から読み込んだ設定は、以前の順序にかかわらず、
+  ルールセットのルールを先に評価します。
+- `delete security nat <snat|dnat|static|twice|hairpin> <name>` は、名前付き
+  ルールを削除します。
 
 ## Twice NAT
 
@@ -48,12 +247,15 @@ delete security nat pool web-pool
 set security nat twice twice-web from-zone trust to-zone untrust protocol tcp destination-port 8080 destination-address 203.0.113.10 translate source 192.0.2.1 translate destination 10.0.0.20 translate-port 80
 ```
 
-- `twice` ルールは変換前の送信元・宛先に一致し、宛先をポリシー評価前（DNAT と同様）、
-  送信元をポリシー許可後（SNAT と同様）に変換します。
-- ポリシー判定は変換前の送信元と変換後の宛先／ポートを見ます。
-- 応答パケットは同じセッションエントリで逆変換され、双方向の変換を提供します。
-- 宛先ポートは `translate-port`（未指定なら変更なし）を使用します。変換後の送信元
-  ポートはルールの `port-range` から、未設定の場合は 1024-65535 から選ばれます。
+- `twice` ルールは、変換前の送信元と宛先で一致を判定します。宛先 NAT と同じく
+  ポリシーの検索より前に宛先を変換し、送信元 NAT と同じくポリシーがフローを
+  許可した後に送信元を変換します。
+- ポリシーが見るのは、変換前の送信元と、変換後の宛先およびポートです。
+- `translate-port` を指定しない場合、宛先ポートは変更しません。送信元ポートは
+  ルールの `port-range` から選び、設定がなければ 1024-65535 から選びます。
+- 送信元の変換に使うアドレスは 1 つです。プールは指定できません。
+- 宛先の変換は、入力側のゾーンだけで一致を判定します。送信元の変換は、
+  フローが `to-zone` から出ていく場合にだけ適用します。
 
 ## ヘアピン NAT
 
@@ -63,71 +265,142 @@ set security policies from-zone trust to-zone trust policy allow-hairpin match p
 set security policies from-zone trust to-zone trust policy allow-hairpin then permit
 ```
 
-- `hairpin` は `twice` と同じ双方向変換動作を使用し、送信元・宛先ゾーンが同じ
-  （例: trust→trust）で内部クライアントがファイアウォールの公開アドレスへ接続する
-  場合に使用します。
-- パケットはポリシー評価前に宛先変換され、ポリシー許可後に送信元変換されるため、
-  内部サーバの応答はファイアウォールを経由して逆変換されクライアントへ戻ります。
-- 変換後の内部アドレスへの経路・近隣解決はファイアウォール側で設定する必要があります
-  （例: 内部インターフェース経由のルートと、VPP の隣接／ネイバーエントリ）。
+- `hairpin` ルールは、内部のクライアントが内部のサーバーに、そのサーバーの
+  公開アドレスで接続する場合に使います。この場合、両者は同じゾーンにいます。
+- `hairpin` ルールの処理は `twice` ルールとまったく同じです。`from-zone` と
+  `to-zone` が同じであることは、設定では検査しません。
+- 送信元を変換するため、サーバーはファイアウォールに応答を返します。
+  ファイアウォールはその応答を逆方向に変換して、クライアントに届けます。
+- この例のように、同じゾーン間のポリシーで、変換後の宛先を許可する必要が
+  あります。
+- プラグインは変換を行うだけで、ルーティングは行いません。ファイアウォールに
+  は、変換後の内部アドレスへの経路と近隣エントリが必要です。
 
-## パケット診断と表示
-
-- `show security packet-trace` / `show security flow trace` はポリシー判定とともに
-  `snat-pool`、`twice`、`hairpin` の変換を予測します。
-- `show configuration | display set` でプールと全 NAT 種別を往復できます。
-
-## NAT ルールセット（v0.27.1）
-
-NAT ルールは `security nat source`、`destination`、`static` 配下の順序付き
-ルールセットとしても設定できます:
+## ルールセットの設定の削除
 
 ```
-set security nat source pool web-pool address 198.51.100.1
-set security nat source rule-set rs1 from zone trust
-set security nat source rule-set rs1 to zone untrust
-set security nat source rule-set rs1 rule broad match source-address 192.0.2.0/24 protocol tcp destination-port 443
-set security nat source rule-set rs1 rule broad then source-nat pool web-pool
-set security nat source rule-set rs1 rule narrow match source-address 192.0.2.10/32 protocol tcp destination-port 443
-set security nat source rule-set rs1 rule narrow then source-nat address 198.51.100.9
-
-set security nat destination pool in-pool address 192.0.2.20
-set security nat destination rule-set ds1 from zone untrust
-set security nat destination rule-set ds1 to zone trust
-set security nat destination rule-set ds1 rule first match destination-address 198.51.100.10 destination-port 443
-set security nat destination rule-set ds1 rule first then destination-nat pool in-pool
-
-set security nat static rule-set ss1 from zone untrust
-set security nat static rule-set ss1 to zone trust
-set security nat static rule-set ss1 rule first match destination-address 203.0.113.10
-set security nat static rule-set ss1 rule first then static-nat prefix 192.0.2.40
+delete security nat source rule-set internet rule lan match source-address
+delete security nat source rule-set internet rule lan then
+delete security nat source rule-set internet rule lan
+delete security nat source rule-set internet to zone untrust
+delete security nat source rule-set internet
 ```
 
-- `source` ルールセットのルールは `then source-nat pool <pool>` または
-  `then source-nat address <ip>`（任意で `port-range <start>-<end>`。
-  [送信元ポートの変換](#送信元ポートの変換)を参照）を使います。
-- `destination` ルールセットのルールは `then destination-nat pool <pool>` または
-  `then destination-nat address <ip>`（任意で `port <port>`）を使います。宛先プールは
-  既存の `security nat pool` モデルを再利用し、単一アドレスの VPP DNAT 変換には
-  プールの先頭アドレスを使用します。
-- `static` ルールセットのルールは `destination-address <external-ip>` に一致し、
-  `then static-nat prefix <internal-ip>` を使います。ルールセットの `from zone` が
-  外部ゾーン、`to zone` が内部ゾーンです。`to zone` を省略し、他のゾーンが 1 つだけの
-  場合は自動的に補完されます。
-- ルールはルールセットの順序、ルールセット内のルール順で評価されます。順序は
-  `show configuration | display set`、`show security packet-trace`、
-  `show security nat`、VPP プラグイン設定で保持され、最初に一致したルールが適用
-  されます。
-- `set security nat source pool ...` と `set security nat destination pool ...` は
-  `set security nat pool ...` のエイリアスとして受け付けます。
-- `delete security nat <source|destination|static> rule-set <rs> [rule <name> [match ...|then] | from|to zone <zone>]`
-  でルールセット、ルール、指定フィールドを削除できます。
+- `destination` と `static` のルールセットにも、同じ形式があります。
+- 項目名を付けない `match` は、ルールのすべての条件を消去します。
+- `protocol`、`destination-port`、`application` のいずれかを削除すると、3 つ
+  すべてを消去し、プロトコルを `any` に戻します。
+- `then` は変換内容を消去します。新しい変換内容を設定するまで、そのルールは
+  検証に失敗します。
+- ルールセットを削除すると、そのルールも削除されます。
 
-## 制約
+## 表示コマンド
 
-- NAT プールは IPv4 専用です。宛先 NAT プールの DNAT 変換にはプールの先頭アドレスを使用します。
-- Twice／hairpin ルールの送信元変換は単一アドレスのみ（プール不可）です。
-- ヘアピン NAT の変換後内部アドレスへのルーティングと ARP／近隣設定は環境側の責務で、
-  プラグインは変換のみを行いルーティングは行いません。
-- 既存セッションは有効期限まで割り当て済みのプールアドレス／ポートを維持します。
-  NAT ルールを削除した場合は設定再読み込みで関連セッションが失効します。
+```
+arca-fw> show security nat
+NAT RULE  TYPE    ZONES            MATCH                                      TRANSLATION                       ATTEMPTS
+host      snat    trust->untrust   tcp/443 src 192.0.2.10/32                  source 198.51.100.9:1024-65535    12
+lan       snat    trust->untrust   any src 192.0.2.0/24                       source pool:web-pool:40000-40100  340
+web       dnat    untrust->trust   tcp/443 dst 198.51.100.10                  destination 192.0.2.20:8443       25
+mail      static  untrust<->trust  untrust:203.0.113.10 <-> trust:192.0.2.40  203.0.113.10 <-> 192.0.2.40       3
+NAT translation failures: 0 (conntrack insert_failed)
+```
+
+| 列 | 意味 |
+| --- | --- |
+| `TYPE` | `snat`、`dnat`、`static`、`twice`、`hairpin` のいずれか。`source` ルールセットのルールは `snat`、`destination` ルールセットのルールは `dnat` と表示します |
+| `ZONES` | `from->to`。静的 NAT では `external<->internal` |
+| `MATCH` | プロトコルと宛先ポート、またはアプリケーション。続けてアドレスの条件 |
+| `TRANSLATION` | 変換後のアドレスまたは `pool:<name>`。有効な送信元ポート範囲、または宛先ポートが付きます |
+| `ATTEMPTS` | ルールに一致した新しいフローの数。ルールを変更したとき、または VPP を再起動したときに 0 から数え直します |
+
+- 最後の行は、変換を割り当てられずに破棄した新しいフローの数です。括弧内の
+  文字列は固定のラベルです。
+- `ATTEMPTS` はルール名ごとに保持します。異なるルールセットにある同じ名前の
+  ルールは同じ値を表示します。アプリケーションセットに一致するルールは、
+  メンバー 1 つ分の数だけを表示します。ルールには、それぞれ別の名前を付けて
+  ください。
+- Twice NAT とヘアピン NAT のルールは、宛先の変換が一致したときに `ATTEMPTS`
+  を加算します。
+
+そのほかのコマンド:
+
+| コマンド | 表示内容 |
+| --- | --- |
+| `show security flow session` | 有効なセッションと、変換後の送信元および宛先 |
+| `show security flow trace ...`、`show security packet-trace ...` | フローに対して予測した NAT ルールと変換後のアドレス。[フロー診断](diagnostics.ja.md)を参照してください。予測では、プールの先頭のアドレスを表示し、送信元ポートは表示しません |
+| `show security flow drop-statistics` | `nat-translation-failures` |
+| `show system alarms` | 最も使用率の高い送信元ポート範囲が 80% と 95% に達したときの `nat-ports`。[データプレーンの状態確認](dataplane-health.ja.md)を参照してください |
+| `show configuration \| display set` | プール、ルールセット、名前付きルールの `set` 文 |
+
+デーモンは失敗カウンターを 1 秒ごとに読み取り、値が増えていれば
+`NAT translation failure: <n> new failure(s)` をログに書き込みます。Prometheus
+の系列は `arca_firewall_nat_translation_failures_total` です。
+
+## 制限事項
+
+- IPv4 専用です。IPv6 パケットは、これらのルールでは変換しません。
+- プラグインが保持できる NAT エントリは 256 個です。ルールは 1 つのエントリを
+  使います。アプリケーションセットに一致するルールは、メンバーごとに 1 つの
+  エントリを使います。デーモンはこの上限を検査しません。上限を超える設定は、
+  プラグインが拒否します。
+- ブリッジ経路と、ファイアウォール自身に宛てた通信には NAT を適用しません。
+- アプリケーション層ゲートウェイはありません。FTP や SIP のようにペイロードに
+  含まれるアドレスは変換しません。
+- ICMP の識別子は変換しません。内部の 2 つのホストが、1 つの変換後アドレスを
+  通して同じ宛先に同じ識別子を使うと、区別できません。
+- プールのアドレスは 16 個までです。宛先 NAT はプールの先頭のアドレスだけを
+  使い、負荷分散は行いません。
+- Twice NAT とヘアピン NAT のルールは、送信元アドレスを 1 つだけ使い、
+  名前付きルールでだけ設定できます。
+- 変換後のアドレスに対するプロキシ ARP はありません。
+- NAT ルールは `insert` で並べ替えられません。
+- HA では、変換後のアドレスとポートも同期するセッションに含まれます。
+  [アクティブ／スタンバイ HA](ha.ja.md)を参照してください。
+
+### Junos SRX との違い
+
+- `source-nat interface` と `source-nat off` には対応していません。
+  `source-nat address` またはプールを使ってください。
+- 単一アドレスの送信元 NAT は `then source-nat address <ip>` と記述します。
+  SRX では、この場合にもプールが必要です。
+- プールは `security nat pool <name> address <ip>` で、1 つの文に 1 つの
+  アドレスを定義します。送信元 NAT と宛先 NAT で共有します。SRX は
+  `security nat source pool` と `security nat destination pool` を別々に
+  定義し、範囲とプレフィックスも受け付けます。
+- 送信元 NAT は常にポートを変換します。`port no-translation`、
+  `address-persistent`、`overflow-pool` はありません。
+- `match` には `protocol`、`destination-port`、`application` を直接指定します。
+  ルールが持つ送信元と宛先の条件は 1 つずつで、リストは指定できません。
+- 静的 NAT は単一のアドレスを対応付けます。プレフィックス同士の対応付けには
+  対応していません。
+- ルールセットが持つ `from zone` と `to zone` は 1 つずつです。
+  `from interface`、`from routing-instance` と、それらの `to` の形式には
+  対応していません。
+- `proxy-arp` の設定はありません。
+- 名前付きの `snat`、`dnat`、`static`、`twice`、`hairpin` の文は、SRX には
+  ありません。
+
+## 検証結果
+
+検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。現在のツリーでは、
+Go の試験より上の区分を実施していません。以下の VPP を使う確認は、すべて過去の
+結果か `NOT_RUN` です。
+
+| 確認内容 | 区分 | 対象 |
+| --- | --- | --- |
+| `TestNATRuleSetsOrderingRenderAndTrace`、`TestNATRuleSetStaticInfersToZoneAndRejectsBadPools`、`TestNATPoolsTwiceAndHairpinConfig`、`TestPolicyFirstMatchAndNATTranslationEquivalence`（`internal/config`） | L1 | ルールセット、プール、Twice NAT、ヘアピン NAT の構文解析、検証、ルールの順序、設定表示、フローの予測 |
+| `TestNATRuleSetAndScreenCompletion`（`internal/cli`）、`TestNATRuleSetScreenAndHostInboundXMLRoundTrip`（`internal/netconf`） | L1 | ルールセット階層の補完と、NETCONF XML の往復 |
+| `TestSourceNATWithoutPortRangeTranslatesIntoTheDefaultRange`、`TestStaticAndDestinationNATCarryNoSourcePortRange`、`TestDefaultSourcePortRangeIsNotWrittenIntoTheConfiguration`、`TestNATListingShowsTheEffectiveSourcePortRange`（`internal/dataplane`） | L1 | デーモンがプラグイン向けに書き込み、`show security nat` に表示する送信元ポート範囲 |
+| `TestRenderVPPConfigAddressBookAppSetAndNAT`、`TestRenderVPPConfigNATRuleSetsAndScreens`、`TestRenderNATPoolsTwiceHairpin`、`TestTraceFlowPoolTwiceHairpin`（`internal/dataplane`） | L2 | すべての種類のルールについて、プラグイン向けに書き込む NAT の行 |
+| `TestShowSecurityScreenAndNATRuleSets`（`internal/daemon`） | L2 | `show security nat`。データプレーンは代役です |
+| `TestVPPNATRulesLive`（`internal/dataplane`）。リリース判定試験で `scripts/vpp-api-traffic.sh` が実行します | L4 | VPP を通る TCP と UDP。`198.51.100.40:41004` から `192.0.2.2:41005` への宛先 NAT と、変換後の宛先に対するポリシーの一致、`192.0.1.2` から `192.0.1.9` への送信元 NAT を確認します。v0.50.0 の Debian 12 と 13 で合格しました。現在のツリーでは `NOT_RUN` です |
+| リリース判定試験の `ha` と `ips` | L4 | `ha`: スタンバイに同期する UDP セッションの送信元 NAT。`ips`: 宛先 NAT。v0.50.0 で合格しました。現在のツリーでは `NOT_RUN` です |
+
+- 既定の送信元ポート範囲（`port-range` を設定していない場合の 1024-65535）は、
+  v0.50.0 での実行より後に導入しました。単体試験だけがあり、VPP 上では
+  実行していません。
+- ポートの枯渇、負荷をかけた状態での `nat-translation-failures` カウンター、
+  ログのメッセージは、実通信で確認していません。
+- 静的 NAT、プール、Twice NAT、ヘアピン NAT には、実通信の試験がありません
+  （L3 と L4 は `NOT_RUN`）。
