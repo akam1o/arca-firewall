@@ -69,3 +69,39 @@ func TestSharedRoutingStaticSyncShowRouteAndBGPSummary(t *testing.T) {
 		}
 	}
 }
+
+// The interface addresses of this firewall are only in vpp-ifaces.conf, so
+// the daemon cannot name the interface of the next hop.
+func TestStaticRouteWithoutConfiguredInterfaceIsSynced(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	for _, cmd := range []string{
+		"set routing-options static route 0.0.0.0/0 next-hop 198.51.100.254",
+		"commit",
+	} {
+		if _, err := e.Execute(cmd, "configure"); err != nil {
+			t.Fatalf("%s: %v", cmd, err)
+		}
+	}
+	e.PollRouting()
+	if len(dp.syncedRoutes) != 1 || len(dp.syncedRoutes[0].Paths) != 1 {
+		t.Fatalf("static route not synced: %+v", dp.syncedRoutes)
+	}
+	if p := dp.syncedRoutes[0].Paths[0]; p.NextHop != "198.51.100.254" || p.Interface != "" {
+		t.Fatalf("path = %+v", p)
+	}
+	out, err := e.Execute("show security routing", "operational")
+	if err != nil || !strings.Contains(out, "Routes: 1 (changes=1)") {
+		t.Fatalf("show security routing: %s %v", out, err)
+	}
+	if _, err := e.Execute("delete routing-options static route 0.0.0.0/0", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	e.PollRouting()
+	if len(dp.syncedRoutes) != 0 {
+		t.Fatalf("deleted static route still synced: %+v", dp.syncedRoutes)
+	}
+}

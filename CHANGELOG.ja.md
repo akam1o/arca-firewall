@@ -77,6 +77,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 - `show security flow traceoptions` は、書き込めないトレースファイルを `file-error` として表示するようにしました。`show security pki` の `reload-error` と `vpn-error` は、次に再読み込みまたは再接続に成功すると消えるようにしました。
 - `show ... | display json` と `| display xml` で、同じ行の `match`、`except`、`count` のフィルターを無視せずに適用するようにしました。項目のない一覧は、JSON で `null` ではなく `[]` になります。
 - `set security policies ... policy <name> match ... then ...` を 1 行で入力できるようにしました。また、エラーになったポリシーの `set` が、`match` の部分だけを持つポリシーを候補設定に残さないようにしました。
+- ネクストホップが `interfaces` で設定したどのサブネットにも含まれない静的経路を、`ip route add <prefix> via <next-hop>` として VPP に登録するようにしました。従来は登録されず、エラーも報告されませんでした。インターフェースのアドレスを `vpp-ifaces.conf` だけに書いているファイアウォールは、すべて該当していました。
 - VPP プラグイン: ポリシーベースルーティングは、テーブルの FIB インデックスで転送先を選び、テーブルが存在しない場合はパケットを破棄するようにしました。
 - VPP プラグイン: QoS のトークンバケットごとに、マイクロ秒単位の時計で補充するようにしました。
 - VPP プラグイン: prerouting は解析できない IPv6 パケットを破棄し、postrouting は受信インターフェースのインデックスが 1024 以上のパケットを破棄するようにしました。

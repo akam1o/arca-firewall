@@ -391,7 +391,8 @@ func (t *RouteTable) Update(routes []RouteEntry) (learned, withdrawn, changed []
 	}
 	next := map[string]RouteEntry{}
 	for _, r := range routes {
-		if r.Prefix == "" || r.Interface == "" {
+		// A next hop without an interface is resolved by the data plane.
+		if r.Prefix == "" || (r.Interface == "" && r.NextHop == "") {
 			continue
 		}
 		next[r.Prefix] = r

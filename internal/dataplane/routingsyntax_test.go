@@ -60,3 +60,31 @@ func TestSyncRoutesNextHopECMPAndVRFTable(t *testing.T) {
 		t.Errorf("withdrawal missing delete: %v", calls)
 	}
 }
+
+func TestSyncRoutesNextHopWithoutInterface(t *testing.T) {
+	var calls []string
+	d := &VPPDataPlane{
+		VppctlPath: "vppctl",
+		Runner: func(name string, args ...string) ([]byte, error) {
+			calls = append(calls, name+" "+strings.Join(args, " "))
+			return []byte(""), nil
+		},
+	}
+	routes := []routing.RouteEntry{{
+		Prefix: "0.0.0.0/0", Protocol: "static", NextHop: "198.51.100.254",
+		Paths: []routing.RoutePath{{NextHop: "198.51.100.254"}},
+	}}
+	if err := d.SyncRoutes(routes); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls[len(calls)-1]; got != "vppctl ip route add 0.0.0.0/0 via 198.51.100.254" {
+		t.Fatalf("last call = %q in %v", got, calls)
+	}
+	calls = nil
+	if err := d.SyncRoutes(nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || calls[0] != "vppctl ip route del 0.0.0.0/0 via 198.51.100.254" {
+		t.Fatalf("withdrawal calls = %v", calls)
+	}
+}

@@ -35,12 +35,12 @@ Syntax: `set routing-options static route <prefix> next-hop <ip>
 - The daemon installs static routes in VPP itself, with or without FRR, as
   `ip route add <prefix> via <next-hop> <interface>`, one command per path.
 - The daemon finds the interface of a next hop among the addresses configured
-  with `set interfaces <name> unit <n> family inet|inet6 address`. A route is
-  installed only when its first next hop lies in one of these subnets.
-  Otherwise the route is not installed, no error is reported, and `show route`
-  lists it with `-` as the interface. An address that exists only in
-  `/etc/arca-firewall/vpp-ifaces.conf` does not count. A later next hop
-  outside these subnets is sent to VPP without an interface.
+  with `set interfaces <name> unit <n> family inet|inet6 address`. An address
+  that exists only in `/etc/arca-firewall/vpp-ifaces.conf` does not count.
+- A next hop outside these subnets is sent to VPP without an interface, as
+  `ip route add <prefix> via <next-hop>`, and VPP resolves it through its own
+  FIB. `show route` lists the path with `-` as the interface and the zone. VPP
+  accepts a next hop that it cannot reach and drops the packets of the route.
 - `distance` is written into the FRR configuration and shown in the `METRIC`
   column. It does not change the route in VPP. A route that FRR learned for
   the same prefix replaces the static route, whatever the distance.
@@ -455,8 +455,8 @@ routing error from `show security routing`.
 - Routing instances and the per-link tables of WAN links do not exist in VPP.
   An instance does not isolate routing, and a policy-based route into a
   missing table drops the traffic it matches.
-- A static route needs an interface address configured with `set interfaces`.
-  Without one, the route is not installed and no error is reported.
+- `show route` shows no interface and no zone for a static route whose next
+  hop is outside the subnets configured with `set interfaces`.
 - Learned routes need the same interface names in FRR and in VPP.
 - OSPFv3, IS-IS, BGP address families, redistribution, route reflection,
   EVPN, AS-path prepending and community actions other than `set` are not

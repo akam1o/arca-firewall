@@ -91,4 +91,12 @@ func TestParseFRRRoutesAndRouteTable(t *testing.T) {
 	if len(table.Entries()) != 0 {
 		t.Fatalf("table not empty: %+v", table.Entries())
 	}
+	// A next hop without an interface is kept; a route with neither is not.
+	learned, _, _ = table.Update([]RouteEntry{
+		{Prefix: "0.0.0.0/0", Protocol: "static", NextHop: "198.51.100.254"},
+		{Prefix: "10.40.0.0/24", Protocol: "static"},
+	})
+	if len(learned) != 1 || learned[0].Prefix != "0.0.0.0/0" || len(table.Entries()) != 1 {
+		t.Fatalf("next hop without interface: learned=%v entries=%v", learned, table.Entries())
+	}
 }

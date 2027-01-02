@@ -126,7 +126,7 @@ func routePathsForEntry(r routing.RouteEntry) []routePath {
 		}
 		return out
 	}
-	if r.Interface == "" {
+	if r.Interface == "" && r.NextHop == "" {
 		return nil
 	}
 	return []routePath{{NextHop: r.NextHop, Interface: r.Interface, Table: r.Table}}
