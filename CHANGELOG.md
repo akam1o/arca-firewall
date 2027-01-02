@@ -8,7 +8,83 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 
 ### Changed
 
-- (to be filled in before release)
+- **Breaking:** gRPC and gNMI are disabled by default; 0.50.0 listened on `127.0.0.1:9444` and `127.0.0.1:9339`. To keep them, set `ARCA_GRPC_ADDR` and `ARCA_GNMI_ADDR` in `/etc/arca-firewall/web.env`. An address that is not a loopback address also needs `ARCA_GRPC_TLS_CERT` and `ARCA_GRPC_TLS_KEY`, or `ARCA_GNMI_TLS_CERT` and `ARCA_GNMI_TLS_KEY`; without them the daemon does not start.
+- **Breaking:** Every gRPC and gNMI request needs `authorization: Bearer <api token>` or `authorization: Basic` credentials. The `user` request field and the `x-arca-user` metadata are ignored, a configuration change needs a role that permits it, and a client certificate is not an identity on gRPC and gNMI. Create an API token for each client and configure it there.
+- **Breaking:** NETCONF binds keys to user names. A key without `principals` and the shared password log in only as the user `netconf`. Put `principals="alice,bob"` in front of each key that logs in under another name.
+- **Breaking:** NETCONF ignores and reports key lines with `from=`, `command=`, `cert-authority`, `expiry-time=` or `environment=`. Remove the option, or the key cannot log in.
+- **Breaking:** HA needs `ARCA_HA_TOKEN`; an empty value or the example value is refused. Set the same token on both nodes and as `ARCA_WITNESS_TOKEN` on every witness before the upgrade.
+- **Breaking:** HA needs TLS for a listener or URL that is not on a loopback address: `ARCA_HA_TLS_CERT`, `ARCA_HA_TLS_KEY`, `ARCA_HA_TLS_CA` and `https://` URLs. `ARCA_HA_INSECURE_PLAINTEXT=1` allows HTTP instead. Set one or the other on both nodes before the upgrade, and upgrade the standby first.
+- **Breaking:** The witness needs `ARCA_WITNESS_TOKEN`, and the packaged unit listens on `127.0.0.1:9500` instead of every address. Set `ARCA_WITNESS_LISTEN` in `/etc/arca-firewall/witness.env`, with `ARCA_WITNESS_TLS_CERT` and `ARCA_WITNESS_TLS_KEY` or with `ARCA_WITNESS_INSECURE_PLAINTEXT=1`.
+- **Breaking:** HA configuration sync carries a sequence number that is stored in `/var/lib/arca-firewall/ha-sync.json`, and the standby answers `409` to an older sync. After a downgrade, delete `ha-sync.json` on both nodes.
+- **Breaking:** A RADIUS or TACACS+ server without `secret` is refused. A stored configuration without it still loads, but logins through that server fail and every further commit is refused. Set the secret or delete the server.
+- **Breaking:** RADIUS replies without a valid Message-Authenticator are discarded. Make the RADIUS server send the attribute.
+- **Breaking:** TACACS+ packet bodies are obfuscated with the shared secret as in RFC 8907, and a reply that is marked unobfuscated or whose header does not match the session is rejected. Configure the same secret on the TACACS+ server.
+- **Breaking:** OIDC rejects tokens without `exp`, needs `client-id` for every provider, and needs `https` for `issuer` and `jwks-url` except on loopback hosts. Complete the provider configuration.
+- **Breaking:** SNMPv3 `auth-protocol SHA-256` uses the 24-octet tag of RFC 7860. Select SHA-256 with the 192-bit tag in the manager (net-snmp 5.8 or later: `-a SHA-256`).
+- **Breaking:** The users file of the Web UI and REST holds bcrypt hashes. Create each line with `htpasswd -nBC 12 <user>`. Entries in the older formats still log in and are logged with a warning; a cost above 16 rejects the file.
+- **Breaking:** A REST token with only the `read` scope gets `403` for every request other than `GET`. Give automation that changes configuration a token with the scopes it needs.
+- **Breaking:** On the CLI socket, a local account other than root acts only under its own account name, and an author that starts with `token:` is refused. Run scripts that name another author as root.
+- **Breaking:** `config.json` and `state.json` have mode 0600, and the configuration and state directories mode 0750. The daemon tightens wider modes at start and logs each change. Read the files as root or use `arcafwctl`.
+- **Breaking:** `/etc/arca-firewall/config.json` is no longer a conffile. The installation script creates it from `/usr/share/arca-firewall/config.json` when it is missing, puts the interfaces that carry a default route into zone `mgmt`, and warns of a lockout when there is none. An existing file is kept; nothing to do on upgrade.
+- **Breaking:** `arca-firewall-vpp-ifaces` fails when a line of `vpp-ifaces.conf` is invalid or VPP refuses a command, and refuses a bond mode other than `active` and `passive`. Check `systemctl is-active arca-firewall-vpp-ifaces` after the upgrade.
+- **Breaking:** The Ansible module `arca_firewall_info` refuses `include_secrets: true` unless the task sets `no_log: true`.
+- **Breaking:** A release needs `lab-logs.tar.gz` next to `lab-evidence.json`, and the tag must be `v` followed by the content of the `VERSION` file (`scripts/check-version.sh`).
+- **Breaking:** Source NAT without a port range translates the source port into 1024-65535 instead of keeping it. Configure `port-range` where a peer expects a particular range.
+- **Breaking:** `commit` refuses every screen option that the plugin does not enforce. Stored options still load, and `show security screen` marks them `(not enforced)`; delete them. The enforced options are rate limits for a whole zone, per session-table shard and without per-source tracking, and `icmp ip-sweep threshold` limits new flows of every protocol. This differs from SRX.
+- **Breaking:** `commit` refuses IPsec `perfect-forward-secrecy`, more than one proposal per policy and an IKE lifetime other than 28800 seconds. Delete these statements.
+- **Breaking:** A bond with LACP mode `on` is a static bond (VPP mode `xor`), and mode `passive` only answers LACP; 0.50.0 negotiated LACP actively in every mode. Make the peer match. Changing between `on` and an LACP mode recreates the bond and interrupts traffic.
+- **Breaking:** `routing frr reload-command` and the Suricata `verdict-command` must be root-owned regular files that group and others cannot write, and not symbolic links. Change the owner and mode, or `commit` is refused.
+- **Breaking:** The FRR configuration file must be directly in `/etc/frr` and the flow trace file directly in `/var/log/arca-firewall`. A stored path elsewhere still loads; correct it before the next commit.
+- **Breaking:** A route that VPP refuses is reported in `show security routing` as `Routing error: ...`, and `arca_firewall_routing_healthy` is 0 while it is refused; 0.50.0 recorded it as installed. Routes of routing instances and multi-WAN link tables are refused, so alerts on this metric fire for them.
+- Routing instances (VRF) and multi-WAN link tables are documented as incomplete: no VPP FIB table is created and no interface is bound to one, so they neither isolate nor steer routing.
+- The inline IPS failure policy defaults to `drop` in the modes `ips` and `inline`. A stored `pass` is kept on upgrade.
+- The lifetime of an IPsec proposal is applied to the ESP SA; the initiator rekeys.
+- A role resolved by an external authentication provider expires five minutes after the authentication that produced it.
+- When HA settings are refused, the node is fenced before the daemon exits.
+- The witness grants a lease of at most six times `--ttl`.
+- The package ships `THIRD-PARTY-NOTICES`, `changelog.Debian.gz` and, when the source tree has a `LICENSE` file, `copyright`; a tag build fails without `LICENSE`. `/etc/arca-firewall` has mode 0750.
+- `arca-firewall-vpp-ifaces` creates each interface and bond under its configured name and reads `ha.env` without executing it.
+- The `release` validation profile has 34 required checks (`development` 11, `ci` 15), with nine lab entries per Debian release including the new `writes` entry.
+- The release gate reads its thresholds from `scripts/release-gate.json`: TCP throughput of at least 650 Mbps with 0, 1 and 2 workers, at least 8,000 connections per second, connect p99 of at most 25 ms, daemon restart within 2,500 ms, VPP restart within 3,000 ms, HA failover within 7,000 ms, and 0.48.0 as the upgrade origin. They are regression bounds for the 4-vCPU lab VM, not performance claims for other hardware.
+- The Go test checks are judged per test by `scripts/go-test-report.py`; a skipped test passes only when `scripts/expected-skips.json` lists it.
+- CI installs VPP with `scripts/ci-install-vpp.sh`, which verifies the packages against `scripts/vpp-packages.sha256`, builds the plugin with `scripts/build-plugin.sh`, pins actions and container images to digests, and installs net-snmp for the SNMPv3 interoperability test.
+- The Terraform provider and the Ansible collection take their version from `VERSION`.
+
+### Added
+
+- `VERSION`, the single source of the version number, and `scripts/check-version.sh`.
+- `scripts/release-gate.json`, `scripts/go-test-report.py`, `scripts/expected-skips.json`, `scripts/ci-install-vpp.sh`, `scripts/vpp-packages.sha256`, `scripts/build-plugin.sh`, `scripts/test-packaging.sh` and `scripts/test-vpp-ifaces.sh`.
+- `lab-logs.tar.gz`, the raw lab logs behind `lab-evidence.json`, as a release asset.
+- Environment variables `ARCA_HA_TLS_CERT`, `ARCA_HA_TLS_KEY`, `ARCA_HA_TLS_CA`, `ARCA_HA_INSECURE_PLAINTEXT`, `ARCA_WITNESS_LISTEN`, `ARCA_WITNESS_TLS_CERT`, `ARCA_WITNESS_TLS_KEY` and `ARCA_WITNESS_INSECURE_PLAINTEXT`.
+- `principals="..."` in `netconf_authorized_keys`.
+- `config_seq` in the HA sync and in `/ha/status`.
+- Installation guide (`docs/install.md`), security policy (`SECURITY.md`) and this changelog, in English and Japanese.
+
+### Removed
+
+- The hook files `fail-apply` and `fail-restore` are no longer read. `--hooks-dir` is accepted and ignored.
+- Tests that only searched plugin sources, scripts and documents for strings.
+
+### Fixed
+
+- SNMPv3 localizes USM keys once per configuration, authenticates time-window reports, and no longer reports `snmpEngineBoots` as 1 after every start.
+- The deadline of the Suricata `verdict-command` is enforced when a child process of the helper keeps the output pipe open.
+- VPP plugin: policy-based routing steers by the FIB index of the table and drops the packet when the table does not exist.
+- VPP plugin: each QoS token bucket is refilled from its own microsecond clock.
+- VPP plugin: prerouting drops an IPv6 packet that it cannot parse, and postrouting drops a packet whose receive interface index is 1024 or higher.
+- VPP plugin: a prefix length that is not a number is rejected instead of being read as `/0`.
+- The plugin fixes above are compiled only; they have not been run against VPP (L3 and L4 `NOT_RUN`).
+
+### Security
+
+- Web UI and REST throttle failed logins: the fifth failure starts a lockout of 30 seconds that doubles up to 15 minutes, answered with `429` and `Retry-After`.
+- Web UI sessions end after 30 minutes without a request and after 8 hours in any case, with at most 16 sessions per user and 1024 in total. Request bodies are limited to 8 MiB.
+- NETCONF allows 3 authentication attempts and 20 seconds for the handshake, closes a connection after 30 minutes without a request, and accepts at most 64 connections (8 per source), 32 sessions, 4 channels per connection and 16 MiB per message.
+- The HA and witness tokens are compared in constant time.
+- The metrics server has read, write and idle timeouts.
+- IKE pre-shared keys and WireGuard keys are masked in `show configuration | display set`, the audit log, the Web UI, REST and the support bundle. They remain visible in the arguments of the `vppctl` process while it runs, and in VPP's CLI log when `unix { log }` is set.
+- Packet capture writes into a private temporary directory with mode 0700.
+- Known and not fixed: a node compares the lease deadline of a witness with its own clock, so clock skew can open a window with two active nodes; session sync has no sequence number; the HA token has no minimum length and failed attempts are not limited; the default `ARCA_HA_LISTEN` is `:9443`, which is every address.
 
 ## [0.50.0]
 
