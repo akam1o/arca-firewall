@@ -1,10 +1,11 @@
-package dataplane
+package dataplane_test
 
 import (
 	"strings"
 	"testing"
 
 	"github.com/akam1o/arca-firewall/internal/config"
+	"github.com/akam1o/arca-firewall/internal/dataplane"
 	"github.com/akam1o/arca-firewall/internal/netconf"
 )
 
@@ -29,7 +30,7 @@ func natConfig(t *testing.T, lines ...string) config.Config {
 
 func natLines(c config.Config) []string {
 	var out []string
-	for _, line := range strings.Split(RenderVPPConfig(c), "\n") {
+	for _, line := range strings.Split(dataplane.RenderVPPConfig(c), "\n") {
 		switch strings.SplitN(line, " ", 2)[0] {
 		case "SNAT", "SNAT_POOL", "TWICE", "STATIC", "DNAT":
 			out = append(out, line)
@@ -123,7 +124,7 @@ func TestDefaultSourcePortRangeIsNotWrittenIntoTheConfiguration(t *testing.T) {
 		"set security nat twice t from-zone trust to-zone untrust protocol tcp destination-port 8080 destination-address 203.0.113.10 translate source 192.0.2.1 translate destination 10.0.0.20",
 	)
 	before := c.RenderSet()
-	if !strings.Contains(RenderVPPConfig(c), " 1024 65535\n") {
+	if !strings.Contains(dataplane.RenderVPPConfig(c), " 1024 65535\n") {
 		t.Fatal("default range was not rendered for the data plane")
 	}
 	for _, text := range []string{c.RenderSet(), c.Render()} {
@@ -157,7 +158,7 @@ func TestDefaultSourcePortRangeIsNotWrittenIntoTheConfiguration(t *testing.T) {
 	if diff := config.Diff(c, viaXML); diff != "" {
 		t.Fatalf("NETCONF XML round trip differs:\n%s", diff)
 	}
-	if RenderVPPConfig(viaXML) != RenderVPPConfig(c) {
+	if dataplane.RenderVPPConfig(viaXML) != dataplane.RenderVPPConfig(c) {
 		t.Fatal("NETCONF XML round trip changes what the data plane receives")
 	}
 }

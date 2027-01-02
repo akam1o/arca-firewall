@@ -138,7 +138,7 @@ func TestStoredConfigurationWithUnenforcedSettingsLoadsAndWarns(t *testing.T) {
 
 	var logged bytes.Buffer
 	dp := &fakeDP{}
-	restarted, err := NewEngine(e.ConfigPath, e.StatePath, e.HookDir, dp, log.New(&logged, "", 0))
+	restarted, err := NewEngine(e.ConfigPath, e.StatePath, dp, log.New(&logged, "", 0))
 	if err != nil {
 		t.Fatalf("daemon start with a stored configuration: %v", err)
 	}
