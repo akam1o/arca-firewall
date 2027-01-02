@@ -1,21 +1,32 @@
-# Deployment examples (v0.49.1)
+# Deployment examples
 
 English | [日本語](deployment-examples.ja.md)
 
-These deployment examples show complete `arcafwctl` configuration sets for
-common topologies. Each `set ...` block can be loaded into an empty candidate
-with `load set terminal`, validated with `commit check detail` and applied with
-`commit confirmed`.
+Each example is a complete configuration for one common topology. Every
+`set ...` block can be loaded into an empty candidate with `load set terminal`,
+checked with `commit check detail` and applied with `commit confirmed`.
 
-All examples use documentation IP ranges (`192.0.2.0/24`, `198.51.100.0/24`,
-`203.0.113.0/24`, `2001:db8::/32`). Replace interface names, addresses and keys
-with values for your environment.
+All examples use documentation address ranges (`192.0.2.0/24`,
+`198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`). Replace interface names,
+addresses and keys with the values of your environment.
+
+Before you use an example, note the following:
+
+- The examples combine Stable and Experimental features. The note under each
+  example names the Experimental parts. [feature-matrix.md](feature-matrix.md)
+  lists the support status of every feature.
+- The data interfaces (`host-eth1`, `host-eth2`, ...) must already exist in
+  VPP. `/etc/arca-firewall/vpp-ifaces.conf` creates them and assigns their
+  addresses; see [install.md](install.md). Addresses set with
+  `set interfaces ...` are Experimental.
+- Traffic to the firewall itself is dropped unless a `to-zone local` policy
+  permits it. Every example therefore permits SSH from the `mgmt` zone.
 
 ## 1. Standalone routed perimeter firewall (IPv4/IPv6 + SNAT + management)
 
 Topology:
 
-- `eth0` (Linux management NIC, zone `mgmt`)
+- `eth0` (Linux management NIC, zone `mgmt`, management network `203.0.113.0/24`)
 - `host-eth1` (VPP LAN interface, zone `trust`, `192.0.2.1/24` and `2001:db8:1::1/64`)
 - `host-eth2` (VPP WAN interface, zone `untrust`, `198.51.100.1/24` and `2001:db8:2::1/64`)
 
@@ -30,15 +41,16 @@ set interfaces host-eth1 unit 0 family inet address 192.0.2.1/24
 set interfaces host-eth1 unit 0 family inet6 address 2001:db8:1::1/64
 set interfaces host-eth2 unit 0 family inet address 198.51.100.1/24
 set interfaces host-eth2 unit 0 family inet6 address 2001:db8:2::1/64
-set management allowed-source 192.0.2.0/24
+set management allowed-source 203.0.113.0/24
 set security zones security-zone mgmt host-inbound-traffic system-services ssh
 set security policies from-zone mgmt to-zone local policy allow-ssh match protocol tcp destination-port 22
 set security policies from-zone mgmt to-zone local policy allow-ssh then permit
-set security address-book global address lan-v4 192.0.2.0/24
-set security policies from-zone trust to-zone untrust policy allow-https match source-address lan-v4 application arca-https
+set security address-book global address lan 192.0.2.0/24
+set security address-book global address lan 2001:db8:1::/64
+set security policies from-zone trust to-zone untrust policy allow-https match source-address lan application arca-https
 set security policies from-zone trust to-zone untrust policy allow-https then permit
 set security policies from-zone trust to-zone untrust policy allow-https then log session-init
-set security policies from-zone trust to-zone untrust policy allow-dns match source-address lan-v4 application arca-dns
+set security policies from-zone trust to-zone untrust policy allow-dns match source-address lan application arca-dns
 set security policies from-zone trust to-zone untrust policy allow-dns then permit
 set security nat source rule-set wan-snat from zone trust
 set security nat source rule-set wan-snat to zone untrust
@@ -46,7 +58,9 @@ set security nat source rule-set wan-snat rule lan-outbound match source-address
 set security nat source rule-set wan-snat rule lan-outbound then source-nat address 198.51.100.1
 ```
 
-Recommended validation and safe activation sequence:
+Use `commit confirmed` whenever a change affects management access. If the new
+configuration locks you out, the previous configuration returns when the timer
+expires:
 
 ```sh
 arcafwctl configure
@@ -60,14 +74,24 @@ arcafwctl configure
 arcafwctl request system configuration rescue save
 ```
 
+Notes:
+
+- `management allowed-source` applies to every new connection to the firewall
+  itself, not only to SSH. A source outside the list is dropped before any
+  `to-zone local` policy is evaluated.
+- Source NAT translates IPv4 only. IPv6 traffic from `2001:db8:1::/64` is
+  forwarded without translation.
+- Routed filtering and IPv4 source NAT are Stable. Address-book names and
+  built-in applications such as `arca-https` are Experimental.
+
 ## 2. DMZ with DNAT, static 1:1 NAT and security screen
 
 Topology:
 
 - `host-eth1` (`trust`), `host-eth2` (`untrust`), `host-eth3` (`dmz`), `eth0` (`mgmt`)
-- Public HTTPS (`198.51.100.10:443`) translated via DNAT to DMZ web server `192.0.2.20`
-- Public static 1:1 IP (`203.0.113.10`) mapped to DMZ mail/app host `192.0.2.40`
-- Reusable `security screen ids-option` profile attached to `untrust`
+- Public HTTPS (`198.51.100.10:443`) translated by DNAT to the DMZ web server `192.0.2.20`
+- Public address `203.0.113.10` mapped 1:1 to the DMZ application host `192.0.2.40`
+- Screen profile `edge` attached to `untrust`
 
 ```
 set security zones security-zone mgmt
@@ -81,7 +105,7 @@ set security zones security-zone dmz interfaces host-eth3
 set security policies from-zone mgmt to-zone local policy allow-ssh match protocol tcp destination-port 22
 set security policies from-zone mgmt to-zone local policy allow-ssh then permit
 set security screen ids-option edge tcp syn-flood attack-threshold 100
-set security screen ids-option edge icmp ping-of-death
+set security screen ids-option edge tcp land
 set security zones security-zone untrust screen edge
 set security nat destination pool dmz-web address 192.0.2.20
 set security nat destination rule-set inbound-web from zone untrust
@@ -94,20 +118,30 @@ set security nat static rule-set inbound-static rule app-1to1 match destination-
 set security nat static rule-set inbound-static rule app-1to1 then static-nat prefix 192.0.2.40
 set security policies from-zone untrust to-zone dmz policy allow-dmz-https match destination-address 192.0.2.20/32 application arca-https
 set security policies from-zone untrust to-zone dmz policy allow-dmz-https then permit
+set security policies from-zone untrust to-zone dmz policy allow-dmz-app match destination-address 192.0.2.40/32 application arca-https
+set security policies from-zone untrust to-zone dmz policy allow-dmz-app then permit
 set security policies from-zone trust to-zone dmz policy allow-admin-dmz match protocol tcp destination-port 443
 set security policies from-zone trust to-zone dmz policy allow-admin-dmz then permit
 ```
 
-Note: Destination NAT runs before policy evaluation, so the `untrust` -> `dmz`
-policy matches the translated internal address `192.0.2.20/32`.
+Notes:
+
+- Destination NAT and static NAT translate the destination before policy
+  evaluation, so the `untrust` -> `dmz` policies match the internal addresses
+  `192.0.2.20/32` and `192.0.2.40/32`.
+- Screens are Experimental. Only `land` and the SYN-flood, UDP-flood and
+  IP-sweep thresholds are enforced. The parser accepts other screen options,
+  but they have no effect, so this example does not use them. See
+  [dos.md](dos.md).
+- IPv4 DNAT is Stable. Static NAT is Experimental.
 
 ## 3. Transparent L2 bridge firewall
 
 Topology:
 
 - `host-eth1` (`trust`) and `host-eth2` (`untrust`) bridged in VPP bridge domain `100`
-- Hosts keep their existing IP addresses and default gateway; ARP and IPv6 ND/ICMPv6 errors pass through while IPv4/IPv6 flows are filtered statefully
-- Bridged traffic is not NATed; bridge members do not configure L3 addresses
+- Hosts keep their IP addresses and default gateway. ARP, IPv6 neighbor discovery and ICMPv6 errors pass; IPv4 and IPv6 flows are filtered statefully
+- Bridge members carry no L3 address
 
 ```
 set security zones security-zone mgmt
@@ -123,14 +157,24 @@ set security policies from-zone trust to-zone untrust policy allow-web match app
 set security policies from-zone trust to-zone untrust policy allow-web then permit
 ```
 
-For multi-VLAN transparent bridging, place each VLAN in its own dot1q
-subinterfaces (`host-eth1.100`/`host-eth2.100`) and separate bridge domain; see
-[network.md](network.md).
+Notes:
+
+- Filtering on an untagged bridge is Stable. NAT and QoS do not apply to
+  bridged traffic.
+- To bridge several VLANs, give each VLAN its own dot1q subinterfaces
+  (`host-eth1.100` and `host-eth2.100`) and its own bridge domain; see
+  [network.md](network.md). VLAN-tagged bridge domains are not covered by the
+  release tests.
 
 ## 4. Active/standby HA pair with redundant witnesses
 
-Firewall configuration (synchronized from active to standby; includes `tcp/9443`
-sync rule on `mgmt`):
+Topology:
+
+- Two firewalls, `fw1` (`192.0.2.11`) and `fw2` (`192.0.2.12`), on the management network `192.0.2.0/24`
+- Three witness hosts (`192.0.2.51` to `192.0.2.53`), each running `arcafw-witness`
+
+Firewall configuration. Load it on both nodes: the standby must permit the sync
+port `tcp/9443` before the active node can send it committed configurations:
 
 ```
 set security zones security-zone mgmt
@@ -147,34 +191,46 @@ set security policies from-zone trust to-zone untrust policy allow-https match a
 set security policies from-zone trust to-zone untrust policy allow-https then permit
 ```
 
-Node-local `/etc/arca-firewall/ha.env` on node 1 (adjust `NODE_ID`, `PEER_ADDR`
-and `SYNC_ADDR` on node 2):
+The witness and HA settings are not part of this configuration. They live in
+`/etc/arca-firewall/ha.env` on each node, which `arca-firewalld.service` reads
+at start. Copy `/usr/share/doc/arca-firewall/ha.env.example` and edit it. On
+`fw1`:
 
 ```sh
-ARCA_HA_ENABLED=true
+ARCA_HA_ENABLED=1
 ARCA_HA_NODE_ID=fw1
-ARCA_HA_WITNESS_URLS=http://192.0.2.51:9445,http://192.0.2.52:9445,http://192.0.2.53:9445
-ARCA_HA_SYNC_LISTEN=192.0.2.11:9443
-ARCA_HA_PEER_SYNC_ADDR=192.0.2.12:9443
-ARCA_HA_SYNC_TOKEN=replace-with-shared-secret
-ARCA_HA_VIRTUAL_MAC=02:00:5e:00:01:01
+ARCA_HA_PREFERRED=active
+ARCA_HA_LISTEN=:9443
+ARCA_HA_PEER=http://192.0.2.12:9443
+ARCA_HA_WITNESS=http://192.0.2.51:9500,http://192.0.2.52:9500,http://192.0.2.53:9500
+ARCA_HA_TOKEN=replace-with-a-shared-secret
 ```
 
-Operational notes:
+On `fw2`, set `ARCA_HA_NODE_ID=fw2`, `ARCA_HA_PREFERRED=standby` and
+`ARCA_HA_PEER=http://192.0.2.11:9443`. Restart `arca-firewalld` after you
+change the file.
 
-- Run three `arcafw-witness` instances on separate failure domains for 2-of-3
-  quorum.
-- Before upgrading a node, enable maintenance mode so the active node drains
-  and releases its lease cleanly; see [ha.md](ha.md).
+Notes:
 
-## 5. Site-to-site IPsec VPN and WireGuard remote access
+- Run the three witnesses in separate failure domains. A node is active only
+  while it holds a lease from a majority of them (two of three).
+- Each witness host runs `arcafw-witness.service`, which listens on TCP port
+  9500. Set `ARCA_WITNESS_TOKEN` in `/etc/arca-firewall/witness.env` to the
+  value of `ARCA_HA_TOKEN`.
+- Peer sync and witness requests use plain HTTP with the shared token. Keep
+  them on a protected management network.
+- Before you upgrade a node, put it in maintenance mode so that it releases its
+  lease; see [ha.md](ha.md).
+- The HA pair with one witness is Stable. Redundant witnesses, maintenance mode
+  and the virtual MAC address are Experimental.
+
+## 5. Site-to-site IPsec VPN and WireGuard
 
 Topology:
 
-- Site-to-site IKEv2/IPsec tunnel bound to `st0.0` (protected traffic stays on
-  the tunnel route with no cleartext WAN fallback)
-- WireGuard interface `wg0` (`vpn` zone) for remote-access clients (`Experimental`
-  until Debian 12/13 L4 rerun completes)
+- `host-eth1` (`trust`, LAN `192.0.2.0/24`) and `host-eth2` (`untrust`, `198.51.100.1`)
+- Site-to-site IKEv2/IPsec tunnel to `198.51.100.2`, bound to `st0.0` in zone `site-b`; the remote network is `203.0.113.0/24`
+- WireGuard interface `wg0` (`10.8.0.1/24`, zone `vpn`) with one peer at `198.51.100.50`
 
 ```
 set security zones security-zone mgmt
@@ -183,35 +239,55 @@ set security zones security-zone untrust
 set security zones security-zone mgmt interfaces eth0
 set security zones security-zone trust interfaces host-eth1
 set security zones security-zone untrust interfaces host-eth2
+set security zones security-zone site-b
 set security zones security-zone vpn
 set interfaces host-eth1 unit 0 zone trust
 set interfaces host-eth2 unit 0 zone untrust
-set interfaces st0 tunnel source 192.0.2.1 destination 198.51.100.2
-set interfaces st0 unit 0 zone untrust
+set interfaces st0 tunnel source 198.51.100.1 destination 198.51.100.2
+set interfaces st0 unit 0 zone site-b
 set security policies from-zone mgmt to-zone local policy allow-ssh match protocol tcp destination-port 22
 set security policies from-zone mgmt to-zone local policy allow-ssh then permit
 set security ike proposal ike_prop encryption-algorithm aes-256-cbc hash-algorithm sha-384 dh-group group15 lifetime-seconds 28800
 set security ike policy ike_pol proposals ike_prop pre-shared-key replace-with-strong-psk
-set security ike gateway site_b_gw ike-policy ike_pol local-interface host-eth2 local-address 192.0.2.1 remote-address 198.51.100.2 initiator
+set security ike gateway site_b_gw ike-policy ike_pol local-interface host-eth2 local-address 198.51.100.1 remote-address 198.51.100.2 initiator
 set security ipsec proposal esp_prop protocol esp encryption-algorithm aes-gcm-256 authentication-algorithm none lifetime-seconds 3600
-set security ipsec policy ipsec_pol proposals esp_prop perfect-forward-secrecy keys group15
+set security ipsec policy ipsec_pol proposals esp_prop
 set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ipsec-policy ipsec_pol traffic-selector local 192.0.2.0/24 remote 203.0.113.0/24 initiate
+set security policies from-zone trust to-zone site-b policy allow-to-site-b match source-address 192.0.2.0/24 destination-address 203.0.113.0/24 application arca-https
+set security policies from-zone trust to-zone site-b policy allow-to-site-b then permit
+set security policies from-zone site-b to-zone trust policy allow-from-site-b match source-address 203.0.113.0/24 destination-address 192.0.2.0/24 application arca-https
+set security policies from-zone site-b to-zone trust policy allow-from-site-b then permit
 set security wireguard interface wg0 listen-port 51820 private-key AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE= source-address 198.51.100.1 address 10.8.0.1/24 zone vpn mtu 1420
-set security wireguard peer wg0 laptop1 public-key AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI= endpoint 203.0.113.50 port 51820 allowed-ip 10.8.0.2/32 keepalive 25
-set security policies from-zone vpn to-zone trust policy allow-vpn-https match application arca-https
+set security wireguard peer wg0 laptop1 public-key AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI= endpoint 198.51.100.50 port 51820 allowed-ip 10.8.0.2/32 keepalive 25
+set security policies from-zone vpn to-zone trust policy allow-vpn-https match source-address 10.8.0.2/32 application arca-https
 set security policies from-zone vpn to-zone trust policy allow-vpn-https then permit
 ```
 
-See [ipsec.md](ipsec.md) and [wireguard.md](wireguard.md) for certificate
-authentication, NAT-T and immediate client revocation.
+Notes:
 
-## 6. Dynamic routing (BGP/FRR) and Multi-WAN failover
+- Traffic that leaves or enters a tunnel is subject to zone policies like any
+  other traffic. The policies between `trust` and `site-b` and from `vpn` to
+  `trust` decide what the tunnels may carry.
+- IPsec and WireGuard are Experimental. The release tests send no traffic
+  through either tunnel type.
+- `lifetime-seconds` is accepted but not applied to the tunnel. The example
+  still sets it, because a proposal entered line by line without it fails
+  `commit check`; `load set` fills in the default. `perfect-forward-secrecy` is
+  not applied either and is left out. Only the first proposal of a policy is
+  used.
+- WireGuard supports IPv4 only. Each peer needs a fixed endpoint address and
+  port; a peer whose address changes cannot connect.
+- The keys and the pre-shared key in this example are placeholders.
+
+See [ipsec.md](ipsec.md) and [wireguard.md](wireguard.md) for the full syntax.
+
+## 6. Dynamic routing with BGP (FRR) and static ECMP
 
 Topology:
 
-- FRR BGP peering with upstream router (`198.51.100.2`, AS `65002`)
-- Static ECMP route to internal subnet (`203.0.113.0/24`)
-- Two WAN links (`wan1`, `wan2`) with health probes and policy-based routing
+- `host-eth1` (`trust`, `192.0.2.1/25`); `host-eth2` (`198.51.100.1/24`) and `host-eth3` (`203.0.113.1/24`) in `untrust`
+- eBGP sessions through FRR to two upstream routers: `198.51.100.2` (AS `65002`) and `203.0.113.2` (AS `65003`)
+- Static ECMP route to the internal subnet `192.0.2.128/25` through `192.0.2.2` and `192.0.2.3`
 
 ```
 set security zones security-zone mgmt
@@ -221,7 +297,7 @@ set security zones security-zone mgmt interfaces eth0
 set security zones security-zone trust interfaces host-eth1
 set security zones security-zone untrust interfaces host-eth2
 set security zones security-zone untrust interfaces host-eth3
-set interfaces host-eth1 unit 0 family inet address 192.0.2.1/24
+set interfaces host-eth1 unit 0 family inet address 192.0.2.1/25
 set interfaces host-eth1 unit 0 zone trust
 set interfaces host-eth2 unit 0 family inet address 198.51.100.1/24
 set interfaces host-eth2 unit 0 zone untrust
@@ -229,19 +305,35 @@ set interfaces host-eth3 unit 0 family inet address 203.0.113.1/24
 set interfaces host-eth3 unit 0 zone untrust
 set security policies from-zone mgmt to-zone local policy allow-ssh match protocol tcp destination-port 22
 set security policies from-zone mgmt to-zone local policy allow-ssh then permit
+set security policies from-zone untrust to-zone local policy allow-bgp-a match source-address 198.51.100.2/32 protocol tcp destination-port 179
+set security policies from-zone untrust to-zone local policy allow-bgp-a then permit
+set security policies from-zone untrust to-zone local policy allow-bgp-b match source-address 203.0.113.2/32 protocol tcp destination-port 179
+set security policies from-zone untrust to-zone local policy allow-bgp-b then permit
 set routing frr enabled true
 set routing-options autonomous-system 65001
 set routing-options router-id 192.0.2.1
-set routing-options static route 203.0.113.128/25 next-hop 192.0.2.2
-set routing-options static route 203.0.113.128/25 next-hop 192.0.2.3
+set routing-options static route 192.0.2.128/25 next-hop 192.0.2.2
+set routing-options static route 192.0.2.128/25 next-hop 192.0.2.3
 set protocols bgp group EBGP type external
 set protocols bgp group EBGP neighbor 198.51.100.2 peer-as 65002
-set routing-options wan-link wan1 interface host-eth2 gateway 198.51.100.2 probe 198.51.100.254 interval 2 failure-threshold 3 success-threshold 2 priority 10 table 1001
-set routing-options wan-link wan2 interface host-eth3 gateway 203.0.113.2 probe 203.0.113.254 interval 2 failure-threshold 3 success-threshold 2 priority 20 table 1002
-set routing-options policy-based-route web-primary from-zone trust source-address 192.0.2.0/24 protocol tcp destination-port 443 then wan-link wan1
+set protocols bgp group EBGP neighbor 203.0.113.2 peer-as 65003
 set security policies from-zone trust to-zone untrust policy allow-outbound match application arca-https
 set security policies from-zone trust to-zone untrust policy allow-outbound then permit
 ```
 
-Verify learned routes and BGP sessions with `arcafwctl show route` and
-`arcafwctl show bgp summary`; see [routing.md](routing.md).
+Check learned routes and BGP sessions with `arcafwctl show route` and
+`arcafwctl show bgp summary`.
+
+Notes:
+
+- FRR is a separate package and must be installed. BGP through FRR, static
+  routes and ECMP are Experimental.
+- The `allow-bgp-a` and `allow-bgp-b` policies permit BGP sessions that the
+  upstream routers open. Sessions that the firewall opens need no policy.
+- In an HA pair, learned routes are not synchronised between the nodes.
+- This example uses two BGP upstreams for redundancy instead of Multi-WAN
+  failover (`routing-options wan-link`) and policy-based routing. Both rely on
+  per-link VPP route tables that arca-firewall does not create, and neither is
+  verified against VPP.
+
+See [routing.md](routing.md) for route policies and advertised prefixes.

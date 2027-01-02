@@ -1,41 +1,57 @@
-# DHCP and IPv6 addressing (v0.46, updated v0.48.1 and v0.48.5)
+# DHCP and IPv6 addressing
 
 English | [日本語](dhcp.ja.md)
 
-arca-firewall configures DHCPv4 server, relay and client roles, DHCPv6 prefix
-delegation clients, and IPv6 router advertisements under `system services`.
-The control-plane runtime validates leases, renewals and delegated prefixes,
-and generates router advertisement payloads from the currently delegated
-prefixes.
+> **Status: Experimental (L2). These services are not served on a real
+> network.** arca-firewall accepts, validates and commits the DHCPv4 server,
+> relay and client, DHCPv6 prefix delegation (PD) client and router
+> advertisement (RA) configuration described here, and shows it with
+> `show system dhcp` and `show system router-advertisement`. The message
+> handling exists as a Go model in `internal/dhcp`, and its lease state has a
+> place in the daemon state file. The daemon does not open a DHCP port
+> (UDP 67, 68, 546 or 547) and does not send router advertisements, and the VPP
+> plugin does not handle DHCP or RA either. No client on a real network
+> receives an address, a prefix or an RA from arca-firewall, and the firewall
+> does not obtain its own address through the configured DHCP client. Use an
+> external DHCP server, DHCP relay and RA daemon in production.
+
+Support status for every feature is listed in the
+[feature matrix](feature-matrix.md).
 
 ## Configuration
+
+All statements live under `system services`. They take effect only inside the
+model: a commit stores them and makes them visible in the `show` commands.
 
 ### DHCPv4 server
 
 ```
-set system services dhcp server lan interface eth1 \
-  pool 192.0.2.100-192.0.2.200 gateway 192.0.2.1 dns 192.0.2.53 \
-  lease-time 3600 server-id 192.0.2.1
+set system services dhcp server lan interface eth1 pool 192.0.2.100-192.0.2.200 gateway 192.0.2.1 dns 192.0.2.53 lease-time 3600 server-id 192.0.2.1
 ```
 
-- `interface` selects the serving interface.
-- `pool` is an inclusive IPv4 `start-end` range; the pool and gateway must be
-  in the same subnet under `netmask` (default `255.255.255.0`).
-- `gateway`, `dns`, `lease-time` and `server-id` are returned in OFFER/ACK
-  replies. `server-id` defaults to the gateway.
-- The server supports DISCOVER/OFFER, REQUEST/ACK/NAK, renewal (ciaddr or
-  requested IP for an existing lease), RELEASE and DECLINE.
+| Keyword | Default | Meaning |
+| --- | --- | --- |
+| `interface` | (required) | Interface the server entry belongs to |
+| `pool` | (required) | Inclusive IPv4 range written as `start-end` |
+| `gateway` | (required) | Router address returned to clients |
+| `dns` | none | IPv4 DNS server address returned to clients |
+| `netmask` | `255.255.255.0` | Subnet mask returned to clients |
+| `lease-time` | `86400` | Lease time in seconds (1–31536000) |
+| `server-id` | the gateway address | DHCP server identifier |
 
 ### DHCPv4 relay
 
 ```
 set system services dhcp relay branch interface eth2 server 192.0.2.10 address 192.0.2.2
+set system services dhcp relay branch option82 off
 ```
 
-The relay sets `giaddr`, increments hops, inserts option 82 (circuit ID =
-interface, remote ID = client hardware address) by default, and strips option
-82 when returning a server reply whose `giaddr` matches the relay address.
-Use `option82 off` to disable option 82 insertion.
+| Keyword | Default | Meaning |
+| --- | --- | --- |
+| `interface` | (required) | Client-facing interface |
+| `server` | (required) | IPv4 address of the DHCP server |
+| `address` | none | Relay agent address placed in `giaddr` |
+| `option82` | `on` | Insert relay agent information (option 82) |
 
 ### DHCPv4 client
 
@@ -43,8 +59,14 @@ Use `option82 off` to disable option 82 insertion.
 set system services dhcp client uplink interface eth0 hostname wan0 renew-time 1800
 ```
 
-The client performs DISCOVER/OFFER/REQUEST/ACK allocation and renews at T1
-(option 58, or `renew-time` when configured) using a REQUEST with `ciaddr`.
+| Keyword | Default | Meaning |
+| --- | --- | --- |
+| `interface` | (required) | Interface the client entry belongs to |
+| `hostname` | none | Host name to send |
+| `renew-time` | none | Renewal time in seconds (1–31536000) |
+
+The client entry is stored and displayed only. The daemon creates no client
+state for it, so no address is requested or configured on the interface.
 
 ### DHCPv6 prefix delegation client
 
@@ -52,82 +74,111 @@ The client performs DISCOVER/OFFER/REQUEST/ACK allocation and renews at T1
 set system services dhcpv6-pd client wan-pd interface eth0 prefix-length 56 renew-time 1800
 ```
 
-The client sends Solicit, handles Advertise, sends Request, stores delegated
-prefixes from Reply (IA_PD/IAPREFIX lifetimes and T1), and renews with Renew.
-`prefix-length` is the requested delegation size (default `/64`).
+| Keyword | Default | Meaning |
+| --- | --- | --- |
+| `interface` | (required) | Interface the client entry belongs to |
+| `prefix-length` | `64` | Requested delegation size (1–128) |
+| `renew-time` | none | Renewal time in seconds (1–31536000) |
 
-### LAN router advertisements from delegated prefixes
+### Router advertisements
 
 ```
-set system services router-advertisement eth1 pd-client wan-pd \
-  prefix-length 64 lifetime 1800 valid-lifetime 3600 preferred-lifetime 1800 \
-  managed other-config
+set system services router-advertisement eth1 pd-client wan-pd prefix-length 64 lifetime 1800 valid-lifetime 3600 preferred-lifetime 1800 managed other-config
 ```
 
-The RA builder derives each advertised prefix by masking the delegated prefix
-to the LAN `prefix-length` (which must be at least as long as the delegation,
-for example `/56` delegated -> `/64` LAN). When the PD client renews and
-receives a different delegated prefix, the next generated RA contains the new
-prefix and lifetimes. `managed` and `other-config` set the RA M/O flags.
+| Keyword | Default | Meaning |
+| --- | --- | --- |
+| `pd-client` | none | PD client whose delegated prefixes are advertised |
+| `prefix-length` | `64` | Length of the advertised LAN prefix (1–128) |
+| `lifetime` | `1800` | Router lifetime in seconds (0–9000) |
+| `valid-lifetime` | `1800` | Prefix valid lifetime in seconds |
+| `preferred-lifetime` | `900` | Prefix preferred lifetime in seconds |
+| `managed` | off | Set the M flag |
+| `other-config` | off | Set the O flag |
 
-## Validation and status
+### Removing entries
 
-`commit check`/`commit` validate service names, interfaces, IPv4 pools,
-gateways/subnet masks, relay addresses, lifetimes and `pd-client` references.
+```
+delete system services dhcp server lan
+delete system services dhcp relay branch
+delete system services dhcp client uplink
+delete system services dhcpv6-pd client wan-pd
+delete system services router-advertisement eth1
+```
+
+The configuration is also available in JSON and NETCONF XML, and
+`show configuration | display set` renders it back in the form shown above.
+
+## Validation
+
+`commit check` and `commit` reject:
+
+- a server without `interface`, `pool` or `gateway`, a pool that is not an
+  IPv4 `start-end` range, or a pool and gateway that are not in the same
+  subnet under `netmask`;
+- a relay without `interface` or `server`, or with a non-IPv4 `server` or
+  `address`;
+- lease, renewal and lifetime values outside the ranges in the tables above;
+- a `preferred-lifetime` longer than the `valid-lifetime`;
+- a `pd-client` that names no configured DHCPv6-PD client.
+
+## Model behaviour
+
+`internal/dhcp` implements the protocol logic below. It runs only when a caller
+hands it a decoded message. In the daemon nothing does, so none of this happens
+on the wire.
+
+- **Server**: answers DISCOVER with OFFER and REQUEST with ACK or NAK, renews
+  an existing lease, and handles RELEASE and DECLINE. Replies carry the lease
+  time, T1 (half the lease), T2 (seven eighths of the lease), subnet mask,
+  router, DNS server and server identifier.
+- **Relay**: sets `giaddr`, increments the hop count and, unless `option82 off`
+  is set, inserts option 82 with the interface name as circuit ID and the
+  client hardware address as remote ID. A server reply is delivered only when
+  its `giaddr` equals the relay address, and option 82 is removed first.
+- **DHCPv6-PD client**: builds Solicit, Request and Renew messages and stores
+  the delegated prefixes with their lifetimes from Advertise and Reply.
+- **Router advertisements**: each advertised prefix is the delegated prefix
+  masked to the LAN `prefix-length`, which must be at least as long as the
+  delegation (for example a delegated `/56` gives a `/64`). The prefix option
+  has the on-link and autonomous flags set, and the hop limit is 64.
+
+## Status
 
 ```
 arca-fw> show system dhcp
 arca-fw> show system router-advertisement
 ```
 
-- `show system dhcp` lists DHCPv4 servers with pool/lease counters and active
-  leases, relays, clients and DHCPv6-PD clients with delegated prefixes.
-- `show system router-advertisement` lists each RA interface, its bound PD
-  client, flags/lifetimes and the currently derived prefix options.
+- `show system dhcp` prints `DHCP services: disabled` when nothing is
+  configured. Otherwise it lists the DHCPv4 servers (interface, pool, gateway,
+  DNS, lease time and the allocation, renewal, ACK and NAK counters, followed
+  by one line per lease), the relays, the DHCPv4 clients and the DHCPv6-PD
+  clients with their delegated prefixes.
+- `show system router-advertisement` prints `Router advertisements: disabled`
+  when nothing is configured. Otherwise it lists each RA interface with its PD
+  client, prefix length, lifetimes, flags and the derived prefixes.
 
-The configuration is also preserved through set/human rendering, JSON and
-NETCONF XML round-trips.
+Because no packets reach the model, the counters stay at zero and no leases or
+delegated prefixes are listed on a running system.
 
-## Live-network validation and lease persistence (v0.48.1)
+## State persistence
 
-- DHCPv4 leases and DHCPv6-PD delegated prefixes are persisted in the daemon
-  state file (`dhcp.server_leases` / `dhcp.pd_prefixes`) and restored on
-  startup for unchanged server/PD configurations. Expired leases are ignored;
-  restored leases can be renewed and restored PD prefixes continue to drive LAN
-  router advertisements after restart.
-- `scripts/dhcp-ipv6-live-validation.sh` performs a self-contained Linux
-  network-namespace smoke test when root, `ip`, `dnsmasq` and `dhclient` are
-  available: it acquires and renews a DHCPv4 lease and observes the IPv6 LAN
-  prefix advertised by router advertisements. It prints `SKIP` when the lab
-  prerequisites are missing, so host-independent validation is unaffected.
-- Tests cover runtime snapshot/restore, lease expiry filtering, renewal after
-  restore, PD prefix/RA continuity across daemon restart and persisted
-  `show system dhcp` output.
+The model's DHCPv4 leases and delegated prefixes are part of the daemon state
+file, `/var/lib/arca-firewall/state.json`, under `dhcp.server_leases` and
+`dhcp.pd_prefixes`. On start the daemon restores them: expired leases, leases
+outside the pool and duplicates are skipped, and state is kept across a commit
+only for a server or PD client whose configuration did not change. On a running
+system these entries are empty, because nothing creates a lease.
 
-## End-to-end responder tests (v0.48.5)
+## Limitations
 
-- `internal/dhcp.UDP4Responder` serves real UDP DHCPv4 messages by invoking a
-  handler and sending replies back to the sender. The daemon end-to-end test
-  starts arca-firewall itself as the responding server and a separate UDP client
-  performs DISCOVER/OFFER/REQUEST/ACK and renewal; a second relay responder
-  forwards the client request to the server UDP socket and delivers the reply
-  through the engine relay (`giaddr`/option 82), then verifies lease persistence
-  across an engine restart and DHCPv6-PD/RA prefix updates.
-- The live namespace script remains available for lab hosts with real
-  `dnsmasq`/`dhclient` tools. NAT connectivity after dynamic WAN address
-  acquisition still requires a VPP lab and is covered by configuration/policy
-  tests rather than a host-independent forwarding test.
-
-## Test coverage and limitations
-
-- `internal/dhcp` tests verify DHCPv4 lease allocation and renewal directly and
-  through the relay (giaddr, option 82, server reply delivery), pool exhaustion
-  and reallocation after expiry, plus DHCPv6-PD Solicit/Advertise/Request/Reply,
-  renewal and RA prefix changes.
-- `internal/daemon` tests verify `show system dhcp`, `show system
-  router-advertisement` and RA updates after a PD renewal through the daemon
-  runtime.
-- VPP DHCP snooping/relay offload is not implemented; DHCP and RA are handled
-  in the Go control-plane runtime. Host UDP port 67/68 packet I/O and raw
-  ICMPv6 RA emission on VPP interfaces are not bound in this host-independent
-  validation environment; use a lab network to verify on-wire exchange.
+- The daemon binds no DHCP socket and sends no router advertisement. No
+  address, prefix or RA reaches a client, with any option or flag.
+- The DHCPv4 client entry is configuration and display only.
+- The VPP plugin has no DHCP relay, DHCP snooping or RA function.
+- The release gate entry `dhcp` runs the Go model against sockets that the
+  test opens itself. It does not show that arca-firewall serves DHCP.
+- The `dhcp` keyword of `host-inbound-traffic system-services` is unrelated to
+  these services. It only keeps UDP 67 and 68 eligible for a `to-zone local`
+  permit policy, for a DHCP server that is run separately on the firewall host.

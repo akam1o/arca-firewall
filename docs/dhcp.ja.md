@@ -1,40 +1,56 @@
-# DHCP と IPv6 アドレッシング（v0.46、v0.48.1・v0.48.5 更新）
+# DHCP と IPv6 アドレッシング
 
 [English](dhcp.md) | 日本語
 
-arca-firewall は `system services` 配下で DHCPv4 サーバー・リレイ・クライアント、
-DHCPv6 プレフィックス委譲クライアント、IPv6 ルーター広告を設定します。
-コントロールプレーンのランタイムはリース・更新・委譲プレフィックスを検証し、
-現在委譲されているプレフィックスからルーター広告ペイロードを生成します。
+> **状態: Experimental（L2）。実ネットワーク上では動作しません。**
+> arca-firewall は、ここで説明する DHCPv4 サーバー・リレー・クライアント、
+> DHCPv6 プレフィックス委譲（PD）クライアント、ルーター広告（RA）の設定を
+> 受け付けて検証・コミットし、`show system dhcp` と
+> `show system router-advertisement` に表示します。メッセージ処理は
+> `internal/dhcp` の Go モデルとして実装されており、リース状態を保存する場所も
+> デーモンの状態ファイルにあります。ただし、デーモンは DHCP のポート
+> （UDP 67、68、546、547）を開かず、ルーター広告も送信しません。VPP プラグインも
+> DHCP と RA を扱いません。そのため、実ネットワーク上のクライアントが
+> arca-firewall からアドレス、プレフィックス、RA を受け取ることはなく、設定した
+> DHCP クライアントでファイアウォール自身がアドレスを取得することもありません。
+> 本番環境では外部の DHCP サーバー、DHCP リレー、RA デーモンを使ってください。
+
+各機能のサポート状況は[機能対応表](feature-matrix.ja.md)にまとめています。
 
 ## 設定
+
+設定はすべて `system services` 配下にあります。効果が及ぶのはモデルの内部だけで、
+コミットすると保存され、`show` コマンドで確認できるようになります。
 
 ### DHCPv4 サーバー
 
 ```
-set system services dhcp server lan interface eth1 \
-  pool 192.0.2.100-192.0.2.200 gateway 192.0.2.1 dns 192.0.2.53 \
-  lease-time 3600 server-id 192.0.2.1
+set system services dhcp server lan interface eth1 pool 192.0.2.100-192.0.2.200 gateway 192.0.2.1 dns 192.0.2.53 lease-time 3600 server-id 192.0.2.1
 ```
 
-- `interface` はサービスを提供するインターフェースです。
-- `pool` は両端を含む IPv4 の `start-end` 範囲です。プールとゲートウェイは
-  `netmask`（既定 `255.255.255.0`）配下で同じサブネットに属する必要があります。
-- `gateway`、`dns`、`lease-time`、`server-id` は OFFER/ACK に含まれます。
-  `server-id` の既定値はゲートウェイです。
-- DISCOVER/OFFER、REQUEST/ACK/NAK、更新（既存リースに対する ciaddr または
-  要求 IP）、RELEASE、DECLINE に対応します。
+| キーワード | 既定値 | 意味 |
+| --- | --- | --- |
+| `interface` | （必須） | サーバー設定を割り当てるインターフェース |
+| `pool` | （必須） | `開始-終了` 形式の IPv4 範囲（両端を含む） |
+| `gateway` | （必須） | クライアントへ返すルーターアドレス |
+| `dns` | なし | クライアントへ返す DNS サーバーの IPv4 アドレス |
+| `netmask` | `255.255.255.0` | クライアントへ返すサブネットマスク |
+| `lease-time` | `86400` | リース時間（秒、1〜31536000） |
+| `server-id` | ゲートウェイのアドレス | DHCP サーバー識別子 |
 
-### DHCPv4 リレイ
+### DHCPv4 リレー
 
 ```
 set system services dhcp relay branch interface eth2 server 192.0.2.10 address 192.0.2.2
+set system services dhcp relay branch option82 off
 ```
 
-リレイは `giaddr` を設定し、ホップ数を加算し、既定でオプション 82（回路 ID は
-インターフェース、リモート ID はクライアントのハードウェアアドレス）を挿入します。
-サーバー応答の `giaddr` がリレイのアドレスと一致する場合、クライアントへ返す前に
-オプション 82 を削除します。`option82 off` で挿入を無効にできます。
+| キーワード | 既定値 | 意味 |
+| --- | --- | --- |
+| `interface` | （必須） | クライアント側のインターフェース |
+| `server` | （必須） | DHCP サーバーの IPv4 アドレス |
+| `address` | なし | `giaddr` に入れるリレーエージェントのアドレス |
+| `option82` | `on` | リレーエージェント情報（オプション 82）を挿入する |
 
 ### DHCPv4 クライアント
 
@@ -42,8 +58,15 @@ set system services dhcp relay branch interface eth2 server 192.0.2.10 address 1
 set system services dhcp client uplink interface eth0 hostname wan0 renew-time 1800
 ```
 
-クライアントは DISCOVER/OFFER/REQUEST/ACK でアドレスを取得し、T1（オプション 58、
-設定時は `renew-time`）で `ciaddr` を使った REQUEST により更新します。
+| キーワード | 既定値 | 意味 |
+| --- | --- | --- |
+| `interface` | （必須） | クライアント設定を割り当てるインターフェース |
+| `hostname` | なし | 送信するホスト名 |
+| `renew-time` | なし | 更新時間（秒、1〜31536000） |
+
+クライアント設定は保存と表示だけに使われます。デーモンはこの設定に対応する
+クライアント状態を作らないため、アドレスを要求することも、インターフェースに
+設定することもありません。
 
 ### DHCPv6 プレフィックス委譲クライアント
 
@@ -51,76 +74,115 @@ set system services dhcp client uplink interface eth0 hostname wan0 renew-time 1
 set system services dhcpv6-pd client wan-pd interface eth0 prefix-length 56 renew-time 1800
 ```
 
-クライアントは Solicit を送信し、Advertise を処理して Request を送信し、Reply の
-IA_PD/IAPREFIX からプレフィックスとライフタイム・T1 を保存し、Renew で更新します。
-`prefix-length` は要求する委譲長です（既定 `/64`）。
+| キーワード | 既定値 | 意味 |
+| --- | --- | --- |
+| `interface` | （必須） | クライアント設定を割り当てるインターフェース |
+| `prefix-length` | `64` | 要求する委譲プレフィックス長（1〜128） |
+| `renew-time` | なし | 更新時間（秒、1〜31536000） |
 
-### 委譲プレフィックスに基づく LAN ルーター広告
+### ルーター広告
 
 ```
-set system services router-advertisement eth1 pd-client wan-pd \
-  prefix-length 64 lifetime 1800 valid-lifetime 3600 preferred-lifetime 1800 \
-  managed other-config
+set system services router-advertisement eth1 pd-client wan-pd prefix-length 64 lifetime 1800 valid-lifetime 3600 preferred-lifetime 1800 managed other-config
 ```
 
-RA ビルダーは委譲プレフィックスを LAN の `prefix-length` でマスクして広告
-プレフィックスを導出します（委譲長以上である必要があります。例: `/56` 委譲 ->
-`/64` LAN）。PD クライアントが更新で別のプレフィックスを受け取ると、次に生成する
-RA は新しいプレフィックスとライフタイムを含みます。`managed` と `other-config` は
-RA の M/O フラグを設定します。
+| キーワード | 既定値 | 意味 |
+| --- | --- | --- |
+| `pd-client` | なし | 委譲プレフィックスを広告に使う PD クライアント |
+| `prefix-length` | `64` | 広告する LAN プレフィックスの長さ（1〜128） |
+| `lifetime` | `1800` | ルーター有効期間（秒、0〜9000） |
+| `valid-lifetime` | `1800` | プレフィックスの有効期間（秒） |
+| `preferred-lifetime` | `900` | プレフィックスの推奨期間（秒） |
+| `managed` | 無効 | M フラグを立てる |
+| `other-config` | 無効 | O フラグを立てる |
 
-## 検証と状態表示
+### 設定の削除
 
-`commit check`／`commit` はサービス名、インターフェース、IPv4 プール、ゲートウェイ／
-サブネットマスク、リレイアドレス、ライフタイム、`pd-client` 参照を検証します。
+```
+delete system services dhcp server lan
+delete system services dhcp relay branch
+delete system services dhcp client uplink
+delete system services dhcpv6-pd client wan-pd
+delete system services router-advertisement eth1
+```
+
+同じ設定は JSON と NETCONF XML でも扱えます。`show configuration | display set`
+は上記と同じ形式で設定を出力します。
+
+## 検証
+
+`commit check` と `commit` は次の設定を拒否します。
+
+- `interface`、`pool`、`gateway` のいずれかがないサーバー、IPv4 の `開始-終了`
+  形式になっていないプール、`netmask` のもとでプールとゲートウェイが同じ
+  サブネットに入らない設定
+- `interface` または `server` がないリレー、`server` や `address` が IPv4 では
+  ないリレー
+- リース時間、更新時間、各有効期間が上の表の範囲から外れている設定
+- `preferred-lifetime` が `valid-lifetime` より長い設定
+- `pd-client` が設定済みの DHCPv6-PD クライアントを指していない設定
+
+## モデルの動作
+
+`internal/dhcp` は次のプロトコル処理を実装しています。この処理が動くのは、
+呼び出し側がデコード済みのメッセージを渡したときだけです。デーモンにはその
+呼び出し元がないため、以下の動作が回線上で起きることはありません。
+
+- **サーバー**: DISCOVER に OFFER、REQUEST に ACK または NAK で応答し、既存
+  リースを更新し、RELEASE と DECLINE を処理します。応答にはリース時間、T1
+  （リース時間の 1/2）、T2（リース時間の 7/8）、サブネットマスク、ルーター、
+  DNS サーバー、サーバー識別子が入ります。
+- **リレー**: `giaddr` を設定してホップ数を 1 増やします。`option82 off` を
+  指定していなければ、インターフェース名を回線 ID、クライアントのハードウェア
+  アドレスをリモート ID としてオプション 82 を挿入します。サーバーからの応答は
+  `giaddr` がリレーアドレスと一致する場合だけ、オプション 82 を取り除いてから
+  渡します。
+- **DHCPv6-PD クライアント**: Solicit、Request、Renew を組み立て、Advertise と
+  Reply に含まれる委譲プレフィックスと有効期間を保持します。
+- **ルーター広告**: 委譲プレフィックスを LAN 側の `prefix-length` でマスクした
+  ものを広告プレフィックスとします。`prefix-length` は委譲プレフィックス長以上で
+  なければなりません（例: `/56` の委譲から `/64`）。プレフィックスオプションには
+  on-link フラグと autonomous フラグが立ち、ホップ制限は 64 です。
+
+## 状態表示
 
 ```
 arca-fw> show system dhcp
 arca-fw> show system router-advertisement
 ```
 
-- `show system dhcp` は DHCPv4 サーバーのプール／リースカウンタと有効リース、
-  リレイ、クライアント、DHCPv6-PD クライアントと委譲プレフィックスを表示します。
-- `show system router-advertisement` は RA インターフェース、紐付く PD クライアント、
-  フラグ／ライフタイム、現在導出されるプレフィックスオプションを表示します。
+- `show system dhcp` は、設定がなければ `DHCP services: disabled` と表示します。
+  設定があれば、DHCPv4 サーバー（インターフェース、プール、ゲートウェイ、DNS、
+  リース時間、割り当て・更新・ACK・NAK の各カウンタ、続けてリースごとに
+  1 行）、リレー、DHCPv4 クライアント、DHCPv6-PD クライアントと委譲プレフィックスを
+  一覧にします。
+- `show system router-advertisement` は、設定がなければ
+  `Router advertisements: disabled` と表示します。設定があれば、RA
+  インターフェースごとに PD クライアント、プレフィックス長、各有効期間、フラグ、
+  導出したプレフィックスを表示します。
 
-設定は set／human 表示、JSON、NETCONF XML の往復でも保持されます。
+モデルにパケットが届かないため、稼働中のシステムではカウンタは 0 のままで、
+リースも委譲プレフィックスも表示されません。
 
-## 実通信検証とリース永続化（v0.48.1）
+## 状態の保存
 
-- DHCPv4 リースと DHCPv6-PD 委譲プレフィックスはデーモンの状態ファイル
-  （`dhcp.server_leases`／`dhcp.pd_prefixes`）に保存され、変更のないサーバー／PD
-  設定では起動時に復元されます。期限切れリースは無視され、復元リースは更新可能で、
-  復元された PD プレフィックスは再起動後も LAN ルーター広告に反映されます。
-- `scripts/dhcp-ipv6-live-validation.sh` は root、`ip`、`dnsmasq`、`dhclient` が
-  利用可能な場合に自己完結した Linux ネットワーク名前空間スモークテストを実行し、
-  DHCPv4 の取得・更新とルーター広告の IPv6 LAN プレフィックスを確認します。ラボの
-  前提条件がない場合は `SKIP` を表示し、ホスト非依存検証に影響しません。
-- テストはランタイムのスナップショット／復元、期限切れリース除外、復元後の更新、
-  デーモン再起動をまたぐ PD プレフィックス／RA 継続、`show system dhcp` の保存結果を
-  確認します。
+モデルが持つ DHCPv4 リースと委譲プレフィックスは、デーモンの状態ファイル
+`/var/lib/arca-firewall/state.json` の `dhcp.server_leases` と
+`dhcp.pd_prefixes` に保存されます。デーモンは起動時にこれを復元します。期限切れの
+リース、プール外のリース、重複したリースは復元しません。コミットをまたいで状態を
+引き継ぐのは、設定が変わっていないサーバーと PD クライアントだけです。稼働中の
+システムではリースが作られないため、これらの項目は空です。
 
-## 応答サーバとしてのエンドツーエンド試験（v0.48.5）
+## 制約
 
-- `internal/dhcp.UDP4Responder` は実 UDP の DHCPv4 メッセージをハンドラへ渡し、応答を
-  送信元へ返します。デーモンのエンドツーエンドテストでは arca-firewall 自身を応答
-  サーバとして起動し、別の UDP クライアントが DISCOVER/OFFER/REQUEST/ACK と更新を
-  実行します。さらにリレイ応答サーバがクライアント要求をサーバ UDP ソケットへ転送し、
-  エンジンのリレイ処理（`giaddr`／オプション 82）経由で応答を返し、エンジン再起動後の
-  リース永続化と DHCPv6-PD／RA プレフィックス更新を確認します。
-- 実 `dnsmasq`／`dhclient` を使うライブ名前空間スクリプトもラボ向けに維持します。
-  動的 WAN アドレス取得後の NAT 通信は VPP ラボが必要であり、ホスト非依存の転送試験
-  ではなく設定／ポリシー試験で確認します。
-
-## テスト範囲と制限
-
-- `internal/dhcp` のテストは DHCPv4 のリース割り当て・更新を直接およびリレイ経由
-  （giaddr、オプション 82、サーバー応答配送）で確認し、プール枯渇と期限切れ後の
-  再割り当て、DHCPv6-PD の Solicit/Advertise/Request/Reply、更新、RA プレフィックス
-  変化を確認します。
-- `internal/daemon` のテストは `show system dhcp`、`show system
-  router-advertisement`、PD 更新後の RA 変化をデーモンランタイム経由で確認します。
-- VPP の DHCP スヌーピーピング／リレイオフロードは実装しておらず、DHCP と RA は Go
-  コントロールプレーンランタイムで処理します。ホストの UDP 67/68 パケット入出力と
-  VPP インターフェース上での生 ICMPv6 RA 送信は、本リリースのホスト非依存検証では
-  バインドしていません。実機通信はラボネットワークで確認してください。
+- デーモンは DHCP のソケットを開かず、ルーター広告も送信しません。どの
+  オプションやフラグを設定しても、アドレス、プレフィックス、RA はクライアントに
+  届きません。
+- DHCPv4 クライアントの設定は保存と表示だけです。
+- VPP プラグインには DHCP リレー、DHCP スヌーピング、RA の機能がありません。
+- リリース判定試験の `dhcp` 項目は、テスト自身が開いたソケットに対して Go モデルを
+  動かすものです。arca-firewall が DHCP を提供できることを示すものではありません。
+- `host-inbound-traffic system-services` の `dhcp` キーワードは、これらの
+  サービスとは関係がありません。ファイアウォールのホスト上で別に動かす DHCP
+  サーバー向けに、UDP 67 と 68 を `to-zone local` の許可ポリシーの対象として
+  残すだけです。

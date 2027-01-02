@@ -1,10 +1,15 @@
-# アドレス帳・DNS・スケジュール・ポリシー診断（v0.14）
+# アドレス帳、DNS 名、スケジュール、ポリシー診断
 
 [English](policies.md) | 日本語
 
-v0.14 では SRX 風ポリシーモデルに、グローバル名前付きアドレス、DNS 名、アドレス
-セット、スケジュール、組み込みアプリケーション、ポリシーの説明・ログ指定、シャドウ／
-未使用ルール診断を追加しました。
+このガイドでは、セキュリティポリシーがプレフィックスやポート番号の直接指定のほかに
+参照できるオブジェクト、つまり名前付きアドレス、アドレスセット、DNS 名、組み込み
+アプリケーション、スケジュールを説明します。ポリシーの説明文とログ指定、ポリシーの
+評価結果を調べるコマンドも扱います。
+
+これらのオブジェクトは Experimental（L2）です。単体試験で確認しており、リリース
+判定試験には、これらを参照するポリシーに通信を通す試験がありません。
+[機能対応表](feature-matrix.ja.md)を参照してください。
 
 ## グローバルアドレス帳
 
@@ -14,34 +19,68 @@ set security address-book global address office-b 198.51.100.0/24
 set security address-book global address web dns-name app.example.com
 set security address-book global address-set office address office-a
 set security address-book global address-set office address office-b
-delete security address-book global address office-b 198.51.100.0/24
-delete security address-book global address-set office address office-b
 ```
 
-ポリシーから名前付きアドレス、アドレスセット、従来のアドレス帳を直接参照できます:
+ポリシーでは、`source-address` と `destination-address` に名前を指定します。
 
 ```
 set security policies from-zone trust to-zone untrust policy allow-office match protocol tcp destination-port 443 source-address [ office-a office-b ]
 set security policies from-zone trust to-zone untrust policy allow-office then permit
-set security policies from-zone trust to-zone untrust policy allow-web match application arca-https source-address web
+set security policies from-zone trust to-zone untrust policy allow-web match application arca-https destination-address web
 set security policies from-zone trust to-zone untrust policy allow-web then permit
 set security policies from-zone trust to-zone untrust policy allow-any match protocol tcp destination-port 443 source-address any
 ```
 
-- 単一値には IP/CIDR、名前付きアドレス、アドレスセット、従来のアドレス帳を指定
-  できます。`[ name1 name2 ]` のリストは名前付きメンバーの和集合を表します。
-- `source-address any` / `destination-address any` はアドレス条件を解除します。
-- `address-set` のメンバーは名前付きアドレス、他のアドレスセット、従来のアドレス帳を
-  参照できます。再帰的な参照は拒否されます。
-- `dns-name` はデーモンホストのリゾルバで IPv4/IPv6 アドレスへ解決されます。デーモンは
-  DNS 結果を定期的（サービス監視ループで 5 秒ごと）に更新し、解決結果が変化すると
-  データプレーンを再適用します。名前解決失敗時は前回の解決結果を保持します。
-- 解決済みアドレスは VPP ルールおよび Linux nftables 管理セットへ具体的な CIDR として
-  描画されます。
+- 値を 1 つだけ書く場合は、IP アドレスかプレフィックス、名前付きアドレス、
+  アドレスセット、または `set security address-book <name> address <ip-or-cidr>` で
+  定義したアドレス帳を指定します。角括弧のリスト `[ name1 name2 ]` は、列挙した
+  名前の和集合に一致します。
+- `source-address any` と `destination-address any` は、アドレスの条件を外します。
+- 名前付きアドレスには、プレフィックスと DNS 名をいくつでも登録できます。アドレス
+  セットには、名前付きアドレス、ほかのアドレスセット、アドレス帳を入れられます。
+  直接・間接を問わず、自分自身を含むセットは拒否されます。
+- 1 つの名前は、名前付きアドレス、アドレスセット、アドレス帳のどれか 1 つにしか
+  使えません。未定義の名前を参照するポリシーは commit で拒否されます。
+
+エントリを 1 つだけ削除することも、オブジェクトごと削除することもできます。次の
+各行は独立した例です。名前付きアドレスの最後のエントリを削除すると、アドレス自体も
+削除されます。削除した名前をポリシーやアドレスセットが参照している間は、commit が
+拒否されます。
+
+```
+delete security address-book global address-set office address office-b
+delete security address-book global address office-b address 198.51.100.0/24
+delete security address-book global address web dns-name app.example.com
+delete security address-book global address office-a
+```
+
+`show security address-book` は、名前付きアドレス、アドレスセット、アドレス帳を一覧
+表示します。DNS 名には現在の解決結果のアドレスが並び、解決できていなければ
+`(unresolved)` と表示されます。
+
+## DNS 名
+
+- デーモンは、各 `dns-name` をファイアウォールホストのシステムリゾルバーで解決し、
+  応答に含まれる IPv4 と IPv6 のアドレスをすべて使います。そのため、ファイアウォール
+  ホストでリゾルバーが正しく設定されている必要があります。
+- 名前は、デーモンの起動時と設定の commit 時に解決し、その後は 5 秒ごとに解決し
+  直します。DNS の TTL は使いません。ルールを適用し直すのは、アドレスの集合が
+  変わったときだけです。
+- 解決に失敗した場合や応答にアドレスがなかった場合は、以前のアドレスを使い続け、
+  `dns lookup <name> failed: <error>` をログに出力します。一度も解決できていない
+  名前はアドレスを持ちません。アドレスの条件がそのような名前だけのポリシーは、
+  どの通信にも一致しません。
+- 解決したアドレスは、VPP の通過トラフィック用ルールと、nftables の `to-zone local`
+  用ルールの両方に、具体的なアドレスとして書き込みます。ファイアウォールは
+  クライアントが受け取る DNS 応答を見ていないため、クライアントが自身のリゾルバー
+  から別のアドレスを得た場合、その通信には一致しません。
+- VPP プラグインは、内容が変わったルールのセッションを削除します。そのため、解決
+  結果のアドレスが変わると、そのポリシーで確立済みの通過セッションが切れることが
+  あります。
 
 ## 組み込みアプリケーション
 
-次のアプリケーションは定義なしで常に利用できます:
+次のアプリケーションは、定義しなくても使えます。
 
 | アプリケーション | プロトコル | ポート |
 | --- | --- | --- |
@@ -51,58 +90,86 @@ set security policies from-zone trust to-zone untrust policy allow-any match pro
 | `arca-dns` | udp | 53 |
 | `arca-icmp` | icmp | - |
 
-同じ名前のユーザー定義アプリケーションは組み込みより優先されます。組み込み
-アプリケーションはアプリケーションセットのメンバーにもできます。
+同じ名前のアプリケーションを設定で定義すると、組み込みの定義よりそちらが優先
+されます。組み込みアプリケーションはアプリケーションセットのメンバーにもできます。
 
-## スケジュールとポリシーフィールド
+## スケジュールとポリシーの項目
 
 ```
 set security schedules work daily start-time 09:00 end-time 17:00 days mon tue wed thu fri
+set security schedules night start-time 22:00 end-time 06:00
 set security policies from-zone trust to-zone untrust policy allow-office description allow office hours
 set security policies from-zone trust to-zone untrust policy allow-office scheduler-name work
-set security policies from-zone trust to-zone untrust policy allow-office then permit
 set security policies from-zone trust to-zone untrust policy allow-office then log session-init
 set security policies from-zone trust to-zone untrust policy allow-office then log session-close
 ```
 
-- スケジュールはローカル時刻の分単位です。`days` は曜日名（`mon`、`tue`、`wed`、
-  `thu`、`fri`、`sat`、`sun`）、`weekdays`、`weekend` を受け付け、省略時は毎日です。
-  終了時刻が開始時刻より早い日またぎの時間帯も指定できます。
-- `scheduler-name` を設定したポリシーはスケジュール時間内だけ有効です。時間帯の境界では
-  データプレーンを再適用し（デーモン監視ループで定期確認）、時間外のポリシーは VPP と
-  nftables のルールから除外されます。
-- `description`、`scheduler-name`、`then log session-init`、`then log session-close`
-  は個別に設定・削除できます。該当フラグを持つポリシーのセッションイベントでは、従来の
-  セッション開始／終了ログに加えて明示的な `session-init` / `session-close` 行を出力
-  します。
-- `show configuration | display set` でこれらのフィールドを往復できます。
+- スケジュールは、`start-time` から `end-time` まで（`HH:MM` 形式）の 1 日 1 つの
+  時間帯です。曜日は `sun`～`sat`、`weekdays`、`weekend` で絞り込めます。`days` を
+  省略すると毎日が対象です。開始時刻は時間帯に含まれ、終了時刻は含まれません。
+- 時刻はファイアウォールホストのローカルタイムゾーンで評価し、分単位で判定します。
+- `end-time` が `start-time` より早い場合、時間帯は日付をまたぎます。曜日の条件は、
+  時間帯が始まった日ではなく現在の曜日に対して評価します。たとえば
+  `start-time 22:00 end-time 06:00 days fri` は、金曜日の 00:00～06:00 と
+  22:00～24:00 に有効です。
+- `scheduler-name` を指定したポリシーは、時間帯の中でだけ有効です。時間帯の外では
+  VPP と nftables のルールから除かれるため、次に一致するポリシーか既定の拒否が
+  適用されます。デーモンは 5 秒ごとにスケジュールを確認します。時間帯が終わると、
+  VPP プラグインはそのポリシーで作られた通過セッションも削除します。未定義の
+  スケジュールを参照するポリシーは commit で拒否されます。
+- `then log session-init` または `then log session-close` を指定すると、ポリシーに
+  一致したセッションの作成時または終了時に、デーモンがルール名を含む
+  `session-init` または `session-close` のログを出力します。
+- `description`、`scheduler-name`、2 つのログ指定は、それぞれ個別に設定・削除
+  できます。
+
+```
+delete security policies from-zone trust to-zone untrust policy allow-office description
+delete security policies from-zone trust to-zone untrust policy allow-office scheduler-name
+delete security policies from-zone trust to-zone untrust policy allow-office then log session-close
+delete security schedules night
+```
 
 ## ポリシー診断
 
 ```
-show security policies diagnostics
-show security policy-diagnostics
+arca-fw> show security policies diagnostics
+arca-fw> show security policy-match from-zone trust to-zone untrust protocol tcp source 192.0.2.10 destination 203.0.113.10 destination-port 443
 ```
 
-各ポリシーを次のように分類します:
+`show security policies diagnostics`（別名 `show security policy-diagnostics`）は、
+ポリシーごとに 1 行、`POLICY`、`FROM`、`TO`、`STATUS`、`SHADOWED-BY`、`HITS`、
+`REASON` の各列を表示します。設定モードでは候補設定を評価します。
 
-- `inactive`: `deactivate` で無効化
-- `shadowed`: 同じゾーンペアの先行する有効ポリシーが一致条件をすべて包含している
-  （`SHADOWED-BY` 列に先行ポリシーを表示）
-- `unused`: シャドウされておらず、一致件数が 0
-- `used`: シャドウされておらず、1 件以上の一致あり
-- `active`: シャドウされておらず有効（一致カウンタが利用できない場合）
+| 状態 | 意味 |
+| --- | --- |
+| `inactive` | `deactivate` で無効化されている |
+| `shadowed` | 同じゾーン対の前方にあるポリシーが、一致条件をすべて覆っている。`SHADOWED-BY` にそのポリシーが表示される |
+| `unused` | 覆われておらず、ヒットカウンタが 0 |
+| `used` | 覆われておらず、ヒットカウンタが 1 以上 |
 
-シャドウ判定は保守的で、プロトコル／ポート、解決済み送信元・宛先アドレス条件
-（名前付きアドレス、セット、DNS を含む）、スケジュールを比較します。異なるスケジュールを
-持つ先行ポリシーは後続ポリシーを包含するとはみなしません。
+- 前方にある有効なポリシーが、プロトコルとポート、送信元アドレス、宛先アドレスの
+  すべてについて同じ範囲以上に一致する場合、後方のポリシーは `shadowed` になります。
+  名前と DNS 名は、現在の解決結果のアドレスで比較します。スケジュール付きの前方
+  ポリシーが覆うのは、同じスケジュールを持つポリシーだけです。
+- `HITS` は、データプレーンから読み取ったルールカウンタの値です。
+- ポリシーのスケジュールが現在時間帯の外にある場合、`REASON` の末尾に
+  `schedule <name> currently inactive` が付きます。
+
+`show security policy-match` は、1 つのフローをゾーン対のポリシーに照らして評価し、
+アクション、適用されるルール、一致するすべてのルールを表示します。無効化された
+ポリシーと時間帯の外にあるポリシーは評価から除きます。評価するのは設定だけで、
+パケットは送信しません。
 
 ## 制約
 
-- DNS 名はデーモンホストで解決され、DNS に基づくポリシー更新は監視ループの更新間隔
-  単位で反映されます（クエリごとの TTL 精度ではありません）。
-- スケジュールは毎日の時間帯と曜日指定のみで、単発の日付指定や 1 スケジュール内の複数
-  時間帯には対応しません。
-- アドレスセットは名前付きの和集合で、ネストしたセットは循環参照を拒否します。
-- シャドウ／未使用診断は現在の設定と一致カウンタに基づくため、DNS の動的変化により
-  シャドウ関係が変化する場合があります。
+- DNS 名は、ファイアウォールホストのリゾルバーの結果に 5 秒間隔で追従します。
+  レコードごとの TTL にも、クライアントが受け取った応答にも追従しません。
+  ワイルドカード名には対応していません。
+- DNS の問い合わせは、デーモンの 5 秒周期の定期処理の中で実行します。リゾルバーの
+  応答が遅いと、問い合わせが返るまでほかの CLI と API の要求が待たされます。
+- スケジュールは、曜日条件付きの 1 日 1 つの時間帯です。日付の指定や、1 つの
+  スケジュールに複数の時間帯を持たせることはできません。
+- スケジュールの切り替わりがデータプレーンに届くまで、最大 5 秒かかります。
+- 重複（shadowed）の判定は、設定と現在の DNS 解決結果から計算します。そのため、
+  DNS の応答が変わると結果も変わることがあります。
