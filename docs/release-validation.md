@@ -2,13 +2,13 @@
 
 English | [日本語](release-validation.ja.md)
 
-## v0.49.7 publication decision
+## v0.49.8 publication decision
 
 | `PROFILE` | Required | `release_ready` |
 |---|---|---|
 | `development` (default) | 11 checks including Go tests and vet. Five legacy lab helpers are optional. | Always false |
 | `ci` | Those 11 results, provenance, race and two Debian plugin build/install/socket receipts (15 total) | Always false |
-| `release` | CI plus lab inventory and six measurements per OS (28 total) | Only true when all pass |
+| `release` | CI plus lab inventory and seven measurements per OS (30 total) | Only true when all pass |
 
 Aggregation checks the clean checkout, full commit ID, version and package SHA-256. Missing, duplicate, skipped, failed or invalid required measurements block publication. `make release-validation-selftest` exercises the decision and the pre-signing guard.
 
@@ -24,7 +24,9 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o daemon.test ./internal/daemo
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
 ```
 
-In a private staging directory per VM place the test binaries, `scripts/release-lab.sh`, `scripts/vpp-*`, executable `./ethtool`, and the matching candidate DEB and `SHA256SUMS`. Strip the `dist/` prefix in the staged checksum file. Run `bash release-lab.sh "$SHA" 0.49.7`. Discard incomplete logs.
+In a private staging directory per VM place the test binaries, `scripts/release-lab.sh`, `scripts/vpp-*`, executable `./ethtool`, and the matching candidate DEB and `SHA256SUMS`. Strip the `dist/` prefix in the staged checksum file. Run `bash release-lab.sh "$SHA" 0.49.8`. Discard incomplete logs.
+
+- Record [consistency and resource alarms](dataplane-health.md) in `alarms.log`; also verify HA synchronization and the running configuration fingerprint.
 
 - Routed and bridged IPv4/IPv6, live API/CLI agreement and routed QoS gold counters (16 packets, 736 bytes, zero drops).
 - IPS checks 16 UDP and initial SYN allow/deny cases. DHCPv4 uses Go engine sockets in peer namespaces across VPP (6 direct, 4 relay and 4 forwarded packets, renewal and persistence). HA uses two VPP processes and a Witness per VM, checking fencing and 33 SNAT round trips.

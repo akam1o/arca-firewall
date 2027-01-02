@@ -248,6 +248,15 @@ func TestManagerSyncConfigAndSessionsOnStandby(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/ha/sync", strings.NewReader(`{"node":"fw-a","config":{},"sessions":"SYNC tcp 10.0.0.1 1234 10.0.0.2 443 10.0.0.1 1234 10.0.0.2 443 rule 60 1\nEND\n"}`))
 	rec := httptest.NewRecorder()
 	m.handleSync(rec, req)
+	if m.SyncState() != "current" {
+		t.Fatal(m.SyncState())
+	}
+	m.mu.Lock()
+	m.lastApplied = time.Now().Add(-time.Hour)
+	m.mu.Unlock()
+	if m.SyncState() != "stale" {
+		t.Fatal(m.SyncState())
+	}
 	if rec.Code != http.StatusOK {
 		t.Fatalf("sync status %d: %s", rec.Code, rec.Body.String())
 	}
@@ -317,7 +326,11 @@ func TestManagerIncrementalSyncAndFullResync(t *testing.T) {
 	snapAB := snapA + "SYNC tcp 10.0.0.3 2000 10.0.0.4 80 10.0.0.3 2000 10.0.0.4 80 trust|untrust|q 30 0 0 0\nEND\n"
 	snapB := "SYNC tcp 10.0.0.3 2000 10.0.0.4 80 10.0.0.3 2000 10.0.0.4 80 trust|untrust|q 30 0 0 0\nEND\n"
 	dp.exported = snapA
+	m.active = true
 	m.sendSync()
+	if m.SyncState() != "current" {
+		t.Fatal(m.SyncState())
+	}
 	dp.exported = snapAChangedTimeout
 	m.sendSync()
 	dp.exported = snapAB
@@ -337,10 +350,16 @@ func TestManagerIncrementalSyncAndFullResync(t *testing.T) {
 	fail = true
 	mu.Unlock()
 	m.sendSync()
+	if m.SyncState() != "full-sync-pending" {
+		t.Fatal(m.SyncState())
+	}
 	mu.Lock()
 	fail = false
 	mu.Unlock()
 	m.sendSync()
+	if m.SyncState() != "current" {
+		t.Fatal(m.SyncState())
+	}
 	dp.exported = snapA
 	m.sendSync()
 	mu.Lock()

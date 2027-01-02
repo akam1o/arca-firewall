@@ -20,6 +20,7 @@ def fixture(name):
                 rx = int(label in ("permit", "unblocked", "renewed", "standalone"))
                 lines.append(f"probe {ip} {label} sent=1 received={rx} want={rx} VPP packets=1->2")
         if name == "routed":
+            lines.append("Configuration generation: 1 (in-sync)")
             counters = " qos=[{Name:gold Packets:16 Bytes:736 Drops:0}]"
             lines[2] = "socket: " + lines[2] + counters
             lines.extend(["    vpp_traffic_test.go:272: sessions=[]" + counters, "--- PASS: TestQoSCommandLive (1s)"])
@@ -29,7 +30,20 @@ def fixture(name):
     if name == "dhcp":
         return "--- PASS: TestDHCPv4EndToEndUDPDirectRelayRenewal (1s)\ndirect=192.0.2.100 relay=192.0.2.101 renewals=1 persisted=2\nDHCP VPP direct=6 relay=4 forwarded=4"
     if name == "ha":
-        return "Witness a->b fenced=1 roundtrips=33 old_delta=0 elapsed_ms=4321"
+        return "HA_SYNC active=current standby=current\nWitness a->b fenced=1 roundtrips=33 old_delta=0 elapsed_ms=4321"
+    if name == "alarms":
+        return """--- PASS: TestResourceAlarmsLive (1s)
+WARNING sessions 16/20 (80%)
+WARNING nat-ports 16/20 (80%)
+CRITICAL sessions 19/20 (95%)
+CRITICAL nat-ports 19/20 (95%)
+No active resource alarms
+Session index: inconsistent errors=3
+NAT port ownership: inconsistent errors=1
+IPS_ALARM WARNING buffers=52/64 queue=52/64
+IPS_ALARM CRITICAL buffers=64/64 queue=64/64
+IPS_ALARM clear buffers=0/64 queue=0/64
+IPS_BUFFER held=0 bytes=0 resumed=0 denied=0 expired=0 cleared=64 drops=0"""
     if name == "ips":
         rows = ["IPS_RESULT " + json.dumps(dict(family=f, mode=m, packet=p, verdict=v,
                 sent=1, received=int(v == "allow"), dropped=int(v == "deny")))

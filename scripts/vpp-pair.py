@@ -91,6 +91,8 @@ def automatic():
         exchange(b"initial")
         mapping = "SYNC udp 192.0.1.2 42000 192.0.2.2 41000 192.0.2.1 45000 "
         until(lambda: ctl(b, "export", "sessions").startswith(mapping))
+        until(lambda: all(status(port + "/ha/status")["sync"] == "current" for port in ("9501", "9502")))
+        print("HA_SYNC active=current standby=current")
         start = time.monotonic()
         children[1].kill()
         children[1].wait()

@@ -19,6 +19,10 @@ vppctl show plugins | grep arca_fw_plugin.so
 echo "QOS_CLASS demo 1 0 -1 0 0 0 0 0" >"$tmp/conf"
 vppctl arca-fw load "$tmp/conf" | grep '^OK'
 vppctl arca-fw show qos | grep '^QOS demo '
+snapshot=$(vppctl arca-fw show consistency)
+echo 'INVALID' >"$tmp/bad"
+vppctl arca-fw update "$tmp/bad" | grep '^ERR '
+test "$snapshot" = "$(vppctl arca-fw show consistency)"
 export ARCA_VPP_PROBE="$PWD/build/vpp-probe"
 for n in 0 1 64 65 1000; do
   vppctl arca-fw clear sessions
@@ -31,4 +35,8 @@ for n in 0 1 64 65 1000; do
   bash scripts/vpp-binary-api-validation.sh | tee "$tmp/result"
   grep -qx "SESSIONS $n" "$tmp/result"
   grep -qx 'PASS: vpp-binary-api-validation' "$tmp/result"
+  vppctl arca-fw show consistency | tee "$tmp/health"
+  grep -Eq "^CONSISTENCY 1 [0-9a-f]{64} 0 0 0 $n $n 100000 $n 65536 0 64 0 64" "$tmp/health"
 done
+vppctl arca-fw update "$tmp/conf" | grep '^OK'
+vppctl arca-fw show consistency | grep '^CONSISTENCY 2 '

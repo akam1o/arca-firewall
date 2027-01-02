@@ -216,6 +216,12 @@ func verifyTrafficConfig(t *testing.T, e *Engine, dir string) {
 func TestQoSCommandLive(t *testing.T) {
 	e, dir := qosLabEngine(t)
 	verifyTrafficConfig(t, e, dir)
+	e.DP = liveConsistencyDP(t, dir)
+	out, err := e.Execute("show security dataplane consistency", "operational")
+	if err != nil || !strings.Contains(out, "(in-sync)") || strings.Count(out, "ok errors=0") != 3 || !strings.Contains(out, "Sessions: 2/") {
+		t.Fatalf("consistency: %s %v", out, err)
+	}
+	t.Log(out)
 	dp := dataplane.NewVPPDataPlane()
 	defer dp.Close()
 	dp.Runner = func(name string, args ...string) ([]byte, error) {

@@ -547,6 +547,7 @@ typedef struct {
 static arca_fw_main_t fw_main;
 /* Written and queried only by the main thread. Failed loads retain the old digest. */
 static u8 active_config_digest[32];
+static u64 active_config_generation;
 
 static void
 bind_policy_bank (arca_fw_main_t *cfg, arca_policy_bank_t *bank)
@@ -3419,8 +3420,10 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
   prune_sessions_for_config (dirty, !incremental);
   clib_spinlock_unlock (&fw_main.lock);
 finish_reload:
-  if (!rc)
+  if (!rc) {
     clib_sha2_final (&hash, active_config_digest);
+    active_config_generation++;
+  }
 #ifdef ARCA_FW_RELOAD_TRACE
   finished = reload_trace_ns ();
 #endif
@@ -6299,11 +6302,226 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   return clib_error_return (0, "usage: arca-fw load <file> | update <file> | show rules | show sessions | show qos | show datapath | clear sessions | lease off|<secs> | export sessions | import sessions <file> | block <ip-or-cidr> | unblock <ip-or-cidr> | clear blocks | show blocks | block-flow <proto> <src> <sport> <dst> <dport> | clear flow-blocks | show flow-blocks | inspection drop|pass | show inspection | show inline | ping");
 }
 
+/* On-demand diagnostic only. The show command has VPP's implicit worker
+ * barrier. Socket verdict consumers are independent and use atomic records.
+ * Never repair an index or expire a session while inspecting it. */
+static int
+count_index_entry (clib_bihash_kv_40_8_t *kv, void *arg)
+{
+  (*(u32 *) arg)++;
+  return BIHASH_WALK_CONTINUE;
+}
+
+static u32
+audit_session_keys (arca_session_t *s, u64 owner, u32 *expected)
+{
+  arca_key_t keys[4] = {0};
+  if (s->family == 6) {
+    make_key6 (s->o_src6, s->o_dst6, s->o_sport, s->o_dport, s->proto, s->from_vrf, keys);
+    make_key6 (s->o_dst6, s->o_src6, s->o_dport, s->o_sport, s->proto, s->to_vrf, keys + 1);
+    make_key6 (s->t_src6, s->t_dst6, s->t_sport, s->t_dport, s->proto, s->from_vrf, keys + 2);
+    make_key6 (s->t_dst6, s->t_src6, s->t_dport, s->t_sport, s->proto, s->to_vrf, keys + 3);
+  } else {
+    make_key4 (s->o_src, s->o_dst, s->o_sport, s->o_dport, s->proto, s->from_vrf, keys);
+    make_key4 (s->o_dst, s->o_src, s->o_dport, s->o_sport, s->proto, s->to_vrf, keys + 1);
+    make_key4 (s->t_src, s->t_dst, s->t_sport, s->t_dport, s->proto, s->from_vrf, keys + 2);
+    make_key4 (s->t_dst, s->t_src, s->t_dport, s->t_sport, s->proto, s->to_vrf, keys + 3);
+  }
+  u32 errors = 0;
+  for (int i = 0; i < 4; i++) {
+    int j = 0;
+    while (j < i && memcmp (keys + i, keys + j, sizeof (*keys)))
+      j++;
+    if (j < i)
+      continue;
+    u64 found;
+    (*expected)++;
+    errors += !hash_lookup (keys + i, &found) || found != owner;
+  }
+  return errors;
+}
+
+typedef struct {
+  u32 ip;
+  u16 vrf, port;
+  u8 proto;
+} audit_port_t;
+
+static int
+audit_port_compare (const void *a, const void *b)
+{
+  const audit_port_t *x = a, *y = b;
+  if (x->ip != y->ip)
+    return x->ip < y->ip ? -1 : 1;
+  if (x->vrf != y->vrf)
+    return x->vrf - y->vrf;
+  if (x->proto != y->proto)
+    return x->proto - y->proto;
+  return x->port - y->port;
+}
+
+static u32
+audit_lower_bound (audit_port_t *ports, u32 n, audit_port_t key)
+{
+  u32 lo = 0;
+  while (lo < n) {
+    u32 mid = lo + (n - lo) / 2;
+    if (audit_port_compare (&ports[mid], &key) < 0)
+      lo = mid + 1;
+    else
+      n = mid;
+  }
+  return lo;
+}
+
+/* Measure the busiest port range, including other rules sharing its ports.
+ * Claims are scoped to an address, protocol and source VRF. */
+static void
+audit_range (audit_port_t *ports, u32 n, audit_port_t key, u16 first, u16 last,
+             u32 *used, u32 *limit)
+{
+  if (last < first)
+    return;
+  key.port = first;
+  u32 lo = audit_lower_bound (ports, n, key);
+  key.port = last;
+  u32 hi = audit_lower_bound (ports, n, key);
+  if (hi < n && !audit_port_compare (&ports[hi], &key))
+    hi++;
+  u32 capacity = last - first + 1;
+  if ((u64) (hi - lo) * *limit > (u64) *used * capacity) {
+    *used = hi - lo;
+    *limit = capacity;
+  }
+}
+
+static void
+show_consistency (vlib_main_t *vm)
+{
+  u32 sessions = 0, expected = 0, indexed = 0, claims = 0, reserved = 0;
+  u32 index_errors = 0, nat_errors = 0, ips_errors = 0;
+  u32 nat_used = 0, nat_limit = 65536, buffer_peak = 0, queue_peak = 0;
+  audit_port_t *ports = NULL;
+  for (int sh = 0; sh < ARCA_NUM_SHARDS; sh++) {
+    arca_shard_t *d = &fw_main.shards[sh];
+    int count = 0;
+    for (int i = 0; i < d->max_sessions; i++) {
+      arca_session_t *s = &d->sessions[i];
+      index_errors += ((d->occupied[i / 64] >> (i % 64)) & 1) != !!s->used;
+      if (!s->used)
+        continue;
+      count++;
+      index_errors += audit_session_keys (s, pack_session_val (sh, i, s->gen), &expected);
+      if (!s->nat_port_claimed) {
+        /* Imported translations have no rule name; failed reservations
+         * must not masquerade as valid replicated bindings. */
+        if (s->family == 4 && (s->proto == 6 || s->proto == 17) &&
+            (s->nat_flags & 1) && !s->nat_name[0])
+          nat_errors++;
+        continue;
+      }
+      arca_nat_port_key_t k = { .ip = s->t_src, .port = s->t_sport,
+                                .proto = s->proto, .vrf = s->from_vrf };
+      clib_bihash_kv_40_8_t kv;
+      nat_port_to_kv (&k, &kv);
+      nat_errors += clib_bihash_search_40_8 (&fw_main.nat_port_hash, &kv, &kv) != 0;
+      audit_port_t p = { k.ip, k.vrf, k.port, k.proto };
+      vec_add1 (ports, p);
+      claims++;
+    }
+    sessions += count;
+    index_errors += count != d->active_sessions || count + d->free_top != d->max_sessions;
+  }
+  clib_bihash_foreach_key_value_pair_40_8 (&fw_main.session_hash, count_index_entry, &indexed);
+  clib_bihash_foreach_key_value_pair_40_8 (&fw_main.nat_port_hash, count_index_entry, &reserved);
+  index_errors += indexed != expected || sessions != fw_main.active_sessions;
+  nat_errors += reserved != claims;
+  if (claims)
+    qsort (ports, claims, sizeof (*ports), audit_port_compare);
+  for (u32 i = 0; i < claims; i++) {
+    audit_port_t p = ports[i];
+    if (i && !audit_port_compare (&ports[i-1], &p))
+      nat_errors++;
+    int same = i && ports[i-1].ip == p.ip && ports[i-1].vrf == p.vrf && ports[i-1].proto == p.proto;
+    if (!same) {
+      audit_range (ports, claims, p, 0, 65535, &nat_used, &nat_limit);
+      for (int j = 0; j < fw_main.n_nat; j++) {
+        arca_nat_t *r = &fw_main.nat[j];
+        if (!r->port_start || (r->proto && r->proto != p.proto) ||
+            (r->kind != ARCA_NAT_SNAT && r->kind != ARCA_NAT_TWICE))
+          continue;
+        int match = r->kind == ARCA_NAT_TWICE ? r->translate_ip2 == p.ip :
+                    !r->pool_count && r->translate_ip == p.ip;
+        for (int k = 0; k < r->pool_count; k++)
+          match |= r->pool_ips[k] == p.ip;
+        if (match)
+          audit_range (ports, claims, p, r->port_start, r->port_end, &nat_used, &nat_limit);
+      }
+    }
+    for (int j = 0; j < fw_main.n_cgnat; j++) {
+      arca_cgnat_t *r = &fw_main.cgnat[j];
+      if (p.ip < r->outside_start || p.ip > r->outside_end || p.port < 1024 || !r->block_size)
+        continue;
+      u32 first = 1024 + (p.port - 1024) / r->block_size * r->block_size;
+      if ((!same || ports[i-1].port < first) && first + r->block_size <= 65536)
+        audit_range (ports, claims, p, first, first + r->block_size - 1, &nat_used, &nat_limit);
+    }
+  }
+  vec_free (ports);
+  for (int wi = 0; wi < ARCA_MAX_WORKERS; wi++) {
+    arca_ips_worker_t *w = &ips_workers[wi];
+    u32 count = 0, bytes = 0;
+    for (int j = 0; j < ARCA_IPS_BUFFER_MAX_PACKETS; j++) {
+      arca_ips_held_t *h = &w->slots[j];
+      if (h->used) {
+        count++;
+        bytes += h->len;
+        ips_errors += h->worker != wi || !h->len || h->len > ARCA_IPS_BUFFER_MAX_PACKET_BYTES;
+      }
+    }
+    ips_errors += count != w->count || bytes != w->bytes || bytes > ARCA_IPS_BUFFER_MAX_BYTES ||
+                  count + w->dispatch_count > ARCA_IPS_BUFFER_MAX_PACKETS;
+    if (count + w->dispatch_count > buffer_peak)
+      buffer_peak = count + w->dispatch_count;
+  }
+  for (int wi = 0; wi < ARCA_VERDICT_WORKERS; wi++) {
+    u32 pending = 0;
+    for (int j = 0; j < ARCA_QUEUE_PER_WORKER; j++) {
+      arca_verdict_snapshot_t *slot = &fw_main.verdict_queue[wi * ARCA_QUEUE_PER_WORKER + j].record;
+      u64 seq = __atomic_load_n (&slot->seq, __ATOMIC_ACQUIRE);
+      if (!(seq & 3))
+        continue;
+      arca_verdict_record_t r;
+      if ((seq & 3) != 2) {
+        ips_errors++;
+        continue;
+      }
+      if (!verdict_read (slot, seq, &r))
+        continue; /* socket worker completed the request */
+      pending++;
+      u32 bucket = verdict_key_hash (&r.key);
+      ips_errors += bucket % ARCA_VERDICT_WORKERS != wi || seq % ARCA_QUEUE_EPOCH / 4 != bucket;
+    }
+    ips_errors += fw_main.inline_socket[0] && !fw_main.verdict_workers[wi].started;
+    if (pending > queue_peak)
+      queue_peak = pending;
+  }
+  vlib_cli_output (vm, "CONSISTENCY %llu %U %u %u %u %u %u %u %u %u %u %u %u %u",
+                   (unsigned long long) active_config_generation, format_hex_bytes, active_config_digest, 32,
+                   index_errors, nat_errors, ips_errors, claims, sessions, fw_main.session_limit,
+                   nat_used, nat_limit, buffer_peak, ARCA_IPS_BUFFER_MAX_PACKETS,
+                   queue_peak, ARCA_QUEUE_PER_WORKER);
+}
+
 /* VPP resolves the longest registered path. Keep the show parent for
  * siblings of the MP-safe rules command, with their implicit barrier. */
 static clib_error_t *
 arca_fw_show_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 {
+  if (unformat (input, "consistency")) {
+    show_consistency (vm);
+    return 0;
+  }
   if (unformat (input, "config-digest")) {
     vlib_cli_output (vm, "%U", format_hex_bytes, active_config_digest, 32);
     return 0;
@@ -6401,7 +6619,7 @@ arca_fw_show_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *
 
 VLIB_CLI_COMMAND (arca_fw_show_command, static) = {
   .path = "arca-fw show",
-  .short_help = "arca-fw show config-digest|rules|sessions|qos|blocks|inspection|datapath|inline|flow-blocks|events",
+  .short_help = "arca-fw show consistency|config-digest|rules|sessions|qos|blocks|inspection|datapath|inline|flow-blocks|events",
   .function = arca_fw_show_cli,
 };
 

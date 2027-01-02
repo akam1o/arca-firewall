@@ -154,6 +154,12 @@ set system rbac user admin role admin"""
     cli("commit check")
     cli("exit")
     probe("dependencies", 1)
+    health = cli("show security dataplane consistency", operational=True)
+    alarms = cli("show system alarms", operational=True)
+    if ("(in-sync)" not in health or health.count("ok errors=0") != 3
+            or "No active resource alarms" not in alarms):
+        raise RuntimeError((health, alarms))
+    print(health, alarms, flush=True)
     if os.getenv("VPP_TEST_DRIFT") == "1":
         def report():
             text = cli("show system configuration-drift", operational=True)

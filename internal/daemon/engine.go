@@ -68,6 +68,7 @@ type Engine struct {
 	Now func() time.Time
 	// HAStatus optionally reports HA state for status output and metrics.
 	HAStatus           func() (text string, enabled bool, active bool)
+	HASyncState        func() string
 	authSvc            *auth.Service
 	externalIdentities map[string]externalIdentity
 	snmpAgent          *snmp.Agent
@@ -2170,11 +2171,17 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		tokens[1] = kw
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
-		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "nat64", "nptv6", "cgnat", "ike", "ipsec", "wireguard", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace", "qos", "pki")
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "nat64", "nptv6", "cgnat", "ike", "ipsec", "wireguard", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace", "qos", "pki", "dataplane")
 		if err != nil {
 			return "", fmt.Errorf("unknown show security command: %v", err)
 		}
 		tokens[2] = kw
+		if kw == "dataplane" {
+			if len(tokens) != 4 || tokens[3] == "" || !strings.HasPrefix("consistency", tokens[3]) {
+				return "", fmt.Errorf("usage: show security dataplane consistency")
+			}
+			return e.consistencyLocked(false)
+		}
 		if kw == "flow" && len(tokens) >= 4 && tokens[3] != "|" {
 			sub, err := resolveToken(tokens[3], "session", "trace", "traceoptions", "drop-statistics")
 			if err != nil {
@@ -2201,11 +2208,20 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		if tokens[2] == "c" || tokens[2] == "co" {
 			tokens[2] = "commit"
 		} // preserve the existing abbreviation
-		sub, err := resolveToken(tokens[2], "status", "events", "telemetry", "commit", "audit", "dhcp", "router-advertisement", "capabilities", "configuration-drift")
+		if tokens[2] == "a" {
+			tokens[2] = "audit"
+		} // preserve the existing abbreviation
+		sub, err := resolveToken(tokens[2], "status", "events", "telemetry", "commit", "audit", "dhcp", "router-advertisement", "capabilities", "configuration-drift", "alarms")
 		if err != nil {
 			return "", fmt.Errorf("unknown show system command: %v", err)
 		}
 		tokens[2] = sub
+	}
+	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] == "alarms" {
+		if len(tokens) != 3 {
+			return "", fmt.Errorf("usage: show system alarms")
+		}
+		return e.consistencyLocked(true)
 	}
 	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] == "configuration-drift" {
 		if len(tokens) != 3 {
@@ -3775,6 +3791,8 @@ const helpText = `Commands:
   request system configuration rescue save  save committed configuration as rescue
   request system reconcile [confirm <digest>]  preview or repair reviewed drift
   show system configuration-drift  compare active intent with managed backends
+  show security dataplane consistency  check VPP generation, indexes, NAT, IPS and HA
+  show system alarms               active dataplane resource alarms
   show | compare rollback <N>       diff candidate against revision N (0=committed, 1=previous)
   show system commit                list configuration revisions
   show system capabilities          check local feature dependencies

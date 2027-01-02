@@ -2,6 +2,8 @@
 
 [English](feature-matrix.md) | 日本語
 
+v0.49.8 配布候補：[データプレーン診断](dataplane-health.ja.md)を実装。L3/L4 の結果は候補の検証報告書の `alarms-debian12` と `alarms-debian13` を参照。物理 NIC 性能は対象外です。
+
 v0.49.6 配布候補：[差分検知・復旧](configuration-drift.ja.md) は Debian 12/13 で L3/L4 合格。[装置の機能診断](capabilities.ja.md) の zebra・staticd を実プロセスで確認。その他の FRR 個別デーモン検出は L2（Experimental）。
 
 本書は `v0.49.1` 時点の機能ごとのサポート区分、検証環境、単体・実通信・HA 試験の結果、既知の制約を記録する。現行候補の検証結果と過去のバージョンで測定した記録は明確に分離している。

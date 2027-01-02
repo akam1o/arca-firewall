@@ -1013,6 +1013,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 				c("packet-trace", "predict policy/NAT and compare session"),
 				c("policy-diagnostics", "shadowed/unused policy diagnostics"),
 				c("flow", "flow sessions"),
+				c("dataplane", "dataplane diagnostics"),
 				c("nat", "NAT table"),
 				c("ike", "IKE proposals, policies and gateways"),
 				c("ipsec", "IPsec status"),
@@ -1032,6 +1033,9 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		}
 		if args[len(args)-1] == "|" {
 			return list(c("match", "include matching lines"), c("except", "exclude matching lines"), c("count", "count lines"))
+		}
+		if args[1] == "dataplane" && len(args) == 2 {
+			return list(c("consistency", "check VPP generation, indexes, NAT, IPS and HA"))
 		}
 		if args[1] == "policies" && len(args) == 2 {
 			return list(c("diagnostics", "shadowed/unused policy diagnostics"), c("detail", "policy details"), c("from-zone", "filter from-zone"), c("to-zone", "filter to-zone"))
@@ -1056,7 +1060,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		}
 	case "system":
 		if len(args) == 1 {
-			return list(c("status", "daemon status"), c("capabilities", "local feature dependencies"), c("configuration-drift", "compare managed configuration"), c("events", "recent events"), c("telemetry", "IPFIX/Syslog configuration"), c("commit", "configuration revisions"), c("audit", "audit log"))
+			return list(c("status", "daemon status"), c("alarms", "active dataplane resource alarms"), c("capabilities", "local feature dependencies"), c("configuration-drift", "compare managed configuration"), c("events", "recent events"), c("telemetry", "IPFIX/Syslog configuration"), c("commit", "configuration revisions"), c("audit", "audit log"))
 		}
 		if args[len(args)-1] == "|" {
 			return list(c("match", "include matching lines"), c("except", "exclude matching lines"), c("count", "count lines"))

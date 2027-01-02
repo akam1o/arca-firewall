@@ -4,6 +4,8 @@
 
 [設定と稼働状態の差分検知・復旧](configuration-drift.ja.md)
 
+[データプレーン整合性とリソース警報](dataplane-health.ja.md)
+
 [装置の機能診断と commit 時の依存関係チェック](capabilities.ja.md)
 
 [管理経路間の整合性：競合の解消と Debian 12/13 の検証結果](management-consistency.ja.md)

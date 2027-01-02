@@ -2,6 +2,8 @@
 
 English | [日本語](feature-matrix.ja.md)
 
+v0.49.8 candidate: [dataplane health](dataplane-health.md) is implemented. Check `alarms-debian12` and `alarms-debian13` in the candidate report for L3/L4 results. Hardware throughput is outside this validation.
+
 v0.49.6 candidate: [Drift and recovery](configuration-drift.md) passed L3/L4 on Debian 12/13. [Device capabilities](capabilities.md) detected live zebra and staticd. Other individual FRR daemon checks remain L2 (Experimental).
 
 This matrix records per-feature support status, tested environments, unit,

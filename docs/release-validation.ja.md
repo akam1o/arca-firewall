@@ -2,13 +2,13 @@
 
 [English](release-validation.md) | 日本語
 
-## v0.49.7 の公開判定
+## v0.49.8 の公開判定
 
 | `PROFILE` | 必須条件 | `release_ready` |
 |---|---|---|
 | `development`（既定） | Go テスト・vet など 11 件。既存のラボ補助試験 5 件は任意 | 常に false |
 | `ci` | 上記 11 件の結果と出所、race、Debian 12/13 のプラグインビルド・DEB 導入・実ソケット試験（計 15 件） | 常に false |
-| `release` | CI に加え、両 OS の実測一覧と各 6 件を再検証（計 28 件） | 全件 PASS 時のみ true |
+| `release` | CI に加え、両 OS の実測一覧と各 7 件を再検証（計 30 件） | 全件 PASS 時のみ true |
 
 集計時はクリーンな Git 作業ツリー、完全なコミット ID、バージョン、DEB の SHA-256 を照合します。必須項目の欠落・重複・SKIP・失敗・不正な測定値は公開を阻止します。`make release-validation-selftest` は不合格報告書が署名直前にも拒否されることを検査します。
 
@@ -24,7 +24,9 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o daemon.test ./internal/daemo
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
 ```
 
-各 VM の専用ディレクトリに上記バイナリ、`scripts/release-lab.sh`、`scripts/vpp-*`、実行可能な `./ethtool`、対応する `candidate-*` の DEB と `SHA256SUMS` を配置。チェックサムの `dist/` を取り除き、`bash release-lab.sh "$SHA" 0.49.7` を実行します。異常終了したログを再利用しないでください。
+各 VM の専用ディレクトリに上記バイナリ、`scripts/release-lab.sh`、`scripts/vpp-*`、実行可能な `./ethtool`、対応する `candidate-*` の DEB と `SHA256SUMS` を配置。チェックサムの `dist/` を取り除き、`bash release-lab.sh "$SHA" 0.49.8` を実行します。異常終了したログを再利用しないでください。
+
+- [整合性と警報](dataplane-health.ja.md)の実測を `alarms.log` に記録し、HA 同期と稼働設定の一致も確認します。
 
 - IPv4/IPv6 ルーティング・ブリッジ、実 API/CLI、ルーティング時の QoS gold 16 件・736 バイト・破棄 0 を照合します。
 - IPS は UDP と初回 SYN の許可・拒否 16 通りを照合。DHCPv4 は Go エンジンのソケットを VPP 両側の名前空間に置き、直接 6・リレー 4・転送 4 パケットと更新・永続化を確認します。HA は VM 内の 2 VPP と Witness で旧系遮断と SNAT 33 往復を確認します。

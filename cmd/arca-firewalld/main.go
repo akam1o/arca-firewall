@@ -76,6 +76,7 @@ func main() {
 		ifaces := &ha.VPPInterfaceController{ConfPath: haCfg.IfacesConf}
 		haMgr = ha.NewManager(haCfg, engine, ifaces, logger)
 		engine.HAStatus = haMgr.Status
+		engine.HASyncState = haMgr.SyncState
 		if err := haMgr.Start(); err != nil {
 			logger.Fatalf("start HA: %v", err)
 		}

@@ -115,6 +115,15 @@ def failure_policies():
         print("PASS: IPS failure-policy", policy, mode)
 
 
+def check_alarms(phase):
+    result = subprocess.check_output([os.environ["VPP_TEST_DAEMON"], "-test.v",
+                                      "-test.run=^TestIPSAlarmsLive$"],
+                                     env=dict(os.environ, ARCA_IPS_ALARM=phase), text=True)
+    if "--- PASS: TestIPSAlarmsLive " not in result:
+        raise RuntimeError(result)
+    print(result, flush=True)
+
+
 def lifecycle():
     # Keep the same five-tuple on one RX queue, including after update.
     import ctypes
@@ -127,6 +136,35 @@ def lifecycle():
         return sock
 
     rx = endpoint("peer2", "192.0.2.2", 41102)
+    if sys.argv[1:] == ["alarms"]:
+        # Hash all requests to one verdict worker. Keep its socket blocked
+        # until both the buffer and queue reach their per-worker limits.
+        sockets = [endpoint("peer1", "192.0.1.2", p) for p in range(43008, 43264, 4)]
+        for i, sock in enumerate(sockets, 1):
+            if sock.sendto(b"load", rx.getsockname()) != 4:
+                raise RuntimeError("short send")
+            if i in (52, 64):
+                end = time.monotonic() + .25
+                while f"INLINE_QUEUE pending={i} " not in ctl("show", "inline"):
+                    if time.monotonic() >= end:
+                        raise RuntimeError(ctl("show", "inline"))
+                check_alarms("WARNING" if i == 52 else "CRITICAL")
+        with server.accept()[0] as blocked:
+            blocked.settimeout(.2)
+            if not blocked.recv(1024).startswith(b"CHECK "):
+                raise RuntimeError("missing inspection request")
+            if not ctl("update", str(directory / "fw.conf")).startswith("OK"):
+                raise RuntimeError("reload failed")
+            blocked.sendall(b"ALLOW\n")
+        end = time.monotonic() + .3
+        while "INLINE_QUEUE pending=0 " not in ctl("show", "inline"):
+            if time.monotonic() >= end:
+                raise RuntimeError("stale queue")
+        check_alarms("clear")
+        buffer(held=0, bytes=0, cleared=64)
+        if select.select([rx], [], [], .05)[0]:
+            raise RuntimeError("unexpected stale delivery")
+        return
     tx = endpoint("peer1", "192.0.1.2", 42501)
     def send():
         if tx.sendto(b"held", rx.getsockname()) != 4:
@@ -312,7 +350,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
                 probe("192.0.1.2", "192.0.2.2", packet, verdict, dnat=True)
         buffer(held=0, bytes=0, resumed=6, denied=6, drops=0, expired=0)
         sys.exit(0)
-    if sys.argv[1:] == ["lifecycle"]:
+    if sys.argv[1:] in (["lifecycle"], ["alarms"]):
         lifecycle()
         sys.exit(0)
     for pair in [("192.0.1.2", "192.0.2.2"), ("2001:db8:1::2", "2001:db8:2::2")]:

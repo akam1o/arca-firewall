@@ -42,6 +42,15 @@ func TestDriftCompletion(t *testing.T) {
 	}
 }
 
+func TestConsistencyCompletion(t *testing.T) {
+	for line, want := range map[string]string{"show security data": "dataplane", "show security dataplane ": "consistency", "show system al": "alarms"} {
+		_, items := Complete(line, nil, "operational", testDynamic())
+		if !hasCandidate(items, want) {
+			t.Fatalf("%s: %v", line, items)
+		}
+	}
+}
+
 func TestSystemCapabilitiesCompletion(t *testing.T) {
 	_, items := Complete("show system ca", nil, "operational", testDynamic())
 	if !hasCandidate(items, "capabilities") {

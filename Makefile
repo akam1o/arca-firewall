@@ -1,7 +1,7 @@
 GO ?= go
 BIN_DIR ?= bin
 VPP_BUILD_DIR ?= build/vpp-plugin
-VERSION ?= 0.49.7
+VERSION ?= 0.49.8
 PROFILE ?= development
 EVIDENCE_DIR ?= build/evidence
 

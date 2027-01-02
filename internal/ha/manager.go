@@ -154,20 +154,21 @@ type Manager struct {
 	stopCh   chan struct{}
 	server   *http.Server
 
-	lastSent         map[string]sessionSyncRecord
-	lastConfigHash   string
-	needsFull        bool
-	lastFullSync     time.Time
-	lastDown         time.Time
-	lastInterruption time.Duration
-	pathFails        int
-	pathHealthy      bool
-	pathLastError    string
-	lastPathCheck    time.Time
-	Probe            func(target string) error
-	quorum           int
-	witnessHeld      int
-	maintenance      bool
+	lastSent             map[string]sessionSyncRecord
+	lastConfigHash       string
+	needsFull            bool
+	lastAck, lastApplied time.Time
+	lastFullSync         time.Time
+	lastDown             time.Time
+	lastInterruption     time.Duration
+	pathFails            int
+	pathHealthy          bool
+	pathLastError        string
+	lastPathCheck        time.Time
+	Probe                func(target string) error
+	quorum               int
+	witnessHeld          int
+	maintenance          bool
 }
 
 // NewManager creates an HA manager.
@@ -324,6 +325,7 @@ func (m *Manager) Start() error {
 			"node":         m.cfg.NodeID,
 			"active":       m.active,
 			"last_hb_unix": m.lastHB.Unix(),
+			"sync":         m.syncStateLocked(),
 		}
 		m.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -410,6 +412,7 @@ func (m *Manager) handleSync(w http.ResponseWriter, r *http.Request) {
 	}
 	m.mu.Lock()
 	m.lastHB = time.Now()
+	m.lastApplied = m.lastHB
 	m.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"ok":true}`))
@@ -530,6 +533,7 @@ func (m *Manager) tryAcquire() bool {
 	}
 	m.mu.Lock()
 	m.active = true
+	m.lastAck = time.Time{}
 	m.witnessHeld = granted
 	if !m.lastDown.IsZero() {
 		m.lastInterruption = now.Sub(m.lastDown)
@@ -562,6 +566,7 @@ func (m *Manager) demote(reason string) {
 	m.lastHB = time.Now()
 	if wasActive {
 		m.lastDown = m.lastHB
+		m.lastApplied = time.Time{}
 	}
 	m.mu.Unlock()
 	if wasActive {
@@ -696,7 +701,38 @@ func (m *Manager) sendSync() {
 	}
 	m.mu.Lock()
 	m.needsFull = false
+	m.lastAck = time.Now()
 	m.mu.Unlock()
+}
+
+// SyncState uses successful peer exchanges, not role changes or lease renewal.
+func (m *Manager) SyncState() string {
+	if m == nil || !m.cfg.Enabled {
+		return "disabled"
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.syncStateLocked()
+}
+
+func (m *Manager) syncStateLocked() string {
+	last := m.lastApplied
+	if m.active {
+		if m.cfg.PeerURL == "" {
+			return "no-peer"
+		}
+		if m.needsFull {
+			return "full-sync-pending"
+		}
+		last = m.lastAck
+	}
+	if last.IsZero() {
+		return "never"
+	}
+	if time.Since(last) >= m.cfg.StandbyTimeout {
+		return "stale"
+	}
+	return "current"
 }
 
 // Status returns a human-readable HA status block plus enabled/active flags.

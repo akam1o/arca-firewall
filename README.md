@@ -172,7 +172,11 @@ plane decision and limitations, and
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
-### Validation profiles (v0.49.7 candidate)
+### Dataplane health (v0.49.8 candidate)
+
+Use `show security dataplane consistency` to check the active generation, indexes, NAT ownership, IPS and HA. `show system alarms` lists current resource warnings. See [diagnostics and limits](docs/dataplane-health.md).
+
+### Validation profiles (v0.49.7)
 
 Only the `release` profile can authorize publication. It verifies CI and live measurements for both Debian packages. See [validation profiles](docs/release-validation.md).
 
@@ -1246,7 +1250,7 @@ On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
 . /etc/os-release
-sudo dpkg -i "dist/arca-firewall_0.49.7-1.debian${VERSION_ID}_amd64.deb"
+sudo dpkg -i "dist/arca-firewall_0.49.8-1.debian${VERSION_ID}_amd64.deb"
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

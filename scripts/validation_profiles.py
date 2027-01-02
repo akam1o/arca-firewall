@@ -11,7 +11,7 @@ DEVELOPMENT = """go-test go-vet gofmt-check git-diff-check shell-syntax
 cross-build-linux-amd64 terraform-provider-tests ansible-py-compile
 license-review sbom-generate cli-consistency""".split()
 SUITES = {"12": "bookworm", "13": "trixie"}
-LAB = ("routed", "bridged", "ips", "dhcp", "ha", "trex-128000")
+LAB = ("routed", "bridged", "ips", "dhcp", "ha", "alarms", "trex-128000")
 IPS = runpy.run_path(str(Path(__file__).with_name("check-ips-delivery.py")))["check"]
 
 
@@ -53,6 +53,7 @@ def measure(name, text):
             for source in ("vpp_traffic_test.go:\\d+:", "CLI matches:"):
                 one(text, rf".* {source}.*qos=\[\{{Name:gold Packets:16 Bytes:736 Drops:0\}}\]")
             one(text, r"--- PASS: TestQoSCommandLive .*")
+            one(text, r".*Configuration generation: [1-9]\d* \(in-sync\)")
         else:
             one(text, r"--- PASS: TestVPPBridgeSetupLive .*")
     elif name == "ips":
@@ -65,8 +66,20 @@ def measure(name, text):
         one(text, r"--- PASS: TestDHCPv4EndToEndUDPDirectRelayRenewal .*")
         one(text, r".*direct=192\.0\.2\.100 relay=192\.0\.2\.101 renewals=1 persisted=2")
     elif name == "ha":
+        one(text, "HA_SYNC active=current standby=current")
         ms = float(one(text, r"Witness a->b fenced=1 roundtrips=33 old_delta=0 elapsed_ms=([0-9.]+)"))
         require(math.isfinite(ms) and ms > 0, "invalid failover time")
+    elif name == "alarms":
+        one(text, r"--- PASS: TestResourceAlarmsLive .*")
+        for label in ("sessions", "nat-ports"):
+            one(text, rf".*WARNING {label} 16/20 \(80%\)")
+            one(text, rf".*CRITICAL {label} 19/20 \(95%\)")
+        one(text, r".*No active resource alarms")
+        for label in ("Session index", "NAT port ownership"):
+            one(text, rf".*{label}: inconsistent errors=[1-9]\d*")
+        for level, n in (("WARNING", 52), ("CRITICAL", 64), ("clear", 0)):
+            one(text, rf".*IPS_ALARM {level} buffers={n}/64 queue={n}/64")
+        one(text, "IPS_BUFFER held=0 bytes=0 resumed=0 denied=0 expired=0 cleared=64 drops=0")
     else:
         rate = int(name.split("-")[1])
         count = rate * 5
@@ -190,6 +203,8 @@ def collect(directory, sha, version, osid, digest):
         measure(name, text)
         keep = ("--- PASS:", "CLI matches:", "sent=1 received=", "qos=[{", "IPS_RESULT ",
                 "IPS_BUFFER ", "direct=", "Witness a->b ", "target=", "sessions=", "PASS mode=",
+                "HA_SYNC ", "Configuration generation:", "WARNING ", "CRITICAL ", "IPS_ALARM ",
+                "No active resource alarms", "inconsistent errors=",
                 "commits=", "commit_ns=", "host-edge", "RULE trust|untrust|filler1 ")
         selected = "\n".join(line for line in text.splitlines() if any(k in line for k in keep))
         measure(name, selected)

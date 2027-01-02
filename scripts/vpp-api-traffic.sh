@@ -156,6 +156,11 @@ for i in 1 2; do
 done
 export ARCA_TEST_TRAFFIC_DIR="$dir" ARCA_TEST_VPP_DIR="$dir"
 export ARCA_TEST_VPP_PID="$pid"
+if [[ ${VPP_TEST_ALARMS:-0} == 1 ]]; then
+  "$VPP_TEST_DAEMON" -test.v -test.run '^TestResourceAlarmsLive$' | tee "$dir/result"
+  grep -q '^--- PASS: TestResourceAlarmsLive ' "$dir/result"
+  exit
+fi
 if [[ ${VPP_TEST_DHCP:-0} == 1 ]]; then
   [[ $VPP_TEST_BRIDGE == 0 && $VPP_TEST_VLAN == 0 ]] || exit 2
   cat >"$dir/fw.conf" <<EOF
@@ -341,6 +346,10 @@ if [[ ${VPP_TEST_WRITES:-0} == 1 && $VPP_TEST_BRIDGE == 0 ]]; then
   echo "PASS: all nine arca-fw show commands"
 fi
 if [[ ${VPP_TEST_IPS:-0} == 1 ]]; then
+  if [[ ${VPP_TEST_IPS_ALARMS:-0} == 1 ]]; then
+    python3 "$(dirname "$(realpath "$0")")/vpp-ips-probe.py" alarms
+    exit
+  fi
   python3 "$(dirname "$(realpath "$0")")/vpp-ips-probe.py"
   ctl arca-fw show inline | tee "$dir/inline"
   grep -q '^IPS_BUFFER held=0 bytes=0 resumed=4 denied=4 expired=0 cleared=0 drops=0' "$dir/inline"
