@@ -38,6 +38,7 @@ type VPPDataPlane struct {
 	Runner             func(name string, args ...string) ([]byte, error)
 	ipsecDirty         bool
 	routedPrefixes     map[string]map[string]routePath
+	routeSyncErr       error
 	appliedConfig      config.Config
 	policyRoutes       []routing.PolicyRoute
 	policyRoutesSynced bool

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/routing"
@@ -156,10 +157,36 @@ func routePathArgs(verb, prefix string, p routePath) []string {
 	return args
 }
 
+// vppRejection returns the reason VPP gave for refusing a command. vppctl
+// exits 0 either way; VPP reports a refused command as its registered path,
+// which is a leading part of the words sent, followed by ": " and the reason.
+func vppRejection(args []string, out string) error {
+	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	line = strings.TrimSpace(line)
+	if strings.HasPrefix(line, "unknown input `") {
+		return fmt.Errorf("%s", line)
+	}
+	for n := len(args); n > 0; n-- {
+		if strings.HasPrefix(line, strings.Join(args[:n], " ")+": ") {
+			return fmt.Errorf("%s", line)
+		}
+	}
+	return nil
+}
+
+const maxRouteSyncErrors = 5
+
+// nonexistentTable is the reason "ip route" gives for a FIB table that was
+// never created (vnet/ip/lookup.c).
+const nonexistentTable = "Nonexistent table id"
+
 // SyncRoutes reconciles routes managed by arca-firewall into the VPP FIB.
 // Each route may carry multiple ECMP paths; next-hop IP, output interface and
 // optional VRF table are passed to VPP. Only paths previously managed by this
-// data plane instance are removed on withdrawal.
+// data plane instance are removed on withdrawal. A path VPP refuses is not
+// recorded as installed: the remaining paths are still applied, the refusals
+// are returned and the path is tried again on the next call. Once VPP reports
+// that a table does not exist, the other paths into it are not sent.
 func (d *VPPDataPlane) SyncRoutes(routes []routing.RouteEntry) error {
 	if d.routedPrefixes == nil {
 		d.routedPrefixes = map[string]map[string]routePath{}
@@ -187,8 +214,9 @@ func (d *VPPDataPlane) SyncRoutes(routes []routing.RouteEntry) error {
 				continue
 			}
 			_, _ = d.vppctl(routePathArgs("del", prefix, p)...)
+			delete(oldPaths, key)
 		}
-		if len(newPaths) == 0 {
+		if len(oldPaths) == 0 {
 			delete(d.routedPrefixes, prefix)
 		}
 	}
@@ -197,10 +225,9 @@ func (d *VPPDataPlane) SyncRoutes(routes []routing.RouteEntry) error {
 		prefixes = append(prefixes, p)
 	}
 	sort.Strings(prefixes)
+	var failures []string
+	missingTable := map[int]error{}
 	for _, prefix := range prefixes {
-		if d.routedPrefixes[prefix] == nil {
-			d.routedPrefixes[prefix] = map[string]routePath{}
-		}
 		keys := make([]string, 0, len(desired[prefix]))
 		for key := range desired[prefix] {
 			keys = append(keys, key)
@@ -211,13 +238,42 @@ func (d *VPPDataPlane) SyncRoutes(routes []routing.RouteEntry) error {
 				continue
 			}
 			p := desired[prefix][key]
+			if err := missingTable[p.Table]; err != nil {
+				failures = append(failures, fmt.Sprintf("sync route %s via %s: %v", prefix, routePathKey(p), err))
+				continue
+			}
 			_, _ = d.vppctl(routePathArgs("del", prefix, p)...)
-			out, err := d.vppctl(routePathArgs("add", prefix, p)...)
+			args := routePathArgs("add", prefix, p)
+			out, err := d.vppctl(args...)
+			if err == nil {
+				err = vppRejection(args, out)
+				if err != nil && p.Table > 0 && strings.Contains(err.Error(), nonexistentTable) {
+					missingTable[p.Table] = err
+				}
+			}
 			if err := commandError(out, err); err != nil {
-				return fmt.Errorf("sync route %s via %s: %w", prefix, routePathKey(p), err)
+				failures = append(failures, fmt.Sprintf("sync route %s via %s: %v", prefix, routePathKey(p), err))
+				continue
+			}
+			if d.routedPrefixes[prefix] == nil {
+				d.routedPrefixes[prefix] = map[string]routePath{}
 			}
 			d.routedPrefixes[prefix][key] = p
 		}
 	}
-	return nil
+	d.routeSyncErr = nil
+	if len(failures) > 0 {
+		shown := failures
+		if len(shown) > maxRouteSyncErrors {
+			shown = append(append([]string{}, shown[:maxRouteSyncErrors]...), fmt.Sprintf("and %d more", len(failures)-maxRouteSyncErrors))
+		}
+		d.routeSyncErr = fmt.Errorf("%s", strings.Join(shown, "; "))
+	}
+	return d.routeSyncErr
+}
+
+// RouteSyncError returns the refusals of the last SyncRoutes call, or nil when
+// every requested path is installed.
+func (d *VPPDataPlane) RouteSyncError() error {
+	return d.routeSyncErr
 }

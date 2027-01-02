@@ -170,6 +170,7 @@ func (e *Engine) pollRoutingLocked() {
 	}
 	applyRouteContext(cfg, routes)
 	learned, withdrawn, changed := e.RouteTable.Update(routes)
+	previousError := e.RoutingError
 	e.RoutingError = ""
 	for _, r := range learned {
 		e.RouteChangesTotal++
@@ -186,15 +187,23 @@ func (e *Engine) pollRoutingLocked() {
 		e.Logger.Printf("routing changed prefix=%s protocol=%s next-hop=%s interface=%s zone=%s",
 			r.Prefix, r.Protocol, r.NextHop, r.Interface, r.Zone)
 	}
-	if len(learned)+len(withdrawn)+len(changed) == 0 {
+	if cfg.Routing != nil && cfg.Routing.FRR.DisableRouteSync {
 		return
 	}
-	if cfg.Routing != nil && cfg.Routing.FRR.DisableRouteSync {
+	if len(learned)+len(withdrawn)+len(changed) == 0 {
+		// Paths the data plane refused stay reported until a later sync installs them.
+		if dp, ok := e.DP.(interface{ RouteSyncError() error }); ok {
+			if err := dp.RouteSyncError(); err != nil {
+				e.RoutingError = err.Error()
+			}
+		}
 		return
 	}
 	if err := e.DP.SyncRoutes(e.RouteTable.Entries()); err != nil {
 		e.RoutingError = err.Error()
-		e.Logger.Printf("routing sync routes: %v", err)
+		if e.RoutingError != previousError {
+			e.Logger.Printf("routing sync routes: %v", err)
+		}
 	}
 }
 
