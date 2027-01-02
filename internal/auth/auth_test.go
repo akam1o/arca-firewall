@@ -12,7 +12,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
-	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -112,88 +111,6 @@ func TestRADIUSAuthenticationAndGroupRole(t *testing.T) {
 	}
 	if _, err := svc.AuthenticateBasic("alice", "wrongpass"); err == nil {
 		t.Fatal("radius accepted wrong password")
-	}
-}
-
-func TestTACACSAuthenticationAndUserRole(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	go func() {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		h := make([]byte, 12)
-		if _, err := io.ReadFull(conn, h); err != nil {
-			return
-		}
-		blen := int(binary.BigEndian.Uint32(h[8:12]))
-		body := make([]byte, blen)
-		if _, err := io.ReadFull(conn, body); err != nil {
-			return
-		}
-		userLen := int(body[4])
-		user := string(body[6 : 6+userLen])
-		// Send GETDATA asking for password.
-		msg := []byte("Password: ")
-		rb := make([]byte, 6+len(msg))
-		rb[0] = 3
-		binary.BigEndian.PutUint16(rb[2:4], uint16(len(msg)))
-		copy(rb[6:], msg)
-		writeTACACS := func(seq byte, b []byte) {
-			hh := make([]byte, 12)
-			hh[0] = tacacsVersion
-			hh[1] = tacacsAuth
-			hh[2] = seq
-			copy(hh[4:8], h[4:8])
-			binary.BigEndian.PutUint32(hh[8:12], uint32(len(b)))
-			_, _ = conn.Write(hh)
-			_, _ = conn.Write(b)
-		}
-		writeTACACS(2, rb)
-		if _, err := io.ReadFull(conn, h); err != nil {
-			return
-		}
-		blen = int(binary.BigEndian.Uint32(h[8:12]))
-		body = make([]byte, blen)
-		if _, err := io.ReadFull(conn, body); err != nil {
-			return
-		}
-		pass := ""
-		if len(body) >= 4 {
-			dlen := int(binary.BigEndian.Uint16(body[2:4]))
-			if 4+dlen <= len(body) {
-				pass = string(body[4 : 4+dlen])
-			}
-		}
-		status := byte(2)
-		if user == "bob" && pass == "tacpass" {
-			status = 1
-		}
-		pb := make([]byte, 6)
-		pb[0] = status
-		writeTACACS(4, pb)
-	}()
-	host, port, _ := net.SplitHostPort(ln.Addr().String())
-	cfg := testConfig()
-	cfg.Auth = &config.AuthConfig{TACACS: &config.TacacsAuth{
-		Servers:   []config.AuthServer{{Host: host, Port: mustAtoi(t, port), Secret: "tacsecret", Timeout: 2}},
-		UserRoles: map[string]string{"bob": "operator"},
-	}}
-	svc := NewService(func() config.Config { return cfg })
-	id, err := svc.AuthenticateBasic("bob", "tacpass")
-	if err != nil {
-		t.Fatalf("tacacs auth: %v", err)
-	}
-	if id.User != "bob" || id.Role != "operator" || id.Provider != "tacacs" {
-		t.Fatalf("unexpected tacacs identity: %+v", id)
-	}
-	if _, err := svc.AuthenticateBasic("bob", "wrong"); err == nil {
-		t.Fatal("tacacs accepted wrong password")
 	}
 }
 

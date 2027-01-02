@@ -571,6 +571,9 @@ func (c Config) validateAuth() error {
 			if s.Timeout < 1 || s.Timeout > 60 {
 				return fmt.Errorf("%s: server %s timeout must be 1..60", where, s.Host)
 			}
+			if s.Secret == "" {
+				return fmt.Errorf("%s: server %s requires a shared secret", where, s.Host)
+			}
 		}
 		return nil
 	}

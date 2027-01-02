@@ -107,6 +107,7 @@ func TestAuthConfigValidationFailures(t *testing.T) {
 	applyLines(t, &base,
 		"set system auth radius server 192.0.2.10 secret radsecret",
 		"set system auth radius group-role netops role operator",
+		"set system auth tacacs server 192.0.2.11 secret tacsecret",
 		"set system auth oidc provider corp issuer https://idp.example.com",
 		"set system auth mtls ca /etc/arca/ca.pem",
 		"set system auth api-token ci token ci-token-secret-123 role operator scope read",
@@ -120,6 +121,8 @@ func TestAuthConfigValidationFailures(t *testing.T) {
 		edit func(*Config)
 	}{
 		{"radius bad role", func(c *Config) { c.Auth.RADIUS.GroupRoles["netops"] = "root" }},
+		{"radius missing secret", func(c *Config) { c.Auth.RADIUS.Servers[0].Secret = "" }},
+		{"tacacs missing secret", func(c *Config) { c.Auth.TACACS.Servers[0].Secret = "" }},
 		{"oidc bad issuer", func(c *Config) { c.Auth.OIDC.Providers["corp"].Issuer = "not-a-url" }},
 		{"mtls missing ca", func(c *Config) { c.Auth.MTLS.CAFile = "" }},
 		{"token short", func(c *Config) { c.Auth.APITokens["ci"].Token = "short" }},
