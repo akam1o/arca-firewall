@@ -86,7 +86,8 @@ jobs:
             VERSION="$(awk '/^VERSION \?=/{print $3}' Makefile)"
           fi
           VERSION_ID=$( . /etc/os-release; echo "$VERSION_ID" )
-          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          SOURCE_DATE_EPOCH=$(git -c safe.directory="$PWD" log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
           DEBIAN_MAJOR="$VERSION_ID" PLUGIN_SO="$PWD/build/arca_fw_plugin.so" make deb VERSION="$VERSION"
           DEB="dist/arca-firewall_${VERSION}-1.debian${VERSION_ID}_amd64.deb"
           test "$(dpkg-deb -f "$DEB" Version)" = "${VERSION}-1.debian${VERSION_ID}"
