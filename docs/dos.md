@@ -69,32 +69,71 @@ Reusable screen profiles are configured under `security screen ids-option` and
 bound to one or more zones:
 
 ```
-set security screen ids-option edge-screen tcp syn-flood attack-threshold 100 timeout 60
+set security screen ids-option edge-screen tcp syn-flood attack-threshold 100
 set security screen ids-option edge-screen tcp land
-set security screen ids-option edge-screen icmp ping-of-death
-set security screen ids-option edge-screen icmp ip-sweep threshold 50
+set security screen ids-option edge-screen icmp ip-sweep threshold 5000
 set security screen ids-option edge-screen udp flood threshold 200
-set security screen ids-option edge-screen ip source-route-option
 set security zones security-zone trust screen edge-screen
 set security zones security-zone untrust screen edge-screen
 ```
 
-- Supported options include `tcp syn-flood` (optional `attack-threshold`,
-  `source-threshold`, `destination-threshold`, `timeout`), `tcp land`,
-  `tcp winnuke`, `tcp tcp-sync`, `icmp ping-of-death`, `icmp ip-sweep
-  [threshold <n>]`, `icmp fragment`, `icmp large`, `udp flood [threshold <n>]`,
+- The data plane enforces four options: `tcp land`, `tcp syn-flood
+  attack-threshold <n>`, `udp flood threshold <n>` and `icmp ip-sweep
+  threshold <n>`. See [What a screen enforces](#what-a-screen-enforces) for
+  their exact meaning, which differs from Junos SRX.
+- The parser also accepts `tcp syn-flood` without `attack-threshold` or with
+  `source-threshold`, `destination-threshold` or `timeout`, `tcp winnuke`,
+  `tcp tcp-sync`, `icmp ping-of-death`, `icmp ip-sweep` and `udp flood`
+  without a threshold, `icmp fragment`, `icmp large`,
   `ip source-route-option`, `ip tear-drop`, `ip unknown-protocol` and
-  `ip spoofing`.
+  `ip spoofing`. None of these has any effect on traffic, so a commit that
+  contains one is refused with `security screen ids-option <name> <option> is
+  not enforced by the data plane; delete it`. A stored configuration that
+  already contains them still loads: the daemon logs each one at startup,
+  `show security screen` marks it `(not enforced)`, and the next commit is
+  refused until it is deleted.
 - The same profile can be bound to multiple zones; each zone receives the
   profile's settings in the VPP plugin configuration (`SCREEN <zone>
   <profile> <syn-flood> <ip-sweep> <udp-flood> <flags> <active>`). Deleting a
   profile that is still bound to a zone is rejected.
-- The VPP plugin enforces TCP land, SYN-flood, UDP-flood and IP-sweep
-  thresholds with per-zone counters; `show security screen` lists profiles,
-  bound zones and options, and Prometheus exposes
+- `show security screen` lists profiles, bound zones and options, and
+  Prometheus exposes
   `arca_firewall_zone_drops_total{zone="<zone>",reason="screen"}`.
 - `delete security screen ids-option <name> [option]` removes a profile or an
   option; `delete security zones security-zone <zone> screen` unbinds it.
+
+### What a screen enforces
+
+A screen is checked for packets that arrive from a zone it is bound to and do
+not belong to an established session. Packets of established sessions are
+never dropped by a screen.
+
+| Option | Effect in the data plane |
+| --- | --- |
+| `tcp land` | Drops a TCP packet whose source and destination addresses are equal and whose source and destination ports are equal. |
+| `tcp syn-flood attack-threshold <n>` | Rate limit of `<n>` per second on TCP packets with the SYN flag. |
+| `udp flood threshold <n>` | Rate limit of `<n>` per second on UDP packets. |
+| `icmp ip-sweep threshold <n>` | Rate limit of `<n>` per second on packets of every protocol, not only ICMP. |
+
+- The limits count all sources and destinations of the zone together. There
+  is no per-source or per-destination tracking, no SYN proxy or SYN cookie, and
+  no detection of one source probing many addresses.
+- A TCP SYN or UDP packet is counted against its own limit and then against
+  the `ip-sweep` limit, so `ip-sweep threshold` caps the rate of all new flows
+  from the zone and must be set above the expected new-flow rate.
+- Each limit is a token bucket refilled once per second with a burst equal to
+  the threshold. The bucket is kept separately in each of the 64 partitions of
+  the session table, and a packet is assigned to a partition by a hash of its
+  addresses, protocol and ports. Packets of one flow share one bucket; traffic
+  spread over many flows can therefore reach up to 64 times the threshold for
+  the zone as a whole.
+- Dropped packets are counted per zone (`reason="screen"`).
+
+SRX difference: on Junos, `syn-flood attack-threshold` starts SYN proxying for
+a destination, `udp flood threshold` counts packets to one destination, and
+`ip-sweep threshold` is an interval in microseconds within which one source
+sends ICMP to ten addresses. Here all three are plain per-zone packet rates in
+packets per second.
 
 ## Behavior and limitations
 
@@ -108,8 +147,9 @@ set security zones security-zone untrust screen edge-screen
   zone counters.
 - Source spoofing protection validates source prefixes configured in
   `allowed-source`; it does not learn connected subnets automatically.
-- Screen profiles store and render all listed options; v0.27.1 VPP plugin
-  enforcement covers TCP land, SYN-flood, UDP-flood and IP-sweep thresholds.
-  Ping-of-death, WinNuke, TCP sync, ICMP fragment/large, IP source-route,
-  tear-drop, unknown-protocol and spoofing flags are accepted for configuration
-  compatibility and reserved for future packet-level enforcement.
+- Screen enforcement covers TCP land and the SYN-flood, UDP-flood and IP-sweep
+  rate limits described under
+  [What a screen enforces](#what-a-screen-enforces). Ping-of-death, WinNuke,
+  TCP sync, ICMP fragment/large, IP source-route, tear-drop, unknown-protocol
+  and spoofing, and the SYN-flood source/destination thresholds and timeout,
+  are not enforced and cannot be committed.
