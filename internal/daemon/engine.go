@@ -190,6 +190,9 @@ func NewEngine(configPath, statePath string, dp dataplane.DataPlane, logger *log
 	if err := e.load(); err != nil {
 		e.Logger.Printf("warning: loading state: %v", err)
 	}
+	for _, problem := range e.Committed.CommitProblems() {
+		e.Logger.Printf("warning: stored configuration: %s", problem)
+	}
 	e.resolveConfigDNS(&e.Committed, nil)
 	if e.Pending != nil {
 		e.resolveConfigDNS(&e.Pending.Applied, e.Committed.DNSResolved)
@@ -937,6 +940,9 @@ func (e *Engine) ValidateCandidate() error {
 
 func (e *Engine) validateCommitLocked(cfg config.Config) error {
 	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if err := cfg.ValidateCommit(); err != nil {
 		return err
 	}
 	var missing []string
@@ -2762,7 +2768,7 @@ func (e *Engine) showScreensLocked(mode string) (string, error) {
 		if len(bound[name]) > 0 {
 			zones = strings.Join(bound[name], ",")
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\n", name, zones, strings.Join(opts, ", "))
+		fmt.Fprintf(w, "%s\t%s\t%s\n", name, zones, strings.Join(p.MarkUnenforcedOptions(opts), ", "))
 	}
 	w.Flush()
 	return b.String(), nil

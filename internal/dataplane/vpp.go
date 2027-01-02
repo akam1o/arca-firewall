@@ -488,7 +488,7 @@ func renderVPPConfigAt(cfg config.Config, now time.Time, pbrRoutes []routing.Pol
 		}
 		fmt.Fprintf(&b, "SCREEN %s %s %d %d %d %d %d\n",
 			zone, profile, p.TCPSynFloodAttack, p.ICMPIPSweepThreshold,
-			p.UDPFloodThreshold, flags, boolInt(p.TCPSynFlood || p.UDPFlood || p.ICMPIPSweep))
+			p.UDPFloodThreshold, flags, boolInt(p.TCPLand || p.TCPSynFloodAttack > 0 || p.UDPFloodThreshold > 0 || p.ICMPIPSweepThreshold > 0))
 	}
 
 	zones := vppZones(cfg)

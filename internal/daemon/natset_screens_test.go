@@ -16,7 +16,7 @@ func TestShowSecurityScreenAndNATRuleSets(t *testing.T) {
 		"set security zones security-zone mgmt",
 		"set interfaces eth0 zone mgmt",
 		"set security screen ids-option edge tcp syn-flood attack-threshold 100",
-		"set security screen ids-option edge icmp ping-of-death",
+		"set security screen ids-option edge tcp land",
 		"set security zones security-zone trust screen edge",
 		"set security zones security-zone untrust screen edge",
 		"set security zones security-zone mgmt host-inbound-traffic system-services ssh",
@@ -39,7 +39,7 @@ func TestShowSecurityScreenAndNATRuleSets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"edge", "trust,untrust", "tcp syn-flood attack-threshold 100", "icmp ping-of-death"} {
+	for _, want := range []string{"edge", "trust,untrust", "tcp syn-flood attack-threshold 100", "tcp land"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("show security screen missing %q:\n%s", want, out)
 		}
