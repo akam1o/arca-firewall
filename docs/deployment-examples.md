@@ -200,25 +200,48 @@ at start. Copy `/usr/share/doc/arca-firewall/ha.env.example` and edit it. On
 ARCA_HA_ENABLED=1
 ARCA_HA_NODE_ID=fw1
 ARCA_HA_PREFERRED=active
-ARCA_HA_LISTEN=:9443
-ARCA_HA_PEER=http://192.0.2.12:9443
-ARCA_HA_WITNESS=http://192.0.2.51:9500,http://192.0.2.52:9500,http://192.0.2.53:9500
-ARCA_HA_TOKEN=replace-with-a-shared-secret
+ARCA_HA_LISTEN=192.0.2.11:9443
+ARCA_HA_PEER=https://192.0.2.12:9443
+ARCA_HA_WITNESS=https://192.0.2.51:9500,https://192.0.2.52:9500,https://192.0.2.53:9500
+ARCA_HA_TOKEN=<output of openssl rand -hex 32>
+ARCA_HA_TLS_CERT=/etc/arca-firewall/ha-cert.pem
+ARCA_HA_TLS_KEY=/etc/arca-firewall/ha-key.pem
+ARCA_HA_TLS_CA=/etc/arca-firewall/ha-ca.pem
 ```
 
-On `fw2`, set `ARCA_HA_NODE_ID=fw2`, `ARCA_HA_PREFERRED=standby` and
-`ARCA_HA_PEER=http://192.0.2.11:9443`. Restart `arca-firewalld` after you
-change the file.
+On `fw2`, set `ARCA_HA_NODE_ID=fw2`, `ARCA_HA_PREFERRED=standby`,
+`ARCA_HA_LISTEN=192.0.2.12:9443` and `ARCA_HA_PEER=https://192.0.2.11:9443`.
+Keep the file readable by root only (`chmod 600`) and restart
+`arca-firewalld` after you change it.
+
+On each witness host, copy `/usr/share/doc/arca-firewall/witness.env.example`
+to `/etc/arca-firewall/witness.env` and edit it. On `192.0.2.51`:
+
+```sh
+ARCA_WITNESS_LISTEN=192.0.2.51:9500
+ARCA_WITNESS_TOKEN=<the value of ARCA_HA_TOKEN>
+ARCA_WITNESS_TLS_CERT=/etc/arca-firewall/witness-cert.pem
+ARCA_WITNESS_TLS_KEY=/etc/arca-firewall/witness-key.pem
+```
+
+Then enable the witness: `sudo systemctl enable --now arcafw-witness`.
 
 Notes:
 
 - Run the three witnesses in separate failure domains. A node is active only
   while it holds a lease from a majority of them (two of three).
-- Each witness host runs `arcafw-witness.service`, which listens on TCP port
-  9500. Set `ARCA_WITNESS_TOKEN` in `/etc/arca-firewall/witness.env` to the
-  value of `ARCA_HA_TOKEN`.
-- Peer sync and witness requests use plain HTTP with the shared token. Keep
-  them on a protected management network.
+- `arcafw-witness.service` listens on `127.0.0.1:9500` until
+  `ARCA_WITNESS_LISTEN` is set, and does not start without
+  `ARCA_WITNESS_TOKEN`.
+- The token is mandatory: HA does not start while `ARCA_HA_TOKEN` is empty or
+  an example value. Peer sync and witness requests beyond loopback need TLS.
+  Each server certificate must list the address used in the URL as a subject
+  alternative name, and `ARCA_HA_TLS_CA` holds the CA certificate, or the
+  server certificates themselves, that the nodes verify the peer and the
+  witnesses against. `ARCA_HA_INSECURE_PLAINTEXT=1` on the nodes and
+  `ARCA_WITNESS_INSECURE_PLAINTEXT=1` on the witnesses allow plain HTTP for
+  lab use; the token and the configuration then cross the network in clear
+  text. See [ha.md](ha.md#authentication-and-tls).
 - Before you upgrade a node, put it in maintenance mode so that it releases its
   lease; see [ha.md](ha.md).
 - The HA pair with one witness is Stable. Redundant witnesses, maintenance mode
@@ -270,11 +293,15 @@ Notes:
   `trust` decide what the tunnels may carry.
 - IPsec and WireGuard are Experimental. The release tests send no traffic
   through either tunnel type.
-- `lifetime-seconds` is accepted but not applied to the tunnel. The example
-  still sets it, because a proposal entered line by line without it fails
-  `commit check`; `load set` fills in the default. `perfect-forward-secrecy` is
-  not applied either and is left out. Only the first proposal of a policy is
-  used.
+- The `lifetime-seconds` of the IPsec proposal (3600 here) is the lifetime of
+  the ESP child SAs; only the side that initiates the tunnel starts the rekey.
+  VPP IKEv2 has no IKE SA lifetime, so `commit` accepts only the default of
+  28800 in the IKE proposal. The example sets both values, because a proposal
+  entered line by line without `lifetime-seconds` fails `commit check`;
+  `load set` fills in the default.
+- `commit` refuses `perfect-forward-secrecy` and more than one proposal per
+  policy, so the example uses neither. See
+  [ipsec.md](ipsec.md).
 - WireGuard supports IPv4 only. Each peer needs a fixed endpoint address and
   port; a peer whose address changes cannot connect.
 - The keys and the pre-shared key in this example are placeholders.
@@ -334,6 +361,7 @@ Notes:
 - This example uses two BGP upstreams for redundancy instead of Multi-WAN
   failover (`routing-options wan-link`) and policy-based routing. Both rely on
   per-link VPP route tables that arca-firewall does not create, and neither is
-  verified against VPP.
+  verified against VPP. The plugin drops a packet that policy-based routing
+  sends to a table that does not exist.
 
 See [routing.md](routing.md) for route policies and advertised prefixes.

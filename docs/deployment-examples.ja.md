@@ -200,26 +200,49 @@ set security policies from-zone trust to-zone untrust policy allow-https then pe
 ARCA_HA_ENABLED=1
 ARCA_HA_NODE_ID=fw1
 ARCA_HA_PREFERRED=active
-ARCA_HA_LISTEN=:9443
-ARCA_HA_PEER=http://192.0.2.12:9443
-ARCA_HA_WITNESS=http://192.0.2.51:9500,http://192.0.2.52:9500,http://192.0.2.53:9500
-ARCA_HA_TOKEN=replace-with-a-shared-secret
+ARCA_HA_LISTEN=192.0.2.11:9443
+ARCA_HA_PEER=https://192.0.2.12:9443
+ARCA_HA_WITNESS=https://192.0.2.51:9500,https://192.0.2.52:9500,https://192.0.2.53:9500
+ARCA_HA_TOKEN=<openssl rand -hex 32 の出力>
+ARCA_HA_TLS_CERT=/etc/arca-firewall/ha-cert.pem
+ARCA_HA_TLS_KEY=/etc/arca-firewall/ha-key.pem
+ARCA_HA_TLS_CA=/etc/arca-firewall/ha-ca.pem
 ```
 
 `fw2` では `ARCA_HA_NODE_ID=fw2`、`ARCA_HA_PREFERRED=standby`、
-`ARCA_HA_PEER=http://192.0.2.11:9443` とします。ファイルを変更したら
+`ARCA_HA_LISTEN=192.0.2.12:9443`、`ARCA_HA_PEER=https://192.0.2.11:9443` と
+します。このファイルは root だけが読めるようにし（`chmod 600`）、変更したら
 `arca-firewalld` を再起動してください。
+
+各ウィットネスホストでは、`/usr/share/doc/arca-firewall/witness.env.example` を
+`/etc/arca-firewall/witness.env` にコピーして編集します。`192.0.2.51` では次のように
+します。
+
+```sh
+ARCA_WITNESS_LISTEN=192.0.2.51:9500
+ARCA_WITNESS_TOKEN=<ARCA_HA_TOKEN と同じ値>
+ARCA_WITNESS_TLS_CERT=/etc/arca-firewall/witness-cert.pem
+ARCA_WITNESS_TLS_KEY=/etc/arca-firewall/witness-key.pem
+```
+
+そのうえで、ウィットネスを有効にします: `sudo systemctl enable --now arcafw-witness`
 
 注記:
 
 - 3 台のウィットネスは、同時に故障しない場所に分けて配置してください。ノードは、
   過半数（3 台中 2 台）のウィットネスからリースを得ている間だけアクティブに
   なります。
-- 各ウィットネスホストでは `arcafw-witness.service` を動かします。待ち受けは TCP
-  ポート 9500 です。`/etc/arca-firewall/witness.env` の `ARCA_WITNESS_TOKEN` には
-  `ARCA_HA_TOKEN` と同じ値を設定します。
-- ノード間の同期とウィットネスへの要求は、共有トークン付きの平文 HTTP です。
-  保護された管理ネットワークの中で使ってください。
+- `arcafw-witness.service` は、`ARCA_WITNESS_LISTEN` を設定するまで
+  `127.0.0.1:9500` で待ち受けます。`ARCA_WITNESS_TOKEN` がなければ起動しません。
+- トークンは必須です。`ARCA_HA_TOKEN` が空、またはサンプルの値のままでは、HA は
+  起動しません。ループバックの外を通るノード間の同期とウィットネスへの要求には
+  TLS が必要です。各サーバー証明書には、URL で使うアドレスをサブジェクト代替名
+  として含めます。`ARCA_HA_TLS_CA` には、ノードが対向ノードとウィットネスの検証に
+  使う CA 証明書、またはサーバー証明書そのものを置きます。ノードの
+  `ARCA_HA_INSECURE_PLAINTEXT=1` とウィットネスの
+  `ARCA_WITNESS_INSECURE_PLAINTEXT=1` を指定すると、検証環境向けに平文の HTTP を
+  使えます。この場合、トークンと設定は平文でネットワークを流れます。
+  [ha.ja.md](ha.ja.md#認証と-tls) を参照してください。
 - ノードをアップグレードする前にメンテナンスモードへ切り替え、リースを解放
   させてください（[ha.ja.md](ha.ja.md) を参照）。
 - ウィットネス 1 台の HA ペアは Stable です。冗長ウィットネス、メンテナンス
@@ -271,11 +294,15 @@ set security policies from-zone vpn to-zone trust policy allow-vpn-https then pe
   `trust` へのポリシーで決まります。
 - IPsec と WireGuard は Experimental です。リリース試験では、どちらのトンネルにも
   通信を流していません。
-- `lifetime-seconds` は受け付けられますが、トンネルには適用されません。それでも
-  この例で指定しているのは、1 行ずつ入力したプロポーザルにこの値がないと
-  `commit check` が失敗するためです（`load set` では既定値が補われます）。
-  `perfect-forward-secrecy` も適用されないため、指定していません。ポリシーの
-  プロポーザルは先頭の 1 つだけが使われます。
+- IPsec プロポーザルの `lifetime-seconds`（この例では 3600）は、ESP の子 SA の
+  ライフタイムになります。リキーを始めるのは、トンネルを開始した側だけです。
+  VPP の IKEv2 には IKE SA のライフタイムがないため、IKE プロポーザルでは既定値の
+  28800 だけを `commit` できます。この例で両方の値を指定しているのは、1 行ずつ
+  入力したプロポーザルに `lifetime-seconds` がないと `commit check` が失敗する
+  ためです（`load set` では既定値が補われます）。
+- `perfect-forward-secrecy` と、1 つのポリシーに複数のプロポーザルを指定する
+  設定は `commit` で拒否されるため、この例では使っていません。
+  [ipsec.ja.md](ipsec.ja.md) を参照してください。
 - WireGuard は IPv4 だけに対応します。ピアごとに固定のエンドポイントアドレスと
   ポートが必要で、アドレスが変わるピアは接続できません。
 - この例の鍵と事前共有鍵は仮の値です。
