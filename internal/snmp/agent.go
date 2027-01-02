@@ -4,12 +4,15 @@ package snmp
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
 	"encoding/binary"
 	"fmt"
 	"net"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/akam1o/arca-firewall/internal/config"
@@ -32,6 +35,28 @@ func IntegerValue(v int64) Value    { return Value{Tag: tagInteger, Int: v} }
 // DataFunc returns the current OID -> value map for Get/GetNext requests.
 type DataFunc func() map[string]Value
 
+// usmStats OIDs (RFC 3414 section 5) reported to managers in Report PDUs.
+const (
+	oidUnsupportedSecLevels = ".1.3.6.1.6.3.15.1.1.1.0"
+	oidNotInTimeWindows     = ".1.3.6.1.6.3.15.1.1.2.0"
+	oidUnknownUserNames     = ".1.3.6.1.6.3.15.1.1.3.0"
+	oidUnknownEngineIDs     = ".1.3.6.1.6.3.15.1.1.4.0"
+	oidWrongDigests         = ".1.3.6.1.6.3.15.1.1.5.0"
+	oidDecryptionErrors     = ".1.3.6.1.6.3.15.1.1.6.0"
+)
+
+// usmTimeWindow is the RFC 3414 timeliness window in seconds.
+const usmTimeWindow = 150
+
+type usmStats struct {
+	unsupportedSecLevels atomic.Uint32
+	notInTimeWindows     atomic.Uint32
+	unknownUserNames     atomic.Uint32
+	unknownEngineIDs     atomic.Uint32
+	wrongDigests         atomic.Uint32
+	decryptionErrors     atomic.Uint32
+}
+
 // Agent is a UDP SNMPv3 USM read-only agent.
 type Agent struct {
 	mu       sync.RWMutex
@@ -39,15 +64,46 @@ type Agent struct {
 	data     DataFunc
 	conn     net.PacketConn
 	stopCh   chan struct{}
-	started  time.Time
 	engineID []byte
-	boots    uint32
 	salt     uint64
+	// users holds the localized keys derived from cfg.Users for engineID.
+	users map[string]*usmUser
+
+	// started and boots define snmpEngineTime and snmpEngineBoots. They are
+	// fixed for the lifetime of the agent so that the (boots, time) pair
+	// never moves backwards while the process runs.
+	started time.Time
+	boots   uint32
+
+	stats usmStats
+}
+
+// engineBootsEpoch is the origin of the clock-derived snmpEngineBoots value.
+var engineBootsEpoch = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// engineBoots derives snmpEngineBoots from the wall clock. The agent keeps no
+// state on disk, so a restart counter is not available; the seconds elapsed
+// since a fixed epoch give a value that is larger after every restart as long
+// as the system clock does not move backwards.
+func engineBoots(now time.Time) uint32 {
+	secs := int64(now.Sub(engineBootsEpoch) / time.Second)
+	if secs < 1 {
+		return 1
+	}
+	if secs > 2147483646 {
+		return 2147483646
+	}
+	return uint32(secs)
 }
 
 // NewAgent creates an SNMP agent (not started until Update/Start).
 func NewAgent(data DataFunc) *Agent {
-	return &Agent{data: data, boots: 1, salt: 1}
+	now := time.Now()
+	var salt [8]byte
+	if _, err := rand.Read(salt[:]); err != nil {
+		binary.BigEndian.PutUint64(salt[:], uint64(now.UnixNano()))
+	}
+	return &Agent{data: data, started: now, boots: engineBoots(now), salt: binary.BigEndian.Uint64(salt[:])}
 }
 
 // Addr returns the bound UDP address.
@@ -70,12 +126,17 @@ func (a *Agent) Update(cfg *config.SNMPConfig, data DataFunc) error {
 	}
 	if cfg == nil || !cfg.Enabled {
 		a.stopLocked()
+		a.users = nil
 		if cfg != nil {
 			a.cfg = *cfg
 		}
 		return nil
 	}
 	engineID, err := parseEngineIDHex(cfg.EngineID)
+	if err != nil {
+		return err
+	}
+	users, err := a.localizeUsersLocked(cfg, engineID)
 	if err != nil {
 		return err
 	}
@@ -86,6 +147,7 @@ func (a *Agent) Update(cfg *config.SNMPConfig, data DataFunc) error {
 	needRestart := a.conn == nil || a.cfg.Listen != listen
 	a.cfg = *cfg
 	a.engineID = engineID
+	a.users = users
 	if !needRestart {
 		return nil
 	}
@@ -95,10 +157,31 @@ func (a *Agent) Update(cfg *config.SNMPConfig, data DataFunc) error {
 		return fmt.Errorf("snmp listen %s: %w", listen, err)
 	}
 	a.conn = pc
-	a.started = time.Now()
 	a.stopCh = make(chan struct{})
 	go a.serve(pc, a.stopCh)
 	return nil
+}
+
+// localizeUsersLocked derives the localized keys of every configured user.
+// Keys of users whose settings and engine ID are unchanged are reused.
+func (a *Agent) localizeUsersLocked(cfg *config.SNMPConfig, engineID []byte) (map[string]*usmUser, error) {
+	sameEngine := bytes.Equal(a.engineID, engineID)
+	users := make(map[string]*usmUser, len(cfg.Users))
+	for name, cu := range cfg.Users {
+		if cu == nil {
+			continue
+		}
+		if prev, ok := a.users[name]; ok && sameEngine && prev.source == *cu {
+			users[name] = prev
+			continue
+		}
+		u, err := buildUSMUser(name, cu, engineID)
+		if err != nil {
+			return nil, err
+		}
+		users[name] = u
+	}
+	return users, nil
 }
 
 // Close stops the agent.
@@ -188,55 +271,59 @@ func (a *Agent) handlePacket(pkt []byte) []byte {
 	privParams := secBytes[secChildren[5].contentStart:secChildren[5].contentEnd]
 
 	a.mu.RLock()
-	cfg := a.cfg
 	agentEngineID := append([]byte(nil), a.engineID...)
+	u := a.users[userName]
 	dataFn := a.data
 	a.mu.RUnlock()
 	// Discovery request: empty engineID/user. Reply with Report carrying engine ID.
 	if len(engineID) == 0 || len(userName) == 0 {
-		return a.buildReport(msgID, agentEngineID, ".1.3.6.1.6.3.15.1.1.4.0", 1)
+		return a.buildReport(msgID, nil, agentEngineID, oidUnknownEngineIDs, a.stats.unknownEngineIDs.Add(1))
 	}
 	if !bytes.Equal(engineID, agentEngineID) {
-		return a.buildReport(msgID, agentEngineID, ".1.3.6.1.6.3.15.1.1.4.0", 1)
+		return a.buildReport(msgID, nil, agentEngineID, oidUnknownEngineIDs, a.stats.unknownEngineIDs.Add(1))
 	}
-	cfgUser := cfg.Users[userName]
-	u, err := buildUSMUser(userName, cfgUser, agentEngineID)
-	if err != nil {
-		return a.buildReport(msgID, agentEngineID, ".1.3.6.1.6.3.15.1.1.3.0", 1)
+	if u == nil {
+		return a.buildReport(msgID, nil, agentEngineID, oidUnknownUserNames, a.stats.unknownUserNames.Add(1))
 	}
 	authBit := flags&0x01 != 0
 	privBit := flags&0x02 != 0
 	if u.level == "authNoPriv" || u.level == "authPriv" {
 		if !authBit {
-			return a.buildReport(msgID, agentEngineID, ".1.3.6.1.6.3.15.1.1.5.0", 1)
+			return a.buildReport(msgID, nil, agentEngineID, oidUnsupportedSecLevels, a.stats.unsupportedSecLevels.Add(1))
 		}
 	}
 	if u.level == "authPriv" && !privBit {
-		return a.buildReport(msgID, agentEngineID, ".1.3.6.1.6.3.15.1.1.5.0", 1)
+		return a.buildReport(msgID, nil, agentEngineID, oidUnsupportedSecLevels, a.stats.unsupportedSecLevels.Add(1))
+	}
+	if (authBit && u.authHashLen == 0) || (privBit && (!authBit || len(u.privKey) == 0)) {
+		return a.buildReport(msgID, nil, agentEngineID, oidUnsupportedSecLevels, a.stats.unsupportedSecLevels.Add(1))
 	}
 	if authBit {
-		if u.authHashLen == 0 || len(authParams) != u.authHashLen {
-			return a.buildReport(msgID, agentEngineID, ".1.3.6.1.6.3.15.1.1.5.0", 1)
+		if len(authParams) != u.authHashLen {
+			return a.buildReport(msgID, nil, agentEngineID, oidWrongDigests, a.stats.wrongDigests.Add(1))
 		}
 		want, err := usmAuthDigest(u, pkt, authStart, authEnd)
-		if err != nil || !bytes.Equal(want, authParams) {
-			return a.buildReport(msgID, agentEngineID, ".1.3.6.1.6.3.15.1.1.5.0", 1)
+		if err != nil || !hmac.Equal(want, authParams) {
+			return a.buildReport(msgID, nil, agentEngineID, oidWrongDigests, a.stats.wrongDigests.Add(1))
 		}
-		now := uint32(time.Since(a.started).Seconds())
-		if boots != int64(a.boots) || engineTime < int64(now)-150 || engineTime > int64(now)+150 {
-			return a.buildReport(msgID, agentEngineID, ".1.3.6.1.6.3.15.1.1.2.0", 1)
+		// The message is authentic, so the notInTimeWindow Report is itself
+		// authenticated: managers use its boots and time values to
+		// resynchronise (RFC 3414 section 3.2 step 7).
+		now := int64(a.engineTime())
+		if boots != int64(a.boots) || engineTime < now-usmTimeWindow || engineTime > now+usmTimeWindow {
+			return a.buildReport(msgID, u, agentEngineID, oidNotInTimeWindows, a.stats.notInTimeWindows.Add(1))
 		}
 	}
 	msgData := children[3]
 	var scoped []byte
 	if privBit {
-		if len(u.privKey) == 0 || len(privParams) != 8 || msgData.tag != tagOctetString {
-			return a.buildReport(msgID, agentEngineID, ".1.3.6.1.6.3.15.1.1.5.0", 1)
+		if len(privParams) != 8 || msgData.tag != tagOctetString {
+			return a.buildReport(msgID, nil, agentEngineID, oidDecryptionErrors, a.stats.decryptionErrors.Add(1))
 		}
 		iv := usmIV(uint32(boots), uint32(engineTime), privParams)
 		scoped, err = usmDecrypt(u, pkt[msgData.contentStart:msgData.contentEnd], iv)
 		if err != nil {
-			return nil
+			return a.buildReport(msgID, nil, agentEngineID, oidDecryptionErrors, a.stats.decryptionErrors.Add(1))
 		}
 	} else {
 		if msgData.tag != tagSequence {
@@ -246,6 +333,9 @@ func (a *Agent) handlePacket(pkt []byte) []byte {
 	}
 	scopedRoot, err := parseTLV(scoped, 0)
 	if err != nil || scopedRoot.tag != tagSequence {
+		if privBit {
+			return a.buildReport(msgID, nil, agentEngineID, oidDecryptionErrors, a.stats.decryptionErrors.Add(1))
+		}
 		return nil
 	}
 	scopedChildren, err := parseChildren(scoped, scopedRoot)
@@ -291,6 +381,8 @@ func (a *Agent) handlePacket(pkt []byte) []byte {
 	}
 	sort.Strings(keys)
 	var respVBs []varbind
+	var respStatus, respIndex int64
+	var echoVBs []byte
 	switch pduNode.tag {
 	case tagGetRequest:
 		for _, vb := range vbs {
@@ -354,14 +446,22 @@ func (a *Agent) handlePacket(pkt []byte) []byte {
 				cur = next
 			}
 		}
+	case tagSetRequest:
+		// The agent is read-only: refuse with noAccess and return the
+		// bindings unchanged.
+		respStatus = 6
+		if len(vbChildren) > 0 {
+			respIndex = 1
+		}
+		echoVBs = scoped[pduChildren[3].start:pduChildren[3].end]
 	default:
-		return a.buildReport(msgID, agentEngineID, ".1.3.6.1.6.3.15.1.1.5.0", 1)
+		return nil
 	}
 	// Build Response ScopedPDU.
 	var pduBody []byte
 	pduBody = append(pduBody, encodeInt(reqID)...)
-	pduBody = append(pduBody, encodeInt(0)...)
-	pduBody = append(pduBody, encodeInt(0)...)
+	pduBody = append(pduBody, encodeInt(respStatus)...)
+	pduBody = append(pduBody, encodeInt(respIndex)...)
 	var vbList []byte
 	for _, vb := range respVBs {
 		oidEnc, _ := encodeOID(vb.oid)
@@ -373,12 +473,16 @@ func (a *Agent) handlePacket(pkt []byte) []byte {
 		}
 		vbList = append(vbList, encodeTLV(tagSequence, append(oidEnc, valEnc...))...)
 	}
-	pduBody = append(pduBody, encodeTLV(tagSequence, vbList)...)
+	if echoVBs != nil {
+		pduBody = append(pduBody, echoVBs...)
+	} else {
+		pduBody = append(pduBody, encodeTLV(tagSequence, vbList)...)
+	}
 	pduEnc := encodeTLV(tagResponse, pduBody)
 	scopedBody := append(encodeTLV(tagOctetString, agentEngineID), encodeTLV(tagOctetString, contextName)...)
 	scopedBody = append(scopedBody, pduEnc...)
 	scopedResp := encodeTLV(tagSequence, scopedBody)
-	return a.buildResponse(msgID, u, agentEngineID, contextName, scopedResp, authBit, privBit)
+	return a.buildResponse(msgID, u, agentEngineID, scopedResp, authBit, privBit)
 }
 
 func encodeTLVEmpty(tag byte) []byte { return []byte{tag, 0} }
@@ -426,8 +530,25 @@ func (a *Agent) nextSalt() []byte {
 	return out
 }
 
-func (a *Agent) buildResponse(msgID int64, u *usmUser, engineID, contextName, scoped []byte, authBit, privBit bool) []byte {
-	now := uint32(time.Since(a.started).Seconds())
+// engineTime returns snmpEngineTime: seconds since the agent was created.
+func (a *Agent) engineTime() uint32 {
+	secs := int64(time.Since(a.started) / time.Second)
+	if secs < 0 {
+		return 0
+	}
+	if secs > 2147483647 {
+		return 2147483647
+	}
+	return uint32(secs)
+}
+
+// buildResponse wraps a ScopedPDU in an SNMPv3 message. u may be nil for an
+// unauthenticated message.
+func (a *Agent) buildResponse(msgID int64, u *usmUser, engineID, scoped []byte, authBit, privBit bool) []byte {
+	if u == nil && (authBit || privBit) {
+		return nil
+	}
+	now := a.engineTime()
 	var flags byte
 	if authBit {
 		flags |= 0x01
@@ -449,6 +570,10 @@ func (a *Agent) buildResponse(msgID int64, u *usmUser, engineID, contextName, sc
 		msgData = scoped
 	}
 	authLen := 0
+	userName := ""
+	if u != nil {
+		userName = u.name
+	}
 	if authBit {
 		authLen = u.authHashLen
 	}
@@ -457,7 +582,7 @@ func (a *Agent) buildResponse(msgID int64, u *usmUser, engineID, contextName, sc
 	secBody = append(secBody, encodeTLV(tagOctetString, engineID)...)
 	secBody = append(secBody, encodeInt(int64(a.boots))...)
 	secBody = append(secBody, encodeInt(int64(now))...)
-	secBody = append(secBody, encodeTLV(tagOctetString, []byte(u.name))...)
+	secBody = append(secBody, encodeTLV(tagOctetString, []byte(userName))...)
 	secBody = append(secBody, encodeTLV(tagOctetString, authPlaceholder)...)
 	secBody = append(secBody, encodeTLV(tagOctetString, privParams)...)
 	secOctet := encodeTLV(tagOctetString, encodeTLV(tagSequence, secBody))
@@ -490,35 +615,19 @@ func (a *Agent) buildResponse(msgID int64, u *usmUser, engineID, contextName, sc
 	return raw
 }
 
-func (a *Agent) buildReport(msgID int64, engineID []byte, oid string, counter uint64) []byte {
-	now := uint32(time.Since(a.started).Seconds())
+// buildReport builds a Report PDU carrying one usmStats counter. With a user
+// the Report is sent at authNoPriv, otherwise unauthenticated.
+func (a *Agent) buildReport(msgID int64, u *usmUser, engineID []byte, oid string, counter uint32) []byte {
 	var pduBody []byte
 	pduBody = append(pduBody, encodeInt(msgID)...)
 	pduBody = append(pduBody, encodeInt(0)...)
 	pduBody = append(pduBody, encodeInt(0)...)
 	oidEnc, _ := encodeOID(oid)
-	vb := append(oidEnc, encodeUint(tagCounter32, counter)...)
+	vb := append(oidEnc, encodeUint(tagCounter32, uint64(counter))...)
 	vbList := encodeTLV(tagSequence, encodeTLV(tagSequence, vb))
 	pduBody = append(pduBody, vbList...)
 	pdu := encodeTLV(tagReport, pduBody)
 	scopedBody := append(encodeTLV(tagOctetString, engineID), encodeTLV(tagOctetString, nil)...)
 	scopedBody = append(scopedBody, pdu...)
-	scoped := encodeTLV(tagSequence, scopedBody)
-	var secBody []byte
-	secBody = append(secBody, encodeTLV(tagOctetString, engineID)...)
-	secBody = append(secBody, encodeInt(int64(a.boots))...)
-	secBody = append(secBody, encodeInt(int64(now))...)
-	secBody = append(secBody, encodeTLV(tagOctetString, nil)...)
-	secBody = append(secBody, encodeTLV(tagOctetString, nil)...)
-	secBody = append(secBody, encodeTLV(tagOctetString, nil)...)
-	secOctet := encodeTLV(tagOctetString, encodeTLV(tagSequence, secBody))
-	var globalBody []byte
-	globalBody = append(globalBody, encodeInt(msgID)...)
-	globalBody = append(globalBody, encodeInt(65507)...)
-	globalBody = append(globalBody, encodeTLV(tagOctetString, []byte{0})...)
-	globalBody = append(globalBody, encodeInt(3)...)
-	msgBody := append(encodeInt(3), encodeTLV(tagSequence, globalBody)...)
-	msgBody = append(msgBody, secOctet...)
-	msgBody = append(msgBody, scoped...)
-	return encodeTLV(tagSequence, msgBody)
+	return a.buildResponse(msgID, u, engineID, encodeTLV(tagSequence, scopedBody), u != nil, false)
 }
