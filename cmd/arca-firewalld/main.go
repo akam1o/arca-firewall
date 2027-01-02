@@ -32,8 +32,8 @@ func main() {
 	metricsAddr := flag.String("metrics-addr", "127.0.0.1:9101", "Prometheus metrics HTTP listen address (empty disables)")
 	netconfAddr := flag.String("netconf-addr", "127.0.0.1:830", "NETCONF over SSH listen address (empty disables)")
 	netconfHostKey := flag.String("netconf-host-key", "/var/lib/arca-firewall/ssh_host_ed25519_key", "NETCONF SSH host key path")
-	netconfAuthorizedKeys := flag.String("netconf-authorized-keys", "/etc/arca-firewall/netconf_authorized_keys", "NETCONF SSH authorized keys file")
-	netconfPassword := flag.String("netconf-password", os.Getenv("ARCA_NETCONF_PASSWORD"), "NETCONF SSH password (prefer authorized keys)")
+	netconfAuthorizedKeys := flag.String("netconf-authorized-keys", "/etc/arca-firewall/netconf_authorized_keys", "NETCONF SSH authorized keys file (principals=\"<user>\" binds a key to a user name; other keys log in as netconf)")
+	netconfPassword := flag.String("netconf-password", os.Getenv("ARCA_NETCONF_PASSWORD"), "NETCONF SSH password, logs in as user netconf only (prefer authorized keys)")
 	grpcAddr := flag.String("grpc-addr", os.Getenv("ARCA_GRPC_ADDR"), "gRPC API listen address (empty disables)")
 	grpcTLSCert := flag.String("grpc-tls-cert", os.Getenv("ARCA_GRPC_TLS_CERT"), "gRPC API TLS certificate path (required unless the address is loopback)")
 	grpcTLSKey := flag.String("grpc-tls-key", os.Getenv("ARCA_GRPC_TLS_KEY"), "gRPC API TLS private key path")
@@ -43,11 +43,11 @@ func main() {
 	webAddr := flag.String("web-addr", "", "Web UI HTTPS listen address (empty disables)")
 	webTLSCert := flag.String("web-tls-cert", "/etc/arca-firewall/web-tls.crt", "Web UI TLS certificate path")
 	webTLSKey := flag.String("web-tls-key", "/etc/arca-firewall/web-tls.key", "Web UI TLS private key path")
-	webUsers := flag.String("web-users", "/etc/arca-firewall/web_users", "Web UI users file (username:password or username:sha256:<hex>)")
+	webUsers := flag.String("web-users", "/etc/arca-firewall/web_users", "Web UI users file (username:<bcrypt hash>; legacy username:password and username:sha256:<hex> are read with a warning)")
 	restAddr := flag.String("rest-addr", "", "REST API HTTPS listen address (empty disables)")
 	restTLSCert := flag.String("rest-tls-cert", "/etc/arca-firewall/web-tls.crt", "REST API TLS certificate path")
 	restTLSKey := flag.String("rest-tls-key", "/etc/arca-firewall/web-tls.key", "REST API TLS private key path")
-	restUsers := flag.String("rest-users", "/etc/arca-firewall/web_users", "REST API users file (username:password or username:sha256:<hex>)")
+	restUsers := flag.String("rest-users", "/etc/arca-firewall/web_users", "REST API users file (username:<bcrypt hash>; legacy username:password and username:sha256:<hex> are read with a warning)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -131,6 +131,7 @@ func main() {
 		users, err := webui.LoadUsers(*webUsers)
 		if err != nil {
 			if engine.AuthService().Configured() {
+				logger.Printf("Web UI users file not loaded, local users are disabled: %v", err)
 				users = nil
 			} else {
 				logger.Fatalf("load web users: %v", err)
@@ -148,6 +149,7 @@ func main() {
 		users, err := webui.LoadUsers(*restUsers)
 		if err != nil {
 			if engine.AuthService().Configured() {
+				logger.Printf("REST API users file not loaded, local users are disabled: %v", err)
 				users = nil
 			} else {
 				logger.Fatalf("load REST API users: %v", err)
