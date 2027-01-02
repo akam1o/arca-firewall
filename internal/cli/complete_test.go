@@ -72,6 +72,8 @@ func TestCompletionContexts(t *testing.T) {
 		{"set security policies from-zone trust to-zone untrust policy ", nil, []string{"allow-web"}},
 		{"set security policies from-zone trust to-zone untrust policy allow-web ", nil, []string{"match", "then"}},
 		{"set security policies from-zone trust to-zone untrust policy allow-web then ", nil, []string{"deny", "permit"}},
+		{"set security policies from-zone trust to-zone untrust policy allow-web match protocol tcp then ", nil, []string{"deny", "permit"}},
+		{"set match protocol tcp then log ", []string{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-web"}, []string{"session-close", "session-init"}},
 		{"set security address-book ", nil, []string{"corp"}},
 		{"set applications application ", nil, []string{"http", "https"}},
 		{"set applications application-set web application ", nil, []string{"http", "https"}},

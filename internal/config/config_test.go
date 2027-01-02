@@ -482,6 +482,68 @@ func TestSRXAndLegacySyntaxEquivalent(t *testing.T) {
 	}
 }
 
+func TestSRXPolicyMatchAndThenOnOneLine(t *testing.T) {
+	const prefix = "set security policies from-zone trust to-zone untrust policy "
+	split := NewDefault()
+	applyLines(t, &split,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		prefix+"p1 match source-address [ 192.0.2.0/24 198.51.100.0/24 ] protocol tcp destination-port 443",
+		prefix+"p1 then permit inspect",
+		prefix+"p2 match protocol udp",
+		prefix+"p2 then log session-init session-close",
+	)
+	joined := NewDefault()
+	applyLines(t, &joined,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		prefix+"p1 match source-address [ 192.0.2.0/24 198.51.100.0/24 ] protocol tcp destination-port 443 then permit inspect",
+		prefix+"p2 match protocol udp then log session-init session-close",
+	)
+	if got, want := joined.Render(), split.Render(); got != want {
+		t.Fatalf("one line and two lines differ:\n%s\n---\n%s", got, want)
+	}
+
+	// then is a keyword only where a match keyword is expected.
+	named := NewDefault()
+	applyLines(t, &named,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set security address-book global address then 192.0.2.7/32",
+		"set security address-book global address other 192.0.2.8/32",
+		prefix+"p1 match source-address [ then other ] then deny",
+	)
+	if p := named.Policies[0]; len(p.SourceAddressRefs) != 2 || p.SourceAddressRefs[0] != "then" || p.Action != "deny" {
+		t.Fatalf("address named then: %+v", p)
+	}
+}
+
+func TestSRXPolicyLineThatFailsLeavesThePoliciesUnchanged(t *testing.T) {
+	const prefix = "set security policies from-zone trust to-zone untrust policy "
+	c := NewDefault()
+	applyLines(t, &c,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		prefix+"p1 match protocol tcp destination-port 443",
+		prefix+"p1 then permit",
+	)
+	before := c.Render()
+	for _, line := range []string{
+		prefix + "p1 match protocol udp then reject-all",
+		prefix + "p1 match protocol udp bogus 1",
+		prefix + "p2 match protocol udp then",
+		prefix + "p3 match destination-port x",
+		prefix + "p4 then log nothing",
+	} {
+		if err := c.ApplyConfigLine(line); err == nil {
+			t.Fatalf("%s: accepted", line)
+		}
+		if got := c.Render(); got != before {
+			t.Fatalf("%s changed the configuration:\n%s", line, got)
+		}
+	}
+}
+
 func TestSRXPolicyEditOrderActivationAndRoundTrip(t *testing.T) {
 	c := NewDefault()
 	applyLines(t, &c,

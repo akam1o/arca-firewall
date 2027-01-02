@@ -356,6 +356,15 @@ func (c *Config) findPolicyIndex(from, to, name string) int {
 }
 
 func (c *Config) setPolicySRX(args []string) error {
+	saved := append([]Policy(nil), c.Policies...)
+	if err := c.applyPolicySRX(args); err != nil {
+		c.Policies = saved
+		return err
+	}
+	return nil
+}
+
+func (c *Config) applyPolicySRX(args []string) error {
 	from, to, name, rest, err := parsePolicyPath(append([]string{"security", "policies"}, args...))
 	if err != nil {
 		return err
@@ -375,40 +384,15 @@ func (c *Config) setPolicySRX(args []string) error {
 	}
 	switch kw {
 	case "match":
-		if err := c.applyPolicyMatch(p, rest[1:]); err != nil {
+		match, then := splitMatchThen(rest[1:])
+		if err := c.applyPolicyMatch(p, match); err != nil {
 			return err
 		}
-	case "then":
-		if len(rest) == 2 && rest[1] == "inspect" {
-			p.Inspect = true
-		} else if len(rest) == 2 {
-			action, err := resolveKeyword(rest[1], policyActions...)
-			if err != nil {
-				return fmt.Errorf("policy action: %v", err)
-			}
-			p.Action = action
-			if action == "deny" {
-				p.Inspect = false
-			}
-		} else if len(rest) == 3 && (rest[1] == "permit" || rest[1] == "deny") && rest[2] == "inspect" {
-			p.Action = rest[1]
-			p.Inspect = rest[1] == "permit"
-		} else if len(rest) >= 3 && rest[1] == "log" {
-			for _, item := range rest[2:] {
-				what, err := resolveKeyword(item, "session-init", "session-close")
-				if err != nil {
-					return fmt.Errorf("policy log: %v", err)
-				}
-				switch what {
-				case "session-init":
-					p.LogSessionInit = true
-				case "session-close":
-					p.LogSessionClose = true
-				}
-			}
-		} else {
-			return fmt.Errorf("usage: set security policies ... policy <name> then <permit|deny> [inspect] | then inspect | then log <session-init|session-close>")
+		if then != nil {
+			return applyPolicyThen(p, then)
 		}
+	case "then":
+		return applyPolicyThen(p, rest)
 	case "description":
 		if len(rest) < 2 {
 			return fmt.Errorf("description requires a value")
@@ -419,6 +403,58 @@ func (c *Config) setPolicySRX(args []string) error {
 			return fmt.Errorf("usage: set security policies ... policy <name> scheduler-name <schedule>")
 		}
 		p.SchedulerName = rest[1]
+	}
+	return nil
+}
+
+// splitMatchThen separates the match terms from a then clause on the same
+// line. then is recognized only where a match keyword is expected, so a
+// value named "then" stays a value.
+func splitMatchThen(terms []string) (match, then []string) {
+	for i := 0; i < len(terms); {
+		if terms[i] == "then" {
+			return terms[:i], terms[i:]
+		}
+		_, next, err := readMatchValue(terms, i+1)
+		if err != nil {
+			break
+		}
+		i = next
+	}
+	return terms, nil
+}
+
+// applyPolicyThen applies a then clause; rest starts with the then keyword.
+func applyPolicyThen(p *Policy, rest []string) error {
+	if len(rest) == 2 && rest[1] == "inspect" {
+		p.Inspect = true
+	} else if len(rest) == 2 {
+		action, err := resolveKeyword(rest[1], policyActions...)
+		if err != nil {
+			return fmt.Errorf("policy action: %v", err)
+		}
+		p.Action = action
+		if action == "deny" {
+			p.Inspect = false
+		}
+	} else if len(rest) == 3 && (rest[1] == "permit" || rest[1] == "deny") && rest[2] == "inspect" {
+		p.Action = rest[1]
+		p.Inspect = rest[1] == "permit"
+	} else if len(rest) >= 3 && rest[1] == "log" {
+		for _, item := range rest[2:] {
+			what, err := resolveKeyword(item, "session-init", "session-close")
+			if err != nil {
+				return fmt.Errorf("policy log: %v", err)
+			}
+			switch what {
+			case "session-init":
+				p.LogSessionInit = true
+			case "session-close":
+				p.LogSessionClose = true
+			}
+		}
+	} else {
+		return fmt.Errorf("usage: set security policies ... policy <name> then <permit|deny> [inspect] | then inspect | then log <session-init|session-close>")
 	}
 	return nil
 }

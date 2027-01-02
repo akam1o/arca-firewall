@@ -206,10 +206,10 @@ Notes on policies:
   `destination-address` accept an IP address or prefix, a global named
   address, an address set, an address book, `any`, or a bracketed list such as
   `[ office-a office-b ]`.
-- Give `match` and `then` in separate commands. A single `set` that contains
-  both is rejected with `match: unknown keyword "then"`, but it still creates
-  the policy with the `match` part. Complete it with a `then` command or
-  delete it; a policy without an action cannot be committed.
+- One `set` can give `match` followed by `then`, for example
+  `... policy allow-web match protocol tcp destination-port 443 then permit`.
+  It produces the same candidate as the two separate commands. A `set` with
+  an error changes nothing. A policy without an action cannot be committed.
 - `match` and `then` are edited independently. Deleting one `match` field
   clears only that field, deleting `match` clears all criteria, and deleting
   `then` clears the action and the log flags.

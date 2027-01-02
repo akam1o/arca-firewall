@@ -208,10 +208,10 @@ arca-fw# top
   `source-address` と `destination-address` には、IP アドレスまたは
   プレフィックス、グローバルの名前付きアドレス、アドレスセット、アドレス帳、
   `any`、`[ office-a office-b ]` のような角括弧のリストを指定できます。
-- `match` と `then` は別々のコマンドで入力します。1 つの `set` に両方を書くと
-  `match: unknown keyword "then"` というエラーになりますが、`match` の部分だけ
-  を持つポリシーは作成されます。`then` のコマンドを追加して完成させるか、
-  ポリシーを削除してください。アクションのないポリシーはコミットできません。
+- 1 つの `set` に `match` と `then` を続けて書けます。たとえば
+  `... policy allow-web match protocol tcp destination-port 443 then permit`
+  です。別々のコマンドで入力した場合と同じ候補設定になります。エラーのある
+  `set` は何も変更しません。アクションのないポリシーはコミットできません。
 - `match` と `then` は個別に編集できます。`match` の項目を 1 つ削除すると、その
   項目だけが消えます。`match` を削除するとすべての条件が、`then` を削除すると
   アクションとログの指定が消えます。

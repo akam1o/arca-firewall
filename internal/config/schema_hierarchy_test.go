@@ -216,7 +216,9 @@ func TestRelativeSetAndDeleteAllHierarchies(t *testing.T) {
 		{[]string{"vrf", "red"}, "set table 30", "delete"},
 		{[]string{"suricata"}, "set mode ips", ""},
 		{[]string{"security", "policies", "from-zone", "trust", "to-zone", "untrust"}, "set policy p2 match protocol tcp destination-port 80", ""},
+		{[]string{"security", "policies", "from-zone", "trust", "to-zone", "untrust"}, "set policy p3 match protocol udp then permit", ""},
 		{[]string{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-web"}, "set description newdesc", "delete"},
+		{[]string{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-web"}, "set match protocol udp then deny", ""},
 		{[]string{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-web", "match"}, "set destination-port 8443", "delete protocol"},
 		{[]string{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-web", "then"}, "set deny", ""},
 	}

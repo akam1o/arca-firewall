@@ -479,12 +479,7 @@ func completePolicyPath(verb string, args []string, dyn Dynamic) []Candidate {
 	case "match":
 		return completeMatch(verb, tail[1:], dyn)
 	case "then":
-		if len(tail) == 1 && (verb == "set" || verb == "delete") {
-			return list(c("permit", "permit matching traffic"), c("deny", "deny matching traffic"), c("log", "session logging"))
-		}
-		if len(tail) == 2 && tail[1] == "log" && (verb == "set" || verb == "delete") {
-			return list(c("session-init", "log session start"), c("session-close", "log session close"))
-		}
+		return completeThen(verb, tail)
 	case "before", "after":
 		if len(tail) == 1 {
 			return names
@@ -508,7 +503,25 @@ func completePolicyPath(verb string, args []string, dyn Dynamic) []Candidate {
 	return nil
 }
 
+// completeThen completes a then clause; tail starts with the then keyword.
+func completeThen(verb string, tail []string) []Candidate {
+	if len(tail) == 1 && (verb == "set" || verb == "delete") {
+		return list(c("permit", "permit matching traffic"), c("deny", "deny matching traffic"), c("log", "session logging"))
+	}
+	if len(tail) == 2 && tail[1] == "log" && (verb == "set" || verb == "delete") {
+		return list(c("session-init", "log session start"), c("session-close", "log session close"))
+	}
+	return nil
+}
+
 func completeMatch(verb string, args []string, dyn Dynamic) []Candidate {
+	if verb == "set" {
+		for i := 0; i < len(args); i += 2 {
+			if args[i] == "then" {
+				return completeThen(verb, args[i:])
+			}
+		}
+	}
 	keywords := func() []Candidate {
 		return list(
 			c("protocol", "protocol"),
