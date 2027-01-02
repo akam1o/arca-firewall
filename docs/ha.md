@@ -447,14 +447,6 @@ The rolling-upgrade procedure above should be run on the lab HA pair to record
 interruption (`HA last interruption` and traffic probes) for each node upgrade;
 the automated state-machine tests do not replace that lab measurement.
 
-## Release candidate HA continuity matrix (v0.41)
-
-The v0.41 validation report publishes the HA continuity matrix covering active
-daemon/VPP failures, witness loss/quorum loss, peer sync failure, path monitor
-failure, maintenance/rolling upgrade, configuration sync and session failover
-with the expected behavior and test/guide evidence. See
-[release-candidate.md](release-candidate.md).
-
 ## Known limitations
 
 - HA is active/standby for two nodes; there is no preemption and no

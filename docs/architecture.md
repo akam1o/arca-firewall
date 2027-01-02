@@ -201,8 +201,6 @@ the daemon drains once per second for its log, Syslog and `show system events`.
 | `qos_class_locks` (one per class) | A forwarding class's token buckets and counters |
 | `fw_main.lock` | The switch between configuration copies, and `show rules` |
 
-`qos_lock` is declared and initialised, but no code path acquires it.
-
 A packet holds the lock of its owner shard during policy and session work;
 classification and policing run before that. A configuration switch runs under
 the worker barrier and `fw_main.lock`, not under shard locks. Clearing,
@@ -216,20 +214,11 @@ first packet and drops the original; on `allow`, `arca-ips-resume` re-injects
 the copy once on the same thread. A configuration switch discards held packets
 and cached verdicts.
 
-### Module headers
+### Source files
 
 The plugin is one translation unit, `vpp-plugin/arca_fw.c`, plus the Binary API
-handlers in `arca_fw_api_handlers.c`. Headers mark which area owns which state:
-
-| Header | Area |
-|---|---|
-| `arca_fw_sessions.h` | Session table, shards, session index, expiry |
-| `arca_fw_nat.h` | NAT rules, port claims, packet rewrite |
-| `arca_fw_qos.h` | Classifiers, forwarding classes, token buckets |
-| `arca_fw_ips.h` | Verdict queue and cache, first-packet buffer |
-| `arca_fw_stats.h` | Counters and `show` output |
-| `arca_fw_api.h`, `arca_fw_snapshot.h` | Binary API handlers and the snapshot and write functions they call |
-| `arca_fw_modules.h` | Includes the headers above |
+handlers in `arca_fw_api_handlers.c`. `arca_fw_snapshot.h` declares the
+snapshot and write functions the handlers call.
 
 Messages are defined in `vpp-plugin/arca_fw.api`; the generated Go bindings are
 in `internal/binapi/arca_fw`.
