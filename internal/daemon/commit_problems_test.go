@@ -5,6 +5,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -118,6 +119,7 @@ func TestStoredConfigurationWithUnenforcedSettingsLoadsAndWarns(t *testing.T) {
 		"set security ipsec proposal esp_prop protocol esp encryption-algorithm aes-gcm-256 authentication-algorithm none",
 		"set security ipsec policy ipsec_pol proposals esp_prop perfect-forward-secrecy keys group15",
 		"set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ipsec-policy ipsec_pol traffic-selector local 192.0.2.0/24 remote 198.51.100.0/24",
+		"set security flow traceoptions file /tmp/flow.log",
 	} {
 		if err := stored.ApplyConfigLine(line); err != nil {
 			t.Fatalf("%s: %v", line, err)
@@ -149,6 +151,7 @@ func TestStoredConfigurationWithUnenforcedSettingsLoadsAndWarns(t *testing.T) {
 		"warning: stored configuration: security screen ids-option edge ip spoofing is not enforced",
 		"warning: stored configuration: security ike proposal ike_prop lifetime-seconds 7200 cannot be applied",
 		"warning: stored configuration: security ipsec policy ipsec_pol perfect-forward-secrecy keys group15 cannot be applied",
+		"warning: stored configuration: security flow traceoptions file /tmp/flow.log must be a file directly in /var/log/arca-firewall",
 	} {
 		if !strings.Contains(logged.String(), want) {
 			t.Errorf("startup log misses %q:\n%s", want, logged.String())
@@ -177,6 +180,46 @@ func TestStoredConfigurationWithUnenforcedSettingsLoadsAndWarns(t *testing.T) {
 		"set security screen ids-option edge tcp syn-flood attack-threshold 100",
 		"delete security ike proposal ike_prop lifetime-seconds",
 		"delete security ipsec policy ipsec_pol perfect-forward-secrecy",
+		"delete security flow traceoptions",
 		"commit",
 	)
+}
+
+func TestCommitRejectsVerdictCommandThatOthersCanReplace(t *testing.T) {
+	e, _, dir := newInlineTestEngine(t)
+	script := writeVerdictScript(t, dir, "echo allow")
+	cmds := inlineTestConfig(dir, "drop", "100")
+	for i, cmd := range cmds {
+		if strings.HasPrefix(cmd, "set suricata verdict-command ") {
+			cmds[i] = "set suricata verdict-command " + script
+		}
+	}
+	executeAll(t, e, cmds...)
+	executeAll(t, e, "commit check")
+
+	link := filepath.Join(dir, "verdict-link")
+	if err := os.Symlink(script, link); err != nil {
+		t.Fatal(err)
+	}
+	executeAll(t, e, "set suricata verdict-command "+link)
+	if _, err := e.Execute("commit check", "configure"); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Fatalf("symlinked verdict-command: %v", err)
+	}
+
+	executeAll(t, e, "set suricata verdict-command "+script)
+	if err := os.Chmod(script, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err == nil || !strings.Contains(err.Error(), "writable by group or others") {
+		t.Fatalf("world-writable verdict-command: %v", err)
+	}
+	if err := os.Chmod(script, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err == nil || !strings.Contains(err.Error(), filepath.Base(dir)+" is writable by group or others") {
+		t.Fatalf("verdict-command in a world-writable directory: %v", err)
+	}
 }

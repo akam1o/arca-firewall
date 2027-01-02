@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
 )
 
@@ -16,6 +17,8 @@ func TestFlowTraceOptionsAndDropStatistics(t *testing.T) {
 	now := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
 	dir := t.TempDir()
 	traceFile := filepath.Join(dir, "flow-trace.log")
+	defer func(dirs []string) { config.TraceFileDirs = dirs }(config.TraceFileDirs)
+	config.TraceFileDirs = []string{dir}
 	dp := &fakeDP{counters: map[string]uint64{
 		dataplane.DefaultDropComment: 5,
 		"zone:trust:rate-drops":      2,

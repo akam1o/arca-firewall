@@ -238,3 +238,49 @@ func TestProposalFieldsFallBackToDefaultsWhenOmittedOrDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCommitChecksFilesTheDaemonWrites(t *testing.T) {
+	fakePaths(t, map[string]PathStat{}, nil)
+	c := NewDefault()
+	applyLines(t, &c,
+		"set routing frr enabled true",
+		"set security flow traceoptions file /var/log/arca-firewall/flow.log",
+	)
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ValidateCommit(); err != nil {
+		t.Fatalf("default FRR file and a trace file in the log directory: %v", err)
+	}
+
+	bad := c.Clone()
+	applyLines(t, &bad, "set routing frr config-file /etc/cron.d/frr")
+	if err := bad.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := bad.ValidateCommit(); err == nil || !strings.Contains(err.Error(), "routing frr config-file /etc/cron.d/frr must be a file directly in /etc/frr") {
+		t.Fatalf("FRR file outside /etc/frr: %v", err)
+	}
+	applyLines(t, &bad, "set routing frr enabled false")
+	if err := bad.ValidateCommit(); err != nil {
+		t.Fatalf("FRR file is not written while routing is disabled: %v", err)
+	}
+
+	for _, tc := range []struct{ file, want string }{
+		{"/etc/passwd", "must be a file directly in /var/log/arca-firewall"},
+		{"/var/log/arca-firewall/../../../etc/passwd", `".."`},
+		{"/var/log/arca-firewall/sub/flow.log", "must be a file directly in /var/log/arca-firewall"},
+		{"flow.log", "absolute path"},
+	} {
+		bad := c.Clone()
+		applyLines(t, &bad, "set security flow traceoptions file "+tc.file)
+		if err := bad.Validate(); err != nil {
+			t.Fatalf("%s: %v", tc.file, err)
+		}
+		err := bad.ValidateCommit()
+		if err == nil || !strings.Contains(err.Error(), "security flow traceoptions file "+tc.file) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("trace file %s: %v", tc.file, err)
+		}
+	}
+}

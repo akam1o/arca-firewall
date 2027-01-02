@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net"
 	"os"
@@ -3516,12 +3517,11 @@ func (e *Engine) validateInlineEvaluatorLocked(cfg config.Config) error {
 	if cmd == "" {
 		return fmt.Errorf("suricata inline IPS evaluator is missing: set verdict-command")
 	}
-	info, err := os.Stat(cmd)
-	if err != nil {
-		return fmt.Errorf("suricata inline IPS evaluator %q is missing: %v", cmd, err)
-	}
-	if info.IsDir() || info.Mode()&0111 == 0 {
-		return fmt.Errorf("suricata inline IPS evaluator %q is not executable", cmd)
+	if err := config.CheckCommandFile(cmd); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("suricata inline IPS evaluator %q is missing: %v", cmd, err)
+		}
+		return fmt.Errorf("suricata inline IPS evaluator %q is not executable as root: %v", cmd, err)
 	}
 	return nil
 }

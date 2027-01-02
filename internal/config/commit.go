@@ -17,6 +17,7 @@ func (c Config) CommitProblems() []string {
 	var out []string
 	out = append(out, c.unenforcedScreenProblems()...)
 	out = append(out, c.unsupportedIPsecProblems()...)
+	out = append(out, c.unsafeOutputFileProblems()...)
 	return out
 }
 
@@ -147,6 +148,21 @@ func (c Config) unsupportedIPsecProblems() []string {
 		}
 		if p.PerfectForwardSecrecy != "" {
 			out = append(out, fmt.Sprintf("security ipsec policy %s perfect-forward-secrecy keys %s cannot be applied: VPP ikev2 has no DH group for child SAs; delete perfect-forward-secrecy", name, p.PerfectForwardSecrecy))
+		}
+	}
+	return out
+}
+
+func (c Config) unsafeOutputFileProblems() []string {
+	var out []string
+	if r := c.Routing; r != nil && r.FRR.Enabled && r.FRR.ConfigFile != "" {
+		if err := CheckOutputFile(r.FRR.ConfigFile, FRRConfigDirs); err != nil {
+			out = append(out, fmt.Sprintf("routing frr config-file %s %v", r.FRR.ConfigFile, err))
+		}
+	}
+	if t := c.Flow.TraceOptions; t != nil && t.File != "" {
+		if err := CheckOutputFile(t.File, TraceFileDirs); err != nil {
+			out = append(out, fmt.Sprintf("security flow traceoptions file %s %v", t.File, err))
 		}
 	}
 	return out

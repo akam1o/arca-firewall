@@ -100,8 +100,8 @@ func (d *VPPDataPlane) frrCapability(cfg config.Config) Capability {
 		reload = r.FRR.ReloadCommand
 	}
 	var missing []string
-	if _, err := exec.LookPath(reload); err != nil {
-		missing = append(missing, "routing frr reload-command not executable")
+	if err := config.CheckCommandFile(reload); err != nil {
+		missing = append(missing, "routing frr reload-command "+reload+" "+err.Error())
 	}
 	out, err := d.probe(d.VtyshPath, "-c", "show daemons")
 	if err != nil {

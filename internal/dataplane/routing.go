@@ -58,8 +58,19 @@ func (d *VPPDataPlane) writeRouting(cfg, previous config.Config, force bool) err
 	if err := os.MkdirAll(filepath.Dir(frr.ConfigFile), 0755); err != nil {
 		return fmt.Errorf("create frr config dir: %w", err)
 	}
-	tmp := frr.ConfigFile + ".tmp"
-	if err := os.WriteFile(tmp, []byte(text), 0600); err != nil {
+	// A fixed temporary name could be pre-created as a symbolic link by
+	// whoever may write to the FRR directory; CreateTemp never follows one.
+	f, err := os.CreateTemp(filepath.Dir(frr.ConfigFile), ".frr-conf-*")
+	if err != nil {
+		return fmt.Errorf("write frr config: %w", err)
+	}
+	tmp := f.Name()
+	_, err = f.WriteString(text)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
 		return fmt.Errorf("write frr config: %w", err)
 	}
 	if err := os.Rename(tmp, frr.ConfigFile); err != nil {
