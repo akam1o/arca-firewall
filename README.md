@@ -172,7 +172,11 @@ plane decision and limitations, and
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
-### Configuration drift (v0.49.6 candidate)
+### Validation profiles (v0.49.7 candidate)
+
+Only the `release` profile can authorize publication. It verifies CI and live measurements for both Debian packages. See [validation profiles](docs/release-validation.md).
+
+### Configuration drift (v0.49.6)
 
 Use `show system configuration-drift` to compare managed VPP, nftables and FRR state. `request system reconcile` previews the changes; an administrator can confirm the reviewed digest. [Scope and recovery](docs/configuration-drift.md)
 
@@ -1242,7 +1246,7 @@ On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
 . /etc/os-release
-sudo dpkg -i "dist/arca-firewall_0.49.6-1.debian${VERSION_ID}_amd64.deb"
+sudo dpkg -i "dist/arca-firewall_0.49.7-1.debian${VERSION_ID}_amd64.deb"
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

@@ -51,6 +51,10 @@ if [ ! -f "$OUTPUT_DIR/validation-report.json" ]; then
   echo "error: validation-report.json missing in $REPORT_DIR" >&2
   exit 1
 fi
+if [[ $SIGN == 1 ]]; then
+  cp "$REPORT_DIR/lab-evidence.json" "$OUTPUT_DIR/"
+  python3 "$ROOT/scripts/check-release-assets.py" "$OUTPUT_DIR" "$VERSION" "$(git -C "$ROOT" rev-parse HEAD)"
+fi
 # Generate SBOM and license review for the release.
 GO="${GO:-go}" bash "$ROOT/scripts/generate-sbom.sh" \
   --version "$VERSION" --output "$OUTPUT_DIR/sbom.cdx.json" >/dev/null

@@ -10,7 +10,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${1:-${VERSION:-0.49.6}}"
+VERSION="${1:-${VERSION:-0.49.7}}"
 DEB_VERSION="$VERSION"
 if [[ -n ${DEBIAN_MAJOR:-} ]]; then
   [[ $DEBIAN_MAJOR =~ ^[0-9]+$ ]] || exit 2
@@ -87,5 +87,9 @@ cat > "$STAGE/DEBIAN/conffiles" <<'EOF'
 EOF
 
 mkdir -p "$DIST_DIR"
+# Pin archive and staged file timestamps across branch and tag builds.
+if [[ -n ${SOURCE_DATE_EPOCH:-} ]]; then
+  find "$STAGE" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+fi
 dpkg-deb --build --root-owner-group "$STAGE" "$DIST_DIR/arca-firewall_${DEB_VERSION}_amd64.deb" >/dev/null
 echo "$DIST_DIR/arca-firewall_${DEB_VERSION}_amd64.deb"

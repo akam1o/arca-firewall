@@ -4,6 +4,8 @@ import (
 	"io"
 	"log"
 	"net"
+	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,12 +14,32 @@ import (
 	"github.com/akam1o/arca-firewall/internal/dhcp"
 )
 
-func udpServer(t *testing.T, handler func(dhcp.Message) (*dhcp.Message, error)) (*dhcp.UDP4Responder, *net.UDPAddr) {
+// The isolated VPP harness passes bound sockets from two peer namespaces.
+func dhcpSocket(t *testing.T, role string) *net.UDPConn {
 	t.Helper()
-	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if os.Getenv("VPP_TEST_DHCP") == "1" {
+		fd, err := strconv.Atoi(os.Getenv("DHCP_FD_" + role))
+		if err != nil || fd < 3 {
+			t.Fatalf("missing %s socket", role)
+		}
+		file := os.NewFile(uintptr(fd), role)
+		defer file.Close()
+		pc, err := net.FilePacketConn(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pc.(*net.UDPConn)
+	}
+	pc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return pc
+}
+
+func udpServer(t *testing.T, role string, handler func(dhcp.Message) (*dhcp.Message, error)) (*dhcp.UDP4Responder, *net.UDPAddr) {
+	t.Helper()
+	pc := dhcpSocket(t, role)
 	resp := dhcp.StartUDP4Responder(pc, handler)
 	addr := pc.LocalAddr().(*net.UDPAddr)
 	return resp, addr
@@ -45,22 +67,19 @@ func TestDHCPv4EndToEndUDPDirectRelayRenewal(t *testing.T) {
 		t.Fatal(err)
 	}
 	// arca-firewall itself responds as DHCPv4 server over a real UDP socket.
-	server, serverAddr := udpServer(t, func(msg dhcp.Message) (*dhcp.Message, error) {
+	server, serverAddr := udpServer(t, "SERVER", func(msg dhcp.Message) (*dhcp.Message, error) {
 		return e.HandleDHCPv4Server("lan", msg)
 	})
 	defer server.Close()
 	// Relay responder: receives client request, forwards to server UDP socket,
 	// delivers the reply through the engine relay logic.
-	relay, relayAddr := udpServer(t, func(msg dhcp.Message) (*dhcp.Message, error) {
+	conn := dhcpSocket(t, "FORWARD")
+	defer conn.Close()
+	relay, relayAddr := udpServer(t, "RELAY", func(msg dhcp.Message) (*dhcp.Message, error) {
 		fwd, err := e.ForwardDHCPv4Relay("branch", msg)
 		if err != nil {
 			return nil, err
 		}
-		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-		if err != nil {
-			return nil, err
-		}
-		defer conn.Close()
 		reply, err := dhcp.ExchangeUDP4(conn, serverAddr, fwd, time.Second)
 		if err != nil {
 			return nil, err
@@ -73,10 +92,7 @@ func TestDHCPv4EndToEndUDPDirectRelayRenewal(t *testing.T) {
 	})
 	defer relay.Close()
 
-	clientConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	clientConn := dhcpSocket(t, "CLIENT")
 	defer clientConn.Close()
 	client := dhcp.NewClient(dhcp.ClientConfig{
 		Name: "separate-client", Interface: "eth2", MAC: net.HardwareAddr{0x02, 0, 0, 0, 0, 0x61}, Hostname: "e2e",
@@ -178,4 +194,5 @@ func TestDHCPv4EndToEndUDPDirectRelayRenewal(t *testing.T) {
 	if !strings.Contains(out, "lease ip=192.0.2.100") || !strings.Contains(out, "lease ip=192.0.2.101") {
 		t.Fatalf("leases not persisted across restart:\n%s", out)
 	}
+	t.Logf("direct=%s relay=%s renewals=%d persisted=2", client.Lease().IP, client2.Lease().IP, client.Lease().Renewals)
 }

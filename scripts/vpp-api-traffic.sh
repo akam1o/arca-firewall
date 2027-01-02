@@ -156,6 +156,18 @@ for i in 1 2; do
 done
 export ARCA_TEST_TRAFFIC_DIR="$dir" ARCA_TEST_VPP_DIR="$dir"
 export ARCA_TEST_VPP_PID="$pid"
+if [[ ${VPP_TEST_DHCP:-0} == 1 ]]; then
+  [[ $VPP_TEST_BRIDGE == 0 && $VPP_TEST_VLAN == 0 ]] || exit 2
+  cat >"$dir/fw.conf" <<EOF
+IFACE host-edge1 trust
+IFACE host-edge2 untrust
+RULE trust untrust trust|untrust|dhcp permit udp 4067 any any
+RULE trust untrust trust|untrust|relay permit udp 5067 any any
+EOF
+  ctl arca-fw load "$dir/fw.conf" | grep -q '^OK'
+  python3 "$(dirname "$(realpath "$0")")/vpp-dhcp.py"
+  exit
+fi
 if [[ ${VPP_TEST_MANAGEMENT:-0} == 1 ]]; then
   [[ $VPP_TEST_BRIDGE == 0 && $VPP_TEST_VLAN == 0 ]] || exit 2
   ip link set lo up

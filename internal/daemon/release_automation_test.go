@@ -30,13 +30,17 @@ func TestReleaseAutomationWorkflowScriptsAndDocs(t *testing.T) {
 		"tags:", "'v*'", "id-token: write", "contents: write", "bookworm", "trixie",
 		"uses: ./.github/workflows/validation.yml", "needs: validate", "checks_passed",
 		"release-artifacts.sh", "--sign", "cosign",
-		"gh release create", "candidate-bookworm", "candidate-trixie",
+		"gh release edit", "candidate-bookworm", "candidate-trixie",
+		"make release-validation PROFILE=release", "lab-evidence.json", ".release_ready == true",
 	} {
 		if !strings.Contains(release, want) {
 			t.Errorf("release workflow missing %q", want)
 		}
 	}
 	artifacts := read("../../scripts/release-artifacts.sh")
+	if strings.Contains(release, ".release_ready = true") {
+		t.Fatal("workflow must not override the profile decision")
+	}
 	for _, want := range []string{
 		"SHA256SUMS", "release-manifest.json", "sbom.cdx.json",
 		"sbom-terraform-provider.cdx.json", "license-review.md",

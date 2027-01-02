@@ -1,7 +1,9 @@
 GO ?= go
 BIN_DIR ?= bin
 VPP_BUILD_DIR ?= build/vpp-plugin
-VERSION ?= 0.49.6
+VERSION ?= 0.49.7
+PROFILE ?= development
+EVIDENCE_DIR ?= build/evidence
 
 .PHONY: build vpp-plugin deb test fmt vet clean release-validation release-validation-selftest license-review sbom release-artifacts
 
@@ -29,7 +31,7 @@ vet:
 
 REPORT_DIR ?= build/validation-report
 release-validation:
-	./scripts/release-validation.sh --version $(VERSION) --report-dir $(REPORT_DIR)
+	./scripts/release-validation.sh --version $(VERSION) --report-dir "$(REPORT_DIR)" --profile "$(PROFILE)" --evidence-dir "$(EVIDENCE_DIR)"
 
 release-validation-selftest:
 	./scripts/release-validation-selftest.sh

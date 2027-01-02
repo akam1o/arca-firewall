@@ -18,19 +18,21 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          path: downloaded
-      - name: Record interim release readiness after CI passes
-        working-directory: downloaded/validation-report
+          path: build/evidence
+      - name: Require matching CI and lab measurements before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
+          test "$VERSION" = "$(awk '/^VERSION \?=/{print $3}' Makefile)"
+          gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft | grep -qx true
+          gh release download "$GITHUB_REF_NAME" --pattern lab-evidence.json --dir build/evidence
+          make release-validation PROFILE=release
           jq -e --arg version "$VERSION" --arg sha "$GITHUB_SHA" '
-            select(.version == $version and .checks_passed == true and
-              .environment.git_dirty == false and (.environment.git_commit as $id | $sha | startswith($id)))
-            | .profile = "release" | .release_ready = true
-          ' validation-report.json > ready.json
-          mv ready.json validation-report.json
-          sed -i 's/NOT READY (development checks only)/READY (interim release profile)/' validation-report.md
+            .version == $version and .checks_passed == true and .profile == "release" and
+            .release_ready == true and .environment.git_dirty == false and .environment.git_commit == $sha
+          ' build/validation-report/validation-report.json
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -40,12 +42,13 @@ jobs:
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
           mkdir -p release-input
-          cp "downloaded/candidate-bookworm/arca-firewall_${VERSION}-1.debian12_amd64.deb" release-input/
-          cp "downloaded/candidate-trixie/arca-firewall_${VERSION}-1.debian13_amd64.deb" release-input/
+          cp "build/evidence/candidate-bookworm/arca-firewall_${VERSION}-1.debian12_amd64.deb" release-input/
+          cp "build/evidence/candidate-trixie/arca-firewall_${VERSION}-1.debian13_amd64.deb" release-input/
+          cp build/evidence/lab-evidence.json build/validation-report/
           bash scripts/release-artifacts.sh \
             --artifacts-dir release-input \
             --version "$VERSION" \
-            --report-dir downloaded/validation-report \
+            --report-dir build/validation-report \
             --output-dir release-assets \
             --sign
       - name: Publish GitHub Release
@@ -53,12 +56,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft | grep -qx true; then
-            for file in release-assets/*; do
-              gh release upload "$GITHUB_REF_NAME" "$file" --clobber
-            done
-            gh release edit "$GITHUB_REF_NAME" --draft=false --latest
-          else
-            gh release create "$GITHUB_REF_NAME" --verify-tag \
-              --title "$GITHUB_REF_NAME" --generate-notes --latest release-assets/*
-          fi
+          gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft | grep -qx true
+          for file in release-assets/*; do
+            gh release upload "$GITHUB_REF_NAME" "$file" --clobber
+          done
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

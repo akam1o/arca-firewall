@@ -2,6 +2,41 @@
 
 [English](release-validation.md) | 日本語
 
+## v0.49.7 の公開判定
+
+| `PROFILE` | 必須条件 | `release_ready` |
+|---|---|---|
+| `development`（既定） | Go テスト・vet など 11 件。既存のラボ補助試験 5 件は任意 | 常に false |
+| `ci` | 上記 11 件の結果と出所、race、Debian 12/13 のプラグインビルド・DEB 導入・実ソケット試験（計 15 件） | 常に false |
+| `release` | CI に加え、両 OS の実測一覧と各 7 件を再検証（計 30 件） | 全件 PASS 時のみ true |
+
+集計時はクリーンな Git 作業ツリー、完全なコミット ID、バージョン、DEB の SHA-256 を照合します。必須項目の欠落・重複・SKIP・失敗・不正な測定値は公開を阻止します。`make release-validation-selftest` は不合格報告書が署名直前にも拒否されることを検査します。
+
+### タグ作成前の手順
+
+同じコミットの Validation 実行を使います。Linux amd64 の専用 VM 2 台で VPP 26.10、iproute2、Python 3、ethtool、sudo を用意します。
+
+```sh
+gh run download "$RUN_ID" -D build/evidence
+make release-validation PROFILE=ci
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o af.test ./internal/dataplane
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o daemon.test ./internal/daemon
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
+```
+
+各 VM の専用ディレクトリに上記バイナリ、`scripts/release-lab.sh`、`scripts/vpp-*`、実行可能な `./ethtool`、対応する `candidate-*` の DEB と `SHA256SUMS` を配置。チェックサムの `dist/` を取り除き、`bash release-lab.sh "$SHA" 0.49.7` を実行します。異常終了したログを再利用しないでください。
+
+- IPv4/IPv6 ルーティング・ブリッジ、実 API/CLI、ルーティング時の QoS gold 16 件・736 バイト・破棄 0 を照合します。
+- IPS は UDP と初回 SYN の許可・拒否 16 通りを照合。DHCPv4 は Go エンジンのソケットを VPP 両側の名前空間に置き、直接 6・リレー 4・転送 4 パケットと更新・永続化を確認します。HA は VM 内の 2 VPP と Witness で旧系遮断と SNAT 33 往復を確認します。
+- [別 VM の TRex 手順](vpp-binary-api.ja.md)で各 OS を DUT にし、`vpp-trex-run.py` に `v2 --commit --release-lab --pps 128000` と `256000` をそれぞれ指定します。各 5 秒・20 commit、送受信一致、指定負荷の 95% 以上が必要です。各 OS の `logs/` をローカルの `build/lab/12/`、`build/lab/13/` に回収し、TRex の出力も各ディレクトリの `trex-128000.log` と `trex-256000.log` に保存します。
+
+```sh
+python3 scripts/validation_profiles.py build/evidence build/lab
+make release-validation PROFILE=release
+```
+
+測定者は元ログと `build/evidence/lab-evidence.json` の公開内容を確認します。公開承認後に同ファイルを GitHub Release ドラフトに添付してからタグを push します。実測値の出所は権限を持つ測定者を信頼します。タグ CI が再度照合し、署名して公開します。物理 NIC、VM 電源断、長時間負荷や DHCPv6-PD の実回線はこの判定の対象外です。
+
 `make release-validation` は開発用。終了コードと JSON の `checks_passed` は開発用必須試験の成否を示す。末尾の旧版の数値は当時の判定結果。
 
 `make release-validation` は `scripts/release-validation.sh` を実行し、必須・任意の
@@ -57,7 +92,7 @@ scripts/release-validation.sh --version 0.48.7 --report-dir build/validation-rep
   CI で公開を阻止）
 - `validation-report.md`
 
-`checks_passed` は必須の開発チェックがすべて `PASS` の場合のみ `true` となり、その場合に
+`checks_passed` は選択したプロファイルの必須チェックがすべて `PASS` の場合のみ `true` となり、その場合に
 終了コード `0` です。必須の `FAIL`、`SKIP`、`NOT RUN`、欠落がある場合は非ゼロで終了します。
 開発用の `release_ready` は `false` です。v0.49.3～v0.49.6 の `release` 判定では
 `release.yml` が同じタグで `validation.yml` を呼び出し、開発用必須試験と CI 全件が合格した場合のみ配布用報告書で `true` とします。

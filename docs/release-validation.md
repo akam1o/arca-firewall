@@ -2,6 +2,41 @@
 
 English | [日本語](release-validation.ja.md)
 
+## v0.49.7 publication decision
+
+| `PROFILE` | Required | `release_ready` |
+|---|---|---|
+| `development` (default) | 11 checks including Go tests and vet. Five legacy lab helpers are optional. | Always false |
+| `ci` | Those 11 results, provenance, race and two Debian plugin build/install/socket receipts (15 total) | Always false |
+| `release` | CI plus lab inventory and seven measurements per OS (30 total) | Only true when all pass |
+
+Aggregation checks the clean checkout, full commit ID, version and package SHA-256. Missing, duplicate, skipped, failed or invalid required measurements block publication. `make release-validation-selftest` exercises the decision and the pre-signing guard.
+
+### Before tagging
+
+Use the Validation run for the same commit. Prepare two dedicated Linux amd64 VMs with VPP 26.10, iproute2, Python 3, ethtool and sudo.
+
+```sh
+gh run download "$RUN_ID" -D build/evidence
+make release-validation PROFILE=ci
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o af.test ./internal/dataplane
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o daemon.test ./internal/daemon
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
+```
+
+In a private staging directory per VM place the test binaries, `scripts/release-lab.sh`, `scripts/vpp-*`, executable `./ethtool`, and the matching candidate DEB and `SHA256SUMS`. Strip the `dist/` prefix in the staged checksum file. Run `bash release-lab.sh "$SHA" 0.49.7`. Discard incomplete logs.
+
+- Routed and bridged IPv4/IPv6, live API/CLI agreement and routed QoS gold counters (16 packets, 736 bytes, zero drops).
+- IPS checks 16 UDP and initial SYN allow/deny cases. DHCPv4 uses Go engine sockets in peer namespaces across VPP (6 direct, 4 relay and 4 forwarded packets, renewal and persistence). HA uses two VPP processes and a Witness per VM, checking fencing and 33 SNAT round trips.
+- Follow the [separate VM TRex procedure](vpp-binary-api.md) with each OS as DUT. Pass `v2 --commit --release-lab --pps 128000` and repeat at `256000` with `vpp-trex-run.py`. Require five seconds, 20 overlapping commits, matching TX/RX and at least 95% offered rate. Copy the contents of `logs/` to `build/lab/12/` and `build/lab/13/` respectively. Save TRex output there as `trex-128000.log` and `trex-256000.log`.
+
+```sh
+python3 scripts/validation_profiles.py build/evidence build/lab
+make release-validation PROFILE=release
+```
+
+Review raw logs and the public contents of `build/evidence/lab-evidence.json`. After publication approval attach that file to the GitHub Release draft before pushing the tag. Measurement provenance relies on trusted lab operators. Tag CI rechecks the results before signing and publishing. Physical NICs, VM power failure, sustained load and live DHCPv6-PD links are outside this gate.
+
 `make release-validation` runs development checks. The exit code and JSON `checks_passed` reflect mandatory development results. Earlier figures below describe historical decisions.
 
 `make release-validation` runs `scripts/release-validation.sh`, aggregates
@@ -85,7 +120,7 @@ Suricata are unavailable).
 
 `make release-validation` remains the development profile; its JSON
 `checks_passed` reports whether mandatory development checks passed, while
-`release_ready` stays `false` locally. For v0.49.3–v0.49.6 the `release` profile
+`release_ready` stays `false` for development. For v0.49.3–v0.49.6 the `release` profile
 in `release.yml` calls `validation.yml` on the release tag and requires every
 mandatory development check and all CI jobs to pass. Label unverified features Experimental.
 From v0.49.7, live traffic, HA and performance checks are also required.

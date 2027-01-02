@@ -20,8 +20,8 @@ validation reports and Sigstore signatures.
     registration, live GoVPP stats/session/QoS comparison with CLI) and uploads
     the candidate package.
 - `.github/workflows/release.yml` (tag `v*`)
-  - `validate`: development validation, race tests, license review and SBOM.
-  - `package`: Debian 12/13 matrix build/install/smoke test as above.
+  - `validate`: reuses `validation.yml` including its `ci` aggregation job and both Debian builds.
+  - Before tagging, follow the [lab procedure](release-validation.md) and attach `lab-evidence.json` to the draft release. The workflow requires matching rebuilt package hashes and a successful `release` decision. A changed package requires a new lab run.
   - `publish`: assembles release assets with `scripts/release-artifacts.sh`,
     signs each asset with keyless Sigstore (`cosign sign-blob --bundle`,
     OIDC `id-token: write`) and creates the GitHub Release.
@@ -43,7 +43,7 @@ produces:
 - `SHA256SUMS` and `release-manifest.json` (name, size, SHA-256)
 - `sbom.cdx.json` (CycloneDX 1.5) and `sbom-terraform-provider.cdx.json`
 - `license-review.md`
-- `validation-report.json`, `.xml`, `.md`
+- `validation-report.json`, `.xml`, `.md` and the signed release's `lab-evidence.json`
 - with `--sign`: `<asset>.sigstore.json` bundles for each asset
 
 The local host has no VPP/GoVPP lab and cannot run GitHub Actions or keyless

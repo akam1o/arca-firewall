@@ -19,8 +19,8 @@ v0.49.0 では Debian 12／13 向けの CI ビルド・導入確認と、チェ�
     スモークテスト（プラグインロード、API メッセージ登録、実 GoVPP による統計／
     セッション／QoS と CLI の照合）を実行して候補パッケージを保存します。
 - `.github/workflows/release.yml`（タグ `v*`）
-  - `validate`: 開発検証、競合検出、ライセンスレビュー、SBOM。
-  - `package`: 上記と同じ Debian 12／13 マトリクスのビルド・導入・スモークテスト。
+  - `validate`: Debian 12/13 のビルドと `ci` 集計ジョブを含む `validation.yml` を再利用します。
+  - タグ作成前に[実測手順](release-validation.ja.md)を実行し、ドラフトに `lab-evidence.json` を添付します。再ビルドした両パッケージのハッシュ一致と `release` 判定の合格が必須です。パッケージが変化した場合は再測定してください。
   - `publish`: `scripts/release-artifacts.sh` でリリース成果物をまとめ、各成果物を
     キーレス Sigstore（`cosign sign-blob --bundle`、OIDC `id-token: write`）で署名し、
     GitHub Release を作成します。

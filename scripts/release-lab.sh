@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Run as the lab user in a private staging directory on the matching Debian VM.
+set -euo pipefail
+[[ $# == 2 && $1 =~ ^[a-f0-9]{40}$ && $2 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
+sha=$1 version=$2
+os=$(. /etc/os-release; echo "$VERSION_ID")
+[[ $os == 12 || $os == 13 ]] || exit 2
+deb="arca-firewall_${version}-1.debian${os}_amd64.deb"
+[[ $(dpkg-deb -f "$deb" Version) == "$version-1.debian$os" ]]
+sha256sum -c SHA256SUMS
+dpkg-deb -x "$deb" package
+cp package/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so .
+cp package/usr/bin/arcafw-witness witness
+./package/usr/bin/arca-firewalld --version | grep -F "$version"
+mkdir -p logs
+echo "LAB $sha $version debian$os $(sha256sum "$deb" | cut -d' ' -f1)" >logs/header
+run() {
+  local name=$1
+  shift
+  cp logs/header "logs/$name.log"
+  "$@" >>"logs/$name.log" 2>&1 || { tail -30 "logs/$name.log"; exit 1; }
+  echo "LAB PASS $name" | tee -a "logs/$name.log"
+}
+traffic() {
+  sudo -n env ETHTOOL="$PWD/ethtool" VPP_TEST_WORKERS=2 VPP_TEST_DAEMON=./daemon.test "$@" \
+    bash vpp-api-traffic.sh ./arca_fw_plugin.so ./af.test
+}
+ips() {
+  traffic VPP_TEST_IPS=1 && traffic VPP_TEST_IPS=1 VPP_TEST_BRIDGE=1
+}
+run dhcp traffic VPP_TEST_DHCP=1
+run routed traffic
+run bridged traffic VPP_TEST_BRIDGE=1
+run ips ips
+run ha traffic VPP_TEST_PAIR=1 VPP_TEST_WORKERS=0 VPP_TEST_HA=./ha.test VPP_TEST_WITNESS=./witness

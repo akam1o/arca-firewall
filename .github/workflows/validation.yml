@@ -16,13 +16,15 @@ jobs:
           go-version-file: go.mod
       - run: make release-validation-selftest
       - run: make release-validation
-      - run: go test -race ./...
+      - run: |
+          go test -race ./...
+          echo "$GITHUB_SHA" >build/validation-report/race.sha
       - run: bash scripts/license-review.sh
       - run: bash scripts/generate-sbom.sh --version "$(awk '/^VERSION \?=/{print $3}' Makefile)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: validation-report
+          name: development-report
           path: build/validation-report/
       - uses: actions/upload-artifact@v4
         if: always()
@@ -84,18 +86,34 @@ jobs:
             VERSION="$(awk '/^VERSION \?=/{print $3}' Makefile)"
           fi
           VERSION_ID=$( . /etc/os-release; echo "$VERSION_ID" )
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           DEBIAN_MAJOR="$VERSION_ID" PLUGIN_SO="$PWD/build/arca_fw_plugin.so" make deb VERSION="$VERSION"
           DEB="dist/arca-firewall_${VERSION}-1.debian${VERSION_ID}_amd64.deb"
           test "$(dpkg-deb -f "$DEB" Version)" = "${VERSION}-1.debian${VERSION_ID}"
           dpkg-deb --info "$DEB"
           apt-get install -y "./$DEB"
-          dpkg -s arca-firewall | grep '^Version:'
-          arcafwctl --version
+          test "$(dpkg-query -W -f='${Version}' arca-firewall)" = "${VERSION}-1.debian${VERSION_ID}"
+          arcafwctl --version | grep -F "$VERSION"
           cmp build/arca_fw_plugin.so /usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so
           bash scripts/vpp-api-smoke.sh
           sha256sum dist/*.deb >dist/SHA256SUMS
+          echo "$GITHUB_SHA" >dist/installed.sha
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: candidate-${{ matrix.debian }}
           path: dist/
+  ci:
+    needs: [go, vpp]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: build/evidence
+      - run: make release-validation PROFILE=ci
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-report
+          path: build/validation-report/

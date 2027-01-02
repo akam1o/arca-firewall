@@ -13,6 +13,7 @@ parser.add_argument("mode", choices=["default", "v2"])
 parser.add_argument("--pps", type=int, default=128000)
 parser.add_argument("--python", default="python3")
 parser.add_argument("--commit", action="store_true")
+parser.add_argument("--release-lab", action="store_true", help="bind results to the staged DUT package")
 args = parser.parse_args()
 
 
@@ -22,6 +23,12 @@ def command(host, directory, *argv):
 
 
 commit = f"TREX_COMMIT={int(args.commit)}"
+if args.release_lab:
+    if not args.commit or args.mode != "v2":
+        parser.error("release measurements require --commit and v2")
+    subprocess.run(command(args.dut, args.dut_dir, "bash", "-ec",
+                           'sha256sum -c SHA256SUMS && cmp arca_fw_plugin.so package/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so && cat logs/header'),
+                   check=True)
 with subprocess.Popen(command(args.dut, args.dut_dir, "env", commit, "bash", "vpp-trex-lab.sh", "dut", args.mode),
                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as dut:
     for line in dut.stdout:
@@ -48,3 +55,5 @@ with subprocess.Popen(command(args.dut, args.dut_dir, "env", commit, "bash", "vp
         if dut.returncode or not re.search(pattern, output, re.M):
             raise RuntimeError(f"DUT accounting mismatch: {pattern}")
     print(f"PASS mode={args.mode} pps={args.pps}")
+    if args.release_lab:
+        print(f"LAB PASS trex-{args.pps}")

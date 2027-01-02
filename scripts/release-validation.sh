@@ -18,20 +18,27 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GO="${GO:-go}"
 PYTHON="${PYTHON:-python3}"
-VERSION="0.49.6"
+VERSION="0.49.7"
+PROFILE=development
+EVIDENCE_DIR="$ROOT/build/evidence"
 REPORT_DIR="$ROOT/build/validation-report"
 SELF_TEST=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --version) VERSION="${2:-}"; shift 2 ;;
-    --report-dir) REPORT_DIR="${2:-}"; shift 2 ;;
+    --profile) PROFILE="${2:?missing profile}"; shift 2 ;;
+    --evidence-dir) EVIDENCE_DIR="${2:?missing evidence directory}"; shift 2 ;;
+    --version) VERSION="${2:?missing version}"; shift 2 ;;
+    --report-dir) REPORT_DIR="${2:?missing report directory}"; shift 2 ;;
     --self-test) SELF_TEST=1; shift ;;
-    *) echo "usage: $0 [--version <version>] [--report-dir <dir>] [--self-test]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--profile development|ci|release] [--evidence-dir DIR] [--version VERSION] [--report-dir DIR] [--self-test]" >&2; exit 2 ;;
   esac
 done
 
 cd "$ROOT"
-mkdir -p "$REPORT_DIR"
+case "$PROFILE" in development|ci|release) ;; *) echo "invalid profile: $PROFILE" >&2; exit 2;; esac
+export PROFILE EVIDENCE_DIR SELF_TEST
+mkdir -p "$REPORT_DIR" || exit 1
+rm -f "$REPORT_DIR"/validation-report.{json,md,xml} || exit 1
 TMP_RECORDS="$(mktemp)"
 TMPDIR_RC="$(mktemp -d)"
 cleanup() {
@@ -109,7 +116,7 @@ if [ "$SELF_TEST" -eq 1 ]; then
   record "self-test-mandatory-skip" "true" "SKIP" "0" "simulated missing prerequisite" "synthetic"
   record "self-test-optional-skip" "false" "SKIP" "0" "optional lab check not run" "synthetic"
   record "self-test-mandatory-fail" "true" "FAIL" "0" "simulated failure" "synthetic"
-else
+elif [[ $PROFILE == development ]]; then
   if ! command -v "$GO" >/dev/null 2>&1; then
     record "go-test" "true" "NOT RUN" "0" "Go command not found: $GO" "$GO test ./..."
     record "go-vet" "true" "NOT RUN" "0" "Go command not found: $GO" "$GO vet ./..."
@@ -250,8 +257,8 @@ fi
 GIT_COMMIT="unknown"
 GIT_DIRTY="false"
 if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  GIT_COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
-  if [ -n "$(git status --porcelain 2>/dev/null || true)" ]; then
+  GIT_COMMIT="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+  if ! status=$(git status --porcelain 2>/dev/null) || [ -n "$status" ]; then
     GIT_DIRTY="true"
   fi
 fi
@@ -292,12 +299,18 @@ with open(os.environ["TMP_RECORDS"], encoding="utf-8") as f:
             "reason": reason,
             "command": command,
         })
+sys.path.insert(0,"scripts")
+from validation_profiles import evaluate
+profile = os.environ["PROFILE"]
+if os.environ["SELF_TEST"] != "1":
+    records = evaluate(profile, records, Path(os.environ["EVIDENCE_DIR"]),
+                       os.environ["REPORT_VERSION"], os.environ["REPORT_GIT_COMMIT"],
+                       os.environ["REPORT_GIT_DIRTY"] == "true")
 mandatory = [r for r in records if r["mandatory"]]
 optional = [r for r in records if not r["mandatory"]]
 blocking = [r for r in mandatory if r["status"] != "PASS"]
 checks_passed = bool(mandatory) and not blocking
-# Only the release workflow can confirm the complete CI matrix.
-ready = False
+ready = profile == "release" and checks_passed and os.environ["SELF_TEST"] == "0"
 
 def count(rows, status):
     return sum(1 for r in rows if r["status"] == status)
@@ -328,7 +341,7 @@ report = {
     "generated_at": os.environ["REPORT_GENERATED_AT"],
     "environment": env,
     "release_ready": ready,
-    "profile": "development",
+    "profile": profile,
     "checks_passed": checks_passed,
     "summary": summary,
     "blocking": [f"{r['name']}: {r['status']} ({r['reason'] or 'mandatory check'})" for r in blocking],
@@ -371,7 +384,7 @@ ET.ElementTree(suite).write(outdir / "validation-report.xml", encoding="utf-8", 
 lines = []
 lines.append(f"# Release validation report — arca-firewall {os.environ['REPORT_VERSION']}")
 lines.append("")
-lines.append("**Release readiness: NOT READY (development checks only)**")
+lines.append(f"**Release readiness: {'READY' if ready else 'NOT READY'} ({profile})**")
 lines.append("")
 lines.append(f"- Generated: {env['generated_at']}")
 lines.append(f"- OS: {env['os']}")
