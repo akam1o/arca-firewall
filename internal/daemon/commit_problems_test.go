@@ -51,6 +51,53 @@ func TestCommitRejectsUnenforcedScreenOptionByName(t *testing.T) {
 	}
 }
 
+func TestCommitRejectsIPsecSettingsVPPCannotExpress(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	e.Logger = log.New(io.Discard, "", 0)
+	executeAll(t, e,
+		"set security zones security-zone trust",
+		"set security zones security-zone untrust",
+		"set interfaces host-eth1 unit 0 zone trust",
+		"set interfaces host-eth2 unit 0 zone untrust",
+		"set interfaces st0 tunnel source 192.0.2.1 destination 198.51.100.2",
+		"set interfaces st0 unit 0 zone untrust",
+		"set security ike proposal ike_prop encryption-algorithm aes-256-cbc hash-algorithm sha-384 dh-group group15",
+		"set security ike policy ike_pol proposals ike_prop pre-shared-key test-psk-12345",
+		"set security ike gateway site_b_gw ike-policy ike_pol local-interface host-eth2 local-address 192.0.2.1 remote-address 198.51.100.2 initiator",
+		"set security ipsec proposal esp_prop protocol esp encryption-algorithm aes-gcm-256 authentication-algorithm none lifetime-seconds 1800",
+		"set security ipsec policy ipsec_pol proposals esp_prop",
+		"set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ipsec-policy ipsec_pol traffic-selector local 192.0.2.0/24 remote 198.51.100.0/24 initiate",
+		"commit",
+	)
+	for _, tc := range []struct {
+		set, undo, want string
+	}{
+		{"set security ipsec policy ipsec_pol perfect-forward-secrecy keys group14",
+			"delete security ipsec policy ipsec_pol perfect-forward-secrecy",
+			"security ipsec policy ipsec_pol perfect-forward-secrecy keys group14 cannot be applied"},
+		{"set security ike proposal ike_prop lifetime-seconds 3600",
+			"delete security ike proposal ike_prop lifetime-seconds",
+			"security ike proposal ike_prop lifetime-seconds 3600 cannot be applied"},
+	} {
+		executeAll(t, e, tc.set)
+		if _, err := e.Execute("commit check", "configure"); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: %v", tc.set, err)
+		}
+		executeAll(t, e, tc.undo, "commit check")
+	}
+	executeAll(t, e,
+		"set security ike proposal ike_alt encryption-algorithm aes-128-cbc hash-algorithm sha-256 dh-group group14",
+		"set security ike policy ike_pol proposals ike_alt",
+	)
+	if _, err := e.Execute("commit", "configure"); err == nil || !strings.Contains(err.Error(), "security ike policy ike_pol has 2 proposals") {
+		t.Fatalf("second IKE proposal: %v", err)
+	}
+	if got := dp.applied.EffectiveIPsecProfiles(); len(got) != 1 || got[0].ESPLifetimeSeconds != 1800 {
+		t.Fatalf("data plane profile: %+v", got)
+	}
+}
+
 func TestStoredConfigurationWithUnenforcedSettingsLoadsAndWarns(t *testing.T) {
 	e, _ := newTestEngine(t, &fakeDP{})
 	stored := config.NewDefault()
@@ -59,10 +106,18 @@ func TestStoredConfigurationWithUnenforcedSettingsLoadsAndWarns(t *testing.T) {
 		"set security zones security-zone untrust",
 		"set interfaces host-eth1 unit 0 zone trust",
 		"set interfaces host-eth2 unit 0 zone untrust",
+		"set interfaces st0 tunnel source 192.0.2.1 destination 198.51.100.2",
+		"set interfaces st0 unit 0 zone untrust",
 		"set security screen ids-option edge tcp syn-flood attack-threshold 100 timeout 60",
 		"set security screen ids-option edge icmp ping-of-death",
 		"set security screen ids-option edge ip spoofing",
 		"set security zones security-zone untrust screen edge",
+		"set security ike proposal ike_prop encryption-algorithm aes-256-cbc hash-algorithm sha-384 dh-group group15 lifetime-seconds 7200",
+		"set security ike policy ike_pol proposals ike_prop pre-shared-key test-psk-12345",
+		"set security ike gateway site_b_gw ike-policy ike_pol local-interface host-eth2 local-address 192.0.2.1 remote-address 198.51.100.2",
+		"set security ipsec proposal esp_prop protocol esp encryption-algorithm aes-gcm-256 authentication-algorithm none",
+		"set security ipsec policy ipsec_pol proposals esp_prop perfect-forward-secrecy keys group15",
+		"set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ipsec-policy ipsec_pol traffic-selector local 192.0.2.0/24 remote 198.51.100.0/24",
 	} {
 		if err := stored.ApplyConfigLine(line); err != nil {
 			t.Fatalf("%s: %v", line, err)
@@ -92,6 +147,8 @@ func TestStoredConfigurationWithUnenforcedSettingsLoadsAndWarns(t *testing.T) {
 		"warning: stored configuration: security screen ids-option edge tcp syn-flood timeout is not enforced",
 		"warning: stored configuration: security screen ids-option edge icmp ping-of-death is not enforced",
 		"warning: stored configuration: security screen ids-option edge ip spoofing is not enforced",
+		"warning: stored configuration: security ike proposal ike_prop lifetime-seconds 7200 cannot be applied",
+		"warning: stored configuration: security ipsec policy ipsec_pol perfect-forward-secrecy keys group15 cannot be applied",
 	} {
 		if !strings.Contains(logged.String(), want) {
 			t.Errorf("startup log misses %q:\n%s", want, logged.String())
@@ -118,6 +175,8 @@ func TestStoredConfigurationWithUnenforcedSettingsLoadsAndWarns(t *testing.T) {
 		"delete security screen ids-option edge ip spoofing",
 		"delete security screen ids-option edge tcp syn-flood",
 		"set security screen ids-option edge tcp syn-flood attack-threshold 100",
+		"delete security ike proposal ike_prop lifetime-seconds",
+		"delete security ipsec policy ipsec_pol perfect-forward-secrecy",
 		"commit",
 	)
 }

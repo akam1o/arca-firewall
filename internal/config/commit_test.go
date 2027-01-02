@@ -104,3 +104,137 @@ func TestScreenListingMarksUnenforcedOptions(t *testing.T) {
 		t.Fatalf("syn-flood without a rate: %q", got)
 	}
 }
+
+func deleteLine(t *testing.T, c *Config, line string) {
+	t.Helper()
+	if err := c.Delete(strings.Fields(line)); err != nil {
+		t.Fatalf("delete %s: %v", line, err)
+	}
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCommitRejectsIPsecSettingsVPPCannotExpress(t *testing.T) {
+	c := ikeVPNTestConfig(t)
+	err := c.ValidateCommit()
+	if err == nil || !strings.Contains(err.Error(), "security ipsec policy ipsec_pol perfect-forward-secrecy keys group15 cannot be applied") {
+		t.Fatalf("perfect-forward-secrecy: %v", err)
+	}
+	deleteLine(t, &c, "security ipsec policy ipsec_pol perfect-forward-secrecy")
+	if err := c.ValidateCommit(); err != nil {
+		t.Fatalf("one proposal each, default IKE lifetime, no PFS: %v", err)
+	}
+
+	two := c.Clone()
+	applyLines(t, &two,
+		"set security ike proposal ike_alt encryption-algorithm aes-128-cbc hash-algorithm sha-256 dh-group group14",
+		"set security ike policy ike_pol proposals ike_alt",
+	)
+	two.Normalize()
+	if err := two.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := two.ValidateCommit(); err == nil || !strings.Contains(err.Error(), "security ike policy ike_pol has 2 proposals") {
+		t.Fatalf("two IKE proposals: %v", err)
+	}
+
+	two = c.Clone()
+	applyLines(t, &two,
+		"set security ipsec proposal esp_alt protocol esp encryption-algorithm aes-128-cbc authentication-algorithm hmac-sha2-256-128",
+		"set security ipsec policy ipsec_pol proposals esp_alt",
+	)
+	two.Normalize()
+	if err := two.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := two.ValidateCommit(); err == nil || !strings.Contains(err.Error(), "security ipsec policy ipsec_pol has 2 proposals") {
+		t.Fatalf("two IPsec proposals: %v", err)
+	}
+
+	life := c.Clone()
+	applyLines(t, &life, "set security ike proposal ike_prop lifetime-seconds 3600")
+	life.Normalize()
+	if err := life.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := life.ValidateCommit(); err == nil || !strings.Contains(err.Error(), "security ike proposal ike_prop lifetime-seconds 3600 cannot be applied") {
+		t.Fatalf("IKE lifetime: %v", err)
+	}
+
+	esp := c.Clone()
+	applyLines(t, &esp, "set security ipsec proposal esp_prop lifetime-seconds 1800")
+	esp.Normalize()
+	if err := esp.ValidateCommit(); err != nil {
+		t.Fatalf("IPsec proposal lifetime is applied and must be accepted: %v", err)
+	}
+}
+
+func TestEffectiveIPsecProfilesCarryTheProposalLifetime(t *testing.T) {
+	c := ikeVPNTestConfig(t)
+	applyLines(t, &c, "set security ipsec proposal esp_prop lifetime-seconds 1800")
+	c.Normalize()
+	for _, p := range c.EffectiveIPsecProfiles() {
+		if p.ESPLifetimeSeconds != 1800 {
+			t.Errorf("vpn %s lifetime = %d, want 1800", p.Name, p.ESPLifetimeSeconds)
+		}
+	}
+	ra := vpnTestConfig(t)
+	seen := 0
+	for _, p := range ra.EffectiveIPsecProfiles() {
+		if strings.HasPrefix(p.Name, "ra_") {
+			seen++
+			if p.ESPLifetimeSeconds != 3600 {
+				t.Errorf("remote access %s lifetime = %d, want 3600", p.Name, p.ESPLifetimeSeconds)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no remote-access profile derived")
+	}
+}
+
+func TestProposalFieldsFallBackToDefaultsWhenOmittedOrDeleted(t *testing.T) {
+	c := NewDefault()
+	if err := c.Set(strings.Fields("security ike proposal ike_prop dh-group group15")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Set(strings.Fields("security ipsec proposal esp_prop encryption-algorithm aes-gcm-256 authentication-algorithm none")); err != nil {
+		t.Fatal(err)
+	}
+	if p := c.IKEProposals["ike_prop"]; p.LifetimeSeconds != DefaultIKELifetimeSeconds || p.EncryptionAlgorithm == "" || p.HashAlgorithm == "" {
+		t.Fatalf("ike proposal without the optional fields: %+v", p)
+	}
+	if p := c.IPsecProposals["esp_prop"]; p.LifetimeSeconds != 3600 || p.Protocol != "esp" {
+		t.Fatalf("ipsec proposal without the optional fields: %+v", p)
+	}
+	for _, line := range []string{
+		"security ike proposal ike_prop lifetime-seconds 3600",
+		"security ipsec proposal esp_prop lifetime-seconds 1800",
+	} {
+		if err := c.Set(strings.Fields(line)); err != nil {
+			t.Fatalf("%s: %v", line, err)
+		}
+	}
+	for _, line := range []string{
+		"security ike proposal ike_prop lifetime-seconds",
+		"security ipsec proposal esp_prop lifetime-seconds",
+	} {
+		if err := c.Delete(strings.Fields(line)); err != nil {
+			t.Fatalf("delete %s: %v", line, err)
+		}
+	}
+	if got := c.IKEProposals["ike_prop"].LifetimeSeconds; got != DefaultIKELifetimeSeconds {
+		t.Errorf("ike lifetime after delete = %d", got)
+	}
+	if got := c.IPsecProposals["esp_prop"].LifetimeSeconds; got != 3600 {
+		t.Errorf("ipsec lifetime after delete = %d", got)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("configuration without a normalize pass: %v", err)
+	}
+	if err := c.ValidateCommit(); err != nil {
+		t.Fatal(err)
+	}
+}

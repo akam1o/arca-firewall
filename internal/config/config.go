@@ -137,6 +137,7 @@ type IPsecProfile struct {
 	IKEDHGroup            string                 `json:"ike_dh_group,omitempty"`
 	ESPEncryption         string                 `json:"esp_encryption,omitempty"`
 	ESPIntegrity          string                 `json:"esp_integrity,omitempty"`
+	ESPLifetimeSeconds    int                    `json:"esp_lifetime_seconds,omitempty"`
 }
 
 // TunnelInterface returns the deterministic VPP interface name for this profile.

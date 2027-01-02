@@ -747,6 +747,7 @@ func (c Config) effectiveIKERemoteAccessProfile(ra *IKERemoteAccess) (IPsecProfi
 		if prop := c.IPsecProposals[ipsecPol.Proposals[0]]; prop != nil {
 			prof.ESPEncryption = prop.EncryptionAlgorithm
 			prof.ESPIntegrity = prop.AuthenticationAlgorithm
+			prof.ESPLifetimeSeconds = prop.LifetimeSeconds
 		}
 	}
 	return prof, nil

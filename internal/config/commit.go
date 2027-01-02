@@ -6,12 +6,17 @@ import (
 	"strings"
 )
 
+// DefaultIKELifetimeSeconds is the only IKE proposal lifetime a commit
+// accepts: VPP ikev2 has no IKE SA lifetime to apply another value to.
+const DefaultIKELifetimeSeconds = 28800
+
 // CommitProblems lists settings that Validate accepts but that must not be
 // committed. They are kept out of Validate so that a stored configuration
 // which already contains them still loads and can be edited.
 func (c Config) CommitProblems() []string {
 	var out []string
 	out = append(out, c.unenforcedScreenProblems()...)
+	out = append(out, c.unsupportedIPsecProblems()...)
 	return out
 }
 
@@ -112,6 +117,36 @@ func (c Config) unenforcedScreenProblems() []string {
 		}
 		for _, opt := range p.UnenforcedOptions() {
 			out = append(out, fmt.Sprintf("security screen ids-option %s %s is not enforced by the data plane; delete it", name, opt))
+		}
+	}
+	return out
+}
+
+// unsupportedIPsecProblems covers what a VPP ikev2 profile cannot hold: it has
+// one IKE and one ESP transform set, no DH group for child SAs and no IKE SA
+// lifetime.
+func (c Config) unsupportedIPsecProblems() []string {
+	var out []string
+	for _, name := range sortedKeys(c.IKEProposals) {
+		if p := c.IKEProposals[name]; p != nil && p.LifetimeSeconds != 0 && p.LifetimeSeconds != DefaultIKELifetimeSeconds {
+			out = append(out, fmt.Sprintf("security ike proposal %s lifetime-seconds %d cannot be applied: VPP ikev2 has no IKE SA lifetime; delete lifetime-seconds", name, p.LifetimeSeconds))
+		}
+	}
+	for _, name := range sortedKeys(c.IKEPolicies) {
+		if p := c.IKEPolicies[name]; p != nil && len(p.Proposals) > 1 {
+			out = append(out, fmt.Sprintf("security ike policy %s has %d proposals: VPP ikev2 offers one IKE transform set per profile; keep one proposal", name, len(p.Proposals)))
+		}
+	}
+	for _, name := range sortedKeys(c.IPsecPolicies) {
+		p := c.IPsecPolicies[name]
+		if p == nil {
+			continue
+		}
+		if len(p.Proposals) > 1 {
+			out = append(out, fmt.Sprintf("security ipsec policy %s has %d proposals: VPP ikev2 offers one ESP transform set per profile; keep one proposal", name, len(p.Proposals)))
+		}
+		if p.PerfectForwardSecrecy != "" {
+			out = append(out, fmt.Sprintf("security ipsec policy %s perfect-forward-secrecy keys %s cannot be applied: VPP ikev2 has no DH group for child SAs; delete perfect-forward-secrecy", name, p.PerfectForwardSecrecy))
 		}
 	}
 	return out

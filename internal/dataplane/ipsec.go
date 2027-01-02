@@ -20,6 +20,12 @@ const (
 	ipsecESPEncryption = "aes-cbc"
 	ipsecESPKeySize    = "256"
 	ipsecESPIntegrity  = "hmac-sha2-256-128"
+
+	// "ikev2 profile set <id> sa-lifetime <seconds> <jitter> <handover> <max bytes>":
+	// up to jitter seconds are added to the child SA lifetime, and a rekey
+	// that got no answer is repeated every handover seconds.
+	ipsecLifetimeJitter = "10"
+	ipsecRekeyHandover  = "30"
 )
 
 func ipsecVPPEncryption(canonical, defAlg, defKey string) (string, string) {
@@ -500,6 +506,10 @@ func (d *VPPDataPlane) configureIPsecProfile(p config.IPsecProfile) error {
 			"ike-integ-alg", ikeInteg, "ike-dh", ikeDH},
 		{"profile", "set", p.Name, "esp-crypto-alg", espEnc, espKey,
 			"esp-integ-alg", espInteg},
+	}
+	if p.ESPLifetimeSeconds > 0 {
+		steps = append(steps, []string{"profile", "set", p.Name, "sa-lifetime", strconv.Itoa(p.ESPLifetimeSeconds),
+			ipsecLifetimeJitter, ipsecRekeyHandover, "0"})
 	}
 	if p.DisableNATTraversal {
 		steps = append(steps, []string{"profile", "set", p.Name, "disable", "natt"})

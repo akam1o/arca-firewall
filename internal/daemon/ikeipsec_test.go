@@ -19,7 +19,7 @@ func TestIKEIPsecHierarchyShowAndMetrics(t *testing.T) {
 		"set security ike policy ike_pol proposals ike_prop pre-shared-key test-psk-12345",
 		"set security ike gateway site_b_gw ike-policy ike_pol local-interface host-eth2 local-address 192.0.2.1 remote-address 198.51.100.2 initiator",
 		"set security ipsec proposal esp_prop protocol esp encryption-algorithm aes-gcm-256 authentication-algorithm none lifetime-seconds 3600",
-		"set security ipsec policy ipsec_pol proposals esp_prop perfect-forward-secrecy keys group15",
+		"set security ipsec policy ipsec_pol proposals esp_prop",
 		"set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ipsec-policy ipsec_pol traffic-selector local 192.0.2.0/24 remote 198.51.100.0/24 initiate",
 	} {
 		if _, err := e.Execute(cmd, "configure"); err != nil {

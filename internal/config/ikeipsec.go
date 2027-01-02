@@ -252,6 +252,7 @@ func (c *Config) setSecurityIKE(args []string) error {
 				p.LifetimeSeconds = n
 			}
 		}
+		p.applyDefaults()
 		c.IKEProposals[name] = p
 		return nil
 	case "policy":
@@ -445,6 +446,7 @@ func (c *Config) setSecurityIPsecHierarchy(args []string) error {
 				p.LifetimeSeconds = n
 			}
 		}
+		p.applyDefaults()
 		c.IPsecProposals[name] = p
 		return nil
 	case "policy":
@@ -619,6 +621,7 @@ func (c *Config) deleteSecurityIKE(args []string) error {
 		default:
 			return fmt.Errorf("unknown ike proposal delete keyword %q", field)
 		}
+		p.applyDefaults()
 	case "policy":
 		p := c.IKEPolicies[name]
 		if p == nil {
@@ -710,6 +713,7 @@ func (c *Config) deleteSecurityIPsec(args []string) error {
 				default:
 					return fmt.Errorf("unknown ipsec proposal delete keyword %q", field)
 				}
+				p.applyDefaults()
 			case "policy":
 				p := c.IPsecPolicies[name]
 				if p == nil {
@@ -770,6 +774,36 @@ func (c *Config) deleteSecurityIPsec(args []string) error {
 	return c.Delete(append([]string{"ipsec"}, args...))
 }
 
+func (p *IKEProposal) applyDefaults() {
+	if p.EncryptionAlgorithm == "" {
+		p.EncryptionAlgorithm = "aes-256-cbc"
+	}
+	if p.HashAlgorithm == "" {
+		p.HashAlgorithm = "hmac-sha2-256-128"
+	}
+	if p.DHGroup == "" {
+		p.DHGroup = "group14"
+	}
+	if p.LifetimeSeconds == 0 {
+		p.LifetimeSeconds = DefaultIKELifetimeSeconds
+	}
+}
+
+func (p *IPsecProposal) applyDefaults() {
+	if p.Protocol == "" {
+		p.Protocol = "esp"
+	}
+	if p.EncryptionAlgorithm == "" {
+		p.EncryptionAlgorithm = "aes-256-cbc"
+	}
+	if p.AuthenticationAlgorithm == "" {
+		p.AuthenticationAlgorithm = "hmac-sha2-256-128"
+	}
+	if p.LifetimeSeconds == 0 {
+		p.LifetimeSeconds = 3600
+	}
+}
+
 func (c *Config) normalizeIKEIPsecHierarchy() {
 	if c.IKEProposals == nil && c.IKEPolicies == nil && c.IKEGateways == nil && c.IPsecProposals == nil && c.IPsecPolicies == nil && c.IPsecVPNs == nil {
 		return
@@ -779,18 +813,7 @@ func (c *Config) normalizeIKEIPsecHierarchy() {
 		if p == nil {
 			continue
 		}
-		if p.EncryptionAlgorithm == "" {
-			p.EncryptionAlgorithm = "aes-256-cbc"
-		}
-		if p.HashAlgorithm == "" {
-			p.HashAlgorithm = "hmac-sha2-256-128"
-		}
-		if p.DHGroup == "" {
-			p.DHGroup = "group14"
-		}
-		if p.LifetimeSeconds == 0 {
-			p.LifetimeSeconds = 28800
-		}
+		p.applyDefaults()
 	}
 	for _, p := range c.IKEPolicies {
 		if p == nil {
@@ -811,18 +834,7 @@ func (c *Config) normalizeIKEIPsecHierarchy() {
 		if p == nil {
 			continue
 		}
-		if p.Protocol == "" {
-			p.Protocol = "esp"
-		}
-		if p.EncryptionAlgorithm == "" {
-			p.EncryptionAlgorithm = "aes-256-cbc"
-		}
-		if p.AuthenticationAlgorithm == "" {
-			p.AuthenticationAlgorithm = "hmac-sha2-256-128"
-		}
-		if p.LifetimeSeconds == 0 {
-			p.LifetimeSeconds = 3600
-		}
+		p.applyDefaults()
 	}
 	for _, v := range c.IPsecVPNs {
 		if v == nil {
@@ -1184,6 +1196,7 @@ func (c Config) effectiveIPsecVPNProfile(v *IPsecVPN) (IPsecProfile, error) {
 		if prop := c.IPsecProposals[ipsecPol.Proposals[0]]; prop != nil {
 			prof.ESPEncryption = prop.EncryptionAlgorithm
 			prof.ESPIntegrity = prop.AuthenticationAlgorithm
+			prof.ESPLifetimeSeconds = prop.LifetimeSeconds
 		}
 	}
 	return prof, nil
