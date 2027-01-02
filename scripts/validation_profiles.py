@@ -50,7 +50,8 @@ def measure(name, text):
                 rx = int(label in ("permit", "unblocked", "renewed", "standalone"))
                 one(text, rf".* {re.escape(ip)} {label} sent=1 received={rx} want={rx} VPP packets=.*")
         if name == "routed":
-            one(text, r".*qos=\[\{Name:gold Packets:16 Bytes:736 Drops:0\}\]")
+            for source in ("vpp_traffic_test.go:\\d+:", "CLI matches:"):
+                one(text, rf".* {source}.*qos=\[\{{Name:gold Packets:16 Bytes:736 Drops:0\}}\]")
             one(text, r"--- PASS: TestQoSCommandLive .*")
         else:
             one(text, r"--- PASS: TestVPPBridgeSetupLive .*")

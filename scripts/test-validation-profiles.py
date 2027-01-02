@@ -20,7 +20,9 @@ def fixture(name):
                 rx = int(label in ("permit", "unblocked", "renewed", "standalone"))
                 lines.append(f"probe {ip} {label} sent=1 received={rx} want={rx} VPP packets=1->2")
         if name == "routed":
-            lines.extend(["qos=[{Name:gold Packets:16 Bytes:736 Drops:0}]", "--- PASS: TestQoSCommandLive (1s)"])
+            counters = " qos=[{Name:gold Packets:16 Bytes:736 Drops:0}]"
+            lines[2] = "socket: " + lines[2] + counters
+            lines.extend(["    vpp_traffic_test.go:272: sessions=[]" + counters, "--- PASS: TestQoSCommandLive (1s)"])
         else:
             lines.append("--- PASS: TestVPPBridgeSetupLive (1s)")
         return "\n".join(lines)
