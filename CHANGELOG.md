@@ -69,6 +69,8 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 
 - SNMPv3 localizes USM keys once per configuration, authenticates time-window reports, and no longer reports `snmpEngineBoots` as 1 after every start.
 - The deadline of the Suricata `verdict-command` is enforced when a child process of the helper keeps the output pipe open.
+- HA promotion creates a missing bond with `create bond mode lacp id <n>` under its configured name and adds members of a `passive` bond as passive; it sent `create bond mode active`, which VPP has no mode for. Not run against VPP (L3 `NOT_RUN`).
+- The packaged daemon unit creates `/var/log/arca-firewall` (mode 0750), the directory of the flow trace file.
 - VPP plugin: policy-based routing steers by the FIB index of the table and drops the packet when the table does not exist.
 - VPP plugin: each QoS token bucket is refilled from its own microsecond clock.
 - VPP plugin: prerouting drops an IPv6 packet that it cannot parse, and postrouting drops a packet whose receive interface index is 1024 or higher.
