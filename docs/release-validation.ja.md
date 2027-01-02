@@ -95,7 +95,7 @@ scripts/release-validation.sh --profile development --report-dir build/validatio
 `scripts/build-deb.sh` は `/usr/share/doc/arca-firewall` に次を追加します。
 
 - `THIRD-PARTY-NOTICES`: Go 本体と、バイナリにリンクされる全 Go モジュールのライセンスファイル。ライセンスファイルのないモジュールがあるとビルドは失敗します。
-- `changelog.Debian.gz`: `CHANGELOG.md` がある場合に生成。その場合、ビルドするバージョンの `## [<version>] - YYYY-MM-DD` セクションと 1 件以上の項目が必要です。
+- `changelog.Debian.gz`: `CHANGELOG.md` がある場合に生成。その場合、ビルドするバージョンの `## [<version>]` セクションと 1 件以上の項目が必要です。見出しに日付がなければ、その項目にはビルド日（`SOURCE_DATE_EPOCH`）を使います。日付のない過去の項目は含めません。
 - `copyright`: 最上位の `LICENSE` がある場合にその写し。タグのビルドは `REQUIRE_LICENSE=1` を設定し、`LICENSE` がなければエラーにします。
 
 ## リリースの閾値

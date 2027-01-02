@@ -215,10 +215,10 @@ CMake を実行します。`vpp-plugin/CMakeLists.txt` は `arca_fw.api` を
 `add_vpp_plugin` に渡し、C ヘッダーと `arca_fw.api.json` を生成したうえで、
 `arca_fw.c` と `arca_fw_api_handlers.c` を `arca_fw_plugin.so` にコンパイルします。
 
-CI は同じソースを CMake なしでビルドします（`.github/workflows/validation.yml`）。
-`arca_fw.api` に対して `vppapigen` を 2 回実行して C ヘッダーと
-`arca_fw.api.json` を生成し、2 つの C ファイルを
-`-DARCA_FW_HAVE_GENERATED_API=1` 付きでコンパイルします。
+`make vpp-plugin` は `scripts/build-plugin.sh` を実行します。CI
+（`.github/workflows/validation.yml`）とパッケージのビルドも同じスクリプトを
+使います。ビルドで `arca_fw.api.json` が生成されなかった場合や、プラグインに
+生成された Binary API が含まれない場合、スクリプトは失敗します。
 
 `scripts/build-vpp-probe.sh` は、`build/vpp-plugin/arca_fw.api.json` から一時
 モジュール内に Go バインディングを生成し、`build/vpp-probe` をビルドします。

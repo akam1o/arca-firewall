@@ -216,10 +216,10 @@ This runs CMake on `vpp-plugin/` with `build/vpp-plugin` as the build directory.
 generates the C headers and `arca_fw.api.json` and compiles `arca_fw.c` and
 `arca_fw_api_handlers.c` into `arca_fw_plugin.so`.
 
-CI builds the same sources without CMake (`.github/workflows/validation.yml`):
-it runs `vppapigen` on `arca_fw.api` once for the C header and once for
-`arca_fw.api.json`, then compiles both C files with
-`-DARCA_FW_HAVE_GENERATED_API=1`.
+`make vpp-plugin` runs `scripts/build-plugin.sh`, and CI
+(`.github/workflows/validation.yml`) and the package build run the same script.
+It fails when the build produced no `arca_fw.api.json` or when the plugin
+contains no generated Binary API.
 
 `scripts/build-vpp-probe.sh` generates Go bindings from
 `build/vpp-plugin/arca_fw.api.json` in a temporary module and builds

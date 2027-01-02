@@ -82,7 +82,7 @@ MPL-2.0 はソースファイル単位で適用されます。該当するのは
 
 | 部分 | 内容 |
 |---|---|
-| `metadata.component` | アプリケーションです。名前は `arca-firewall` または `--component` で指定した名前、バージョンは `--version` で指定した値です。`--version` を省略すると、`Makefile` の `VERSION` になります。 |
+| `metadata.component` | アプリケーションです。名前は `arca-firewall` または `--component` で指定した名前、バージョンは `--version` で指定した値です。`--version` を省略すると、最上位の `VERSION` ファイルの内容になります。 |
 | `components`（種別 `library`） | モジュールのディレクトリで `go list -deps ./...` が列挙した Go モジュールごとに 1 項目です。名前、バージョン、`pkg:golang/<module>@<version>` 形式の `purl`、値が `go-build-dependency` のプロパティ `arca:scope` を持ち、ライセンスを判別できた場合はその識別子も持ちます。 |
 | `components`（固定の項目） | `VPP` 26.10（`pkg:deb/debian/vpp@26.10`、Apache-2.0）と `Go toolchain` 1.27（`pkg:generic/go@1.27`、BSD-3-Clause）です。 |
 | `dependencies` | 1 項目です。アプリケーションがすべてのコンポーネントに依存することを示します。 |

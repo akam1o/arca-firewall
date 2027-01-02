@@ -82,7 +82,7 @@ The `## Runtime and external components` section of the report is fixed text in 
 
 | Part | Content |
 |---|---|
-| `metadata.component` | The application: `arca-firewall`, or the name given with `--component`, and the version given with `--version`. Without `--version`, the version is `VERSION` from the `Makefile`. |
+| `metadata.component` | The application: `arca-firewall`, or the name given with `--component`, and the version given with `--version`. Without `--version`, the version is the content of the top-level `VERSION` file. |
 | `components`, type `library` | One entry per Go module from `go list -deps ./...` in the module directory: name, version, `purl` in the form `pkg:golang/<module>@<version>`, the property `arca:scope` with the value `go-build-dependency`, and the licence identifier when one is recognised. |
 | `components`, fixed entries | `VPP` 26.10 (`pkg:deb/debian/vpp@26.10`, Apache-2.0) and `Go toolchain` 1.27 (`pkg:generic/go@1.27`, BSD-3-Clause). |
 | `dependencies` | One entry: the application depends on every component. |

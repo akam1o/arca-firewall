@@ -96,7 +96,7 @@ The `ci` profile requires:
 `scripts/build-deb.sh` adds to `/usr/share/doc/arca-firewall`:
 
 - `THIRD-PARTY-NOTICES`: the licence files of Go and of every Go module linked into the binaries. The build fails when a module has no licence file.
-- `changelog.Debian.gz`, made from `CHANGELOG.md` when that file exists. The version being built must then have a `## [<version>] - YYYY-MM-DD` section with at least one entry.
+- `changelog.Debian.gz`, made from `CHANGELOG.md` when that file exists. The version being built must then have a `## [<version>]` section with at least one entry. When its heading carries no date, the entry takes the build date (`SOURCE_DATE_EPOCH`); older entries without a date are left out.
 - `copyright`, a copy of the top-level `LICENSE` when that file exists. Tag builds set `REQUIRE_LICENSE=1`, which makes a missing `LICENSE` an error.
 
 ## Release thresholds
