@@ -84,15 +84,77 @@ func (d *VPPDataPlane) Close() error {
 }
 
 func (d *VPPDataPlane) run(name string, args ...string) ([]byte, error) {
-	if d.Runner != nil {
-		return d.Runner(name, args...)
+	return d.runLine(name, commandLine{args: args})
+}
+
+// redactedValue replaces a secret wherever a command is reported.
+const redactedValue = "********"
+
+// commandLine is a command's arguments together with the positions of the
+// ones that carry secrets. Those values reach the program unchanged and are
+// replaced in the error built for a failed command and in whatever the
+// program printed.
+type commandLine struct {
+	args   []string
+	secret []int
+}
+
+func newCommandLine(args ...string) commandLine {
+	return commandLine{args: args}
+}
+
+func (c commandLine) add(args ...string) commandLine {
+	c.args = append(c.args, args...)
+	return c
+}
+
+func (c commandLine) addSecret(value string) commandLine {
+	c.secret = append(c.secret, len(c.args))
+	c.args = append(c.args, value)
+	return c
+}
+
+// shown returns the arguments with the secret ones replaced.
+func (c commandLine) shown() []string {
+	out := append([]string(nil), c.args...)
+	for _, i := range c.secret {
+		if i >= 0 && i < len(out) {
+			out[i] = redactedValue
+		}
 	}
-	cmd := exec.Command(name, args...)
+	return out
+}
+
+// scrub replaces the secret argument values in text printed by the command.
+func (c commandLine) scrub(text string) string {
+	for _, i := range c.secret {
+		if i >= 0 && i < len(c.args) && c.args[i] != "" {
+			text = strings.ReplaceAll(text, c.args[i], redactedValue)
+		}
+	}
+	return text
+}
+
+func (d *VPPDataPlane) runLine(name string, line commandLine) ([]byte, error) {
+	if d.Runner != nil {
+		out, err := d.Runner(name, line.args...)
+		if len(line.secret) == 0 {
+			return out, err
+		}
+		if err != nil {
+			err = fmt.Errorf("%s", line.scrub(err.Error()))
+		}
+		return []byte(line.scrub(string(out))), err
+	}
+	cmd := exec.Command(name, line.args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
+	if len(line.secret) > 0 {
+		out = []byte(line.scrub(string(out)))
+	}
 	if err != nil {
-		return out, fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		return out, fmt.Errorf("%s %s: %v: %s", name, strings.Join(line.shown(), " "), err, line.scrub(strings.TrimSpace(stderr.String())))
 	}
 	return out, nil
 }

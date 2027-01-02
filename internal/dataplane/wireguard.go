@@ -62,8 +62,8 @@ func (d *VPPDataPlane) addWireGuardRoute(cidr, iface string) error {
 }
 
 func (d *VPPDataPlane) createWireGuardInterface(wg config.WireGuardInterface) error {
-	out, err := d.vppctl("wireguard", "create", "listen-port", fmt.Sprintf("%d", wg.ListenPort),
-		"private-key", wg.PrivateKey, "src", wg.SourceAddress)
+	out, err := d.vppctlLine(newCommandLine("wireguard", "create", "listen-port", fmt.Sprintf("%d", wg.ListenPort),
+		"private-key").addSecret(wg.PrivateKey).add("src", wg.SourceAddress))
 	if err := commandError(out, err); err != nil {
 		return fmt.Errorf("create wireguard interface %s: %w", wg.Name, err)
 	}
@@ -93,19 +93,19 @@ func (d *VPPDataPlane) createWireGuardInterface(wg config.WireGuardInterface) er
 		return fmt.Errorf("set wireguard state %s up: %w", wg.Name, err)
 	}
 	for _, peer := range wg.ActivePeers() {
-		args := []string{"wireguard", "peer", "add", wg.Name}
+		line := newCommandLine("wireguard", "peer", "add", wg.Name)
 		if peer.PreSharedKey != "" {
-			args = append(args, "preshared-key", peer.PreSharedKey)
+			line = line.add("preshared-key").addSecret(peer.PreSharedKey)
 		}
-		args = append(args, "public-key", peer.PublicKey, "endpoint", peer.Endpoint)
+		line = line.add("public-key", peer.PublicKey, "endpoint", peer.Endpoint)
 		for _, cidr := range peer.AllowedIPs {
-			args = append(args, "allowed-ip", cidr)
+			line = line.add("allowed-ip", cidr)
 		}
-		args = append(args, "dst-port", fmt.Sprintf("%d", peer.EndpointPort))
+		line = line.add("dst-port", fmt.Sprintf("%d", peer.EndpointPort))
 		if peer.Keepalive > 0 {
-			args = append(args, "persistent-keepalive", fmt.Sprintf("%d", peer.Keepalive))
+			line = line.add("persistent-keepalive", fmt.Sprintf("%d", peer.Keepalive))
 		}
-		out, err = d.vppctl(args...)
+		out, err = d.vppctlLine(line)
 		if err := commandError(out, err); err != nil {
 			return fmt.Errorf("add wireguard peer %s/%s: %w", wg.Name, peer.Name, err)
 		}

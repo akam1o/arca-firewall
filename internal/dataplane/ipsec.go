@@ -218,7 +218,11 @@ func ipsecProtocolNumber(name string) uint8 {
 }
 
 func (d *VPPDataPlane) vppctl(args ...string) (string, error) {
-	out, err := d.run(d.VppctlPath, args...)
+	return d.vppctlLine(commandLine{args: args})
+}
+
+func (d *VPPDataPlane) vppctlLine(line commandLine) (string, error) {
+	out, err := d.runLine(d.VppctlPath, line)
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -239,8 +243,8 @@ func commandError(out string, err error) error {
 	return nil
 }
 
-func (d *VPPDataPlane) runIPsec(args ...string) error {
-	out, err := d.vppctl(append([]string{"ikev2"}, args...)...)
+func (d *VPPDataPlane) runIPsec(line commandLine) error {
+	out, err := d.vppctlLine(line)
 	return commandError(out, err)
 }
 
@@ -480,45 +484,48 @@ func (d *VPPDataPlane) configureIPsecProfile(p config.IPsecProfile) error {
 	if remoteID == "" {
 		remoteID = p.RemoteAddress
 	}
-	var authStep []string
+	authStep := newCommandLine("ikev2", "profile", "set", p.Name, "auth")
 	if p.EffectiveAuthMethod() == "rsa-sig" {
-		authStep = []string{"profile", "set", p.Name, "auth", "rsa-sig", "cert-file", p.CertificateFile}
+		authStep = authStep.add("rsa-sig", "cert-file", p.CertificateFile)
 	} else {
-		authStep = []string{"profile", "set", p.Name, "auth", "shared-key-mic", "string", p.PreSharedKey}
+		authStep = authStep.add("shared-key-mic", "string").addSecret(p.PreSharedKey)
 	}
 	ikeEnc, ikeKey := ipsecVPPEncryption(p.IKEEncryption, ipsecIKEEncryption, ipsecIKEKeySize)
 	ikeInteg := ipsecVPPIntegrity(p.IKEIntegrity, ipsecIKEIntegrity)
 	ikeDH := ipsecVPPDHGroup(p.IKEDHGroup, ipsecIKEDHGroup)
 	espEnc, espKey := ipsecVPPEncryption(p.ESPEncryption, ipsecESPEncryption, ipsecESPKeySize)
 	espInteg := ipsecVPPIntegrity(p.ESPIntegrity, ipsecESPIntegrity)
-	steps := [][]string{
-		{"profile", "add", p.Name},
+	set := func(args ...string) commandLine {
+		return newCommandLine("ikev2", "profile", "set", p.Name).add(args...)
+	}
+	steps := []commandLine{
+		newCommandLine("ikev2", "profile", "add", p.Name),
 		authStep,
-		{"profile", "set", p.Name, "id", "local", ipsecIDType(localID), localID},
-		{"profile", "set", p.Name, "id", "remote", ipsecIDType(remoteID), remoteID},
-		{"profile", "set", p.Name, "traffic-selector", "local", "ip-range", localStart, "-", localEnd,
-			"port-range", strconv.Itoa(portStart), "-", strconv.Itoa(portEnd), "protocol", strconv.Itoa(int(proto))},
-		{"profile", "set", p.Name, "traffic-selector", "remote", "ip-range", remoteStart, "-", remoteEnd,
-			"port-range", strconv.Itoa(portStart), "-", strconv.Itoa(portEnd), "protocol", strconv.Itoa(int(proto))},
-		{"profile", "set", p.Name, "responder", p.Interface, p.RemoteAddress},
-		{"profile", "set", p.Name, "tunnel", p.TunnelInterface()},
-		{"profile", "set", p.Name, "ike-crypto-alg", ikeEnc, ikeKey,
-			"ike-integ-alg", ikeInteg, "ike-dh", ikeDH},
-		{"profile", "set", p.Name, "esp-crypto-alg", espEnc, espKey,
-			"esp-integ-alg", espInteg},
+		set("id", "local", ipsecIDType(localID), localID),
+		set("id", "remote", ipsecIDType(remoteID), remoteID),
+		set("traffic-selector", "local", "ip-range", localStart, "-", localEnd,
+			"port-range", strconv.Itoa(portStart), "-", strconv.Itoa(portEnd), "protocol", strconv.Itoa(int(proto))),
+		set("traffic-selector", "remote", "ip-range", remoteStart, "-", remoteEnd,
+			"port-range", strconv.Itoa(portStart), "-", strconv.Itoa(portEnd), "protocol", strconv.Itoa(int(proto))),
+		set("responder", p.Interface, p.RemoteAddress),
+		set("tunnel", p.TunnelInterface()),
+		set("ike-crypto-alg", ikeEnc, ikeKey,
+			"ike-integ-alg", ikeInteg, "ike-dh", ikeDH),
+		set("esp-crypto-alg", espEnc, espKey,
+			"esp-integ-alg", espInteg),
 	}
 	if p.ESPLifetimeSeconds > 0 {
-		steps = append(steps, []string{"profile", "set", p.Name, "sa-lifetime", strconv.Itoa(p.ESPLifetimeSeconds),
-			ipsecLifetimeJitter, ipsecRekeyHandover, "0"})
+		steps = append(steps, set("sa-lifetime", strconv.Itoa(p.ESPLifetimeSeconds),
+			ipsecLifetimeJitter, ipsecRekeyHandover, "0"))
 	}
 	if p.DisableNATTraversal {
-		steps = append(steps, []string{"profile", "set", p.Name, "disable", "natt"})
+		steps = append(steps, set("disable", "natt"))
 	}
 	if p.UDPEncapsulation {
-		steps = append(steps, []string{"profile", "set", p.Name, "udp-encap"})
+		steps = append(steps, set("udp-encap"))
 	}
 	for _, step := range steps {
-		if err := d.runIPsec(step...); err != nil {
+		if err := d.runIPsec(step); err != nil {
 			return fmt.Errorf("ipsec profile %s: %w", p.Name, err)
 		}
 	}
