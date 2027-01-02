@@ -14,7 +14,7 @@
 # This validates a live Suricata installation, EVE alert output and replay
 # timing, plus an optional synchronous verdict-command adapter (allow/drop and
 # response timing). Failure/timeout policy behavior is covered by daemon Go
-# tests (see docs/suricata.md coverage matrix).
+# tests (see the Verification section of docs/suricata.md).
 set -euo pipefail
 
 BIN="${ARCA_SURICATA_BIN:-suricata}"
