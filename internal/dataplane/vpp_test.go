@@ -3,6 +3,7 @@ package dataplane
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -343,30 +344,6 @@ func TestIPsecReconcileCommands(t *testing.T) {
 	}
 }
 
-func TestSetBlockedSourcesCommands(t *testing.T) {
-	var calls []string
-	d := &VPPDataPlane{
-		VppctlPath: "vppctl",
-		Runner: func(name string, args ...string) ([]byte, error) {
-			calls = append(calls, name+" "+strings.Join(args, " "))
-			return []byte("OK\n"), nil
-		},
-	}
-	if err := d.SetBlockedSources([]string{"192.0.2.10", "2001:db8::10"}); err != nil {
-		t.Fatal(err)
-	}
-	joined := strings.Join(calls, "\n")
-	for _, want := range []string{
-		"vppctl arca-fw clear blocks",
-		"vppctl arca-fw block 192.0.2.10",
-		"vppctl arca-fw block 2001:db8::10",
-	} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("missing call %q in:\n%s", want, joined)
-		}
-	}
-}
-
 func TestLocalRulesetManagementRestrictions(t *testing.T) {
 	c := sampleConfig(t)
 	c.Management = &config.ManagementConfig{AllowedSources: []string{"192.0.2.0/24", "2001:db8::/32"}}
@@ -523,21 +500,50 @@ END
 	}
 }
 
-func TestSyncSessionsCommand(t *testing.T) {
-	var got string
+func TestSyncSessionsWritesDeltaFileForVPPCLI(t *testing.T) {
+	var calls [][]string
+	var content, reply string
 	d := &VPPDataPlane{
 		VppctlPath: "vppctl",
 		Runner: func(name string, args ...string) ([]byte, error) {
-			got = name + " " + strings.Join(args, " ")
-			return []byte("OK\n"), nil
+			calls = append(calls, append([]string{name}, args...))
+			data, err := os.ReadFile(args[len(args)-1])
+			if err != nil {
+				t.Fatalf("delta file unreadable while vppctl runs: %v", err)
+			}
+			content = string(data)
+			return []byte(reply), nil
 		},
 	}
 	delta := "SYNC tcp 10.0.0.1 1234 10.0.0.2 443 10.0.0.1 1234 10.0.0.2 443 rule 60 1 0 0\nDEL tcp 10.0.0.3 2000 10.0.0.4 80 0\nEND\n"
+	reply = "OK\n"
 	if err := d.SyncSessions(delta); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(got, "vppctl arca-fw sync sessions ") {
-		t.Fatalf("unexpected command: %q", got)
+	if len(calls) != 1 || len(calls[0]) != 5 || !reflect.DeepEqual(calls[0][:4], []string{"vppctl", "arca-fw", "sync", "sessions"}) {
+		t.Fatalf("unexpected command: %q", calls)
+	}
+	if content != delta {
+		t.Fatalf("delta file content %q, want %q", content, delta)
+	}
+	if _, err := os.Stat(calls[0][4]); !os.IsNotExist(err) {
+		t.Fatalf("delta file %s left behind: %v", calls[0][4], err)
+	}
+	// A reply other than OK is a failed import, not a success.
+	reply = "sync sessions: line 1 rejected\n"
+	if err := d.SyncSessions(delta); err == nil || !strings.Contains(err.Error(), "line 1 rejected") {
+		t.Fatalf("rejected import returned %v", err)
+	}
+	// Malformed or empty deltas never reach VPP.
+	calls = nil
+	if err := d.SyncSessions("SYNC tcp 10.0.0.1 1234\n"); err == nil {
+		t.Fatal("malformed delta accepted")
+	}
+	if err := d.SyncSessions("END\n"); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("vppctl called for malformed or empty delta: %q", calls)
 	}
 }
 
@@ -724,7 +730,7 @@ func TestSetBlockedSourcesCIDRFlowBlocksAndInspectionPolicy(t *testing.T) {
 			return []byte("OK\n"), nil
 		},
 	}
-	if err := d.SetBlockedSources([]string{"192.0.2.10", "198.51.100.0/24", "2001:db8:10::/64"}); err != nil {
+	if err := d.SetBlockedSources([]string{"192.0.2.10", "2001:db8::10", "198.51.100.0/24", "2001:db8:10::/64"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.SetFlowBlocks([]FlowBlock{
@@ -739,9 +745,10 @@ func TestSetBlockedSourcesCIDRFlowBlocksAndInspectionPolicy(t *testing.T) {
 	if err := d.SetInspectionPolicy(false); err != nil {
 		t.Fatal(err)
 	}
-	joined := strings.Join(calls, "\n")
-	for _, want := range []string{
+	want := []string{
 		"vppctl arca-fw clear blocks",
+		"vppctl arca-fw block 192.0.2.10",
+		"vppctl arca-fw block 2001:db8::10",
 		"vppctl arca-fw block 198.51.100.0/24",
 		"vppctl arca-fw block 2001:db8:10::/64",
 		"vppctl arca-fw clear flow-blocks",
@@ -749,10 +756,9 @@ func TestSetBlockedSourcesCIDRFlowBlocksAndInspectionPolicy(t *testing.T) {
 		"vppctl arca-fw block-flow icmp 192.0.2.51 0 198.51.100.11 0",
 		"vppctl arca-fw inspection drop",
 		"vppctl arca-fw inspection pass",
-	} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("missing call %q in:\n%s", want, joined)
-		}
+	}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
 	}
 }
 

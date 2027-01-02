@@ -7,15 +7,15 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/akam1o/arca-firewall/internal/capture"
+	"github.com/akam1o/arca-firewall/internal/dataplane"
 )
 
 func testPCAPBytes(packets int) []byte {
@@ -163,7 +163,7 @@ func TestSupportBundleExcludesSecretsAndCapturesByDefault(t *testing.T) {
 }
 
 func TestSNMPDataMatchesCLIAndMetrics(t *testing.T) {
-	dp := &fakeDP{}
+	dp := &fakeDP{counters: map[string]uint64{dataplane.DefaultDropComment: 7}}
 	e, _ := newTestEngine(t, dp)
 	e.Version = "0.32.0"
 	ln, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -203,8 +203,27 @@ func TestSNMPDataMatchesCLIAndMetrics(t *testing.T) {
 	if data[prefix+".1.2.0"].Str != "fw-snmp" || data[prefix+".1.3.0"].Str != "0.32.0" {
 		t.Fatalf("unexpected SNMP identity: %+v", data)
 	}
-	if data[prefix+".2.1.0"].Uint != 1 || data[prefix+".2.2.0"].Uint != 100 {
-		t.Fatalf("SNMP session stats do not match ConntrackStats: %+v", data)
+	if !strings.Contains(status, "Version: "+data[prefix+".1.3.0"].Str) {
+		t.Fatalf("SNMP version %q not in status: %s", data[prefix+".1.3.0"].Str, status)
+	}
+	metrics, err := e.Metrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for oid, metric := range map[string]string{
+		".2.1.0": "arca_firewall_sessions_active",
+		".2.2.0": "arca_firewall_sessions_limit",
+		".2.3.0": "arca_firewall_default_drops_total",
+		".2.4.0": "arca_firewall_session_limit_drops_total",
+		".2.5.0": "arca_firewall_nat_translation_failures_total",
+	} {
+		want := fmt.Sprintf("\n%s %d\n", metric, data[prefix+oid].Uint)
+		if !strings.Contains(metrics, want) {
+			t.Errorf("SNMP %s = %d does not match metric %s:\n%s", oid, data[prefix+oid].Uint, metric, metrics)
+		}
+	}
+	if data[prefix+".2.1.0"].Uint != 1 || data[prefix+".2.2.0"].Uint != 100 || data[prefix+".2.3.0"].Uint != 7 {
+		t.Fatalf("SNMP session stats do not match the data plane: %+v", data)
 	}
 	if data[prefix+".2.6.0"].Uint != 1 || data[prefix+".2.7.0"].Uint != 2 {
 		t.Fatalf("SNMP policy/zone counts wrong: %+v", data)
@@ -217,9 +236,11 @@ func TestSNMPDataMatchesCLIAndMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := base64.StdEncoding.DecodeString(strings.TrimSpace(out)); err != nil {
+	bundle, err := base64.StdEncoding.DecodeString(strings.TrimSpace(out))
+	if err != nil {
 		t.Fatalf("support-bundle command output is not base64: %v", err)
 	}
-	_ = capture.Scope{}
-	_ = time.Second
+	if files := readTarGz(t, bundle); !strings.Contains(files["config.set"], "set system hostname fw-snmp") {
+		t.Fatalf("support-bundle command archive lacks the configuration: %v", files["config.set"])
+	}
 }

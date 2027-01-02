@@ -3,7 +3,6 @@ package config
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/akam1o/arca-firewall/internal/cli"
 )
@@ -247,10 +246,4 @@ func TestScreenProfilesZoneReuseHostInboundAndRoundTrip(t *testing.T) {
 	if strings.Join(c.ZoneHostInbound["mgmt"].SystemServices, ",") != "ssh" {
 		t.Fatalf("host inbound delete: %+v", c.ZoneHostInbound["mgmt"])
 	}
-}
-
-func TestHostInboundNftIntersection(t *testing.T) {
-	// This test lives in config to keep the source-zone helper near config tests;
-	// dataplane behavior is covered in dataplane tests.
-	_ = time.Now()
 }

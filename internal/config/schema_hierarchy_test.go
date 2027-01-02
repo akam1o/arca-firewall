@@ -42,6 +42,7 @@ func richHierarchyConfig(t *testing.T) Config {
 		"set security address-book corp address 192.0.2.0/24",
 		"set security address-book global address office 192.0.2.0/24",
 		"set security address-book global address office dns-name app.example.com",
+		"set security address-book global address branch 198.51.100.0/24",
 		"set security address-book global address-set office-set address office",
 		"set security schedules work daily start-time 09:00 end-time 17:00 days mon tue",
 		"set security nat pool p1 address 198.51.100.10",
@@ -56,6 +57,7 @@ func richHierarchyConfig(t *testing.T) Config {
 		"set security flow timeout udp 60",
 		"set security threat-feed bad url https://example.com/bad.txt interval 600",
 		"set applications application https protocol tcp destination-port 443",
+		"set applications application dns protocol udp destination-port 53",
 		"set applications application-set web application https",
 		"set interfaces host-eth1 vlan 100 unit host-eth1.100 zone trust",
 		"set interfaces bond0 lacp mode active members ens19 ens20 zone trust",
@@ -195,7 +197,7 @@ func TestRelativeSetAndDeleteAllHierarchies(t *testing.T) {
 		{[]string{"security", "zones", "security-zone", "trust", "protection"}, "set max-sessions 200", ""},
 		{[]string{"security", "address-book", "corp"}, "set address 198.51.100.0/24", "delete"},
 		{[]string{"security", "address-book", "global", "address", "office"}, "set dns-name web.example.com", "delete"},
-		{[]string{"security", "address-book", "global", "address-set", "office-set"}, "set address office", "delete"},
+		{[]string{"security", "address-book", "global", "address-set", "office-set"}, "set address branch", "delete"},
 		{[]string{"security", "schedules", "work"}, "set end-time 18:00", "delete"},
 		{[]string{"security", "nat", "pool", "p1"}, "set address 198.51.100.11", "delete address 198.51.100.10"},
 		{[]string{"security", "nat", "snat", "snat1"}, "set destination-port 8443", "delete"},
@@ -205,8 +207,9 @@ func TestRelativeSetAndDeleteAllHierarchies(t *testing.T) {
 		{[]string{"security", "flow", "timeout"}, "set udp 120", "delete udp"},
 		{[]string{"security", "threat-feed", "bad"}, "set interval 1200", "delete"},
 		{[]string{"applications", "application", "https"}, "set destination-port 8443", "delete"},
-		{[]string{"applications", "application-set", "web"}, "set application https", "delete"},
-		{[]string{"interfaces", "host-eth1"}, "set zone untrust", "delete vrf"},
+		{[]string{"applications", "application-set", "web"}, "set application dns", "delete"},
+		{[]string{"interfaces", "host-eth1"}, "set zone untrust", ""},
+		{[]string{"interfaces", "host-eth1"}, "set vrf blue", "delete vrf"},
 		{[]string{"interfaces", "host-eth1", "vlan", "100"}, "set zone untrust", ""},
 		{[]string{"interfaces", "bond0", "lacp"}, "set members ens19 ens21", ""},
 		{[]string{"vrf", "blue"}, "set table 20", ""},
@@ -219,17 +222,28 @@ func TestRelativeSetAndDeleteAllHierarchies(t *testing.T) {
 	}
 	for _, tc := range cases {
 		c := richHierarchyConfig(t)
-		if tc.set != "" {
-			full := cli.ApplyContext(tc.set, tc.ctx)
-			if err := c.ApplyConfigLine(full); err != nil {
-				t.Errorf("ctx %v set %q -> %q: %v", tc.ctx, tc.set, full, err)
-			}
+		before := c.RenderSet()
+		full := cli.ApplyContext(tc.set, tc.ctx)
+		if err := c.ApplyConfigLine(full); err != nil {
+			t.Errorf("ctx %v set %q -> %q: %v", tc.ctx, tc.set, full, err)
+			continue
 		}
-		if tc.del != "" {
-			full := cli.ApplyContext(tc.del, tc.ctx)
-			if err := c.ApplyConfigLine(full); err != nil {
-				t.Errorf("ctx %v delete %q -> %q: %v", tc.ctx, tc.del, full, err)
-			}
+		c.Normalize()
+		afterSet := c.RenderSet()
+		if afterSet == before {
+			t.Errorf("ctx %v set %q -> %q left the configuration unchanged", tc.ctx, tc.set, full)
+		}
+		if tc.del == "" {
+			continue
+		}
+		full = cli.ApplyContext(tc.del, tc.ctx)
+		if err := c.ApplyConfigLine(full); err != nil {
+			t.Errorf("ctx %v delete %q -> %q: %v", tc.ctx, tc.del, full, err)
+			continue
+		}
+		c.Normalize()
+		if c.RenderSet() == afterSet {
+			t.Errorf("ctx %v delete %q -> %q left the configuration unchanged", tc.ctx, tc.del, full)
 		}
 	}
 }
