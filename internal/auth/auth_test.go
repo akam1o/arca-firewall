@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -42,67 +43,220 @@ func mustAtoi(t *testing.T, s string) int {
 
 func b64u(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
-func TestOIDCBearerVerificationAndExpiry(t *testing.T) {
+// oidcTestIssuer is an identity provider serving a JWKS and, optionally, a
+// discovery document on a loopback http listener.
+type oidcTestIssuer struct {
+	url       string
+	key       *rsa.PrivateKey
+	jwksHits  atomic.Int32
+	discovery func(issuer string) map[string]any
+	jwks      http.HandlerFunc
+}
+
+func newOIDCTestIssuer(t *testing.T) *oidcTestIssuer {
+	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var serverURL string
+	iss := &oidcTestIssuer{key: key}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, r *http.Request) {
+		iss.jwksHits.Add(1)
+		if iss.jwks != nil {
+			iss.jwks(w, r)
+			return
+		}
 		pub := &key.PublicKey
 		n := b64u(pub.N.Bytes())
 		e := b64u(big.NewInt(int64(pub.E)).Bytes())
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]any{{"kty": "RSA", "kid": "k1", "alg": "RS256", "n": n, "e": e}}})
 	})
-	ts := httptest.NewServer(mux)
-	defer ts.Close()
-	serverURL = ts.URL
-	sign := func(claims map[string]any) string {
-		head, _ := json.Marshal(map[string]any{"alg": "RS256", "typ": "JWT", "kid": "k1"})
-		payload, _ := json.Marshal(claims)
-		signing := b64u(head) + "." + b64u(payload)
-		sum := sha256.Sum256([]byte(signing))
-		sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
-		if err != nil {
-			t.Fatal(err)
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		if iss.discovery == nil {
+			http.NotFound(w, r)
+			return
 		}
-		return signing + "." + b64u(sig)
-	}
-	cfg := testConfig()
-	cfg.Auth = &config.AuthConfig{OIDC: &config.OIDCAuth{Providers: map[string]*config.OIDCProvider{
-		"corp": {
-			Issuer: serverURL, ClientID: "arca-fw", JWKSURL: serverURL + "/jwks",
-			UsernameClaim: "preferred_username", GroupsClaim: "groups",
-			GroupRoles: map[string]string{"netops": "operator"},
-		},
-	}}}
-	svc := NewService(func() config.Config { return cfg })
-	token := sign(map[string]any{
-		"iss": serverURL, "aud": "arca-fw", "exp": time.Now().Add(time.Hour).Unix(),
-		"preferred_username": "carol", "groups": []string{"netops"},
+		_ = json.NewEncoder(w).Encode(iss.discovery(iss.url))
 	})
-	id, err := svc.AuthenticateBearer(token)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	iss.url = ts.URL
+	return iss
+}
+
+func (iss *oidcTestIssuer) sign(t *testing.T, claims map[string]any) string {
+	t.Helper()
+	head, _ := json.Marshal(map[string]any{"alg": "RS256", "typ": "JWT", "kid": "k1"})
+	payload, _ := json.Marshal(claims)
+	signing := b64u(head) + "." + b64u(payload)
+	sum := sha256.Sum256([]byte(signing))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, iss.key, crypto.SHA256, sum[:])
 	if err != nil {
-		t.Fatalf("oidc auth: %v", err)
+		t.Fatal(err)
 	}
-	if id.User != "carol" || id.Role != "operator" || id.Provider != "oidc:corp" {
-		t.Fatalf("unexpected oidc identity: %+v", id)
+	return signing + "." + b64u(sig)
+}
+
+func (iss *oidcTestIssuer) service(p config.OIDCProvider) *Service {
+	cfg := testConfig()
+	p.Issuer = iss.url
+	if p.UsernameClaim == "" {
+		p.UsernameClaim = "preferred_username"
 	}
-	expired := sign(map[string]any{
-		"iss": serverURL, "aud": "arca-fw", "exp": time.Now().Add(-time.Hour).Unix(),
-		"preferred_username": "carol", "groups": []string{"netops"},
+	p.GroupRoles = map[string]string{"netops": "operator"}
+	cfg.Auth = &config.AuthConfig{OIDC: &config.OIDCAuth{Providers: map[string]*config.OIDCProvider{"corp": &p}}}
+	return NewService(func() config.Config { return cfg })
+}
+
+func TestOIDCBearerClaimValidation(t *testing.T) {
+	iss := newOIDCTestIssuer(t)
+	svc := iss.service(config.OIDCProvider{ClientID: "arca-fw", JWKSURL: iss.url + "/jwks", GroupsClaim: "groups"})
+	now := time.Now()
+	claims := func(edit func(map[string]any)) map[string]any {
+		c := map[string]any{
+			"iss": iss.url, "aud": "arca-fw", "exp": now.Add(time.Hour).Unix(),
+			"preferred_username": "carol", "groups": []string{"netops"},
+		}
+		if edit != nil {
+			edit(c)
+		}
+		return c
+	}
+	accepted := []struct {
+		name string
+		edit func(map[string]any)
+	}{
+		{"valid", nil},
+		{"audience list containing the client id", func(c map[string]any) { c["aud"] = []string{"other", "arca-fw"} }},
+		{"nbf and iat within the clock skew", func(c map[string]any) {
+			c["nbf"] = now.Add(30 * time.Second).Unix()
+			c["iat"] = now.Add(30 * time.Second).Unix()
+		}},
+		{"nbf and iat in the past", func(c map[string]any) {
+			c["nbf"] = now.Add(-time.Minute).Unix()
+			c["iat"] = now.Add(-time.Minute).Unix()
+		}},
+	}
+	for _, tc := range accepted {
+		t.Run(tc.name, func(t *testing.T) {
+			id, err := svc.AuthenticateBearer(iss.sign(t, claims(tc.edit)))
+			if err != nil {
+				t.Fatalf("oidc auth: %v", err)
+			}
+			if id.User != "carol" || id.Role != "operator" || id.Provider != "oidc:corp" {
+				t.Fatalf("unexpected oidc identity: %+v", id)
+			}
+		})
+	}
+	rejected := []struct {
+		name    string
+		edit    func(map[string]any)
+		wantErr string
+	}{
+		{"no exp", func(c map[string]any) { delete(c, "exp") }, "no exp claim"},
+		{"exp is not a number", func(c map[string]any) { c["exp"] = "never" }, "invalid exp claim"},
+		{"expired", func(c map[string]any) { c["exp"] = now.Add(-time.Hour).Unix() }, "expired"},
+		{"expired one second ago", func(c map[string]any) { c["exp"] = now.Add(-time.Second).Unix() }, "expired"},
+		{"wrong audience", func(c map[string]any) { c["aud"] = "other" }, "audience mismatch"},
+		{"no audience", func(c map[string]any) { delete(c, "aud") }, "audience mismatch"},
+		{"audience list without the client id", func(c map[string]any) { c["aud"] = []string{"other", "another"} }, "audience mismatch"},
+		{"client id inside a longer audience string", func(c map[string]any) { c["aud"] = "other arca-fw" }, "audience mismatch"},
+		{"not yet valid", func(c map[string]any) { c["nbf"] = now.Add(10 * time.Minute).Unix() }, "not yet valid"},
+		{"nbf is not a number", func(c map[string]any) { c["nbf"] = "soon" }, "invalid nbf claim"},
+		{"issued in the future", func(c map[string]any) { c["iat"] = now.Add(10 * time.Minute).Unix() }, "issued in the future"},
+		{"wrong issuer", func(c map[string]any) { c["iss"] = "https://idp.example.com" }, "issuer mismatch"},
+	}
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			id, err := svc.AuthenticateBearer(iss.sign(t, claims(tc.edit)))
+			if err == nil {
+				t.Fatalf("token accepted: %+v", id)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want it to contain %q", err, tc.wantErr)
+			}
+		})
+	}
+	t.Run("signed by another key", func(t *testing.T) {
+		other := newOIDCTestIssuer(t)
+		if id, err := svc.AuthenticateBearer(other.sign(t, claims(nil))); err == nil {
+			t.Fatalf("token accepted: %+v", id)
+		}
 	})
-	if _, err := svc.AuthenticateBearer(expired); err == nil {
-		t.Fatal("expired OIDC token accepted")
-	}
-	badAud := sign(map[string]any{
-		"iss": serverURL, "aud": "other", "exp": time.Now().Add(time.Hour).Unix(),
-		"preferred_username": "carol", "groups": []string{"netops"},
+	t.Run("provider without client id", func(t *testing.T) {
+		svc := iss.service(config.OIDCProvider{JWKSURL: iss.url + "/jwks"})
+		id, err := svc.AuthenticateBearer(iss.sign(t, claims(func(c map[string]any) { delete(c, "aud") })))
+		if err == nil {
+			t.Fatalf("token accepted without an audience check: %+v", id)
+		}
 	})
-	if _, err := svc.AuthenticateBearer(badAud); err == nil {
-		t.Fatal("wrong audience OIDC token accepted")
+}
+
+func TestOIDCKeysAreFetchedOnlyFromTrustedURLs(t *testing.T) {
+	token := func(iss *oidcTestIssuer) string {
+		return iss.sign(t, map[string]any{
+			"iss": iss.url, "aud": "arca-fw", "exp": time.Now().Add(time.Hour).Unix(), "preferred_username": "carol",
+		})
 	}
+	t.Run("discovered jwks_uri on loopback", func(t *testing.T) {
+		iss := newOIDCTestIssuer(t)
+		iss.discovery = func(issuer string) map[string]any {
+			return map[string]any{"issuer": issuer, "jwks_uri": issuer + "/jwks"}
+		}
+		svc := iss.service(config.OIDCProvider{ClientID: "arca-fw"})
+		if _, err := svc.AuthenticateBearer(token(iss)); err != nil {
+			t.Fatalf("oidc auth through discovery: %v", err)
+		}
+	})
+	t.Run("discovered jwks_uri over http on another host", func(t *testing.T) {
+		iss := newOIDCTestIssuer(t)
+		iss.discovery = func(issuer string) map[string]any {
+			return map[string]any{"issuer": issuer, "jwks_uri": "http://192.0.2.1/jwks"}
+		}
+		svc := iss.service(config.OIDCProvider{ClientID: "arca-fw"})
+		_, err := svc.AuthenticateBearer(token(iss))
+		if err == nil || !strings.Contains(err.Error(), "use https") {
+			t.Fatalf("http jwks_uri on a non-loopback host was not refused: %v", err)
+		}
+	})
+	t.Run("discovery document for another issuer", func(t *testing.T) {
+		iss := newOIDCTestIssuer(t)
+		iss.discovery = func(issuer string) map[string]any {
+			return map[string]any{"issuer": "https://idp.example.com", "jwks_uri": issuer + "/jwks"}
+		}
+		svc := iss.service(config.OIDCProvider{ClientID: "arca-fw"})
+		_, err := svc.AuthenticateBearer(token(iss))
+		if err == nil || !strings.Contains(err.Error(), "another issuer") {
+			t.Fatalf("discovery document for another issuer was not refused: %v", err)
+		}
+		if iss.jwksHits.Load() != 0 {
+			t.Fatal("keys were fetched from a mismatched discovery document")
+		}
+	})
+	t.Run("jwks redirect to http on another host", func(t *testing.T) {
+		iss := newOIDCTestIssuer(t)
+		iss.jwks = func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "http://192.0.2.1/jwks", http.StatusFound)
+		}
+		svc := iss.service(config.OIDCProvider{ClientID: "arca-fw", JWKSURL: iss.url + "/jwks"})
+		_, err := svc.AuthenticateBearer(token(iss))
+		if err == nil || !strings.Contains(err.Error(), "use https") {
+			t.Fatalf("redirect to http on a non-loopback host was not refused: %v", err)
+		}
+	})
+	t.Run("configured http issuer on another host", func(t *testing.T) {
+		iss := newOIDCTestIssuer(t)
+		cfg := testConfig()
+		cfg.Auth = &config.AuthConfig{OIDC: &config.OIDCAuth{Providers: map[string]*config.OIDCProvider{
+			"corp": {Issuer: "http://192.0.2.1", ClientID: "arca-fw"},
+		}}}
+		svc := NewService(func() config.Config { return cfg })
+		_, err := svc.AuthenticateBearer(token(iss))
+		if err == nil || !strings.Contains(err.Error(), "use https") {
+			t.Fatalf("http issuer on a non-loopback host was not refused: %v", err)
+		}
+	})
 }
 
 func TestAPITokenScopesRevocationAndExpiry(t *testing.T) {

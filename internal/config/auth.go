@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"sort"
 	"strconv"
@@ -537,6 +538,31 @@ func (c *Config) deleteSystemAuth(args []string) error {
 	return nil
 }
 
+// ValidateOIDCURL checks an OIDC issuer or JWKS URL. Tokens are trusted on the
+// strength of keys fetched from these URLs, so they must use https; http is
+// accepted only for loopback hosts.
+func ValidateOIDCURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("not an absolute URL")
+	}
+	if u.User != nil {
+		return fmt.Errorf("must not contain credentials")
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		host := u.Hostname()
+		if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
+			return nil
+		}
+		return fmt.Errorf("http is allowed only for loopback hosts; use https")
+	default:
+		return fmt.Errorf("scheme must be https")
+	}
+}
+
 func (c Config) validateAuth() error {
 	if c.Auth == nil {
 		return nil
@@ -601,15 +627,16 @@ func (c Config) validateAuth() error {
 			if strings.TrimSpace(p.Issuer) == "" {
 				return fmt.Errorf("oidc provider %q: issuer is required", name)
 			}
-			u, err := url.Parse(p.Issuer)
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-				return fmt.Errorf("oidc provider %q: invalid issuer %q", name, p.Issuer)
+			if err := ValidateOIDCURL(p.Issuer); err != nil {
+				return fmt.Errorf("oidc provider %q: invalid issuer %q: %v", name, p.Issuer, err)
 			}
 			if p.JWKSURL != "" {
-				ju, err := url.Parse(p.JWKSURL)
-				if err != nil || (ju.Scheme != "http" && ju.Scheme != "https") || ju.Host == "" {
-					return fmt.Errorf("oidc provider %q: invalid jwks-url %q", name, p.JWKSURL)
+				if err := ValidateOIDCURL(p.JWKSURL); err != nil {
+					return fmt.Errorf("oidc provider %q: invalid jwks-url %q: %v", name, p.JWKSURL, err)
 				}
+			}
+			if strings.TrimSpace(p.ClientID) == "" {
+				return fmt.Errorf("oidc provider %q: client-id is required", name)
 			}
 			if err := validateMappings("oidc provider "+name, p.UserRoles, p.GroupRoles); err != nil {
 				return err

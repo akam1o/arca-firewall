@@ -108,7 +108,7 @@ func TestAuthConfigValidationFailures(t *testing.T) {
 		"set system auth radius server 192.0.2.10 secret radsecret",
 		"set system auth radius group-role netops role operator",
 		"set system auth tacacs server 192.0.2.11 secret tacsecret",
-		"set system auth oidc provider corp issuer https://idp.example.com",
+		"set system auth oidc provider corp issuer https://idp.example.com client-id arca-fw jwks-url https://idp.example.com/jwks",
 		"set system auth mtls ca /etc/arca/ca.pem",
 		"set system auth api-token ci token ci-token-secret-123 role operator scope read",
 	)
@@ -124,6 +124,10 @@ func TestAuthConfigValidationFailures(t *testing.T) {
 		{"radius missing secret", func(c *Config) { c.Auth.RADIUS.Servers[0].Secret = "" }},
 		{"tacacs missing secret", func(c *Config) { c.Auth.TACACS.Servers[0].Secret = "" }},
 		{"oidc bad issuer", func(c *Config) { c.Auth.OIDC.Providers["corp"].Issuer = "not-a-url" }},
+		{"oidc http issuer", func(c *Config) { c.Auth.OIDC.Providers["corp"].Issuer = "http://idp.example.com" }},
+		{"oidc http jwks-url", func(c *Config) { c.Auth.OIDC.Providers["corp"].JWKSURL = "http://idp.example.com/jwks" }},
+		{"oidc issuer with credentials", func(c *Config) { c.Auth.OIDC.Providers["corp"].Issuer = "https://user:pw@idp.example.com" }},
+		{"oidc missing client-id", func(c *Config) { c.Auth.OIDC.Providers["corp"].ClientID = "" }},
 		{"mtls missing ca", func(c *Config) { c.Auth.MTLS.CAFile = "" }},
 		{"token short", func(c *Config) { c.Auth.APITokens["ci"].Token = "short" }},
 		{"token bad role", func(c *Config) { c.Auth.APITokens["ci"].Role = "root" }},
@@ -138,5 +142,46 @@ func TestAuthConfigValidationFailures(t *testing.T) {
 				t.Fatal("expected validation failure")
 			}
 		})
+	}
+}
+
+func TestOIDCURLRequiresHTTPSExceptLoopback(t *testing.T) {
+	for _, raw := range []string{
+		"https://idp.example.com",
+		"https://idp.example.com/realms/corp",
+		"https://192.0.2.1:8443/jwks",
+		"http://127.0.0.1:8080",
+		"http://[::1]:8080/jwks",
+		"http://localhost:8080",
+	} {
+		if err := ValidateOIDCURL(raw); err != nil {
+			t.Errorf("%s rejected: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{
+		"http://idp.example.com",
+		"http://192.0.2.1/jwks",
+		"http://localhost.example.com",
+		"http://127.0.0.1.example.com",
+		"https://user:pw@idp.example.com",
+		"ftp://idp.example.com",
+		"idp.example.com",
+		"https://",
+		"",
+	} {
+		if err := ValidateOIDCURL(raw); err == nil {
+			t.Errorf("%q accepted", raw)
+		}
+	}
+	c := NewDefault()
+	applyLines(t, &c, "set system auth oidc provider lab issuer http://127.0.0.1:8080 client-id arca-fw")
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatalf("loopback http issuer rejected: %v", err)
+	}
+	applyLines(t, &c, "set system auth oidc provider lab issuer http://idp.example.com")
+	c.Normalize()
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("http issuer on a non-loopback host accepted: %v", err)
 	}
 }

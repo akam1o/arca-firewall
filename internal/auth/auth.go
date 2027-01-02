@@ -46,9 +46,17 @@ type cachedJWKS struct {
 // configuration (normally daemon Engine.ConfigForSync).
 func NewService(cfgFn func() config.Config) *Service {
 	return &Service{
-		cfg:    cfgFn,
-		client: &http.Client{Timeout: 5 * time.Second},
-		jwks:   map[string]cachedJWKS{},
+		cfg: cfgFn,
+		client: &http.Client{
+			Timeout: 5 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return errors.New("stopped after 5 redirects")
+				}
+				return config.ValidateOIDCURL(req.URL.String())
+			},
+		},
+		jwks: map[string]cachedJWKS{},
 	}
 }
 

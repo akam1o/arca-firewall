@@ -91,23 +91,33 @@ func (s *Service) getJWKS(provider config.OIDCProvider) ([]jwkKey, error) {
 	url := strings.TrimSpace(provider.JWKSURL)
 	if url == "" {
 		// Try OpenID discovery, then common JWKS path.
-		disco := strings.TrimRight(provider.Issuer, "/") + "/.well-known/openid-configuration"
-		resp, err := s.client.Get(disco)
+		issuer := strings.TrimRight(provider.Issuer, "/")
+		if err := config.ValidateOIDCURL(issuer); err != nil {
+			return nil, fmt.Errorf("OIDC issuer: %v", err)
+		}
+		resp, err := s.client.Get(issuer + "/.well-known/openid-configuration")
 		if err == nil {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
 				var d struct {
+					Issuer  string `json:"issuer"`
 					JWKSURI string `json:"jwks_uri"`
 				}
 				if json.Unmarshal(body, &d) == nil && d.JWKSURI != "" {
+					if strings.TrimRight(d.Issuer, "/") != issuer {
+						return nil, fmt.Errorf("OIDC discovery document is for another issuer")
+					}
 					url = d.JWKSURI
 				}
 			}
 		}
 		if url == "" {
-			url = strings.TrimRight(provider.Issuer, "/") + "/.well-known/jwks.json"
+			url = issuer + "/.well-known/jwks.json"
 		}
+	}
+	if err := config.ValidateOIDCURL(url); err != nil {
+		return nil, fmt.Errorf("OIDC JWKS URL: %v", err)
 	}
 	now := time.Now()
 	s.mu.Lock()
@@ -224,22 +234,43 @@ func claimStrings(claims map[string]any, key string) []string {
 	return nil
 }
 
-func claimNumber(claims map[string]any, key string) (int64, bool) {
-	v, ok := claims[key]
-	if !ok {
-		return 0, false
+// claimTime returns a NumericDate claim. present reports whether the claim
+// exists; ok is false when it exists but is not a usable number.
+func claimTime(claims map[string]any, key string) (n int64, present, ok bool) {
+	v, present := claims[key]
+	if !present {
+		return 0, false, false
 	}
-	switch x := v.(type) {
-	case float64:
-		return int64(x), true
-	case json.Number:
-		n, err := x.Int64()
-		return n, err == nil
+	x, isNum := v.(float64)
+	if !isNum || x < 0 || x > 1<<53 {
+		return 0, true, false
 	}
-	return 0, false
+	return int64(x), true, true
 }
 
+func claimAudiences(claims map[string]any) []string {
+	switch x := claims["aud"].(type) {
+	case string:
+		return []string{x}
+	case []any:
+		var out []string
+		for _, item := range x {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// oidcClockSkew is the tolerance, in seconds, applied to nbf and iat.
+const oidcClockSkew = 60
+
 func (s *Service) oidcAuthenticate(cfg config.Config, name string, p *config.OIDCProvider, token string) (Identity, error) {
+	if p.ClientID == "" {
+		return Identity{}, fmt.Errorf("OIDC provider %q has no client-id", name)
+	}
 	keys, err := s.getJWKS(*p)
 	if err != nil {
 		return Identity{}, err
@@ -249,31 +280,44 @@ func (s *Service) oidcAuthenticate(cfg config.Config, name string, p *config.OID
 		return Identity{}, err
 	}
 	now := time.Now().Unix()
-	if exp, ok := claimNumber(claims, "exp"); ok {
-		if now >= exp {
-			return Identity{}, fmt.Errorf("OIDC token expired")
+	exp, present, ok := claimTime(claims, "exp")
+	if !present {
+		return Identity{}, fmt.Errorf("OIDC token has no exp claim")
+	}
+	if !ok {
+		return Identity{}, fmt.Errorf("OIDC token has an invalid exp claim")
+	}
+	if now >= exp {
+		return Identity{}, fmt.Errorf("OIDC token expired")
+	}
+	if nbf, present, ok := claimTime(claims, "nbf"); present {
+		if !ok {
+			return Identity{}, fmt.Errorf("OIDC token has an invalid nbf claim")
+		}
+		if now+oidcClockSkew < nbf {
+			return Identity{}, fmt.Errorf("OIDC token not yet valid")
 		}
 	}
-	if nbf, ok := claimNumber(claims, "nbf"); ok && now < nbf {
-		return Identity{}, fmt.Errorf("OIDC token not yet valid")
+	if iat, present, ok := claimTime(claims, "iat"); present {
+		if !ok {
+			return Identity{}, fmt.Errorf("OIDC token has an invalid iat claim")
+		}
+		if now+oidcClockSkew < iat {
+			return Identity{}, fmt.Errorf("OIDC token issued in the future")
+		}
 	}
 	iss := strings.TrimRight(claimString(claims, "iss"), "/")
 	if iss != strings.TrimRight(p.Issuer, "/") {
 		return Identity{}, fmt.Errorf("OIDC issuer mismatch")
 	}
-	if p.ClientID != "" {
-		audOK := false
-		if aud := claimString(claims, "aud"); aud == p.ClientID {
+	audOK := false
+	for _, aud := range claimAudiences(claims) {
+		if aud == p.ClientID {
 			audOK = true
 		}
-		for _, aud := range claimStrings(claims, "aud") {
-			if aud == p.ClientID {
-				audOK = true
-			}
-		}
-		if !audOK {
-			return Identity{}, fmt.Errorf("OIDC audience mismatch")
-		}
+	}
+	if !audOK {
+		return Identity{}, fmt.Errorf("OIDC audience mismatch")
 	}
 	userClaim := p.UsernameClaim
 	if userClaim == "" {
