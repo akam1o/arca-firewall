@@ -114,8 +114,8 @@ Witness 1 台が停止しても継続できます。更新中に `N - quorum` �
 
 ## 設定とセッションの同期
 
-- アクティブノードはハートビート（既定 1 秒）ごとに JSON（`/ha/sync`、Bearer
-  トークン）をピアへ送信します。設定は変更時（および全体同期時）のみ送信します。
+- アクティブノードはハートビート（既定 1 秒）ごとに JSON（`/ha/sync`、共通トークンで
+  認証。[認証と TLS](#認証と-tls) を参照）をピアへ送信します。設定は変更時（および全体同期時）のみ送信します。
   セッションは差分同期します:
   - 初回同期、定期的な全体同期（`ARCA_HA_FULL_SYNC_SECONDS`、既定 30 秒）、
     ピア同期失敗後の復旧では全体スナップショットを送信します
@@ -133,6 +133,36 @@ Witness 1 台が停止しても継続できます。更新中に `N - quorum` �
   `sync sessions <file>`）。VRF ID のない旧スナップショットも受理します。
 - アクティブ経由で確立したセッションは、スタンバイへのフェイルオーバー後も
   継続利用できます。
+
+### 設定シーケンス
+
+アクティブノードが送信する設定にはシーケンス番号（`config_seq`）が付きます。
+スタンバイは適用した設定のシーケンスとハッシュを記録し、記録より小さいシーケンス、
+または同じシーケンスで内容が異なる同期には `409 Conflict` を返します。拒否した同期は
+設定もセッションも適用しないため、傍受した古い同期を再送してスタンバイを巻き戻すことは
+できません。全体同期のように、適用済みの設定を同じシーケンスで再送する同期は受理します。
+
+- 両ノードはシーケンスとハッシュを `/var/lib/arca-firewall/ha-sync.json`
+  （`state.json` と同じディレクトリ）に保存するため、デーモン再起動後も同じ判定に
+  なります。`/ha/status` は値を `config_seq` として返します。
+- アクティブノードは、コミット済み設定が記録と異なるときに次のシーケンスを発行します。
+  フェイルオーバー後の新アクティブは、スタンバイとして適用したシーケンスから続けます。
+- アクティブノードがスタンバイより遅れている場合（ピアの最新コミットを受け取らずに
+  引き継いだ、または `ha-sync.json` を失った）、`409` 応答はスタンバイが保持する
+  シーケンスを返します。アクティブノードは `peer holds configuration sequence N` を
+  記録し、その値より大きいシーケンスへ進めて次のハートビートで設定を再送します。
+  リースを保持するノードの設定が優先され、旧アクティブだけが持っていたコミットは
+  そのノード上で置き換えられます。
+- シーケンスを持たない同期（シーケンス導入前のピアが送信）は、ノードがシーケンスを
+  記録していない間だけ受理します。上記のローリング更新手順（スタンバイを先に更新して
+  から切り替え）では同期が継続します。更新済みノードがシーケンスを発行した後に旧版
+  ノードが再びアクティブになると、旧版ノードを更新するか更新済みノードの
+  `ha-sync.json` を削除するまで、更新済みノードはその同期を拒否します。
+- シーケンスを意図的にリセットするには、デーモンを停止して `ha-sync.json` を削除し、
+  デーモンを起動します。`ha-sync.json` が破損している場合、HA はファイル名を含む
+  エラーで起動を中止します。
+- セッションのスナップショットと差分にはシーケンスがありません。トークンと TLS で
+  保護します。
 
 ### v0.49.2 の差分適用（Experimental）
 
@@ -184,10 +214,14 @@ HA 設定はノード固有の環境変数で指定し、通常は `/etc/arca-fi
 | `ARCA_HA_ENABLED` | `0` | `1` で HA 有効 |
 | `ARCA_HA_NODE_ID` | `fw` | 一意なノード名（`fw-a`、`fw-b` など） |
 | `ARCA_HA_PREFERRED` | `active` | 起動時の優先ロール（`active` / `standby`） |
-| `ARCA_HA_LISTEN` | `:9443` | ピア同期サーバの待ち受けアドレス |
-| `ARCA_HA_PEER` | 空 | ピアのベース URL（例: `http://192.0.2.2:9443`） |
-| `ARCA_HA_WITNESS` | 空 | Witness ベース URL のカンマ区切り（例: `http://192.0.2.100:9500,http://192.0.2.101:9500,http://192.0.2.102:9500`。単一 URL も有効） |
-| `ARCA_HA_TOKEN` | 空 | 同期・Witness 共通の Bearer トークン |
+| `ARCA_HA_LISTEN` | `:9443` | ピア同期サーバの待ち受けアドレス。HA リンク上の自ノードのアドレスを指定します（例: `192.0.2.1:9443`） |
+| `ARCA_HA_PEER` | 空 | ピアのベース URL（例: `https://192.0.2.2:9443`） |
+| `ARCA_HA_WITNESS` | 空 | Witness ベース URL のカンマ区切り（例: `https://192.0.2.100:9500,https://192.0.2.101:9500,https://192.0.2.102:9500`。単一 URL も有効） |
+| `ARCA_HA_TOKEN` | 空 | 同期・Witness 共通の Bearer トークン。必須: 空または例示値のままでは HA は起動しません |
+| `ARCA_HA_TLS_CERT` | 空 | ピア同期サーバ（HTTPS）の PEM 証明書 |
+| `ARCA_HA_TLS_KEY` | 空 | `ARCA_HA_TLS_CERT` の PEM 秘密鍵 |
+| `ARCA_HA_TLS_CA` | 空 | `https://` のピア／Witness URL を検証する PEM の CA バンドル、またはピン留めするサーバ証明書（空の場合はシステムのルート証明書） |
+| `ARCA_HA_INSECURE_PLAINTEXT` | `0` | `1` でループバック以外の TLS なしの待ち受け・URL を許可します。安全ではありません。ラボ専用 |
 | `ARCA_HA_IFACES_CONF` | `/etc/arca-firewall/vpp-ifaces.conf` | 昇格・降格で制御するインターフェース定義 |
 | `ARCA_HA_HEARTBEAT_MS` | `1000` | ピア同期間隔 |
 | `ARCA_HA_STANDBY_TIMEOUT_MS` | `3000` | ピア同期が途絶えてから取得を試みるまでの時間 |
@@ -205,15 +239,92 @@ HA モードでは `arca-firewall-vpp-ifaces.service` は設定済み VPP ホス
 インターフェースをアドレスなし・ダウン状態で作成し、昇格・降格は HA マネージャが
 行います。
 
+## 認証と TLS
+
+### トークン
+
+ピア同期（`/ha/sync`、`/ha/status`）と Witness のリース操作はすべて
+`Authorization: Bearer <トークン>` を必要とし、それ以外には `401` を返します。
+トークンは定数時間で比較します。ペアで 1 つの秘密値を使い、両ノードの
+`ARCA_HA_TOKEN` と全 Witness の `ARCA_WITNESS_TOKEN` に設定します。
+
+```sh
+openssl rand -hex 32
+sudo chmod 600 /etc/arca-firewall/ha.env
+```
+
+`ARCA_HA_ENABLED=1` のとき、トークンが空、または例示値
+`replace-with-a-shared-secret` のままではデーモンは起動しません。該当する設定名を
+含む `start HA: ...` を記録して終了し、ノードはフェンスされたままです（プラグイン
+リース失効、データインターフェースダウン）。以下の TLS の検査も同じ扱いです。
+
+### TLS
+
+- `ARCA_HA_TLS_CERT` と `ARCA_HA_TLS_KEY` を設定すると、ピア同期サーバは HTTPS
+  のみで待ち受けます（TLS 1.2 以上）。
+- `ARCA_HA_TLS_CA` は `https://` のピア／Witness URL の証明書を検証します。発行元の
+  CA 証明書、またはサーバ証明書そのもの（ピン留め）を格納します。未設定の場合は
+  システムのルート証明書を使います。
+- サーバ証明書には、URL に書くアドレスまたは名前を Subject Alternative Name として
+  含める必要があります。
+- クライアント証明書は使いません。呼び出し元の認証はトークンで行います。
+- 証明書はデーモンまたは Witness の起動時に読み込みます。差し替えた後は再起動して
+  ください。
+
+通信が暗号化されずにホスト外へ出る設定では HA は起動しません。対象は、証明書なしで
+ループバック以外のアドレスで待ち受ける場合と、ループバック以外のホストを指す
+`http://` のピア／Witness URL です。既定の待ち受け `:9443` はループバックではない
+ため、2 ノード構成には TLS 用ファイルが必要です。ローカルのトンネル経由など、
+ループバックアドレス上の HTTP には TLS は不要です。
+
+`ARCA_HA_INSECURE_PLAINTEXT=1` はこの検査を解除します。デーモンは起動時に暗号化
+されないエンドポイントごとに `WARNING` 行を記録し、トークンと設定全体（設定に含まれる
+秘密情報を含む）が平文でネットワークを流れます。ラボ、全ホストを信頼できるリンク、
+または HTTP のみに対応した版から両ノードを移行する間に限って使用してください。
+
+HTTP と HTTPS の切り替えは両側をそろえて行う変更です。ノードの待ち受けとピア側の
+`ARCA_HA_PEER`、Witness とそれを指す URL を同時に切り替えます。両ノードの方式が
+そろうまで同期は中断し、Witness のクォーラムに到達できないノードは転送を停止します。
+メンテナンス時間内に実施してください。
+
+ペアと Witness で共用するプライベート CA の作成例:
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -days 825 -subj "/CN=arca-ha-ca" -keyout ha-ca.key -out ha-ca.pem
+# 各ノード・各 Witness について、それぞれのアドレスで繰り返します。
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -subj "/CN=fw-a" -keyout ha-key.pem -out fw-a.csr
+printf 'subjectAltName=IP:192.0.2.1\n' > fw-a.ext
+openssl x509 -req -in fw-a.csr -CA ha-ca.pem -CAkey ha-ca.key -CAcreateserial \
+  -days 825 -extfile fw-a.ext -out ha-cert.pem
+```
+
+各ホストの `/etc/arca-firewall/` に `ha-cert.pem`、`ha-key.pem`（モード 600）、
+`ha-ca.pem` を配置し、`ha-ca.key` はオフラインで保管します。`fw-a` の `ha.env`:
+
+```
+ARCA_HA_ENABLED=1
+ARCA_HA_NODE_ID=fw-a
+ARCA_HA_PREFERRED=active
+ARCA_HA_TOKEN=<openssl rand -hex 32 の出力>
+ARCA_HA_LISTEN=192.0.2.1:9443
+ARCA_HA_PEER=https://192.0.2.2:9443
+ARCA_HA_WITNESS=https://192.0.2.100:9500,https://192.0.2.101:9500,https://192.0.2.102:9500
+ARCA_HA_TLS_CERT=/etc/arca-firewall/ha-cert.pem
+ARCA_HA_TLS_KEY=/etc/arca-firewall/ha-key.pem
+ARCA_HA_TLS_CA=/etc/arca-firewall/ha-ca.pem
+```
+
 ## Witness サービス
 
 両ファイアウォールノードから到達可能な第三者ホストや管理ネットワーク上で
 `arcafw-witness` を 1 台以上実行します。クォーラム冗長化には奇数台（例: 3 台）の
 独立した Witness を配置し、両ノードの `ARCA_HA_WITNESS` に全ベース URL を列挙します。
 パッケージは `/usr/bin/arcafw-witness` と任意の `arcafw-witness.service` ユニットを
-導入します。各 Witness の `/etc/arca-firewall/witness.env`
-（`ARCA_WITNESS_TOKEN=...`、例は
-`/usr/share/doc/arca-firewall/witness.env.example`）に同じ共通トークンを設定します。
+導入します。各 Witness の `/etc/arca-firewall/witness.env`（例は
+`/usr/share/doc/arca-firewall/witness.env.example`）に、共通トークン、ノードから
+到達できる待ち受けアドレス、TLS 用ファイルを設定します。
 
 ```sh
 sudo cp /usr/share/doc/arca-firewall/witness.env.example /etc/arca-firewall/witness.env
@@ -221,17 +332,35 @@ sudoedit /etc/arca-firewall/witness.env
 sudo systemctl enable --now arcafw-witness
 ```
 
+| フラグ | 環境変数 | 既定値 | 意味 |
+| --- | --- | --- | --- |
+| `--listen` | `ARCA_WITNESS_LISTEN` | `127.0.0.1:9500` | 待ち受けアドレス。ノードから到達できるアドレスを指定します |
+| `--token` | `ARCA_WITNESS_TOKEN` | なし | 共通 Bearer トークン（`ARCA_HA_TOKEN` と同じ値）。必須 |
+| `--ttl` | なし | `5s` | TTL を指定しない要求に与えるリース TTL。要求はこの値の 6 倍を上限とします |
+| `--tls-cert`、`--tls-key` | `ARCA_WITNESS_TLS_CERT`、`ARCA_WITNESS_TLS_KEY` | 空 | PEM 証明書と秘密鍵。設定すると HTTPS のみで待ち受けます |
+| `--insecure-plaintext` | `ARCA_WITNESS_INSECURE_PLAINTEXT=1` | 無効 | ループバック以外のアドレスでの TLS なしの待ち受けを許可します。安全ではありません。ラボ専用 |
+
+トークンが未設定または例示値のまま、あるいは待ち受けアドレスがループバック以外で
+TLS も `--insecure-plaintext` も設定されていない場合、Witness は終了ステータス 2 で
+起動を中止し、systemd は再起動しません。そのためパッケージのユニットは
+`witness.env` でトークンを設定するまで起動せず、`ARCA_WITNESS_LISTEN` を設定する
+までは `127.0.0.1:9500` のみで待ち受けます。`--insecure-plaintext` 使用時は起動時に
+`WARNING` 行を記録します。
+
 Witness のエンドポイント:
 
 - `POST /lease/acquire`（`{"node":"fw-a","ttl_seconds":5}`）
 - `POST /lease/renew`
 - `POST /lease/release`
-- `POST /lease/status`
-- `GET /healthz`
+- `GET /lease/status`（`POST` も受理）
+- `GET /healthz`（トークン不要）
 
-トークン設定時は `Authorization: Bearer <ARCA_HA_TOKEN>` が必要です。Witness は
-平文 HTTP のため、隔離された管理ネットワークまたは TLS 終端プロキシの背後に
-配置してください。
+リース操作には `Authorization: Bearer <トークン>` が必要です。取得・更新・解放は
+4 KiB 以下の JSON ボディを受け取ります。`ttl_seconds` が `0` または未指定の場合は `--ttl` を使います。それより
+大きい要求は `--ttl` の 6 倍（既定では 30 秒）まで認めます。応答の
+`expires_unix_ms` が実際に与えた期限を示し、ノードはそれに従います。負の値または
+86400 を超える値には `400` を返します。`ARCA_HA_LEASE_TTL_SECONDS` は上限以下に
+設定してください。
 
 ## 運用
 
@@ -246,6 +375,10 @@ Witness のエンドポイント:
 - デーモンのクラッシュは systemd（`Restart=on-failure`）で再起動されます。Witness
   リースの失効前に復旧すればフェイルオーバーせずリーダーを再取得することがあります。
   計画フェイルオーバーの試験には `systemctl stop arca-firewalld` を使用します。
+- HA 設定が拒否された場合（トークン、TLS、読み込めない証明書や `ha-sync.json`）、
+  `journalctl -u arca-firewalld` に `start HA: ...` が記録され、デーモンはノードを
+  フェンスしたまま終了します。systemd は起動を再試行します。`ha.env` を修正して
+  デーモンを再起動してください。
 
 ## 検証結果（v0.7）
 
@@ -309,3 +442,9 @@ v0.41 の検証レポートでは、アクティブのデーモン／VPP 障害�
 - 経路監視はホストの `ping` コマンドを使用するため、デーモン実行ユーザーが実行できる
   必要があります。監視失敗時は設計上アクティブノードを降格します。
 - `commit confirmed` の確定待ち中は、確定済み設定のみを同期します。
+- 再送防止の対象は設定のみです。セッションのスナップショットと差分にはシーケンスが
+  ありません。
+- トークンと TLS 用ファイルは起動時に読み込みます。更新にはデーモンまたは Witness の
+  再起動が必要で、トークンは両ノードと全 Witness で同時に変更する必要があります。
+- ノードは Witness が与えたリース期限を自ノードの時計と比較します。ノードと Witness
+  の時刻を同期してください。

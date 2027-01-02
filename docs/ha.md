@@ -120,8 +120,9 @@ firewall nodes still reach the remaining two. Do not lose more than
 
 ## Configuration and session synchronization
 
-- The active node sends a JSON payload (`/ha/sync`, bearer token) to the peer
-  on each heartbeat (default 1s). Configuration is sent only when it changes
+- The active node sends a JSON payload (`/ha/sync`, authenticated with the
+  shared token, see [Authentication and TLS](#authentication-and-tls)) to the
+  peer on each heartbeat (default 1s). Configuration is sent only when it changes
   (or on a full sync). Sessions are synchronized incrementally:
   - Initial sync, periodic full sync (`ARCA_HA_FULL_SYNC_SECONDS`, default 30s)
     and recovery after a peer sync failure send a full session snapshot
@@ -142,6 +143,42 @@ firewall nodes still reach the remaining two. Do not lose more than
   `sync sessions <file>`). Old snapshots without VRF IDs remain accepted.
 - A session that was established through the active node remains usable after
   failover to the standby node.
+
+### Configuration sequence
+
+Every configuration the active node sends carries a sequence number
+(`config_seq`). The standby records the sequence and a hash of the
+configuration it applied, and answers `409 Conflict` to a sync whose sequence
+is lower than the recorded one, or equal to it with a different configuration.
+A rejected sync applies neither its configuration nor its sessions, so a
+captured older sync cannot be replayed to roll the standby back. Repeating the
+applied configuration under the same sequence, as every full sync does, is
+accepted.
+
+- Both nodes store the sequence and hash in
+  `/var/lib/arca-firewall/ha-sync.json` (next to `state.json`), so the rule
+  holds across daemon restarts. `/ha/status` reports the value as `config_seq`.
+- The active node issues the next sequence whenever its committed configuration
+  differs from the recorded one. After a failover the new active node continues
+  from the sequence it applied as standby.
+- When the active node is behind the standby (it took over without the peer's
+  latest commits, or its `ha-sync.json` was lost), the `409` reply reports the
+  sequence the standby holds. The active node logs
+  `peer holds configuration sequence N`, moves above that sequence and sends
+  its configuration again on the next heartbeat. The lease holder's
+  configuration wins: commits that only the previous active node had are
+  replaced on that node.
+- A sync without a sequence, sent by a peer that predates sequencing, is
+  accepted only while the node has no recorded sequence. The rolling-upgrade
+  order above (standby first, then switchover) keeps sync working. If the older
+  node becomes active again after the upgraded node has issued a sequence, the
+  upgraded node rejects its syncs until the older node is upgraded or
+  `ha-sync.json` is removed on the upgraded node.
+- To reset the sequence deliberately, stop the daemon, remove `ha-sync.json`
+  and start the daemon. A corrupt `ha-sync.json` stops HA from starting with an
+  error that names the file.
+- Session snapshots and deltas carry no sequence. They are protected by the
+  token and by TLS.
 
 ### Incremental apply in v0.49.2 (Experimental)
 
@@ -196,10 +233,14 @@ HA settings are node-local and read from environment variables, normally from
 | `ARCA_HA_ENABLED` | `0` | `1` enables HA mode |
 | `ARCA_HA_NODE_ID` | `fw` | Unique node name (`fw-a`, `fw-b`, ...) |
 | `ARCA_HA_PREFERRED` | `active` | `active` or `standby` startup preference |
-| `ARCA_HA_LISTEN` | `:9443` | Peer sync listener address |
-| `ARCA_HA_PEER` | empty | Peer base URL, e.g. `http://192.0.2.2:9443` |
-| `ARCA_HA_WITNESS` | empty | Comma-separated witness base URLs, e.g. `http://192.0.2.100:9500,http://192.0.2.101:9500,http://192.0.2.102:9500` (single URL remains valid) |
-| `ARCA_HA_TOKEN` | empty | Shared bearer token for sync and witness |
+| `ARCA_HA_LISTEN` | `:9443` | Peer sync listener address. Set the node's address on the HA link, e.g. `192.0.2.1:9443` |
+| `ARCA_HA_PEER` | empty | Peer base URL, e.g. `https://192.0.2.2:9443` |
+| `ARCA_HA_WITNESS` | empty | Comma-separated witness base URLs, e.g. `https://192.0.2.100:9500,https://192.0.2.101:9500,https://192.0.2.102:9500` (single URL remains valid) |
+| `ARCA_HA_TOKEN` | empty | Shared bearer token for sync and witness. Required: HA does not start while it is empty or an example value |
+| `ARCA_HA_TLS_CERT` | empty | PEM certificate for the peer sync listener (HTTPS) |
+| `ARCA_HA_TLS_KEY` | empty | PEM private key for `ARCA_HA_TLS_CERT` |
+| `ARCA_HA_TLS_CA` | empty | PEM CA bundle or pinned server certificates that verify `https://` peer and witness URLs (system roots when empty) |
+| `ARCA_HA_INSECURE_PLAINTEXT` | `0` | `1` allows a listener or URL without TLS beyond loopback. Insecure; lab use only |
 | `ARCA_HA_IFACES_CONF` | `/etc/arca-firewall/vpp-ifaces.conf` | Interfaces controlled on promote/demote |
 | `ARCA_HA_HEARTBEAT_MS` | `1000` | Peer sync interval |
 | `ARCA_HA_STANDBY_TIMEOUT_MS` | `3000` | Time without peer sync before trying to acquire |
@@ -217,6 +258,87 @@ In HA mode `arca-firewall-vpp-ifaces.service` creates the configured VPP host
 interfaces in the down state without addresses; promotion/demotion is owned by
 the HA manager.
 
+## Authentication and TLS
+
+### Token
+
+Peer sync (`/ha/sync`, `/ha/status`) and every witness lease call require
+`Authorization: Bearer <token>`; anything else is answered with `401`. Tokens
+are compared in constant time. Use one secret for the pair: `ARCA_HA_TOKEN` on
+both nodes and `ARCA_WITNESS_TOKEN` on every witness.
+
+```sh
+openssl rand -hex 32
+sudo chmod 600 /etc/arca-firewall/ha.env
+```
+
+With `ARCA_HA_ENABLED=1` the daemon refuses to start while the token is empty
+or still the example value `replace-with-a-shared-secret`. It logs
+`start HA: ...` naming the setting and exits; the node stays fenced (plugin
+lease expired, data interfaces down). The same applies to the TLS checks below.
+
+### TLS
+
+- `ARCA_HA_TLS_CERT` and `ARCA_HA_TLS_KEY` make the peer sync listener serve
+  HTTPS only (TLS 1.2 or later).
+- `ARCA_HA_TLS_CA` verifies the certificates behind the `https://` peer and
+  witness URLs. It holds either the CA certificate that issued them or the
+  server certificates themselves (pinning). Without it the system roots are
+  used.
+- A server certificate must list the address or name used in the URL as a
+  subject alternative name.
+- Client certificates are not used; the token authenticates the caller.
+- Certificates are read when the daemon or witness starts. Restart it after
+  replacing them.
+
+HA does not start when traffic would leave the host unencrypted: a listener
+that is not on a loopback address without a certificate, or an `http://` peer
+or witness URL to a non-loopback host. The default listener `:9443` is not a
+loopback address, so a two-node pair needs the TLS files. HTTP on loopback
+addresses, for example through a local tunnel, needs no TLS.
+
+`ARCA_HA_INSECURE_PLAINTEXT=1` lifts this check. The daemon then logs a
+`WARNING` line for every unencrypted endpoint at startup, and the token and the
+complete configuration, including any secrets in it, cross the network in
+cleartext. Use it only in a lab, on a link where every host is trusted, or
+while both nodes are being moved from a release that only speaks HTTP.
+
+Changing between HTTP and HTTPS is a coordinated change: a node's listener and
+the peer's `ARCA_HA_PEER` switch together, and a witness and the URLs that
+point at it switch together. Sync is interrupted until both nodes use the same
+transport, and a node that cannot reach a quorum of witnesses stops forwarding.
+Plan it as a maintenance window.
+
+One private CA for the pair and its witnesses:
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -days 825 -subj "/CN=arca-ha-ca" -keyout ha-ca.key -out ha-ca.pem
+# Repeat for each node and witness with its own address.
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -subj "/CN=fw-a" -keyout ha-key.pem -out fw-a.csr
+printf 'subjectAltName=IP:192.0.2.1\n' > fw-a.ext
+openssl x509 -req -in fw-a.csr -CA ha-ca.pem -CAkey ha-ca.key -CAcreateserial \
+  -days 825 -extfile fw-a.ext -out ha-cert.pem
+```
+
+Install `ha-cert.pem`, `ha-key.pem` (mode 600) and `ha-ca.pem` under
+`/etc/arca-firewall/` on each host and keep `ha-ca.key` offline. `ha.env` on
+`fw-a`:
+
+```
+ARCA_HA_ENABLED=1
+ARCA_HA_NODE_ID=fw-a
+ARCA_HA_PREFERRED=active
+ARCA_HA_TOKEN=<output of openssl rand -hex 32>
+ARCA_HA_LISTEN=192.0.2.1:9443
+ARCA_HA_PEER=https://192.0.2.2:9443
+ARCA_HA_WITNESS=https://192.0.2.100:9500,https://192.0.2.101:9500,https://192.0.2.102:9500
+ARCA_HA_TLS_CERT=/etc/arca-firewall/ha-cert.pem
+ARCA_HA_TLS_KEY=/etc/arca-firewall/ha-key.pem
+ARCA_HA_TLS_CA=/etc/arca-firewall/ha-ca.pem
+```
+
 ## Witness service
 
 Run one or more `arcafw-witness` instances on third hosts or management
@@ -224,9 +346,9 @@ networks reachable by both firewall nodes. For quorum redundancy deploy an odd
 number (for example three) of independent witness instances and list all their
 base URLs in `ARCA_HA_WITNESS` on both nodes. The package installs
 `/usr/bin/arcafw-witness` and an optional `arcafw-witness.service` unit.
-Configure the same shared token in each witness's
-`/etc/arca-firewall/witness.env` (`ARCA_WITNESS_TOKEN=...`, see
-`/usr/share/doc/arca-firewall/witness.env.example`).
+Configure each witness in `/etc/arca-firewall/witness.env` (see
+`/usr/share/doc/arca-firewall/witness.env.example`): the shared token, the
+address the nodes reach and the TLS files.
 
 ```sh
 sudo cp /usr/share/doc/arca-firewall/witness.env.example /etc/arca-firewall/witness.env
@@ -234,17 +356,35 @@ sudoedit /etc/arca-firewall/witness.env
 sudo systemctl enable --now arcafw-witness
 ```
 
+| Flag | Environment | Default | Meaning |
+| --- | --- | --- | --- |
+| `--listen` | `ARCA_WITNESS_LISTEN` | `127.0.0.1:9500` | Listen address. Set the address the nodes reach |
+| `--token` | `ARCA_WITNESS_TOKEN` | none | Shared bearer token (same value as `ARCA_HA_TOKEN`). Required |
+| `--ttl` | none | `5s` | Lease TTL for a request that does not ask for one. Requests are capped at six times this value |
+| `--tls-cert`, `--tls-key` | `ARCA_WITNESS_TLS_CERT`, `ARCA_WITNESS_TLS_KEY` | empty | PEM certificate and key; the witness then serves HTTPS only |
+| `--insecure-plaintext` | `ARCA_WITNESS_INSECURE_PLAINTEXT=1` | off | Allows a non-loopback listen address without TLS. Insecure; lab use only |
+
+The witness refuses to start, with exit status 2 and without a systemd restart,
+when the token is missing or still the example value, or when the listen
+address is not a loopback address and neither TLS nor `--insecure-plaintext` is
+configured. The packaged unit therefore stays down until `witness.env` provides
+a token, and listens only on `127.0.0.1:9500` until `ARCA_WITNESS_LISTEN` is
+set. With `--insecure-plaintext` it logs a `WARNING` line at startup.
+
 The witness exposes:
 
 - `POST /lease/acquire` (`{"node":"fw-a","ttl_seconds":5}`)
 - `POST /lease/renew`
 - `POST /lease/release`
-- `POST /lease/status`
-- `GET /healthz`
+- `GET /lease/status` (`POST` is also accepted)
+- `GET /healthz` (no token required)
 
-Requests require `Authorization: Bearer <ARCA_HA_TOKEN>` when a token is
-configured. The witness uses plain HTTP; deploy it on an isolated management
-network or behind a TLS-terminating proxy.
+Lease calls require `Authorization: Bearer <token>`; acquire, renew and release
+take a JSON body of at most 4 KiB. `ttl_seconds` of `0` or absent selects
+`--ttl`. A larger request is granted, up to six times `--ttl` (30 s with the
+default); the reply's `expires_unix_ms` carries the granted expiry and the node
+follows it. A negative value or one above 86400 is answered with `400`. Keep
+`ARCA_HA_LEASE_TTL_SECONDS` at or below the cap.
 
 ## Operations
 
@@ -259,6 +399,10 @@ network or behind a TLS-terminating proxy.
 - A daemon crash restarts through systemd (`Restart=on-failure`); if the node
   recovers before its witness lease expires it may reclaim leadership without a
   failover. Use `systemctl stop arca-firewalld` to test a planned failover.
+- When HA settings are refused (token, TLS, unreadable certificate or
+  `ha-sync.json`), `journalctl -u arca-firewalld` shows `start HA: ...` and the
+  daemon exits with the node fenced; systemd retries the start. Correct
+  `ha.env` and restart the daemon.
 
 ## Verification (v0.7)
 
@@ -333,3 +477,10 @@ with the expected behavior and test/guide evidence. See
   be able to execute it; probe failures demote the active node by design.
 - During a pending `commit confirmed`, only the committed configuration is
   synchronized.
+- Replay protection covers configuration only; session snapshots and deltas
+  carry no sequence.
+- The token and the TLS files are read at start. Rotating them requires a
+  restart of the daemon or witness, and the token must change on both nodes and
+  all witnesses together.
+- A node compares the lease expiry granted by a witness with its own clock.
+  Keep nodes and witnesses time-synchronized.
