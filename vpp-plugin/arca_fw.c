@@ -1070,8 +1070,12 @@ parse_cidr (const char *s, arca_cidr_t *out)
   char *slash = strchr (buf, '/');
   int prefix = -1;
   if (slash) {
+    char *end = NULL;
     *slash = 0;
-    prefix = atoi (slash + 1);
+    long v = strtol (slash + 1, &end, 10);
+    if (end == slash + 1 || *end != 0 || v < 0 || v > 128)
+      return -1;
+    prefix = (int) v;
   }
   memset (out, 0, sizeof (*out));
   if (strchr (buf, ':')) {
