@@ -35,14 +35,15 @@ type VPPDataPlane struct {
 	ConfigPath           string
 	FailClosedConfigPath string
 	// Runner is replaceable in tests. If nil, commands are executed directly.
-	Runner         func(name string, args ...string) ([]byte, error)
-	ipsecDirty     bool
-	routedPrefixes map[string]map[string]routePath
-	appliedConfig  config.Config
-	policyRoutes   []routing.PolicyRoute
-	hasApplied     bool
-	nat64Applied   bool
-	npt66Applied   bool
+	Runner             func(name string, args ...string) ([]byte, error)
+	ipsecDirty         bool
+	routedPrefixes     map[string]map[string]routePath
+	appliedConfig      config.Config
+	policyRoutes       []routing.PolicyRoute
+	policyRoutesSynced bool
+	hasApplied         bool
+	nat64Applied       bool
+	npt66Applied       bool
 }
 
 // NewVPPDataPlane returns the production VPP + Linux management data plane.
@@ -188,6 +189,7 @@ func (d *VPPDataPlane) Apply(cfg, previous config.Config) error {
 		return err
 	}
 	d.appliedConfig = cfg.Clone()
+	d.policyRoutesSynced = false
 	d.hasApplied = true
 	d.ipsecDirty = false
 	return nil
@@ -197,6 +199,7 @@ func (d *VPPDataPlane) Apply(cfg, previous config.Config) error {
 // policy-based routes selected from current WAN health. Sessions remain pinned
 // to the table stored when they were created.
 func (d *VPPDataPlane) SyncPolicyRoutes(routes []routing.PolicyRoute) error {
+	d.policyRoutesSynced = true
 	d.policyRoutes = append([]routing.PolicyRoute(nil), routes...)
 	if !d.hasApplied {
 		return nil

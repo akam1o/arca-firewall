@@ -82,6 +82,12 @@ type fakeIfaces struct {
 	demotes  int
 }
 
+func (f *fakeIfaces) isUp() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.up
+}
+
 func (f *fakeIfaces) Promote() error {
 	f.mu.Lock()
 	f.up = true
@@ -191,7 +197,7 @@ func TestManagerPromotesAndDemotesOnLeaseFailure(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		_, _, active := m.Status()
-		if active && dp.Lease() == 2 && ifaces.up {
+		if active && dp.Lease() == 2 && ifaces.isUp() {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -199,15 +205,15 @@ func TestManagerPromotesAndDemotesOnLeaseFailure(t *testing.T) {
 	if _, _, active := m.Status(); !active {
 		t.Fatal("manager did not become active")
 	}
-	if dp.Lease() != 2 || !ifaces.up {
-		t.Fatalf("promotion state: lease=%d ifaces.up=%v", dp.Lease(), ifaces.up)
+	if dp.Lease() != 2 || !ifaces.isUp() {
+		t.Fatalf("promotion state: lease=%d ifaces.up=%v", dp.Lease(), ifaces.isUp())
 	}
 	w.mu.Lock()
 	w.deny = true
 	w.mu.Unlock()
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, _, active := m.Status(); !active {
+		if _, _, active := m.Status(); !active && dp.Lease() == 0 && !ifaces.isUp() {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -215,8 +221,8 @@ func TestManagerPromotesAndDemotesOnLeaseFailure(t *testing.T) {
 	if _, _, active := m.Status(); active {
 		t.Fatal("manager did not demote after lease failure")
 	}
-	if dp.Lease() != 0 || ifaces.up {
-		t.Fatalf("demotion state: lease=%d ifaces.up=%v", dp.Lease(), ifaces.up)
+	if dp.Lease() != 0 || ifaces.isUp() {
+		t.Fatalf("demotion state: lease=%d ifaces.up=%v", dp.Lease(), ifaces.isUp())
 	}
 }
 
@@ -397,8 +403,8 @@ func TestManagerPathMonitorDemotesAndMeasuresInterruption(t *testing.T) {
 	if _, _, active := m.Status(); active {
 		t.Fatal("active node did not demote after path failures")
 	}
-	if dp.Lease() != 0 || ifaces.up {
-		t.Fatalf("demotion state: lease=%d ifaces.up=%v", dp.Lease(), ifaces.up)
+	if dp.Lease() != 0 || ifaces.isUp() {
+		t.Fatalf("demotion state: lease=%d ifaces.up=%v", dp.Lease(), ifaces.isUp())
 	}
 	status, _, _ := m.Status()
 	if !strings.Contains(status, "HA path monitor: unhealthy") {
@@ -451,7 +457,7 @@ func TestManagerQuorumWitnessTolerance(t *testing.T) {
 	}
 	if !waitFor(func() bool {
 		_, _, active := m.Status()
-		return active && dp.Lease() == 2 && ifaces.up
+		return active && dp.Lease() == 2 && ifaces.isUp()
 	}, 2*time.Second) {
 		t.Fatal("manager did not become active with 3 witnesses")
 	}
@@ -470,8 +476,8 @@ func TestManagerQuorumWitnessTolerance(t *testing.T) {
 		st, _, active := m.Status()
 		t.Fatalf("manager did not retain quorum with 2/3 witnesses: active=%v\n%s", active, st)
 	}
-	if _, _, active := m.Status(); !active || dp.Lease() != 2 || !ifaces.up {
-		t.Fatalf("lost forwarding with one witness down: active=%v lease=%d ifaces=%v", active, dp.Lease(), ifaces.up)
+	if _, _, active := m.Status(); !active || dp.Lease() != 2 || !ifaces.isUp() {
+		t.Fatalf("lost forwarding with one witness down: active=%v lease=%d ifaces=%v", active, dp.Lease(), ifaces.isUp())
 	}
 	// Losing a second witness drops below quorum and demotes fail-closed.
 	w2.mu.Lock()
@@ -479,12 +485,12 @@ func TestManagerQuorumWitnessTolerance(t *testing.T) {
 	w2.mu.Unlock()
 	if !waitFor(func() bool {
 		_, _, active := m.Status()
-		return !active
+		return !active && dp.Lease() == 0 && !ifaces.isUp()
 	}, 4*time.Second) {
 		t.Fatal("manager did not demote after losing quorum")
 	}
-	if dp.Lease() != 0 || ifaces.up {
-		t.Fatalf("quorum loss did not stop forwarding: lease=%d ifaces.up=%v", dp.Lease(), ifaces.up)
+	if dp.Lease() != 0 || ifaces.isUp() {
+		t.Fatalf("quorum loss did not stop forwarding: lease=%d ifaces.up=%v", dp.Lease(), ifaces.isUp())
 	}
 }
 
@@ -609,7 +615,7 @@ func TestManagerMaintenanceModeDemotesAndBlocksPromotion(t *testing.T) {
 		w.mu.Lock()
 		holder := w.holder
 		w.mu.Unlock()
-		return !active && dp.Lease() == 0 && !ifaces.up && holder == ""
+		return !active && dp.Lease() == 0 && !ifaces.isUp() && holder == ""
 	}, 2*time.Second) {
 		t.Fatal("active node did not demote in maintenance mode")
 	}

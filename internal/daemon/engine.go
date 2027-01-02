@@ -470,6 +470,10 @@ func (e *Engine) load() error {
 }
 
 func (e *Engine) persistLocked() error {
+	return e.persistFilesLocked(true)
+}
+
+func (e *Engine) persistFilesLocked(writeConfig bool) error {
 	feedCopy := make(map[string]*ThreatFeedState, len(e.ThreatFeeds))
 	for k, v := range e.ThreatFeeds {
 		if v == nil {
@@ -509,6 +513,9 @@ func (e *Engine) persistLocked() error {
 	}
 	if err := os.Rename(tmp, e.StatePath); err != nil {
 		return err
+	}
+	if !writeConfig {
+		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(e.ConfigPath), 0755); err != nil {
 		return err
@@ -1684,6 +1691,14 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	action := tokens[0]
+	reconcile := action == "request" && len(tokens) >= 3 && strings.HasPrefix("system", tokens[1]) && strings.HasPrefix("reconcile", tokens[2])
+	if reconcile {
+		defer func() {
+			if err := e.persistFilesLocked(false); err != nil {
+				retErr = fmt.Errorf("reconcile result %q (%v); audit persistence failed: %w", out, retErr, err)
+			}
+		}()
+	}
 	audit := false
 	switch action {
 	case "configure", "set", "delete", "activate", "deactivate", "insert", "rename", "commit", "rollback", "capture", "support-bundle", "request":
@@ -1698,6 +1713,9 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 			return
 		}
 		detail := redactSecrets(line)
+		if reconcile && out != "" {
+			detail += ": " + out
+		}
 		if retErr != nil {
 			if detail != "" {
 				detail += ": " + retErr.Error()
@@ -1843,6 +1861,9 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 	case "backup":
 		return e.backupLocked()
 	case "request":
+		if reconcile {
+			return e.reconcileLocked(tokens, author)
+		}
 		return e.requestCommandLocked(tokens)
 	case "capture":
 		return e.captureLocked(tokens[1:])
@@ -2177,14 +2198,20 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		}
 	}
 	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] != "|" {
-		if tokens[2] == "c" {
+		if tokens[2] == "c" || tokens[2] == "co" {
 			tokens[2] = "commit"
 		} // preserve the existing abbreviation
-		sub, err := resolveToken(tokens[2], "status", "events", "telemetry", "commit", "audit", "dhcp", "router-advertisement", "capabilities")
+		sub, err := resolveToken(tokens[2], "status", "events", "telemetry", "commit", "audit", "dhcp", "router-advertisement", "capabilities", "configuration-drift")
 		if err != nil {
 			return "", fmt.Errorf("unknown show system command: %v", err)
 		}
 		tokens[2] = sub
+	}
+	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] == "configuration-drift" {
+		if len(tokens) != 3 {
+			return "", fmt.Errorf("usage: show system configuration-drift")
+		}
+		return e.driftPreviewLocked()
 	}
 	if len(tokens) >= 3 && tokens[1] == "system" && tokens[2] == "capabilities" {
 		if len(tokens) != 3 {
@@ -3746,6 +3773,8 @@ const helpText = `Commands:
   commit comment <text>             commit with a history comment
   rollback [0|N|rescue] | rollback load N  discard candidate changes or load revision N/rescue as candidate
   request system configuration rescue save  save committed configuration as rescue
+  request system reconcile [confirm <digest>]  preview or repair reviewed drift
+  show system configuration-drift  compare active intent with managed backends
   show | compare rollback <N>       diff candidate against revision N (0=committed, 1=previous)
   show system commit                list configuration revisions
   show system capabilities          check local feature dependencies

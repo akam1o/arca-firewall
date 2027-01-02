@@ -164,6 +164,15 @@ if [[ ${VPP_TEST_MANAGEMENT:-0} == 1 ]]; then
   ln -s "$dir/cli.sock" /run/vpp/cli.sock
   if [[ -d /etc/arca-firewall ]]; then mount -t tmpfs tmpfs /etc/arca-firewall; fi
   if [[ -d /var/lib/arca-firewall ]]; then mount -t tmpfs tmpfs /var/lib/arca-firewall; fi
+  if [[ ${VPP_TEST_FRR:-0} == 1 ]]; then
+    mount -t tmpfs tmpfs /var/tmp
+    mount -t tmpfs tmpfs /var/lib
+    install -d -o frr -g frr /var/lib/frr /var/tmp/frr
+    mount -t tmpfs tmpfs /etc/frr
+    mount -t tmpfs tmpfs /var/log/frr
+    echo 'service integrated-vtysh-config' >/etc/frr/vtysh.conf
+    chown -R frr:frr /etc/frr /var/log/frr
+  fi
   python3 "$(dirname "$(realpath "$0")")/management-live.py" "$2"
   exit
 fi

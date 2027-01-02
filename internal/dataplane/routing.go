@@ -29,6 +29,10 @@ func renderFRRForApply(cfg config.Config) string {
 // applyRouting writes the FRR configuration and reloads FRR when the managed
 // config file content changes.
 func (d *VPPDataPlane) applyRouting(cfg, previous config.Config) error {
+	return d.writeRouting(cfg, previous, false)
+}
+
+func (d *VPPDataPlane) writeRouting(cfg, previous config.Config, force bool) error {
 	enabled := routingEnabled(cfg)
 	prevEnabled := routingEnabled(previous)
 	if !enabled && !prevEnabled {
@@ -48,7 +52,7 @@ func (d *VPPDataPlane) applyRouting(cfg, previous config.Config) error {
 		frr.ReloadCommand = config.DefaultFRRReloadCommand
 	}
 	text := renderFRRForApply(cfg)
-	if existing, err := os.ReadFile(frr.ConfigFile); err == nil && string(existing) == text {
+	if existing, err := os.ReadFile(frr.ConfigFile); !force && err == nil && string(existing) == text {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(frr.ConfigFile), 0755); err != nil {

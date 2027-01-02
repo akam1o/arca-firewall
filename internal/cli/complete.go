@@ -248,7 +248,7 @@ func operationalCommands() []Candidate {
 		c("show", "show status and configuration"),
 		c("backup", "export configuration backup"),
 		c("restore", "restore configuration backup"),
-		c("request", "system requests (rescue configuration)"),
+		c("request", "system requests (rescue and reconciliation)"),
 		c("capture", "export a scoped, size-limited PCAP"),
 		c("support-bundle", "export a sanitized support bundle"),
 		c("help", "command help"),
@@ -295,7 +295,10 @@ func completeTokens(tokens []string, mode string, dyn Dynamic) []Candidate {
 			return list(c("system", "system requests"))
 		}
 		if len(tokens) == 2 && tokens[1] == "system" {
-			return list(c("configuration", "configuration requests"))
+			return list(c("configuration", "configuration requests"), c("reconcile", "review configuration drift"))
+		}
+		if len(tokens) == 3 && tokens[1] == "system" && tokens[2] == "reconcile" {
+			return list(c("confirm", "apply a reviewed drift digest"))
 		}
 		if len(tokens) == 3 && tokens[1] == "system" && tokens[2] == "configuration" {
 			return list(c("rescue", "rescue configuration"))
@@ -1053,7 +1056,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		}
 	case "system":
 		if len(args) == 1 {
-			return list(c("status", "daemon status"), c("capabilities", "local feature dependencies"), c("events", "recent events"), c("telemetry", "IPFIX/Syslog configuration"), c("commit", "configuration revisions"), c("audit", "audit log"))
+			return list(c("status", "daemon status"), c("capabilities", "local feature dependencies"), c("configuration-drift", "compare managed configuration"), c("events", "recent events"), c("telemetry", "IPFIX/Syslog configuration"), c("commit", "configuration revisions"), c("audit", "audit log"))
 		}
 		if args[len(args)-1] == "|" {
 			return list(c("match", "include matching lines"), c("except", "exclude matching lines"), c("count", "count lines"))

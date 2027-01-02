@@ -33,6 +33,15 @@ func hasCandidate(cands []Candidate, want string) bool {
 	return false
 }
 
+func TestDriftCompletion(t *testing.T) {
+	for line, want := range map[string]string{"show system conf": "configuration-drift", "request system ": "reconcile", "request system reconcile ": "confirm", "request system configuration ": "rescue"} {
+		_, items := Complete(line, nil, "operational", testDynamic())
+		if !hasCandidate(items, want) {
+			t.Fatalf("%s: %v", line, items)
+		}
+	}
+}
+
 func TestSystemCapabilitiesCompletion(t *testing.T) {
 	_, items := Complete("show system ca", nil, "operational", testDynamic())
 	if !hasCandidate(items, "capabilities") {

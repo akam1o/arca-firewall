@@ -86,9 +86,9 @@ def iac():
 
 
 def exercise(stream, restart):
-    def cli(line, content="", operational=False):
+    def cli(line, content="", operational=False, user="admin"):
         req = dict(line=line, mode="operational" if operational or line in ("backup", "configure") else "configure",
-                   author="admin", content=content)
+                   author=user, content=content)
         stream.write(json.dumps(req).encode() + b"\n")
         reply = json.loads(stream.readline())
         if not reply["ok"]:
@@ -154,6 +154,114 @@ set system rbac user admin role admin"""
     cli("commit check")
     cli("exit")
     probe("dependencies", 1)
+    if os.getenv("VPP_TEST_DRIFT") == "1":
+        def report():
+            text = cli("show system configuration-drift", operational=True)
+            print(text, flush=True)
+            if "unknown" in text:
+                raise RuntimeError(text)
+            return text
+
+        def reject(line, reason, user="admin"):
+            try:
+                cli(line, operational=True, user=user)
+            except RuntimeError as exc:
+                if reason in str(exc):
+                    return
+                raise
+            raise RuntimeError("unexpected success: " + line)
+
+        if report().count("in-sync") != 2:
+            raise RuntimeError("initial drift")
+        vpp = ["vppctl", "-s", root / "cli.sock", "arca-fw", "update"]
+        original = Path("/run/arca-firewall/vpp.conf").read_text()
+        changed = original.replace("allow-web permit ", "allow-web deny ")
+        if original == changed:
+            raise RuntimeError("missing permit")
+        path = root / "external.conf"
+        path.write_text("INVALID\n")
+        subprocess.run(vpp + [path], check=False)
+        if report().count("in-sync") != 2:
+            raise RuntimeError("failed update modified active digest")
+        path.write_text(changed)
+        subprocess.run(vpp + [path], check=True)
+        path.unlink()
+        probe("external-deny", 0)
+        preview = report()
+        if "vpp: drift" not in preview:
+            raise RuntimeError(preview)
+        confirm = "request system reconcile confirm "
+        stale = confirm + preview.split()[-1]
+        reject(stale, "permission denied", "viewer")
+        table = subprocess.check_output(["nft", "-s", "list", "table", "inet", "arca_fw_local"], text=True)
+        edited = table.replace('counter drop comment "arca-input-default-drop"',
+                               'counter reject comment "arca-input-default-drop"')
+        if edited == table:
+            raise RuntimeError(table)
+        subprocess.run(["nft", "-f", "-"], input="delete table inet arca_fw_local\n" + edited, text=True, check=True)
+        reject(stale, "stale")
+        preview = report()
+        if "nftables: drift" not in preview or "vpp: drift" not in preview:
+            raise RuntimeError(preview)
+        print(cli(confirm + preview.split()[-1], operational=True), flush=True)
+        if report().count("in-sync") != 2 or rest()["revision"] != before["revision"]:
+            raise RuntimeError("verification failed")
+        probe("reconciled", 1)
+        audit = cli("show system audit limit 30", operational=True)
+        for message in ("permission denied", "stale", "verified in-sync"):
+            if message not in audit:
+                raise RuntimeError(audit)
+        print("PASS: same-count drift, viewer denial, stale review, reconcile, audit", flush=True)
+        if os.getenv("VPP_TEST_FRR") == "1":
+            # Only in a dedicated VM with disposable /etc/frr and /var/log/frr.
+            subprocess.run(["install", "-d", "-o", "frr", "-g", "frr", "/run/frr"], check=True)
+            daemons = ["zebra", "staticd"]
+            if Path("/usr/lib/frr/mgmtd").exists():
+                daemons.insert(0, "mgmtd")
+            for daemon in daemons:
+                subprocess.run(["/usr/lib/frr/" + daemon, "-d"], check=True)
+            for _ in range(50):
+                if Path("/run/frr/staticd.vty").exists():
+                    break
+                time.sleep(.1)
+            subprocess.run(["vtysh", "-c", "show daemons"], check=True)
+            time.sleep(1)
+            cli("configure")
+            cli("set routing frr enabled true")
+            cli("set system hostname " + socket.gethostname())
+            cli("set routing-options static route 203.0.113.0/24 next-hop 192.0.2.2")
+            cli("commit")
+            cli("exit")
+            if report().count("in-sync") != 4:
+                subprocess.run(["/usr/lib/frr/frr-reload.py", "--test", "/etc/frr/frr.conf"], check=True)
+                subprocess.run(["vtysh", "-c", "show running-config"], check=True)
+                for log in Path("/var/log/frr").glob("*reload*"):
+                    print(log.read_text()[-1400:], flush=True)
+                raise RuntimeError("initial FRR mismatch")
+            route = "ip route 203.0.113.0/24 "
+            subprocess.run(["vtysh", "-c", "configure terminal", "-c", "no " + route + "192.0.2.2",
+                            "-c", route + "192.0.2.3"], check=True)
+            preview = report()
+            if "frr-running: drift" not in preview or "frr-file: in-sync" not in preview:
+                raise RuntimeError(preview)
+            print(cli(confirm + preview.split()[-1], operational=True), flush=True)
+            running = subprocess.check_output(["vtysh", "-c", "show running-config"], text=True)
+            if route + "192.0.2.2" not in running or route + "192.0.2.3" in running:
+                raise RuntimeError("wrong next hop")
+            config = Path("/etc/frr/frr.conf")
+            original = config.read_text()
+            config.write_text(original.replace(route + "192.0.2.2", route + "192.0.2.3"))
+            preview = report()
+            if "frr-file: drift" not in preview or "frr-running: in-sync" not in preview:
+                raise RuntimeError(preview)
+            print(cli(confirm + preview.split()[-1], operational=True), flush=True)
+            if config.read_text() != original:
+                raise RuntimeError("FRR file not restored")
+            cli("configure")
+            cli("load override", commands)
+            cli("commit")
+            cli("exit")
+            print("PASS: FRR running next hop restored", flush=True)
     result = subprocess.run([os.environ["VPP_TEST_DAEMON"], "-test.run=^TestManagementMatrix$",
                              "-test.v", "-test.timeout=45s"], timeout=50, text=True, stdout=subprocess.PIPE)
     print(result.stdout, flush=True)

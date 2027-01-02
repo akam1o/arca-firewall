@@ -23,6 +23,7 @@
 #include <arpa/inet.h>
 
 #include <vlib/vlib.h>
+#include <vppinfra/crypto/sha2.h>
 #include <vnet/vnet.h>
 #include <vnet/plugin/plugin.h>
 #include <vnet/interface.h>
@@ -544,6 +545,8 @@ typedef struct {
 } arca_fw_main_t;
 
 static arca_fw_main_t fw_main;
+/* Written and queried only by the main thread. Failed loads retain the old digest. */
+static u8 active_config_digest[32];
 
 static void
 bind_policy_bank (arca_fw_main_t *cfg, arca_policy_bank_t *bank)
@@ -2768,7 +2771,10 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
   char line[8192];
   int lineno = 0;
   int rc = 0;
+  clib_sha2_ctx_t hash;
+  clib_sha2_init (&hash, CLIB_SHA2_256);
   while (fgets (line, sizeof (line), f)) {
+    clib_sha2_update (&hash, (const u8 *) line, strlen (line));
     lineno++;
     char *p = line;
     while (*p == ' ' || *p == '\t')
@@ -3274,6 +3280,10 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
       break;
     }
   }
+  if (ferror (f)) {
+    snprintf (err, err_len, "configuration read failed");
+    rc = -1;
+  }
   fclose (f);
   if (rc == 0)
     rule_index_build (next);
@@ -3409,6 +3419,8 @@ load_config_file (const char *path, char *err, int err_len, int incremental)
   prune_sessions_for_config (dirty, !incremental);
   clib_spinlock_unlock (&fw_main.lock);
 finish_reload:
+  if (!rc)
+    clib_sha2_final (&hash, active_config_digest);
 #ifdef ARCA_FW_RELOAD_TRACE
   finished = reload_trace_ns ();
 #endif
@@ -6292,6 +6304,10 @@ arca_fw_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 static clib_error_t *
 arca_fw_show_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 {
+  if (unformat (input, "config-digest")) {
+    vlib_cli_output (vm, "%U", format_hex_bytes, active_config_digest, 32);
+    return 0;
+  }
   if (unformat (input, "sessions")) {
     show_sessions (vm);
     return 0;
@@ -6380,12 +6396,12 @@ arca_fw_show_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *
     show_events (vm, 0);
     return 0;
   }
-  return clib_error_return (0, "usage: arca-fw show rules|sessions|qos|blocks|inspection|datapath|inline|flow-blocks|events");
+  return clib_error_return (0, "usage: arca-fw show config-digest|rules|sessions|qos|blocks|inspection|datapath|inline|flow-blocks|events");
 }
 
 VLIB_CLI_COMMAND (arca_fw_show_command, static) = {
   .path = "arca-fw show",
-  .short_help = "arca-fw show rules|sessions|qos|blocks|inspection|datapath|inline|flow-blocks|events",
+  .short_help = "arca-fw show config-digest|rules|sessions|qos|blocks|inspection|datapath|inline|flow-blocks|events",
   .function = arca_fw_show_cli,
 };
 
