@@ -1,96 +1,155 @@
-# 機能対応表（v0.49.1）
+# 機能対応表
 
 [English](feature-matrix.md) | 日本語
 
-v0.49.8 配布候補：[データプレーン診断](dataplane-health.ja.md)を実装。L3/L4 の結果は候補の検証報告書の `alarms-debian12` と `alarms-debian13` を参照。物理 NIC 性能は対象外です。
+arca-firewall のサポート範囲は、この文書を唯一の基準とします。各機能の設定方法は機能別ガイドに、どこまで検証できているか、何が足りないかはこの文書にまとめています。
 
-v0.49.6 配布候補：[差分検知・復旧](configuration-drift.ja.md) は Debian 12/13 で L3/L4 合格。[装置の機能診断](capabilities.ja.md) の zebra・staticd を実プロセスで確認。その他の FRR 個別デーモン検出は L2（Experimental）。
+## 対応環境
 
-本書は `v0.49.1` 時点の機能ごとのサポート区分、検証環境、単体・実通信・HA 試験の結果、既知の制約を記録する。現行候補の検証結果と過去のバージョンで測定した記録は明確に分離している。
+| 項目 | 対応範囲 |
+| --- | --- |
+| OS | Debian 12（bookworm）、Debian 13（trixie）、amd64 |
+| データプレーン | FD.io VPP 26.10（`vpp (>= 26.10), vpp (<< 26.11)`） |
+| インターフェース | 仮想マシン上の AF_PACKET v2 ホストインターフェース |
+| パッケージ | `arca-firewall_<version>-1.debian<12\|13>_amd64.deb` |
+
+物理 NIC、DPDK ドライバー、上記以外のディストリビューションやアーキテクチャでは試験していません。
 
 ## サポート区分
 
-- **候補（実通信再検証待ち）:** 実装と L0～L2 の自動試験、および過去バージョンでの Debian／VPP ラボ検証がある機能。v0.49.2 の Debian 12/13 配布候補による実通信・HA 試験に合格すれば v1.0 安定版の対象とするが、現時点では安定版としない。
-- **Experimental:** v0.49.1 に同梱しているが、配布候補での必須 L3／L4 実通信証拠が `NOT_RUN` または `SKIP` である機能（IPS 保持パケットの VPP C ノード再投入など未実装箇所が残る機能を含む）。必須試験に合格するまで安定版のサポート範囲から外す。
-- **予定／未対応:** v0.49.1 には未実装の機能（v1.1 以降の計画、または対象外）。
+- **Stable**: リリース判定試験が、Debian 12 と Debian 13 の両方で実通信または実プロセスを使ってその機能を確かめており、当該リリースですべて合格している機能です。対象になるのは「証拠」列に書いた動作だけで、「既知の不足」に挙げた点は含みません。
+- **Experimental**: 同梱していて設定もできますが、リリース判定試験の対象になっていない機能です。マイナーリリースで仕様を変えたり削除したりすることがあり、不具合があってもリリースは止めません。表には到達済みの最高検証区分と不足している点を示します。
+- **未対応**: 実装していない機能、または設定は受け付けても動作に反映しない機能です。
 
-## 検証区分（L0～L6）
+## 検証区分
 
 | 区分 | 内容 |
 | --- | --- |
-| L0 | ソース確認、スキーマ／フック存在確認、静的構文チェック |
-| L1 | 単体試験（`go test ./...`、`go vet`、Terraform 単体試験、`py_compile`） |
-| L2 | モデル、偽データプレーン、モック RPC、擬似ワーカー／HA 試験 |
-| L3 | 実プロセス結合（実 VPP 26.10 デーモン／ソケット、FRR、Suricata、Witness プロセス） |
-| L4 | Debian 12/13 配布候補での VPP 実通信転送試験 |
-| L5 | 物理 NIC での実機検証 |
-| L6 | 168 時間（7 日間）連続負荷試験（v1.0 公開後の予定。v1.0 リリース条件には含めない） |
+| L0 | ソース確認 |
+| L1 | 単体試験 |
+| L2 | モデル、偽データプレーン、モックによる試験 |
+| L3 | 実プロセスと実ソケット（VPP 26.10、デーモン、Witness） |
+| L4 | VPP が転送する実通信 |
+| L5 | 物理 NIC |
+| L6 | 168 時間の連続負荷 |
 
-主要機能で必須とする最低検証区分は次のとおりである。
+L5 と L6 に達した機能はありません。L6 は 1.0 の公開後に実施する予定です。
 
-- GoVPP Binary API 実接続: VPP 26.10 での **L3**（プラグインロード、メッセージ登録、実ソケットと CLI の照合、VPP 再起動後の再接続）。
-- IPS インライン初回パケット配送: IPv4／IPv6 のルーティングおよび透過ブリッジでの **L4**（許可時に単発 UDP と初回 TCP SYN が再送なしで一度だけ届き、拒否時は届かないこと。満杯・期限切れ・リロード時の回収と古い判定の無効化を含む）。
+## リリース判定試験
 
-## 現行候補の機能対応表（v0.49.1）
+リリース判定試験は `scripts/validation_profiles.py` の `release` プロファイルで定義しています。ビルド、単体試験、race 試験、ライセンス確認、SBOM 生成に加えて、次のラボ試験が Debian 12 と Debian 13 の両方で合格しなければなりません。いずれも 4 vCPU の仮想マシンで実行します。実行方法と報告書の形式は[リリース検証](release-validation.ja.md)を参照してください。
 
-`v0.49.1` のローカル検証環境は Go ツールチェーンのみを備えるホストであり、VPP 26.10、`vppctl`、GoVPP モジュール、Suricata、FRR、root 名前空間はない。Debian 12/13 の CI ワークフロー（`.github/workflows/validation.yml`、`release.yml`）は v0.49.0 で実装済みだが、実際の GitHub Actions 実行とキーレス署名はローカルでは `NOT_RUN` である。
+| 試験項目 | 確かめる内容 |
+| --- | --- |
+| `plugin-deb-install-api` | プラグインとパッケージをビルドして導入し、VPP Binary API のソケット経由でプラグインに問い合わせます。 |
+| `routed` | パッケージに含まれるプラグインを読み込んだ専用の VPP（ワーカー 2）を、ネットワーク名前空間内の試験プログラムから操作します。IPv4 と IPv6 の単発 UDP で、許可、既定拒否、アドレス遮断と解除、HA リースによる遮断・更新・期限切れを確かめます。QoS クラスのカウンタも確認し、Binary API の応答をプラグインの CLI 出力と照合します。 |
+| `bridged` | 同じ内容をタグなしのブリッジドメイン経由で確かめます。ブリッジ越しの TCP も試験します。 |
+| `ips` | 試験用の判定アダプターを使い、初回パケットの保持と再開を確かめます。ルーティングと透過ブリッジ、IPv4 と IPv6、単発 UDP と初回 TCP SYN の組み合わせで、許可時は一度だけ届き、拒否時は届かないことを見ます。検査前の IPv4 宛先 NAT も対象です。 |
+| `dhcp` | 試験側が開いた UDP ソケットに対して、Go で書かれた DHCPv4 サーバーとリレーのモデルを動かします。VPP は UDP パケットを転送するだけです。 |
+| `ha` | 1 台の仮想マシンで VPP を 2 つ起動し、Witness を交えてセッション同期と切り替えを確かめます。対象は IPv4 UDP の送信元 NAT セッションで、ワーカーは 0 です。 |
+| `alarms` | セッション数、NAT ポート、IPS 保持バッファの使用率が警告・重大のしきい値を超えたときのアラームと、データプレーンが確定済み設定と食い違った状態の検出を確かめます。 |
+| `freeze` | 導入済みパッケージと systemd サービスを使います。0.48.0 からの更新、`arcafwctl restore`、CLI 照会の負荷、デーモンと VPP の再起動からの復旧、ワーカー 0・1・2 での TCP 通信（200 接続を保持）、切り戻しを確かめます。 |
+| `trex-128000` | 別の仮想マシンから毎秒 128,000 パケットの UDP を送り、ワーカー 4 の構成で 640,000 パケットを損失なく転送できることを確かめます。セッション数は 8,192 で、通信中に 20 回 commit します。 |
 
-| 機能 | サポート区分 | 対象バージョンと検証環境 | 単体・モデル・モック（L0～L2） | 実プロセス・実通信（L3～L4） | HA 試験結果 | 既知の制約と v1.0 前に必要な証拠 |
-| --- | --- | --- | --- | --- | --- | --- |
-| ゾーン別ステートフル検査、ポリシー、アドレス帳、アプリケーション、スケジュール | 候補（実通信再検証待ち） | v0.49.1 ローカル Go ホスト（L0～L2）、過去 v0.26 Debian 12/13 VM | PASS（`internal/config`、`internal/daemon`、`internal/dataplane`） | 現行: ローカル L4 `NOT_RUN`。過去: v0.26 Debian 12/13 短時間 ICMP 負荷 | 単体・モデル同期 PASS、候補 L4 切替は `NOT_RUN` | Debian 12/13 配布候補でルーティング／ブリッジ経路の IPv4／IPv6 許可・拒否 L4 を再試験する（v0.49.2）。 |
-| IPv4 NAT（SNAT、DNAT、静的、プール、Twice、ヘアピン） | 候補（実通信再検証待ち） | v0.49.1 ローカル Go ホスト（L0～L2）、過去 v0.12／v0.26 ラボ | PASS（ルールセット、プール、枯渇、マルチワーカーポート所有モデル） | 現行: ローカル L4 `NOT_RUN` | L1／L2 で NAT 変換情報の同期 PASS、候補 L4 切替は `NOT_RUN` | IPv4 のみ（IPv6 NAT44 は対象外）。Debian 12/13 で変換・ポート枯渇・往復別ワーカーの一意性 L4 を再試験する（v0.49.2）。 |
-| NAT64、DNS64、NPTv6、CGNAT | **Experimental** | v0.49.1 ローカル Go ホスト（L0～L2） | PASS（`internal/config`、`internal/daemon`、`internal/dataplane`） | 現行: L4 `NOT_RUN` | 実 HA 切替未検証 | VPP の NAT64／NPT66 プラグインが必要。安定版化前に Debian 12/13 配布候補での L4 実通信検証が必要。 |
-| インターフェース、VLAN、LACP ボンド（`ae`）、VRF、透過ブリッジ | 候補（一部再検証済み） | v0.49.2 Debian 12/13 ラボ | PASS（`internal/config`、`internal/daemon`、`internal/dataplane`） | [タグなしブリッジと VLAN の UDP・TCP 分離 L4 PASS](vpp-binary-api.ja.md) | 昇格／降格と VPP 再起動復旧は L1／L2 PASS、L4 は `NOT_RUN` | L2 メンバーに NAT は適用しない。LACP・VRF の L4 は未検証。 |
-| ルーティング（静的／ECMP、FRR BGP／OSPF／BFD、マルチ WAN／PBR） | 候補（実通信再検証待ち） | v0.49.1 ローカル Go ホスト（L0～L2）、過去 v0.25／v0.28／v0.34 ラボ | PASS（`internal/routing`、`internal/daemon`） | 現行: ローカル L3／L4 `NOT_RUN`（FRR／VPP なし） | 経路監視降格は L1／L2 PASS、実経路切替は `NOT_RUN` | 動的経路には任意の `frr` パッケージが必要。Debian 12/13 で BGP／OSPF／マルチ WAN 切替 L3／L4 を再試験する（v0.49.2）。 |
-| DoS 対策とセキュリティスクリーン | 候補（実通信再検証待ち） | v0.49.1 ローカル Go ホスト（L0～L2） | PASS（`internal/daemon`、`internal/dataplane`） | 現行: ローカル L4 `NOT_RUN` | 設定は HA 同期対象、候補 L4 は `NOT_RUN` | 実 VPP 通信でゾーン別破棄カウンタと既存セッションのバイパスを確認する（v0.49.2）。 |
-| アクティブ／スタンバイ HA、冗長 Witness、差分同期、仮想 MAC | 候補（実通信再検証待ち） | v0.49.1 ローカル Go ホスト（L0～L2）、過去 v0.18／v0.30／v0.41 ラボ | PASS（`internal/ha` クォーラム、分断、同期、メンテナンス試験） | 現行: ローカル L3／L4 `NOT_RUN` | L1／L2 でスプリットブレイン防止とクォーラム PASS、候補 L4 中断時間は `NOT_RUN` | 管理ポリシーで `tcp/9443` 許可と Witness クォーラムが必要。Debian 12/13 で 2 ノード＋Witness の L4 切替を再試験する（v0.49.2）。 |
-| 拠点間 IPsec と IKEv2 リモートアクセス | 候補（実通信再検証待ち） | v0.49.1 ローカル Go ホスト（L0～L2）、過去 v0.21／v0.28.1／v0.35 ラボ | PASS（`internal/daemon`、`internal/dataplane`） | 現行: ローカル L4 `NOT_RUN` | 候補でのトンネル切替は `NOT_RUN` | 実行時に `vpp-crypto-engines` が必要。Debian 12/13 でトンネル通信、再鍵、平文流出防止 L4 を再試験する（v0.49.2）。 |
-| WireGuard VPN | **Experimental** | v0.49.1 ローカル Go ホスト（L0～L2） | PASS（`internal/daemon`、`internal/dataplane` ピア／失効試験） | 現行: L4 `NOT_RUN` | 実 HA トンネル切替は `NOT_RUN` | トンネル端点は IPv4 のみ（IPv6 は v1.7 予定）。Debian 12/13 での実通信・失効 L4 検証が必要。 |
-| DHCPv4 サーバー／リレイ／クライアント、IPv6 DHCPv6-PD／RA | **Experimental** | v0.49.1 ローカル Go ホスト（L0～L2） | PASS（`internal/dhcp` UDP 応答、リレイ、永続化、RA 試験） | 現行: `scripts/dhcp-ipv6-live-validation.sh` は `SKIP`（root／名前空間なし） | 実 HA 切替未検証 | Debian 12/13 での名前空間／VPP 実リース・RA 検証（L3／L4）が必要（v0.49.2）。 |
-| QoS 分類、DSCP マーキング、トークンバケットポリシング | **Experimental** | v0.49.1 ローカル Go ホスト（L0～L2） | PASS（`internal/qos`、`internal/daemon`、並列 QoS 試験） | 現行: `scripts/qos-live-validation.sh` は `SKIP`（VPP／iperf3 なし） | 設定は同期対象、実 HA QoS は `NOT_RUN` | VPP プラグインは DSCP マーキングとトークンバケットポリシングのみ実装。VPP のキューシェーピングと透過ブリッジ L2 QoS は未実装（Go シミュレーションのみ）。L4 検証が必要（v0.49.2）。 |
-| Suricata EVE JSON リアクティブ IDS／IPS と脅威情報フィード | **Experimental** | v0.49.2 Debian 12/13 | PASS（`internal/suricata`、`internal/threatfeed`） | [IPv4/IPv6 UDP の実検知・フロー遮断・期限解除 L4 PASS](suricata.ja.md) | フィード／設定は同期対象、実 HA は `NOT_RUN` | プロセス停止検知と実 TCP 検知は未検証。 |
-| Suricata インライン IPS 判定と初回パケット保持 | **Experimental** | v0.49.2 Debian 12/13 | PASS（Go モデル） | [試験アダプターでの配送、IPv4 DNAT、UDP の回収、並行判定、Suricata オフライン解析と EVE 復旧 L4 PASS](suricata.ja.md) | 実 HA は `NOT_RUN` | 判定スレッド別ロックを使用。リアルタイムキャプチャと偏った負荷は未検証。 |
-| 読み取り専用 VPP Binary API（統計、セッション、QoS） | **Experimental** | v0.49.0 Debian 12 コンテナ（L3 スモーク）、v0.49.1 ローカル（L0～L2） | PASS（L0 ハンドラ確認、L1／L2 偽 RPC／モニター／再接続試験） | **v0.49.0 L3 スモーク PASS**（Debian 12／VPP 26.10 で 0・1・64・65・1,000 件のインポート済みセッション・統計・QoS 1 クラスを CLI と照合）。転送中・再起動復旧・負荷下は `NOT_RUN` | 対象外（ノードローカル API） | `go.mod` に GoVPP を含めずプローブ／CI でバインディングを生成する。静止スナップショット比較のみ対応し、先頭 12 バイトが 0 の IPv6 と IPv4 を区別できない。再起動・負荷下 L3 合格まで安定版対象外。 |
-| データプレーン診断（破棄統計、traceoptions、ワーカー別カウンタ） | **Experimental** | v0.49.1 ローカル Go ホスト（L0～L2） | PASS（`internal/daemon`、パーサ／メトリクス／トレース上限試験） | 現行: **L4 `NOT_RUN`** | 対象外（ノードローカル診断） | 既知の実 VPP 通信に対し、破棄理由・適用ルール・NAT 変換・ワーカー別件数を照合する L4 検証が必要（v0.49.2）。 |
-| PKI と証明書管理 | **Experimental** | v0.49.1 ローカル Go ホスト（L0～L2） | PASS（`internal/pki` CA／CRL／期限／再読込試験） | 現行: 実 TLS／VPN 更新の L3／L4 は `NOT_RUN` | 実 HA 証明書同期は `NOT_RUN` | Debian 12/13 での実管理 TLS 再読み込みと IPsec 再接続の L3／L4 検証が必要。 |
-| 管理インターフェース（CLI、Web UI、NETCONF、REST、gRPC、gNMI、RBAC、rescue） | 候補 | v0.49.4 Debian 12/13 | PASS（Go race 試験） | [L3/L4 共通設定、RBAC、ロック、確定待ち競合、バックアップ復元](management-consistency.ja.md) PASS | 実 HA は `NOT_RUN` | ブラウザー操作・外部認証は `NOT_RUN`。 |
-| テレメトリ（Prometheus、IPFIX、Syslog、SNMPv3、PCAP、サポートバンドル） | 候補（実通信再検証待ち） | v0.49.1 ローカル Go ホスト（L0～L2） | PASS（`internal/telemetry`、`internal/snmp`、`internal/capture`） | 現行: 実コレクタとの L3／L4 照合は `NOT_RUN` | ノードローカル出力 | 実 VPP 通信に対する Prometheus／IPFIX／Syslog／SNMPv3 出力の照合を v0.49.2 で実施する。 |
-| IaC 自動化（Terraform プロバイダー、Ansible モジュール） | **Experimental** | v0.49.4 Debian 12/13 | PASS（Terraform 単体試験、Ansible `py_compile`） | L3/L4 再適用・UDP 配送 PASS | 実 HA 適用は `NOT_RUN` | REST で JSON 全体設定を使用。 |
-| リリース検証、パッケージング、SBOM、CI 署名 | 候補 | v0.49.3 GitHub Actions | PASS（開発用必須試験、Debian 12/13 導入、VPP API スモーク試験） | キーレス署名はローカル `NOT_RUN` | 対象外 | v0.49.6 まで[暫定公開基準](release-validation.ja.md)を適用。v0.49.7 以降はラボ実通信も必須。 |
+## 機能対応表
 
-### 予定／未対応機能（v0.49 系の対象外）
+### 転送とポリシー
 
-| 機能 | 状態 | 補足 |
-| --- | --- | --- |
-| 仮想ファイアウォール（Logical Systems） | 予定（v1.1） | v0.49 系は単一テナント構成 |
-| L7 アプリケーション識別 | 予定（v1.2） | v0.49 系はプロトコル／ポート一致のみ |
-| DNS プロキシ、DNS セキュリティ、URL フィルタリング | 予定（v1.3） | `arca-dns` 連携で計画 |
-| Kubernetes／OpenStack 動的アドレスグループ | 予定（v1.4） | v0.49 系は静的／DNS アドレス帳のみ |
-| EVPN／VXLAN セキュリティゲートウェイ | 予定（v1.6） | v0.49 系は VLAN と L2 ブリッジドメインのみ |
-| WireGuard の IPv6 端点・ローミング | 予定（v1.7） | v0.49 系は IPv4 端点のみ |
-| VPP キューシェーピングと透過ブリッジ L2 QoS | 予定（時期未定） | VPP プラグインは DSCP マーキングとトークンバケットポリシングのみ |
-| 168 時間（7 日間）連続負荷試験（L6） | v1.0 後 | v1.0 リリース条件には含めず公開後に実施 |
-
-## 過去のラボ測定記録（現行候補の L4 結果とは分離）
-
-以下の記録は過去バージョンの隔離ラボ VM で取得した参考値であり、現行 `v0.49.1` 配布候補の L4 証拠としては数えない。
-
-| 測定バージョン | 環境 | 検証区分 | 記録された結果 | 出典と注意点 |
+| 機能 | 区分 | 最高検証区分 | 証拠 | 既知の不足 |
 | --- | --- | --- | --- | --- |
-| v0.6 | Debian ラボ VM、VPP | L4（過去） | 基本的なステートフル転送と再起動安定性を確認 | [stability.ja.md](stability.ja.md)。HA、NAT ルールセット、経路制御、64 シャード化より前の構成 |
-| v0.12 | Debian ラボ VM、VPP（0／1／2 ワーカー） | L4（過去） | 0w: 1145 Mbps（541.2 cps、p99 16.36 ms）、1w: 1596 Mbps、2w: 2214 Mbps | [performance.ja.md](performance.ja.md)。64 シャード化（v0.29）とストライプハッシュロック（v0.48.10）より前の測定 |
-| v0.26 | Debian 12／13 amd64、4 vCPU／4 GB VM、VPP 26.10.0-58 | L3／L4（過去） | 15 秒短時間負荷で CLI 2855～3039 回成功（失敗 0）、Debian 13 で ICMP 300/300 損失 0%、デーモン／VPP 再起動約 1 秒、更新・切り戻しで設定保持 | [operations.ja.md](operations.ja.md)。短時間のスモーク負荷であり、スループット保証や全機能網羅ではない |
-| v0.41.0 | ローカルホスト＋v0.26 ラボ参照 | L1／L2＋過去参照 | 自動試験 8/8 PASS、セキュリティ・互換性・HA 継続性表を整理 | [release-candidate.ja.md](release-candidate.ja.md)。新規の VM 転送測定値は取得していない |
-| v0.49.0（`8622620` 起点） | 使い捨て Debian 12 コンテナ、VPP 26.10-release、GoVPP v0.13.0 プローブ | **L3** | `scripts/vpp-api-smoke.sh` PASS: 統計（0w、64 シャード）、QoS 1 クラス、インポート済み UDP セッション 0・1・64・65・1,000 件が CLI と一致 | [vpp-binary-api.ja.md](vpp-binary-api.ja.md)。インポート済みの静止スナップショット比較のみで、転送中・再起動復旧・負荷下は `NOT_RUN` |
+| ルーティング構成でのゾーン別ステートフル検査（TCP・UDP、IPv4・IPv6）、ゾーンの組ごとの先頭一致、既定拒否 | Stable | L4 | `routed`、`freeze`、`trex-128000` | ICMP・ICMPv6 Echo のセッションは判定試験に含まれません。IP フラグメントは扱えません。上限は固定で、セッション 100,000、ルール 4,096、ゾーン 64 です。 |
+| 透過ブリッジでの検査（タグなし、IPv4・IPv6） | Stable | L4 | `bridged` | ブリッジ経路には NAT も QoS も適用しません。VLAN タグ付きのブリッジドメインは判定試験に含まれません。 |
+| VPP ワーカースレッド | Stable | L4 | `routed`・`bridged`（ワーカー 2）、`freeze`（0・1・2）、`trex-128000`（4） | 測定した仮想マシンでは、ワーカーを増やしてもスループットは伸びませんでした。[性能](performance.ja.md)を参照してください。 |
+| 通信中の commit | Stable | L4 | `trex-128000`（20 回の commit で損失なし） | ラボの仮想マシンでは 1 回あたり 16～47 ミリ秒でした。判定試験に上限値はありません。 |
+| アドレス帳とアドレスセット、DNS 名アドレス、アプリケーションとアプリケーションセット、スケジュール、ポリシーのヒット数、`show security policy-match` | Experimental | L2 | `internal/config` と `internal/daemon` の単体・モデル試験 | これらを参照するポリシーを実通信で確かめる試験がありません。 |
+| ポリシー回帰試験と変更影響分析 | Experimental | L2 | 単体試験 | Go のポリシーモデル上で評価しており、データプレーンとは照合していません。 |
+| スクリーンと DoS 対策 | Experimental | L2 | 単体・モデル試験 | 動作に反映するのは land、SYN フラッド、UDP フラッド、IP スイープのしきい値だけで、ほかのスクリーン設定は受け付けても効果がありません。実通信の試験もありません。 |
 
-## プラットフォーム・CI 検証状況
+### アドレス変換
 
-| 環境／対象 | ビルド・単体（L1） | プラグイン・DEB 作成（L3） | 実 VPP API スモーク（L3） | 実 VPP 通信・HA（L4） |
+| 機能 | 区分 | 最高検証区分 | 証拠 | 既知の不足 |
 | --- | --- | --- | --- | --- |
-| ローカル開発ホスト（macOS／Linux Go） | PASS（`make test`、`make vet`、`make release-validation`） | `NOT_RUN`（VPP 開発ヘッダなし） | `SKIP`（`vppctl`／VPP なし） | `NOT_RUN` |
-| Debian 12（bookworm）amd64＋VPP 26.10 | CI 定義済み（`validation.yml`、`release.yml`） | CI 定義済み（ローカル `NOT_RUN`） | CI 定義済み、v0.49.0 手動コンテナ L3 PASS | v0.49.2 候補ラボ待ち |
-| Debian 13（trixie）amd64＋VPP 26.10 | CI 定義済み（`validation.yml`、`release.yml`） | CI 定義済み（ローカル `NOT_RUN`、FD.io bookworm リポジトリ併用） | CI 定義済み（ローカル `NOT_RUN`） | v0.49.2 候補ラボ待ち |
-| 物理 NIC（L5） | 対象外 | 対象外 | 対象外 | `NOT_RUN` |
-| 168 時間連続負荷（L6） | 対象外 | 対象外 | 対象外 | v1.0 公開後 |
+| IPv4 の送信元 NAT と宛先 NAT | Stable | L4 | `ha`（UDP セッションの送信元 NAT とスタンバイへの同期）、`ips`（宛先 NAT） | ポート枯渇時の動作は判定試験に含まれません。IPv4 専用で、NAT ルールの上限は 256 です。 |
+| 静的 NAT、NAT プール、Twice NAT、ヘアピン NAT | Experimental | L2 | 単体・モデル試験 | 実通信の試験がありません。 |
+| NAT64、NPTv6、CGNAT | Experimental | L2 | 単体・モデル試験 | VPP の `nat64`・`npt66` プラグインに依存します。`dns64` は表示されるだけで動作しません。実通信の試験がありません。 |
+| IPv6 NAT（NAT66、NAPT66） | 未対応 | | | |
 
-コードから観測までの詳細な追跡結果は[実装・検証範囲の棚卸し（v0.48.26）](feature-review.ja.md)、自動判定レポートは[リリース検証](release-validation.ja.md)を参照。
+### インターフェースと経路制御
+
+| 機能 | 区分 | 最高検証区分 | 証拠 | 既知の不足 |
+| --- | --- | --- | --- | --- |
+| `/etc/arca-firewall/vpp-ifaces.conf` によるホストインターフェース | Stable | L4 | `freeze`（導入済みの `arca-firewall-vpp-ifaces.service`。VPP 再起動後に復元） | AF_PACKET のみです。補助スクリプトは VPP のエラーを無視して常に正常終了するので、変更後は `vppctl show interface address` で結果を確認してください。 |
+| CLI から管理するインターフェース、VLAN サブインターフェース、IPIP トンネル | Experimental | L2 | 単体・モデル試験。判定試験とは別に VLAN 用のラボ試験があります | 判定試験に含まれません。 |
+| ボンドインターフェース | Experimental | L2 | 単体・モデル試験 | 設定したモードにかかわらず、常に LACP で作成します。 |
+| 静的経路と ECMP | Experimental | L2 | 単体・モデル試験 | 判定試験に含まれません。 |
+| ルーティングインスタンス（VRF） | Experimental | L2 | 単体・モデル試験 | インスタンスに対応する VPP のテーブルを作成せず、割り当ても行いません。 |
+| FRR による BGP、OSPF、BFD | Experimental | L3 | 判定試験とは別の管理系ラボ試験で FRR を起動します | FRR は別パッケージです。経路の状態は HA ノード間で同期しません。 |
+| マルチ WAN とポリシーベースルーティング | Experimental | L2 | 単体・モデル試験 | ポリシーベースルーティングは VPP 上で確認できていません。 |
+
+### 高可用性
+
+| 機能 | 区分 | 最高検証区分 | 証拠 | 既知の不足 |
+| --- | --- | --- | --- | --- |
+| Witness のリースによるアクティブ／スタンバイ構成、フェンシング、セッション同期 | Stable | L4 | `ha`。リースによる遮断・更新・期限切れは `routed` と `bridged` でも確認 | 2 ノードとも 1 台の仮想マシン上で動かし、ワーカー 0、IPv4 UDP セッションで試験しています。フェンシング後に最初の往復が成立するまで約 5 秒かかりましたが、判定試験に上限値はありません。導入済みの systemd サービス経由では試験していません。 |
+| 仮想 MAC、経路監視、Witness の冗長化、メンテナンスモード、ローリングアップグレード | Experimental | L2 | `internal/ha` の単体・モデル試験 | 実通信の試験がありません。 |
+
+### VPN
+
+| 機能 | 区分 | 最高検証区分 | 証拠 | 既知の不足 |
+| --- | --- | --- | --- | --- |
+| 拠点間 IPsec（IKEv2） | Experimental | L2 | 単体・モデル試験 | トンネル通信、再鍵、平文流出の有無を確かめる試験が判定試験にありません。ライフタイムと PFS の設定は反映されず、プロポーザルは先頭の 1 つだけを使います。 |
+| IKEv2 リモートアクセス | Experimental | L2 | 単体・モデル試験 | EAP とアドレスプールがありません。 |
+| WireGuard | Experimental | L2 | 単体・モデル試験 | 端点もトンネル内プレフィックスも IPv4 のみです。実通信の試験がありません。 |
+
+### サービス
+
+| 機能 | 区分 | 最高検証区分 | 証拠 | 既知の不足 |
+| --- | --- | --- | --- | --- |
+| DHCPv4 サーバー・リレー・クライアント、DHCPv6 プレフィックス委譲、ルーター広告 | Experimental | L2 | `dhcp` は試験側が開いたソケットに対して Go のモデルを動かします | デーモンは DHCP 用にもルーター広告用にもソケットを開きません。設定してもクライアントには応答しません。 |
+| QoS の分類とクラス別カウンタ | Experimental | L4 | `routed`（クラスのパケット数・バイト数） | ポリシングによる破棄と DSCP の書き換えは判定試験で確認していません。キューがないため、`rate` を超えたパケットは遅延させずに破棄します。優先度とキュー長は受け付けて表示するだけで、動作には反映されません。`police-rate` と `rate` を両方指定したクラスは、そのクラスの通信をすべて破棄します。ブリッジ経路には適用しません。 |
+| PKI と証明書管理 | Experimental | L2 | `internal/pki` の単体試験 | 実際の対向を使った TLS の再読み込みや VPN の証明書更新は試験していません。 |
+
+### 脅威対策
+
+| 機能 | 区分 | 最高検証区分 | 証拠 | 既知の不足 |
+| --- | --- | --- | --- | --- |
+| データプレーンのアドレスブロックリストとフローブロックリスト | Stable | L4 | `routed`、`bridged`（遮断と解除） | 上限は固定で、アドレス遮断 4,096 件、フロー遮断 1,024 件です。ブロックリストは HA ノード間で同期しません。 |
+| 脅威情報フィード | Experimental | L2 | `internal/threatfeed` の単体試験 | フィードの取得と更新は判定試験に含まれません。 |
+| Suricata の EVE ログに基づく遮断 | Experimental | L4 | 判定試験とは別のラボ試験で Suricata を動かします | アラートを検知した後で、該当する 5 タプルを遮断します。 |
+| インライン IPS 判定と初回パケットの保持 | Experimental | L4 | `ips`。センサーの代わりに試験用の判定アダプターを使います | 判定は 5 タプル単位で、外部コマンドから取得します。実際のセンサーを使った判定試験はありません。保持バッファは 64 パケット、262,144 バイトまでで、1 パケットあたり 2,048 バイトまでです。 |
+
+### 管理と可観測性
+
+| 機能 | 区分 | 最高検証区分 | 証拠 | 既知の不足 |
+| --- | --- | --- | --- | --- |
+| `arcafwctl` CLI（候補設定の編集、`commit`、`rollback`、`load`、`show`） | Stable | L3 | `cli-consistency`、`freeze`（CLI 照会の負荷で失敗なし）、`trex-128000` | `commit confirmed` の期限切れと `rollback rescue` は単体試験だけです（L1／L2）。 |
+| バックアップと復元、パッケージの更新と切り戻し、再起動からの復旧 | Stable | L4 | `freeze` | 更新を確かめているのは 0.48.0 からの経路だけです。 |
+| データプレーンのリソースアラームと整合性確認 | Stable | L4 | `alarms`、`routed`、`freeze` | |
+| プラグインの VPP Binary API | Stable | L4 | `plugin-deb-install-api`、`routed`、`bridged`、`ha` | ソケットに認証はありません。アクセスは VPP の API ソケットの権限で制限します。 |
+| Prometheus メトリクス | Stable | L3 | `freeze`（エンドポイントへの到達） | 個々の値を実通信と照合する試験は判定試験にありません。認証もありません。 |
+| Web UI、REST API、gRPC、gNMI、NETCONF | Experimental | L3 | 判定試験とは別の管理系ラボ試験 | gNMI にストリーミング購読はありません。NETCONF には startup データストア、`<copy-config>`、kill-session、サブツリーフィルターがありません。 |
+| RBAC、設定履歴、監査ログ | Experimental | L3 | 同じ管理系ラボ試験 | 判定試験に含まれません。 |
+| 外部認証（RADIUS、TACACS+、OIDC ベアラートークン、mTLS）、API トークン | Experimental | L2 | 単体試験 | 実際の認証サーバーを使った試験がありません。 |
+| IPFIX、syslog、SNMPv3、トップトーカー、パケットキャプチャ、サポートバンドル | Experimental | L2 | 単体試験 | SNMP は v3 の読み取り専用で、OID は 13 個、トラップはありません。コレクターを使う試験は判定試験にありません。 |
+| 破棄カウンタ、traceoptions、ワーカー別カウンタ | Experimental | L2 | 単体試験 | 既知の通信と照合する試験が判定試験にありません。 |
+| Terraform プロバイダー、Ansible モジュール | Experimental | L1 | `terraform-provider-tests`、`ansible-py-compile`。判定試験とは別のラボ試験で REST 経由の適用を確認します | REST API に依存します。 |
+
+### パッケージとリリース
+
+| 機能 | 区分 | 最高検証区分 | 証拠 | 既知の不足 |
+| --- | --- | --- | --- | --- |
+| Debian 12・13 向けの Debian パッケージ | Stable | L4 | `plugin-deb-install-api`、`freeze` | パッケージはサービスを有効化も起動もしません。 |
+| チェックサム、Sigstore 署名、CycloneDX 形式の SBOM | Stable | L3 | リリース用ワークフロー | `release-manifest.json` は `SHA256SUMS` に含まれません。専用の署名バンドルで検証してください。 |
+
+## 未対応
+
+| 項目 | 補足 |
+| --- | --- |
+| IP フラグメントの再構成とフィルタリング | プラグインはフラグメントを扱いません。 |
+| キューを使うシェーピングとスケジューリング | 分類、DSCP の書き換え、ポリシングのみです。 |
+| ブリッジ経路の QoS | |
+| SNMPv1、SNMPv2c、SNMP SET、SNMP トラップ | |
+| OIDC のブラウザーログイン | ベアラートークンのみです。 |
+| 物理 NIC での検証（L5） | 未実施です。 |
+| 168 時間の連続負荷（L6） | 1.0 の公開後に実施する予定です。 |
+| 仮想ファイアウォール、L7 アプリケーション識別、DNS プロキシと URL フィルタリング、動的アドレスグループ、EVPN／VXLAN | [ロードマップ](../ROADMAP.ja.md)を参照してください。 |

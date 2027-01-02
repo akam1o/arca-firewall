@@ -1,118 +1,169 @@
-# Feature support matrix (v0.49.1)
+# Feature support matrix
 
 English | [日本語](feature-matrix.ja.md)
 
-v0.49.8 candidate: [dataplane health](dataplane-health.md) is implemented. Check `alarms-debian12` and `alarms-debian13` in the candidate report for L3/L4 results. Hardware throughput is outside this validation.
+This page is the single source of truth for what arca-firewall supports. Other
+documents describe how a feature is configured; this page says how far it has
+been verified and what is known to be missing.
 
-v0.49.6 candidate: [Drift and recovery](configuration-drift.md) passed L3/L4 on Debian 12/13. [Device capabilities](capabilities.md) detected live zebra and staticd. Other individual FRR daemon checks remain L2 (Experimental).
+## Supported platforms
 
-This matrix records per-feature support status, tested environments, unit,
-live traffic and HA results, and known limitations for `v0.49.1`. Current
-candidate evidence is kept strictly separate from historical lab measurements
-recorded on earlier versions.
+| Item | Supported |
+| --- | --- |
+| Operating system | Debian 12 (bookworm) and Debian 13 (trixie), amd64 |
+| Data plane | FD.io VPP 26.10 (`vpp (>= 26.10), vpp (<< 26.11)`) |
+| Interfaces | AF_PACKET v2 host interfaces on virtual machines |
+| Package | `arca-firewall_<version>-1.debian<12\|13>_amd64.deb` |
 
-## Support levels
+Physical NICs, DPDK drivers and other distributions or architectures have not
+been tested.
 
-- **Candidate (Live revalidation pending):** Implemented with L0/L1/L2 test
-  coverage and historical Debian/VPP lab verification. Targeted for v1.0 stable
-  support once the v0.49.2 Debian 12/13 candidate-package live traffic and HA
-  tests pass. Not claimed as v1.0 Stable yet.
-- **Experimental:** Shipped in v0.49.1, but excluded from stable support
-  because required live L3/L4 traffic evidence on candidate packages is
-  `NOT_RUN` or `SKIP` (or an implementation gap remains, such as C-side VPP
-  buffer reinjection for IPS).
-- **Planned / Unsupported:** Not implemented in v0.49.1 (planned for v1.1+ or
-  explicitly out of scope).
+## Support status
 
-## Evidence levels
+- **Stable**: the release gate exercises the feature with real traffic or real
+  processes on both Debian 12 and Debian 13, and every gate entry passes for
+  the release. Only the behaviour named in the evidence column is covered;
+  anything listed under known gaps is not.
+- **Experimental**: the feature ships and can be configured, but the release
+  gate does not exercise it. It may change or be removed in a minor release,
+  and defects in it are not treated as release blockers. The table gives the
+  highest verification level reached and what is missing.
+- **Not supported**: not implemented, or accepted by the configuration but not
+  enforced.
+
+## Verification levels
 
 | Level | Meaning |
 | --- | --- |
-| L0 | Source inspection, schema/hook presence, static syntax checks |
-| L1 | Unit tests (`go test ./...`, `go vet`, Terraform unit tests, `py_compile`) |
-| L2 | Model, fake data plane, mock RPC or simulated worker/HA tests |
-| L3 | Live process integration (real VPP 26.10 daemon/socket, FRR, Suricata, witness process) |
-| L4 | Live VPP packet forwarding traffic on Debian 12/13 candidate packages |
-| L5 | Physical NIC hardware validation |
-| L6 | 168-hour (7-day) sustained load soak (planned after v1.0; not a v1.0 release requirement) |
+| L0 | Source inspection |
+| L1 | Unit tests |
+| L2 | Model, fake data plane or mock tests |
+| L3 | Real processes and sockets (VPP 26.10, daemon, witness) |
+| L4 | Real traffic forwarded by VPP |
+| L5 | Physical NIC |
+| L6 | 168-hour sustained load |
 
-Minimum required evidence for key components:
+No feature has reached L5 or L6. L6 is planned after 1.0.
 
-- GoVPP Binary API connectivity: **L3** on VPP 26.10 (plugin load, message
-  registration, live socket comparison with CLI, reconnect after restart).
-- IPS inline first-packet delivery: **L4** on routed and bridged IPv4/IPv6
-  (single UDP datagram and initial TCP SYN forwarded once without
-  retransmission when allowed, never when denied; reclamation and stale-verdict
-  rejection on saturation, timeout and reload).
+## Release gate
 
-## Current candidate feature matrix (v0.49.1)
+The `release` profile in `scripts/validation_profiles.py` defines the gate.
+Besides build, unit, race, licence-review and SBOM checks, it requires the lab
+entries below to pass on Debian 12 and on Debian 13. Each runs on a 4-vCPU
+virtual machine. [Release validation](release-validation.md) describes how the
+gate is run and reported.
 
-Local validation host for `v0.49.1`: Go toolchain host without VPP 26.10,
-`vppctl`, GoVPP module, Suricata, FRR or root namespaces. Debian 12/13 CI
-workflows (`.github/workflows/validation.yml`, `release.yml`) are implemented
-from v0.49.0; actual GitHub Actions execution and keyless signing remain
-`NOT_RUN` locally.
+| Gate entry | What it exercises |
+| --- | --- |
+| `plugin-deb-install-api` | Builds the plugin and package, installs the package and queries the plugin over the VPP Binary API socket. |
+| `routed` | A private VPP instance with the packaged plugin and 2 workers, driven by test binaries in network namespaces. Single UDP datagrams over IPv4 and IPv6 for permit, default deny, address block and unblock, and HA lease fence, renewal and expiry. QoS class counters. Binary API results compared with the plugin CLI. |
+| `bridged` | The same probes through an untagged bridge domain, plus TCP across the bridge. |
+| `ips` | First-packet hold and release through a test verdict adapter: routed and bridged, IPv4 and IPv6, a single UDP datagram and a first TCP SYN, delivered once when allowed and never when denied. IPv4 destination NAT before inspection. |
+| `dhcp` | The Go DHCPv4 server and relay model against UDP sockets opened by the test; VPP only forwards the UDP packets. |
+| `ha` | Two VPP instances in one virtual machine with a witness: session synchronisation and a witness-driven handover of an IPv4 UDP source-NAT session, 0 workers. |
+| `alarms` | Session, NAT-port and IPS-buffer usage alarms at warning and critical thresholds, and detection of a data plane that no longer matches the committed configuration. |
+| `freeze` | The installed package and its systemd services: upgrade from 0.48.0, `arcafwctl restore`, CLI query load, daemon and VPP restart recovery, TCP runs with 0, 1 and 2 workers holding 200 connections, and downgrade. |
+| `trex-128000` | 128,000 packets per second of UDP from a separate generator VM through 4 workers: 640,000 packets with no loss, 8,192 sessions and 20 commits during traffic. |
 
-| Feature | Support level | Tested version & environment | Unit / model / mock (L0–L2) | Live process / traffic (L3–L4) | HA results | Limitations & required evidence before v1.0 |
-| --- | --- | --- | --- | --- | --- | --- |
-| Zone stateful filtering, policies, address books, applications, schedules | Candidate (Live revalidation pending) | v0.49.1 local Go host (L0–L2); historical v0.26 Debian 12/13 VMs | PASS (`internal/config`, `internal/daemon`, `internal/dataplane`) | Current: L4 `NOT_RUN` locally. Historical: v0.26 Debian 12/13 ICMP short load | Unit/model sync PASS; candidate L4 HA failover `NOT_RUN` | Rerun L4 IPv4/IPv6 permit/deny on routed and bridged paths on Debian 12/13 candidate packages (v0.49.2). |
-| IPv4 NAT (SNAT, DNAT, static, pools, twice, hairpin) | Candidate (Live revalidation pending) | v0.49.1 local Go host (L0–L2); historical v0.12/v0.26 lab | PASS (rule-sets, pools, exhaustion, multi-worker port ownership models) | Current: L4 `NOT_RUN` locally | Session NAT fields synced in L1/L2 tests; candidate L4 failover `NOT_RUN` | IPv4 only (no IPv6 NAT44). Rerun L4 translation, port exhaustion and opposite-direction multi-worker uniqueness on Debian 12/13 (v0.49.2). |
-| NAT64, DNS64, NPTv6, CGNAT | **Experimental** | v0.49.1 local Go host (L0–L2) | PASS (`internal/config`, `internal/daemon`, `internal/dataplane`) | Current: L4 `NOT_RUN` | Not verified in live HA failover | Requires VPP NAT64/NPT66 plugins and L4 Debian 12/13 candidate traffic verification before stable support. |
-| Interfaces, VLANs, LACP bonds (`ae`), VRFs, transparent bridge | Candidate (partial revalidation) | v0.49.2 Debian 12/13 lab | PASS (`internal/config`, `internal/daemon`, `internal/dataplane`) | [Untagged bridge and VLAN UDP/TCP isolation L4 PASS](vpp-binary-api.md) | Interface promotion/demotion and VPP restart recovery L1/L2; L4 `NOT_RUN` | No NAT on L2 members. LACP and VRF L4 pending. |
-| Routing (static/ECMP, FRR BGP/OSPF/BFD, Multi-WAN/PBR) | Candidate (Live revalidation pending) | v0.49.1 local Go host (L0–L2); historical v0.25/v0.28/v0.34 lab | PASS (`internal/routing`, `internal/daemon`) | Current: L3/L4 `NOT_RUN` locally (no FRR/VPP) | Path monitoring demotion tested in L1/L2; live route failover `NOT_RUN` | Requires optional `frr` package for dynamic routing. Rerun L3/L4 BGP/OSPF/Multi-WAN failover on Debian 12/13 (v0.49.2). |
-| DoS protection and security screens | Candidate (Live revalidation pending) | v0.49.1 local Go host (L0–L2) | PASS (`internal/daemon`, `internal/dataplane`) | Current: L4 `NOT_RUN` locally | Config synced across HA pair; candidate L4 `NOT_RUN` | Verify per-zone drop counters and established-session bypass under live VPP traffic (v0.49.2). |
-| Active/standby HA, redundant witnesses, incremental sync, virtual MAC | Candidate (Live revalidation pending) | v0.49.1 local Go host (L0–L2); historical v0.18/v0.30/v0.41 lab | PASS (`internal/ha` quorum, partition, sync, maintenance tests) | Current: L3/L4 `NOT_RUN` locally | L1/L2 split-brain prevention and witness quorum PASS; candidate L4 failover interruption timing `NOT_RUN` | Requires `tcp/9443` management rule and witness quorum. Rerun two-node + witness L4 failover on Debian 12/13 (v0.49.2). |
-| Site-to-site IPsec and IKEv2 remote access | Candidate (Live revalidation pending) | v0.49.1 local Go host (L0–L2); historical v0.21/v0.28.1/v0.35 lab | PASS (`internal/daemon`, `internal/dataplane`) | Current: L4 `NOT_RUN` locally | Tunnel state/failover `NOT_RUN` on candidate | Requires `vpp-crypto-engines`. Rerun L4 tunnel traffic, rekey and no-cleartext-fallback on Debian 12/13 (v0.49.2). |
-| WireGuard VPN | **Experimental** | v0.49.1 local Go host (L0–L2) | PASS (`internal/daemon`, `internal/dataplane` peer/revocation tests) | Current: L4 `NOT_RUN` | Live HA tunnel failover `NOT_RUN` | IPv4 tunnel endpoints only (IPv6 planned v1.7). Requires L4 Debian 12/13 live tunnel and revocation rerun. |
-| DHCPv4 server/relay/client and IPv6 DHCPv6-PD / RA | **Experimental** | v0.49.1 local Go host (L0–L2) | PASS (`internal/dhcp` UDP responder, relay, persistence, RA tests) | Current: `scripts/dhcp-ipv6-live-validation.sh` `SKIP` (no root/namespaces) | Not verified in live HA failover | Requires L3/L4 namespace/VPP live lease and RA verification on Debian 12/13 (v0.49.2). |
-| QoS classification, DSCP marking, token-bucket policing | **Experimental** | v0.49.1 local Go host (L0–L2) | PASS (`internal/qos`, `internal/daemon`, parallel QoS tests) | Current: `scripts/qos-live-validation.sh` `SKIP` (no VPP/iperf3) | Config synced; live HA QoS `NOT_RUN` | VPP plugin performs DSCP marking and token-bucket policing; queue-based VPP shaping and bridged L2 QoS are not enforced in VPP (Go simulation only). Requires L4 verification (v0.49.2). |
-| Suricata EVE JSON reactive IDS/IPS and threat feeds | **Experimental** | v0.49.2 Debian 12/13 | PASS (`internal/suricata`, `internal/threatfeed`) | [Live IPv4/IPv6 UDP detection, flow blocking and expiry L4 PASS](suricata.md) | Feed/config synced; live HA `NOT_RUN` | Sensor process failure and live TCP detection untested. |
-| Suricata inline IPS verdicts and first-packet buffering | **Experimental** | v0.49.2 Debian 12/13 | PASS (Go models) | [Adapter delivery, IPv4 DNAT, UDP lifecycle, concurrent verdicts and offline Suricata EVE recovery L4 PASS](suricata.md) | Live HA `NOT_RUN` | Per-worker mutexes. Live sensor capture and skewed load untested. |
-| Read-only VPP Binary API (stats, sessions, QoS) | **Experimental** | v0.49.0 Debian 12 container (L3 smoke); v0.49.1 local host (L0–L2) | PASS (L0 handler markers, L1/L2 fake RPC/monitor/reconnect tests) | **v0.49.0 L3 smoke PASS** on Debian 12 / VPP 26.10 (0, 1, 64, 65, 1,000 imported sessions + stats + 1 QoS class vs CLI). Forwarding, restart recovery and load: `NOT_RUN` | N/A (read-only local API) | `go.mod` does not vendor GoVPP (bindings generated in probe/CI). Compare idle snapshots only; API cannot distinguish IPv6 addresses with 12 leading zero bytes from IPv4. Excluded from stable support until full L3 restart/load passes. |
-| Data-plane diagnostics (drop stats, traceoptions, per-worker counters) | **Experimental** | v0.49.1 local Go host (L0–L2) | PASS (`internal/daemon`, parser/metrics/trace-limit tests) | Current: **L4 `NOT_RUN`** | N/A (node-local diagnostics) | Drop reasons, matched policies, NAT translations and per-worker counts must be reconciled against known live VPP traffic (v0.49.2). |
-| PKI and certificate management | **Experimental** | v0.49.1 local Go host (L0–L2) | PASS (`internal/pki` CA/CRL/expiry/reload tests) | Current: L3/L4 live TLS/VPN renewal `NOT_RUN` | Live HA cert sync `NOT_RUN` | Requires L3/L4 live management TLS reload and IPsec reconnection verification on Debian 12/13. |
-| Management interfaces (CLI, Web UI, NETCONF, REST, gRPC, gNMI, RBAC, rescue) | Candidate | v0.49.4 Debian 12/13 | PASS (Go race tests) | [L3/L4 common settings, RBAC, locks, pending conflicts and backup restore](management-consistency.md) PASS | Live HA `NOT_RUN` | Browser and external authentication `NOT_RUN`. |
-| Telemetry (Prometheus, IPFIX, Syslog, SNMPv3, PCAP, support bundle) | Candidate (Live revalidation pending) | v0.49.1 local Go host (L0–L2) | PASS (`internal/telemetry`, `internal/snmp`, `internal/capture`) | Current: L3/L4 live collector verification `NOT_RUN` | Node-local exporters | Verify live Prometheus/IPFIX/Syslog/SNMPv3 outputs against active VPP traffic in v0.49.2. |
-| IaC automation (Terraform provider, Ansible modules) | **Experimental** | v0.49.4 Debian 12/13 | PASS (Terraform provider Go tests, Ansible `py_compile`) | L3/L4 reapply and UDP delivery PASS | Live HA apply `NOT_RUN` | Full JSON configuration via REST. |
-| Release validation, packaging, SBOM and CI signing | Candidate | v0.49.3 GitHub Actions | PASS (development checks, Debian 12/13 installation and VPP API smoke tests) | Keyless signing `NOT_RUN` locally | N/A | [Interim release criteria](release-validation.md) apply through v0.49.6. Live lab checks are mandatory from v0.49.7. |
+## Feature matrix
 
-### Planned / unsupported features (out of v0.49.x scope)
+### Forwarding and policy
 
-| Feature | Status | Notes |
-| --- | --- | --- |
-| Virtual firewalls (Logical Systems) | Planned (v1.1) | Single-tenant configuration and session space in v0.49.x |
-| Layer 7 application identification | Planned (v1.2) | Protocol/port matching only in v0.49.x |
-| DNS proxy, DNS security, URL filtering | Planned (v1.3) | Planned with `arca-dns` integration |
-| Kubernetes / OpenStack dynamic address groups | Planned (v1.4) | Static/DNS address books only in v0.49.x |
-| EVPN/VXLAN security gateway | Planned (v1.6) | VLANs and L2 bridge domains only in v0.49.x |
-| IPv6 WireGuard endpoints and roaming | Planned (v1.7) | IPv4 WireGuard endpoints in v0.49.x |
-| VPP queue-based shaping and bridged L2 QoS | Planned (TBD) | VPP plugin enforces DSCP marking and token-bucket policing only |
-| 168-hour (7-day) sustained load soak (L6) | Post-v1.0 | Explicitly scheduled after v1.0 release |
-
-## Historical lab measurements (separate from current candidate)
-
-The records below were collected on earlier versions in isolated lab VMs. They
-provide reference baselines and are **not** counted as current `v0.49.1` L4
-candidate evidence.
-
-| Recorded version | Environment | Evidence level | Recorded outcome | Source & caveats |
+| Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| v0.6 | Debian lab VM, VPP | L4 (historical) | Basic stateful forwarding and restart stability verified | [stability.md](stability.md); predates HA, NAT rule-sets, routing, 64-shard plugin |
-| v0.12 | Debian lab VM, VPP (0/1/2 workers) | L4 (historical) | 0w: 1145 Mbps (541.2 cps, p99 16.36 ms); 1w: 1596 Mbps; 2w: 2214 Mbps | [performance.md](performance.md); predates 64-shard locks (v0.29) and striped hash locks (v0.48.10) |
-| v0.26 | Debian 12 & 13 amd64, 4 vCPU / 4 GB VMs, VPP 26.10.0-58 | L3/L4 (historical) | 15s short load: ~2855–3039 CLI pairs (0 failures), 300/300 ICMP echo 0% loss on Debian 13; daemon/VPP restart ~1s; upgrade/downgrade preserved config | [operations.md](operations.md); short smoke load, not sustained throughput or full feature matrix |
-| v0.41.0 | Local host + v0.26 lab reference | L1/L2 + historical ref | 8/8 automated checks PASS; security/compatibility/HA continuity documented | [release-candidate.md](release-candidate.md); no new VM forwarding numbers collected |
-| v0.49.0 (from `8622620`) | Disposable Debian 12 container, VPP 26.10-release, GoVPP v0.13.0 probe | **L3** | `scripts/vpp-api-smoke.sh` PASS: stats (0w, 64 shards), 1 QoS class, and 0, 1, 64, 65, 1,000 imported UDP sessions matched CLI | [vpp-binary-api.md](vpp-binary-api.md); imported idle snapshots only; forwarding, restart recovery and load `NOT_RUN` |
+| Routed zone-based stateful filtering of TCP and UDP, IPv4 and IPv6, first-match policy per zone pair, default deny | Stable | L4 | `routed`, `freeze`, `trex-128000` | ICMP and ICMPv6 echo sessions are not in the gate. IP fragments are not handled. Compiled-in limits: 100,000 sessions, 4,096 rules, 64 zones. |
+| Transparent bridge filtering, untagged, IPv4 and IPv6 | Stable | L4 | `bridged` | No NAT and no QoS on bridged paths. VLAN-tagged bridge domains are not in the gate. |
+| VPP worker threads | Stable | L4 | `routed` and `bridged` (2 workers), `freeze` (0, 1, 2), `trex-128000` (4) | Throughput did not scale with worker count in the measured virtual machines; see [performance](performance.md). |
+| Commits while traffic is flowing | Stable | L4 | `trex-128000` (20 commits, no loss) | Commits took 16–47 ms on the lab virtual machines; the gate sets no upper bound. |
+| Address books and sets, DNS-name addresses, applications and sets, schedules, policy hit counters, `show security policy-match` | Experimental | L2 | Unit and model tests in `internal/config` and `internal/daemon` | No gate traffic through policies that reference these objects. |
+| Policy regression tests and change impact analysis | Experimental | L2 | Unit tests | Evaluated against the Go policy model, not the data plane. |
+| Screens and DoS limits | Experimental | L2 | Unit and model tests | Only land, SYN-flood, UDP-flood and IP-sweep thresholds are enforced; other screen options are accepted but have no effect. No gate traffic. |
 
-## Platform and CI matrix
+### Address translation
 
-| Platform / target | Build & unit (L1) | Plugin & DEB build (L3) | Live VPP API smoke (L3) | Live VPP traffic & HA (L4) |
+| Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| Local development host (macOS/Linux Go) | PASS (`make test`, `make vet`, `make release-validation`) | `NOT_RUN` (no VPP dev headers) | `SKIP` (no `vppctl`/VPP) | `NOT_RUN` |
-| Debian 12 (bookworm) amd64 + VPP 26.10 | Configured in CI (`validation.yml`, `release.yml`) | Configured in CI (`NOT_RUN` locally) | Configured in CI; L3 smoke PASS manually on v0.49.0 | Pending v0.49.2 candidate lab |
-| Debian 13 (trixie) amd64 + VPP 26.10 | Configured in CI (`validation.yml`, `release.yml`) | Configured in CI (`NOT_RUN` locally; uses bookworm FD.io repo workaround) | Configured in CI (`NOT_RUN` locally) | Pending v0.49.2 candidate lab |
-| Physical NIC (L5) | N/A | N/A | N/A | `NOT_RUN` |
-| 168-hour sustained load (L6) | N/A | N/A | N/A | Post-v1.0 |
+| IPv4 source NAT and destination NAT | Stable | L4 | `ha` (source NAT of a UDP session, synchronised to the standby), `ips` (destination NAT) | Port exhaustion is not in the gate. IPv4 only; compiled-in limit of 256 NAT rules. |
+| Static NAT, NAT pools, twice NAT, hairpin NAT | Experimental | L2 | Unit and model tests | No gate traffic. |
+| NAT64, NPTv6, CGNAT | Experimental | L2 | Unit and model tests | Depends on the VPP `nat64` and `npt66` plugins. The `dns64` flag is display-only. No gate traffic. |
+| IPv6 NAT (NAT66, NAPT66) | Not supported | | | |
 
-See [feature-review.md](feature-review.md) for the v0.48.26 code-to-observation
-trace and [release-validation.md](release-validation.md) for automated
-readiness reporting.
+### Interfaces and routing
+
+| Feature | Status | Highest level | Evidence | Known gaps |
+| --- | --- | --- | --- | --- |
+| Host interfaces from `/etc/arca-firewall/vpp-ifaces.conf` | Stable | L4 | `freeze` (installed `arca-firewall-vpp-ifaces.service`, restored after a VPP restart) | AF_PACKET only. The helper ignores VPP errors and always exits successfully, so check `vppctl show interface address` after changes. |
+| Interfaces, VLAN subinterfaces and IPIP tunnels managed from the CLI | Experimental | L2 | Unit and model tests; an optional VLAN lab mode exists outside the gate | Not in the gate. |
+| Bond interfaces | Experimental | L2 | Unit and model tests | Always created as LACP regardless of the configured mode. |
+| Static routes and ECMP | Experimental | L2 | Unit and model tests | Not in the gate. |
+| Routing instances (VRF) | Experimental | L2 | Unit and model tests | No VPP table is created or bound for an instance. |
+| BGP, OSPF and BFD through FRR | Experimental | L3 | An optional management lab mode starts FRR; not in the gate | FRR is an external package. Route state is not synchronised between HA nodes. |
+| Multi-WAN and policy-based routing | Experimental | L2 | Unit and model tests | Policy-based routing has not been verified against VPP. |
+
+### High availability
+
+| Feature | Status | Highest level | Evidence | Known gaps |
+| --- | --- | --- | --- | --- |
+| Active/standby pair with witness lease, fencing and session synchronisation | Stable | L4 | `ha`, and lease fence, renewal and expiry in `routed` and `bridged` | Both nodes run in one virtual machine with 0 workers and an IPv4 UDP session. The first round trip after fencing took about 5 s; the gate sets no upper bound. Not driven through the installed systemd services. |
+| Virtual MAC, path monitoring, redundant witnesses, maintenance mode, rolling upgrade | Experimental | L2 | Unit and model tests in `internal/ha` | No gate traffic. |
+
+### VPN
+
+| Feature | Status | Highest level | Evidence | Known gaps |
+| --- | --- | --- | --- | --- |
+| Site-to-site IPsec (IKEv2) | Experimental | L2 | Unit and model tests | No tunnel traffic, rekey or cleartext-leak test in the gate. Lifetime and PFS settings are not applied; only the first proposal is used. |
+| IKEv2 remote access | Experimental | L2 | Unit and model tests | No EAP and no address pool. |
+| WireGuard | Experimental | L2 | Unit and model tests | IPv4 endpoints and IPv4 inner prefixes only. No gate traffic. |
+
+### Services
+
+| Feature | Status | Highest level | Evidence | Known gaps |
+| --- | --- | --- | --- | --- |
+| DHCPv4 server, relay and client, DHCPv6 prefix delegation, router advertisements | Experimental | L2 | `dhcp` exercises the Go model against sockets opened by the test | The daemon opens no DHCP or router-advertisement socket, so configuring these does not serve clients. |
+| QoS classification and class counters | Experimental | L4 | `routed` (class packet and byte counters) | Policing drops and DSCP rewriting are not checked in the gate. There are no queues: `rate` drops packets above the rate instead of delaying them, and priority and queue limit are accepted and displayed but have no effect. A class with both `police-rate` and `rate` drops all of its traffic. Not applied on bridged paths. |
+| PKI and certificate management | Experimental | L2 | Unit tests in `internal/pki` | No TLS reload or VPN renewal with real peers. |
+
+### Threat prevention
+
+| Feature | Status | Highest level | Evidence | Known gaps |
+| --- | --- | --- | --- | --- |
+| Address and flow block lists in the data plane | Stable | L4 | `routed`, `bridged` (block, unblock) | Compiled-in limits: 4,096 address blocks, 1,024 flow blocks. Blocks are not synchronised between HA nodes. |
+| Threat intelligence feeds | Experimental | L2 | Unit tests in `internal/threatfeed` | Feed download and refresh are not in the gate. |
+| Suricata EVE-driven blocking | Experimental | L4 | An optional lab mode runs Suricata; not in the gate | Blocks the 5-tuple after the alert is seen. |
+| Inline IPS verdicts with first-packet hold | Experimental | L4 | `ips`, with a test verdict adapter instead of a sensor | Verdicts are keyed by 5-tuple and come from an external command. No gate run with a real sensor. Hold buffer: 64 packets, 262,144 bytes, 2,048 bytes per packet. |
+
+### Management and observability
+
+| Feature | Status | Highest level | Evidence | Known gaps |
+| --- | --- | --- | --- | --- |
+| `arcafwctl` CLI: candidate editing, `commit`, `rollback`, `load`, `show` | Stable | L3 | `cli-consistency`, `freeze` (CLI query load with no failures), `trex-128000` | Expiry of `commit confirmed` and `rollback rescue` are unit-tested only (L1/L2). |
+| Backup and restore, package upgrade and downgrade, restart recovery | Stable | L4 | `freeze` | Upgrade is verified from 0.48.0 only. |
+| Data plane health alarms and consistency check | Stable | L4 | `alarms`, `routed`, `freeze` | |
+| VPP Binary API of the plugin | Stable | L4 | `plugin-deb-install-api`, `routed`, `bridged`, `ha` | The socket has no authentication; access is controlled by the VPP API socket permissions. |
+| Prometheus metrics endpoint | Stable | L3 | `freeze` (endpoint reachable) | Individual metric values are not compared with traffic in the gate. No authentication. |
+| Web UI, REST API, gRPC, gNMI, NETCONF | Experimental | L3 | An optional management lab mode; not in the gate | gNMI has no streaming subscriptions. NETCONF has no startup datastore, `<copy-config>`, kill-session or subtree filtering. |
+| RBAC, configuration history, audit log | Experimental | L3 | The same optional lab mode | Not in the gate. |
+| External authentication (RADIUS, TACACS+, OIDC bearer tokens, mTLS), API tokens | Experimental | L2 | Unit tests | No test against real authentication servers. |
+| IPFIX, syslog, SNMPv3, top talkers, packet capture, support bundle | Experimental | L2 | Unit tests | SNMP is v3 read-only with 13 OIDs and no traps. No collector in the gate. |
+| Drop counters, trace options, per-worker counters | Experimental | L2 | Unit tests | Not compared with known traffic in the gate. |
+| Terraform provider, Ansible modules | Experimental | L1 | `terraform-provider-tests`, `ansible-py-compile`; an optional lab mode applies them through REST | Depend on the REST API. |
+
+### Packaging and release
+
+| Feature | Status | Highest level | Evidence | Known gaps |
+| --- | --- | --- | --- | --- |
+| Debian packages for Debian 12 and 13 | Stable | L4 | `plugin-deb-install-api`, `freeze` | The package does not enable or start services. |
+| Checksums, Sigstore signatures, CycloneDX SBOM | Stable | L3 | Release workflow | `release-manifest.json` is not listed in `SHA256SUMS`; verify it through its own signature bundle. |
+
+## Not supported
+
+| Item | Notes |
+| --- | --- |
+| IP fragment reassembly or fragment filtering | The plugin does not handle fragments. |
+| Queue-based shaping and scheduling | Classification, DSCP rewriting and policing only. |
+| QoS on bridged paths | |
+| SNMPv1, SNMPv2c, SNMP SET, SNMP traps | |
+| Interactive OIDC browser login | Bearer tokens only. |
+| Physical NIC validation (L5) | Not run. |
+| 168-hour sustained load (L6) | Planned after 1.0. |
+| Virtual firewalls, layer-7 application identification, DNS proxy and URL filtering, dynamic address groups, EVPN/VXLAN | See the [roadmap](../ROADMAP.md). |
