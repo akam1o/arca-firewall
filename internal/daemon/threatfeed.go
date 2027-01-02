@@ -128,7 +128,7 @@ func (e *Engine) syncInspectionPolicyLocked() {
 	cfg := e.activeConfigLocked()
 	inlineOrIPS := cfg.Suricata.Mode == config.SuricataModeIPS || cfg.Suricata.Mode == config.SuricataModeInline
 	drop := cfg.Suricata.Enabled && inlineOrIPS &&
-		cfg.Suricata.FailurePolicy == config.SuricataFailureDrop && !e.SuricataInspectionOK
+		cfg.Suricata.EffectiveFailurePolicy() == config.SuricataFailureDrop && !e.SuricataInspectionOK
 	if e.suricataPolicySet && drop == e.suricataPolicyDrop {
 		return
 	}

@@ -94,7 +94,7 @@ func (e *Engine) handleInlineVerdict(ctx context.Context, req suricata.VerdictRe
 	if evaluator == nil && enabled && cfg.Suricata.VerdictCommand != "" {
 		evaluator = suricata.CommandEvaluator{Path: cfg.Suricata.VerdictCommand}
 	}
-	failureDrop := cfg.Suricata.FailurePolicy == config.SuricataFailureDrop
+	failureDrop := cfg.Suricata.EffectiveFailurePolicy() == config.SuricataFailureDrop
 	timeout := time.Duration(cfg.Suricata.InspectionTimeout) * time.Millisecond
 	if timeout <= 0 {
 		timeout = time.Duration(config.DefaultSuricata().InspectionTimeout) * time.Millisecond
