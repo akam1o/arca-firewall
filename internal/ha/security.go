@@ -199,7 +199,7 @@ func (m *Manager) saveSyncState(st syncState) {
 	}
 	data, err := json.Marshal(st)
 	if err == nil {
-		err = os.MkdirAll(filepath.Dir(path), 0755)
+		err = os.MkdirAll(filepath.Dir(path), 0750)
 	}
 	if err == nil {
 		tmp := path + ".tmp"

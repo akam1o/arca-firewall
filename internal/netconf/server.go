@@ -335,7 +335,7 @@ func loadOrCreateHostKey(path string) (ssh.Signer, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
 			return nil, err
 		}
 		if err := os.WriteFile(path, pem.EncodeToMemory(block), 0600); err != nil {

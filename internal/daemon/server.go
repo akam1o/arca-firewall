@@ -30,7 +30,7 @@ type Response struct {
 
 // Serve accepts requests on a Unix socket until the listener is closed.
 func Serve(socketPath string, engine *Engine) (net.Listener, error) {
-	if err := os.MkdirAll(filepath.Dir(socketPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(socketPath), 0750); err != nil {
 		return nil, err
 	}
 	_ = os.Remove(socketPath)
