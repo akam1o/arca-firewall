@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -298,14 +297,4 @@ func (c *Config) deleteTelemetry(args []string) error {
 		c.Telemetry = nil
 	}
 	return nil
-}
-
-// sortedTelemetryKeys is kept for deterministic helper usage in tests.
-func sortedTelemetryKeys(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

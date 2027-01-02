@@ -1062,23 +1062,6 @@ func (c Config) validateRoutingSyntax() error {
 	return nil
 }
 
-func (c *Config) deleteRoutingSyntax(args []string) (bool, error) {
-	if len(args) == 0 {
-		return false, nil
-	}
-	switch args[0] {
-	case "routing-options":
-		return true, c.deleteRoutingOptions(args[1:])
-	case "protocols":
-		return true, c.deleteProtocols(args[1:])
-	case "policy-options":
-		return true, c.deletePolicyOptions(args[1:])
-	case "routing-instances":
-		return true, c.deleteRoutingInstances(args[1:])
-	}
-	return false, nil
-}
-
 func (c *Config) deleteRoutingOptions(args []string) error {
 	if c.Routing == nil || len(args) == 0 {
 		return nil

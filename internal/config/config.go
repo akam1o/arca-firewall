@@ -1290,17 +1290,6 @@ func (c Config) validateNATMatch(where string, n NATRule) error {
 	return nil
 }
 
-func validateIPv4CIDR(s string) error {
-	ip, _, err := net.ParseCIDR(s)
-	if err != nil {
-		return fmt.Errorf("invalid IPv4 CIDR %q", s)
-	}
-	if ip.To4() == nil {
-		return fmt.Errorf("IPv4 CIDR required, got %q", s)
-	}
-	return nil
-}
-
 // IPsecProtocolNumber maps a configured protocol name to the IKEv2 traffic
 // selector protocol number (0 means any).
 func IPsecProtocolNumber(name string) (uint8, error) {
@@ -1553,17 +1542,6 @@ func (c *Config) Normalize() {
 		}
 	}
 	c.Zones = zones
-}
-
-// PermitMarks returns the set of conntrack marks for permit policies.
-func (c Config) PermitMarks() map[uint32]Policy {
-	out := map[uint32]Policy{}
-	for _, p := range c.Policies {
-		if !p.Inactive && p.Action == "permit" {
-			out[p.Mark()] = p
-		}
-	}
-	return out
 }
 
 // ZoneInterfaces returns interfaces grouped by zone.

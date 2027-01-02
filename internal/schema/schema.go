@@ -1049,9 +1049,6 @@ func cloneNode(n *Node, name, desc string) *Node {
 	return &c
 }
 
-// Root returns the top-level schema node.
-func Root() *Node { return root }
-
 type match struct {
 	node  *Node
 	token string
@@ -1117,17 +1114,6 @@ func valueChild(parent *Node) *Node {
 		}
 	}
 	return nil
-}
-
-func keywordCandidates(parent *Node) []string {
-	var out []string
-	for _, ch := range parent.Children {
-		if ch.Kind == KindValue || ch.Name == "" {
-			continue
-		}
-		out = append(out, ch.Name)
-	}
-	return out
 }
 
 func consumeValue(tokens []string, i int) ([]string, int) {

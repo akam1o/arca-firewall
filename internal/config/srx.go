@@ -576,11 +576,6 @@ func (c Config) legacyAddressBookOnly(name string) bool {
 	return true
 }
 
-func isMatchKeyword(key string) bool {
-	_, err := resolveKeyword(key, matchKeywords...)
-	return err == nil
-}
-
 func clearPolicyMatchField(p *Policy, key string) {
 	switch key {
 	case "application", "application-set":

@@ -164,14 +164,6 @@ func parseIAPD(data []byte) (iaid, t1, t2 uint32, prefixes []Prefix, err error) 
 	return iaid, t1, t2, prefixes, nil
 }
 
-func encodeOption(code uint16, data []byte) []byte {
-	out := make([]byte, 4+len(data))
-	binary.BigEndian.PutUint16(out[0:2], code)
-	binary.BigEndian.PutUint16(out[2:4], uint16(len(data)))
-	copy(out[4:], data)
-	return out
-}
-
 // PDClientConfig configures a DHCPv6-PD client.
 type PDClientConfig struct {
 	Name               string
