@@ -222,3 +222,18 @@ func vpnTestConfigWithFamilyMismatch(t *testing.T) Config {
 	c.IKERemoteAccesses["client1"].ClientAddress = "2001:db8::2/128"
 	return c
 }
+
+func TestWireGuardAddressKeepsItsHostPart(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c,
+		"set security zones security-zone vpn",
+		"set security wireguard interface wg0 listen-port 51820 private-key "+testWGKey1+" source-address 198.51.100.1 address 10.8.0.1/24 zone vpn",
+	)
+	c.Normalize()
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.WireGuardInterfaces["wg0"].Address; got != "10.8.0.1/24" {
+		t.Fatalf("address = %q, want 10.8.0.1/24", got)
+	}
+}

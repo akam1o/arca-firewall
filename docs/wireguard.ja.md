@@ -51,7 +51,7 @@ set security wireguard peer wg0 client2 public-key <base64-public-key> \
 | `listen-port <port>` | インターフェースが待ち受ける UDP ポートです。1-65535、既定値は 51820 です。 |
 | `private-key <key>` | インターフェースの秘密鍵です。32 バイトを base64 で表したもので、パディングは有無どちらでも構いません。必須です。 |
 | `source-address <ip>` | ファイアウォールが外側の送信元アドレスとして使う IPv4 アドレスです。必須です。 |
-| `address <cidr>` | インターフェースの内側の IPv4 プレフィックスです。必須です。ホスト部は捨てられます。`10.8.0.1/24` は `10.8.0.0/24` として保存され、VPP はインターフェースに `10.8.0.0/24` を割り当てます。 |
+| `address <cidr>` | インターフェースの内側の IPv4 アドレスとプレフィックス長です（例: `10.8.0.1/24`）。必須です。VPP がインターフェースに割り当てます。 |
 | `zone <zone>` | インターフェースのゾーンです。`local` 以外の設定済みゾーンを指定します。必須です。 |
 | `mtu <bytes>` | インターフェースのパケット MTU です。68-65535。指定しなければ VPP の既定値になります。 |
 | `disabled` | インターフェースを設定に残し、VPP には作成しません。`enabled true` で解除します。 |
@@ -159,7 +159,7 @@ VPP の再起動後など、VPP に存在しないインターフェースは作
 
 ```
 arca-fw> show security wireguard
-WireGuard interface wg0: zone=vpn listen-port=51820 source=198.51.100.1 address=10.8.0.0/24 mtu=1420 state=up peers=1
+WireGuard interface wg0: zone=vpn listen-port=51820 source=198.51.100.1 address=10.8.0.1/24 mtu=1420 state=up peers=1
   PEER     ENDPOINT    PORT   ALLOWED-IPS  KEEPALIVE  STATE
   client1  192.0.2.10  51820  10.8.0.2/32  25         active
   client2  192.0.2.11  51820  10.8.0.3/32  0          revoked
@@ -185,8 +185,8 @@ WireGuard active: interfaces=1 peers=1
   IPv4 だけです。
 - ピアにはエンドポイントのアドレスとポートの設定が必要です。アドレスが事前に
   分からないピアは定義できません。
-- インターフェースの内側のプレフィックスは 1 つで、ホスト部は捨てられます。
-  内側のサブネットを増やすには、インターフェースを追加してください。
+- インターフェースの内側のアドレスは 1 つです。内側のサブネットを増やすには、
+  インターフェースを追加してください。
 - インターフェースまたはそのピアの 1 つを変更すると、そのインターフェースの
   すべてのピアの通信が中断します。
 - プラグインには、IPsec プロファイルの IKE と ESP をゾーンポリシーの対象外にする

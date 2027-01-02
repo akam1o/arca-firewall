@@ -343,6 +343,10 @@ Data plane:
   rekeys the ESP SA when it expires.
 - **Session limit**: `commit` refuses a `security flow session-limit` above
   100000, the size of the session table of the plugin. Set 100000 or less.
+- **WireGuard**: the `address` of an interface keeps its host part. 0.50.0
+  stored `10.8.0.1/24` as `10.8.0.0/24` and assigned the network address to
+  the interface. A stored configuration keeps the value it has; set the
+  address again to give the interface the address you intended.
 - **Bonds**: `lacp on` creates a static bond without LACP, and `passive`
   only answers LACP. 0.50.0 negotiated LACP actively in every mode. Make the
   peer match, or set `active`.

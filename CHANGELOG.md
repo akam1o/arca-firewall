@@ -72,6 +72,7 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 - The deadline of the Suricata `verdict-command` is enforced when a child process of the helper keeps the output pipe open.
 - HA promotion creates a missing bond with `create bond mode lacp id <n>` under its configured name and adds members of a `passive` bond as passive; it sent `create bond mode active`, which VPP has no mode for. Not run against VPP (L3 `NOT_RUN`).
 - The packaged daemon unit creates `/var/log/arca-firewall` (mode 0750), the directory of the flow trace file.
+- A WireGuard interface keeps the host part of `address`; `10.8.0.1/24` was stored as `10.8.0.0/24`, and VPP got the network address as the interface address. A stored configuration keeps its value until the address is set again. Not run on VPP (L3 `NOT_RUN`).
 - A threat feed whose `url` changed no longer applies the entries of the previous URL again when the first fetch from the new URL fails.
 - `show security flow traceoptions` reports a trace file that cannot be written as `file-error`, and `show security pki` drops `reload-error` and `vpn-error` after the next successful reload or reconnect.
 - `show ... | display json` and `| display xml` apply the `match`, `except` and `count` filters of the same line instead of ignoring them, and an empty list is `[]` in JSON instead of `null`.

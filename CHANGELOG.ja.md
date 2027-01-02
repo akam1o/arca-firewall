@@ -72,6 +72,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 - ヘルパーの子プロセスが出力パイプを開いたままでも、Suricata の `verdict-command` の期限を適用するようにしました。
 - HA の昇格時に、存在しないボンドを `create bond mode lacp id <n>` で作成して設定どおりの名前を付け、`passive` のボンドにはメンバーを passive で追加するようにしました。従来は、VPP に存在しないモードを指定する `create bond mode active` を送っていました。VPP 上では実行していません（L3 は `NOT_RUN`）。
 - パッケージのデーモンユニットが、フロートレースファイルの置き場所である `/var/log/arca-firewall`（モード 0750）を作成するようにしました。
+- WireGuard インターフェースの `address` で、ホスト部を保持するようにしました。従来は `10.8.0.1/24` を `10.8.0.0/24` として保存し、VPP にネットワークアドレスをインターフェースのアドレスとして渡していました。保存済みの設定は、アドレスを設定し直すまで値が変わりません。VPP 上では実行していません（L3 は `NOT_RUN`）。
 - `url` を変更した脅威フィードで、新しい URL からの最初の取得に失敗したときに、以前の URL のエントリを再び適用しないようにしました。
 - `show security flow traceoptions` は、書き込めないトレースファイルを `file-error` として表示するようにしました。`show security pki` の `reload-error` と `vpn-error` は、次に再読み込みまたは再接続に成功すると消えるようにしました。
 - `show ... | display json` と `| display xml` で、同じ行の `match`、`except`、`count` のフィルターを無視せずに適用するようにしました。項目のない一覧は、JSON で `null` ではなく `[]` になります。

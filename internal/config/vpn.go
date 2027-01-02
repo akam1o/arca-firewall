@@ -273,8 +273,10 @@ func (c *Config) normalizeWireGuard() {
 			wg.SourceAddress = ip.String()
 		}
 		if wg.Address != "" {
-			if _, network, err := net.ParseCIDR(wg.Address); err == nil {
-				wg.Address = network.String()
+			if ip, network, err := net.ParseCIDR(wg.Address); err == nil {
+				// The address is the interface address: keep its host part.
+				ones, _ := network.Mask.Size()
+				wg.Address = fmt.Sprintf("%s/%d", ip, ones)
 			}
 		}
 		for pname, peer := range wg.Peers {

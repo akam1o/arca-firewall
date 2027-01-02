@@ -51,7 +51,7 @@ not be the name of an interface under `interfaces`.
 | `listen-port <port>` | UDP port on which the interface listens. 1-65535, default 51820. |
 | `private-key <key>` | Private key of the interface: 32 bytes in base64, with or without padding. Required. |
 | `source-address <ip>` | IPv4 address that the firewall uses as the outer source address. Required. |
-| `address <cidr>` | Inner IPv4 prefix of the interface. Required. The host bits are discarded: `10.8.0.1/24` is stored as `10.8.0.0/24`, and VPP assigns `10.8.0.0/24` to the interface. |
+| `address <cidr>` | Inner IPv4 address of the interface with its prefix length, for example `10.8.0.1/24`. Required. VPP assigns it to the interface. |
 | `zone <zone>` | Zone of the interface. It has to be a configured zone other than `local`. Required. |
 | `mtu <bytes>` | Packet MTU of the interface, 68-65535. Without it the VPP default applies. |
 | `disabled` | Keeps the interface in the configuration and does not create it in VPP. `enabled true` clears it. |
@@ -158,7 +158,7 @@ peers of the interface also negotiate again.
 
 ```
 arca-fw> show security wireguard
-WireGuard interface wg0: zone=vpn listen-port=51820 source=198.51.100.1 address=10.8.0.0/24 mtu=1420 state=up peers=1
+WireGuard interface wg0: zone=vpn listen-port=51820 source=198.51.100.1 address=10.8.0.1/24 mtu=1420 state=up peers=1
   PEER     ENDPOINT    PORT   ALLOWED-IPS  KEEPALIVE  STATE
   client1  192.0.2.10  51820  10.8.0.2/32  25         active
   client2  192.0.2.11  51820  10.8.0.3/32  0          revoked
@@ -184,8 +184,8 @@ WireGuard active: interfaces=1 peers=1
   IPv4 only.
 - A peer needs a configured endpoint address and port. A peer whose address
   is not known in advance cannot be defined.
-- An interface has one inner prefix, and its host bits are discarded. Use
-  further interfaces for further inner subnets.
+- An interface has one inner address. Use further interfaces for further
+  inner subnets.
 - A change to an interface or to one of its peers interrupts every peer of
   that interface.
 - The plugin has no rule for the encrypted UDP packets of a tunnel like the

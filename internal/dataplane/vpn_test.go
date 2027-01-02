@@ -78,7 +78,7 @@ func TestWireGuardReconcilePeerRevocationAndWithdraw(t *testing.T) {
 	for _, want := range []string{
 		"vppctl wireguard create listen-port 51820 private-key " + dpWGKey1 + " src 198.51.100.1",
 		"vppctl set interface mtu packet 1420 wg0",
-		"vppctl set interface ip address wg0 10.8.0.0/24",
+		"vppctl set interface ip address wg0 10.8.0.1/24",
 		"vppctl set interface state wg0 up",
 		"vppctl wireguard peer add wg0 public-key " + dpWGKey2 + " endpoint 192.0.2.10 allowed-ip 10.8.0.2/32 dst-port 51820 persistent-keepalive 25",
 		"vppctl wireguard peer add wg0 public-key " + dpWGKey3 + " endpoint 192.0.2.11 allowed-ip 10.8.0.3/32 dst-port 51820",
