@@ -1,217 +1,200 @@
-# VPP multi-worker support and performance (v0.12, updated v0.29)
+# Performance
 
 English | [日本語](performance.ja.md)
 
-v0.12 makes the `arca_fw` VPP plugin safe when VPP runs with multiple worker
-threads and publishes lab measurements by worker count. v0.29 replaces the
-single global state lock described below with the sharded design in the
-v0.29 section.
+This page records what has been measured for arca-firewall 0.50.0, how it was
+measured, which settings affect forwarding performance and how to repeat the
+measurements. Support status is listed in [feature-matrix.md](feature-matrix.md).
 
-## Implementation
+## What is measured and what is not
 
-- A global spinlock (`fw_main.lock`) protects the plugin's mutable state:
-  session table and bihash, NAT port allocation, rule/NAT counters, session
-  events, dynamic source blocklist, IPsec local endpoint pairs, lease state and
-  configuration reload. Packet parsing, buffer rewriting and graph enqueueing
-  remain in the VPP worker context.
-- CLI/control operations (`load`, `show rules`, `show sessions`, `export`/
-  `import sessions`, `drain events`, `block`/`unblock`, `lease`) acquire the
-  same lock, so control-plane queries and configuration reloads do not race
-  with worker packet processing.
-- Time is read from the current VPP thread (`vlib_time_now(vlib_get_main())`)
-  rather than a shared main-thread clock.
-- Forward and reverse packets for one session share the same session/NAT entry
-  under the lock; concurrent new-flow allocation cannot assign the same SNAT
-  port.
-- `vpp-ifaces.conf` supports an optional `rx-queues <n>` field (also supported
-  by the HA interface controller), allowing multiple host-interface RX queues
-  to be distributed across VPP workers:
+All numbers on this page come from the release gate. They were taken on
+virtual machines with AF_PACKET host interfaces, not on hardware.
 
-  ```
-  ens19 host-ens19 mac 02:00:00:00:01:19 rx-queues 2 10.10.1.1/24
-  ens20 host-ens20 mac 02:00:00:00:01:20 rx-queues 2 10.10.2.1/24
-  ```
+Not measured:
 
-  VPP worker count is configured in `/etc/vpp/startup.conf`, for example:
+- Physical NICs (verification level L5) and the 168-hour soak (L6, planned
+  after 1.0).
+- Packet sizes and traffic mixes other than one bulk TCP stream, short TCP
+  connections and 64-byte UDP frames.
+- Forwarding rates with NAT, IPS, QoS or IPsec applied to the measured traffic.
+- The largest number of sessions, the highest packet rate without loss, and
+  latency under load other than TCP connect time.
 
-  ```
-  cpu { main-core 1 workers 2 }
-  ```
+The release gate has no pass threshold for throughput, connection rate, latency
+or restart time. It only requires that these values were measured and are
+finite and positive. The exceptions are checks of correctness: the 200 held
+connections must all be verified, no CLI query may fail, and the TRex run must
+deliver every packet at the 128000 pps target with no port errors. Each value
+is one run; the runs were not repeated, so there is no spread to report.
 
-## Per-worker sharded sessions, NAT and counters (v0.29)
+## Measured results (0.50.0)
 
-v0.29 replaces the single global state lock with sharded plugin state while
-preserving bidirectional session ownership and unique NAT port allocation:
+Environment: 4-vCPU Debian 12 and Debian 13 VMs, VPP 26.10, the installed
+0.50.0 package, AF_PACKET v2 host interfaces.
 
-- `ARCA_NUM_SHARDS` (64) shards each own a spinlock, a session slice with its
-  own free list, active session count, rule/NAT hit counters, zone-protection
-  token buckets/drop counters and screen token buckets/drop counters.
-- A global session index (protected by a short-lived `hash_lock` only for the
-  bihash lookup/add/delete) maps each flow key to `(owner shard, local index,
-  generation)`. Forward and reverse packets for one session therefore always
-  reach the same owner shard even when processed by different VPP workers; a
-  stale alias is rejected by the generation check and lazily removed.
-- Packet nodes parse outside the lock, compute a home shard from the packet
-  tuple, lock that shard for configuration checks and lookup, and switch to the
-  owner shard when the session belongs to another shard. Established packets
-  update only per-shard state under the shard lock; packet rewriting and graph
-  enqueueing stay in the worker context.
-- SNAT port uniqueness uses a global NAT-port ownership hash
-  (`nat_port_hash` + `nat_port_lock`). The lock is taken only for new SNAT
-  allocations (and release on session teardown), not for established packets,
-  so concurrent workers cannot allocate the same translated port/address/VRF.
-- Configuration reloads and CLI operations acquire all shard locks in a fixed
-  ascending order, so they see a consistent view and do not race with packet
-  processing holding a single shard lock. Events use a separate event lock.
-- `vppctl arca-fw show rules` aggregates per-shard rule/NAT hits, zone/screen
-  drops and global active session counts; it also reports `SHARDS 64`.
-  HA session export/import/sync iterate all shards and preserve NAT port claims.
-- The global active-session and per-zone active-session limits use atomic
-  counters so the configured global `session-limit` and per-zone limits remain
-  enforced across shards.
+### TCP through the installed package
 
-Use the same v0.12 traffic procedure below to compare worker counts before and
-after the change. The v0.12 measurements remain the recorded baseline; new lab
-numbers should be recorded on the same reference VM before claiming a speedup.
+A client VM and a server VM send traffic through the firewall VM. VPP runs with
+`cpu { main-core 1 }` plus 0, 1 or 2 workers. Each cell is one 5-second run of
+`scripts/tcp-baseline.go`:
 
-## Incremental data plane updates and statistics collection (v0.42)
+- Throughput: one TCP stream; the receiver confirms the byte count.
+- Connections/s and connect p99: eight loops that open and close connections.
+- Held connections: 200 connections kept open for 5 seconds and each verified
+  afterwards. Every run held and verified 200, and the firewall reported 200
+  active sessions.
 
-- The VPP plugin now supports `vppctl arca-fw update <file>` in addition to
-  `load`. Both preserve unaffected sessions and NAT port claims; `update`
-  additionally migrates rule/NAT counters for unchanged rules and prunes only
-  sessions whose rule or NAT rule was removed or changed. Changed/removed NAT
-  sessions release their port claims.
-- `VPPDataPlane.Apply` uses the initial `load` for the first apply and
-  incremental `update` for subsequent applies; `SyncPolicyRoutes` also uses
-  incremental update.
-- Statistics collection (`show rules`, `show sessions`, `export sessions`) no
-  longer takes all 64 shard locks at once. `show rules` snapshots per-shard
-  counters one shard at a time; session listing/export copies each shard's
-  sessions under its own short lock and formats/outputs after unlocking.
-  Configuration reload/statistics snapshots use the plugin config lock plus
-  per-shard locks in a consistent order.
-- Comparison procedure against v0.41 on the Debian 12/13 lab hosts:
-  1. Apply the v0.41 and v0.42 candidate packages on identical firewall VMs
-     with the same VPP worker count and traffic mix.
-  2. Run the v0.12/v0.29 traffic procedure while issuing periodic policy/NAT
-     commits and repeated `arcafwctl show security flow session` queries.
-  3. Record packet loss, session-listing p99 latency and commit/reload p99
-     latency (with `operational-baseline.sh load` and `ARCA_BASELINE_TRAFFIC_CMD`
-     for the traffic window). Compare v0.42 against the v0.41 baseline under
-     the same conditions; new host numbers are not claimed from the local
-     development host.
-
-## Parallel session, NAT and QoS processing (v0.48.10)
-
-- Session index operations use striped hash locks (64) instead of a single
-  global lock; NAT port ownership uses striped locks plus an atomic rotating
-  allocation hint; QoS classification/locking is skipped when QoS is disabled
-  and shared class token buckets preserve aggregate rates across workers when
-  enabled. Configuration reload still takes all shard locks in fixed order.
-- `internal/daemon/concurrency_test.go` exercises concurrent commits/rollbacks
-  with session, Suricata and Prometheus metric reads. Lab worker-count
-  measurements (0/1/2/4) are collected with `scripts/vpp-performance-baseline.sh`
-  on Debian/VPP hosts.
-
-## Policy/NAT lookup and incremental session expiry (v0.48.13)
-
-- VPP rule lookup builds a per-zone-pair linked candidate index
-  (`pair_rule_head`/`rule_next`) on configuration load, so packet processing
-  scans only rules for the packet's zone pair while preserving first-match
-  order.
-- Expired session reclamation uses an incremental per-shard cleanup cursor
-  (`cleanup_cursor`, `fw_sessions_cleanup_step`) scanning a bounded batch
-  (32 entries) once per second per shard during packet processing, instead of
-  only scanning the full shard on allocation pressure.
-- Regression tests verify first-match policy decisions and NAT translation
-  remain equivalent after adding many non-matching rules; source-hook tests
-  verify the rule index and incremental expiry hooks.
-
-## Parallel QoS (v0.48.14)
-
-- VPP QoS classification is lock-free and rate control uses per-class locks
-  (`qos_class_locks`), preserving shared aggregate class token buckets while
-  avoiding global QoS lock contention across unrelated classes.
-
-## Data-plane monitoring and benchmark validation (v0.48.15)
-
-- Plugin `show datapath` reports workers vs shards, packets, lock waits,
-  lock-wait microseconds and inline verdict counters; daemon Prometheus exposes
-  these as `arca_firewall_vpp_*` metrics plus Suricata verdict latency metrics.
-- `scripts/vpp-performance-baseline.sh` fails when traffic generation fails or
-  measurements are missing.
-
-## Data-plane counter accuracy (v0.48.19)
-
-- Plugin counters separate per-node packet observations (`packets`) from shard
-  lock acquisitions (`lock_acquisitions`) and contended waits (`lock_waits`),
-  allowing reconciliation with known traffic counts across nodes/shards.
-
-## Per-worker counters and diagnostics (v0.48.24)
-
-- VPP plugin reports per-worker packet observations (`WORKER <i> packets=<n>`)
-  and daemon exposes flow drop statistics and bounded traceoptions; Prometheus
-  exports `arca_firewall_vpp_worker_packets_total{worker="i"}`.
-
-## Lab measurements
-
-Measured on Debian 13 amd64 with the v0.12.0 package and VPP 26.10:
-
-- Firewall VM: 4 vCPU / 4 GB, VPP main core + 0/1/2 workers, 2 RX queues per
-  host interface.
-- Traffic endpoints: two single-vCPU Debian VMs (trust and untrust) running a
-  small Go TCP load generator/server on port 5201.
-- Throughput: one TCP stream sending for 5 seconds.
-- Connections per second / latency: 8 client workers opening and closing TCP
-  connections for 5 seconds; p99 is TCP connect latency.
-- Concurrent sessions: 200 simultaneous open TCP connections held for 5
-  seconds; the active session gauge includes residual sessions from the
-  preceding connection test.
-
-| VPP workers | Throughput | Connections/s | Connect p99 | Active sessions during hold |
+| Debian | VPP workers | Throughput (Mbps) | Connections/s | Connect p99 (ms) |
 | --- | --- | --- | --- | --- |
-| 0 (main only) | 1145 Mbps | 541.2 | 16.36 ms | 248 (200 held + residual) |
-| 1 | 1596 Mbps | 513.6 | 24.14 ms | 239 (200 held + residual) |
-| 2 | 2214 Mbps | 449.2 | 16.28 ms | 250 (200 held + residual) |
+| 12 | 0 | 1683.90 | 11984.57 | 11.088 |
+| 12 | 1 | 2581.81 | 13079.48 | 10.679 |
+| 12 | 2 | 1482.37 | 12957.02 | 10.849 |
+| 13 | 0 | 2517.70 | 11573.47 | 11.319 |
+| 13 | 1 | 1305.17 | 13349.88 | 9.946 |
+| 13 | 2 | 2184.69 | 12559.15 | 11.263 |
 
-NAT concurrency check with 2 workers: 20 simultaneous UDP/5000 flows from the
-trust host using a SNAT range of 40000-40050 all succeeded (20/20), received
-unique translated ports 40000-40019, and recorded 0 NAT translation failures.
+On Debian 12, two workers gave lower throughput than one worker and than none.
+On Debian 13, one worker gave lower throughput than none. These measurements do
+not demonstrate that throughput scales with the number of workers.
 
-These v0.12 numbers are lab observations, not performance guarantees: the
-traffic endpoints are single-vCPU VMs, so throughput and latency depend heavily
-on endpoint CPU and on firewall contention. They are retained as the baseline
-for comparing the v0.29 sharded plugin.
+### Management operations
 
-## Verification
+| Measurement | Debian 12 | Debian 13 |
+| --- | --- | --- |
+| `arca-firewalld` restart until all services are active and the CLI answers | 1054 ms | 1030 ms |
+| VPP restart until all services are active and the CLI answers | 1306 ms | 1294 ms |
+| CLI query pairs in 10 seconds from 4 parallel loops (failed) | 3094 (0) | 2944 (0) |
 
-- `go test ./...` and `go vet ./...`
-- Debian 13 firewall VM with VPP worker counts 0, 1 and 2: VPP/interface/daemon
-  services active, trust-to-untrust TCP traffic and UDP SNAT tested, no crashes
-  or session corruption observed.
-- `vppctl show interface rx-placement` confirmed queues assigned to `vpp_wk_0`
-  and `vpp_wk_1` with 2 workers.
+A query pair is `show system status` followed by `show security flow session`.
+The restart script polls once per second, so the restart times have a
+resolution of about one second. The package upgrade from 0.48.0 to 0.50.0 and
+the downgrade back kept the configuration file unchanged.
 
-## Release candidate validation (v0.41)
+### UDP at a fixed rate with commits
 
-v0.41 repeats the operational baseline as a release-candidate validation pass
-and publishes the host-independent results and lab procedures in
-[release-candidate.md](release-candidate.md). The v0.12 and v0.29 lab numbers
-above remain the recorded performance baseline; measure worker-count forwarding
-during monitoring/configuration changes on the candidate Debian 12/13 hosts with
-the same traffic procedure before replacing them.
+A TRex generator VM sends 64-byte UDP frames through two dedicated interfaces
+of the firewall VM. VPP runs with 4 workers. The run first sends 8192 packets,
+one per flow, and then 640000 packets at a target of 128000 pps over the same
+8192 flows. The configuration has 512 policies and two source NAT rules; NAT
+does not apply to the measured flows. During the traffic the daemon commits 20
+times, each changing the action of one policy that the traffic does not match.
 
-## Known limitations
+| Measurement | Debian 12 | Debian 13 |
+| --- | --- | --- |
+| Packets sent / received at the target rate | 640000 / 640000 | 640000 / 640000 |
+| Send rate measured by the generator (pps) | 126296.0 | 126851.1 |
+| Sessions in VPP | 8192 | 8192 |
+| Commit time, shortest to longest of 20 (ms) | 16.7–42.4 | 16.4–46.8 |
+| `tx sendto temporary failure` on the egress host interface | 18 | 23 |
 
-- A short-lived global hash lock still protects the session index lookup/add/
-  delete, and a global NAT-port lock protects new SNAT port allocations and
-  releases. Established packet processing does not take either lock unless the
-  session is created/closed or NAT state changes.
-- Per-shard counters are aggregated on `show rules`; there is no per-shard CLI
-  counter breakdown. Session arrays are statically partitioned with a small
-  per-shard headroom; the global session limit remains enforced atomically.
-- Configuration reloads/CLI operations acquire all shard locks, so they pause
-  packet processing briefly.
-- Benchmark results depend on the lab VM CPU and single-vCPU traffic endpoints;
-  no hardware performance thresholds are claimed. v0.29 numbers must be measured
-  with the same procedure before claiming a performance improvement.
+Both runs delivered every packet, and both logged a non-zero
+`tx sendto temporary failure` counter on the egress host interface.
+
+### HA handover
+
+Two VPP instances in one VM share a witness. The test kills the HA manager of
+the active node and measures the time until the first packet round trip through
+the other node: 5023 ms on Debian 12 and 5226 ms on Debian 13. One packet sent
+during fencing was dropped, 33 round trips followed, and the old node forwarded
+no packets. The test script waits a fixed 3.3 seconds before it probes, so this
+is one handover with that wait included, not the shortest possible
+interruption.
+
+## Targets (not measurements)
+
+`ROADMAP.md` lists proposed benchmark targets. They are proposals. None has
+been measured as met, and they are not meant to hold at the same time.
+
+| Proposed target | Current state |
+| --- | --- |
+| 10 Gbps forwarding | Not measured on hardware. VM results are above. |
+| 100,000 new connections/s | Not met by the VM results above. |
+| 1 million concurrent sessions | The plugin's session table is compiled for 100000 sessions (`ARCA_MAX_SESSIONS`). |
+| 500,000 NAT sessions | NAT sessions use the same table. |
+| 10,000 policies | The plugin accepts at most 4096 rules (`ARCA_MAX_RULES`) and 256 NAT rules (`ARCA_MAX_NAT`). |
+| 100,000 address objects | A rule accepts at most 128 prefixes in its source list and 128 in its destination list (`ARCA_MAX_CIDRS`). |
+| At most 1 second of interruption during HA failover | The measured handover above took about 5 seconds. |
+
+## Tuning
+
+**Worker threads.** Set the VPP main core and the number of workers in
+`/etc/vpp/startup.conf`, then run `systemctl restart vpp`. The interface service
+and the daemon restart with it.
+
+```
+cpu { main-core 1 workers 2 }
+```
+
+**Receive queues.** VPP assigns receive queues, not packets, to workers. To give
+a host interface more than one queue, add `rx-queues <n>` to its line in
+`/etc/arca-firewall/vpp-ifaces.conf`:
+
+```
+ens19 host-ens19 rx-queues 2 192.0.2.1/24
+```
+
+Check the placement with `vppctl show interface rx-placement`.
+
+**AF_PACKET version.** The package creates host interfaces with AF_PACKET v2.
+To let VPP choose its own default instead, put `ARCA_VPP_AF_PACKET=default` in
+`/etc/arca-firewall/vpp.env` (create the file if it does not exist) and restart
+VPP. The measurements above used v2.
+
+**Session limit.** `set security flow session-limit <n>` sets the number of
+sessions the plugin allows; the default is 100000. The session table is
+allocated when the plugin starts for 100000 sessions plus a small reserve per
+shard, so a larger limit does not enlarge it.
+
+**What to watch.**
+
+- `vppctl arca-fw show datapath`: workers, shards, packets, shard lock
+  acquisitions, contended lock waits and their total time, and packets per
+  worker.
+- `arcafwctl show security flow drop-statistics` and
+  `arcafwctl show security dataplane consistency`.
+- `vppctl show errors` and `vppctl show interface` for interface counters.
+- Prometheus metrics: the `arca_firewall_vpp_*` series (including workers,
+  packets, lock acquisitions and waits, and packets per worker), `arca_firewall_sessions_active`,
+  `arca_firewall_sessions_limit`, `arca_firewall_session_limit_drops_total` and
+  `arca_firewall_nat_translation_failures_total`.
+
+## How concurrency works
+
+The plugin keeps sessions in 64 shards, each with its own lock. A worker locks
+the shard of the packet it handles, not the whole table. The session index and
+the NAT port ownership table each use 64 striped locks, and QoS uses one lock
+per class, so there is no single lock that every packet takes. A `load` or `update`
+parses and prepares the new configuration first and then publishes it while VPP
+holds its worker barrier, so the workers pause for the publish step.
+
+[architecture.md](architecture.md) describes the packet paths, locks and
+compiled limits.
+
+## Reproducing the measurements
+
+Run these only on disposable lab VMs.
+
+- `scripts/freeze-lab.py <dut> <client> <server> <commit>` produces the TCP and
+  management results. **It is destructive:** it upgrades and downgrades the
+  package on the firewall VM, rewrites the `cpu` line of
+  `/etc/vpp/startup.conf`, restores a saved configuration, restarts the
+  services several times and stops them at the end. It refuses to run unless
+  the firewall VM has 4 vCPUs, has 0.48.0 installed and contains the marker
+  file `/var/tmp/allow-freeze500`. It needs SSH access to the three VMs, both
+  packages and `operational-baseline.sh` in `/var/tmp` on the firewall VM, and
+  a prepared `freeze500` network namespace with the `scripts/tcp-baseline.go`
+  binary on the client and the server. The repository does not contain a
+  script that prepares these.
+- `scripts/operational-baseline.sh check|load|recovery|upgrade|downgrade|candidate`
+  runs the management measurements on an installed host as root. `recovery`
+  restarts the daemon and VPP; `upgrade` and `downgrade` install a package.
+- `scripts/vpp-trex-run.py <dut> <dut-dir> <generator> <generator-dir> v2 --commit`
+  runs the TRex measurement. It needs two VMs joined by two isolated bridges
+  without uplinks, dedicated interfaces `ens21` and `ens22` with the MAC
+  addresses that `scripts/vpp-trex-lab.sh` expects, and TRex v3.08 on the
+  generator. `--pps` accepts 16000 to 512000.
+- `scripts/vpp-performance-baseline.sh` records `vppctl arca-fw show rules` and
+  the output of a traffic command given in `ARCA_BASELINE_TRAFFIC_CMD` under
+  `build/vpp-baseline/`. It does not generate traffic itself and is not part of
+  the release gate.
