@@ -85,7 +85,8 @@ func TestFirstPacketPipelineResumptionExactlyOnceAndStaleVerdicts(t *testing.T) 
 		}
 		return VerdictAllow, nil
 	})
-	q := NewAsyncVerdictQueueWithWorkers(8, 2, time.Second, true, eval)
+	q := NewAsyncVerdictQueueWithWorkers(8, 2, time.Minute, true, eval)
+	q.SetClock(func() time.Time { return now })
 	buf := NewFirstPacketBuffer(4, 1024, 200*time.Millisecond)
 	buf.SetClock(func() time.Time { return now })
 	pipe := NewFirstPacketPipeline(q, buf)
@@ -104,8 +105,12 @@ func TestFirstPacketPipelineResumptionExactlyOnceAndStaleVerdicts(t *testing.T) 
 	}
 	close(block)
 	waitFor(t, func() bool {
-		_, ok := q.Lookup(udp)
-		return ok
+		for _, req := range []VerdictRequest{udp, syn, deny} {
+			if _, ok := q.Lookup(req); !ok {
+				return false
+			}
+		}
+		return true
 	})
 	if v, payloads, ok := pipe.Resume(udp); !ok || v != VerdictAllow || len(payloads) != 1 || !bytes.Equal(payloads[0], []byte("datagram")) {
 		t.Fatalf("udp resume: %s %q %v", v, payloads, ok)
@@ -127,7 +132,7 @@ func TestFirstPacketPipelineResumptionExactlyOnceAndStaleVerdicts(t *testing.T) 
 	slow := VerdictRequest{Family: 4, Proto: "udp", Src: "192.0.2.20", SrcPort: 6000, Dst: "198.51.100.20", DstPort: 53, FromZone: "trust", ToZone: "untrust", Rule: "r"}
 	started := make(chan struct{}, 2)
 	results := make(chan Verdict, 1)
-	q2 := NewAsyncVerdictQueueWithWorkers(1, 1, 2*time.Second, true, funcEvaluator(func(ctx context.Context, req VerdictRequest) (Verdict, error) {
+	q2 := NewAsyncVerdictQueueWithWorkers(1, 1, time.Minute, true, funcEvaluator(func(ctx context.Context, req VerdictRequest) (Verdict, error) {
 		select {
 		case started <- struct{}{}:
 		case <-ctx.Done():
@@ -148,7 +153,7 @@ func TestFirstPacketPipelineResumptionExactlyOnceAndStaleVerdicts(t *testing.T) 
 		t.Helper()
 		select {
 		case <-started:
-		case <-time.After(time.Second):
+		case <-time.After(waitForTimeout):
 			t.Fatal("worker did not start")
 		}
 	}

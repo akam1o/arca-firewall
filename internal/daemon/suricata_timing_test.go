@@ -104,7 +104,7 @@ func TestSuricataBlockingAndVerdictTimingMetrics(t *testing.T) {
 	// Synchronous inline verdict timing and failure behavior.
 	for _, cmd := range []string{
 		"set suricata mode inline",
-		"set suricata inspection-timeout 100",
+		"set suricata inspection-timeout 60000",
 		"set suricata verdict-socket " + filepath.Join(dir, "verdict.sock"),
 		"set suricata verdict-command /bin/sh",
 		"set security policies from-zone trust to-zone untrust policy allow-web then inspect",

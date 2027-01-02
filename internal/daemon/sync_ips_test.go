@@ -188,7 +188,7 @@ func TestSynchronousInlineIPSTimeoutAndFailurePolicy(t *testing.T) {
 	sock := filepath.Join(dir, "v.sock")
 	req := suricata.VerdictRequest{Family: 4, Proto: "tcp", Src: "192.0.2.10", SrcPort: 12345, Dst: "198.51.100.10", DstPort: 443, FromZone: "trust", ToZone: "untrust", Rule: "trust|untrust|allow-web"}
 	// Timeout with failure-policy drop must drop.
-	e.VerdictEvaluator = &inlineTestEvaluator{verdict: suricata.VerdictAllow, delay: 200 * time.Millisecond}
+	e.VerdictEvaluator = &inlineTestEvaluator{verdict: suricata.VerdictAllow, delay: time.Hour}
 	if got := verdictClient(t, sock, req); got != "DROP\n" {
 		t.Fatalf("timeout failure-policy drop verdict: %q", got)
 	}
@@ -213,7 +213,7 @@ func TestSynchronousInlineIPSTimeoutAndFailurePolicy(t *testing.T) {
 	if _, err := e.Execute("commit", "configure"); err != nil {
 		t.Fatal(err)
 	}
-	e.VerdictEvaluator = &inlineTestEvaluator{verdict: suricata.VerdictDrop, delay: 200 * time.Millisecond}
+	e.VerdictEvaluator = &inlineTestEvaluator{verdict: suricata.VerdictDrop, delay: time.Hour}
 	if got := verdictClient(t, sock, req); got != "ALLOW\n" {
 		t.Fatalf("timeout failure-policy pass verdict: %q", got)
 	}
