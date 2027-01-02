@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 )
@@ -54,8 +56,46 @@ func Serve(socketPath string, engine *Engine) (net.Listener, error) {
 
 var cliSessionSeq atomic.Uint64
 
+// peerAccount returns the account name a socket peer is bound to, or "" when
+// the peer may name the author itself. root and the daemon's own account act
+// on behalf of the named user (arcafwctl --user); any other local account is
+// always recorded and authorized under its own name. Where peer credentials
+// are not available the socket file permissions are the only control.
+func peerAccount(uid uint32, known bool) string {
+	if !known || uid == 0 || uid == uint32(os.Geteuid()) {
+		return ""
+	}
+	id := strconv.FormatUint(uint64(uid), 10)
+	if u, err := user.LookupId(id); err == nil && u.Username != "" {
+		return u.Username
+	}
+	return "uid-" + id
+}
+
+// socketAuthor resolves the author of one CLI socket request. A token author
+// is rejected: token identities exist only after API token authentication.
+func socketAuthor(claimed, owner, account string) (string, error) {
+	author := strings.TrimSpace(claimed)
+	if account != "" {
+		author = account
+	}
+	if author == "" {
+		author = owner
+	}
+	if strings.HasPrefix(author, tokenAuthorPrefix) {
+		return "", fmt.Errorf("permission denied: user name %q is reserved for API tokens", author)
+	}
+	return author, nil
+}
+
 func handleConn(conn net.Conn, engine *Engine) {
 	defer conn.Close()
+	uid, known, err := peerUID(conn)
+	if err != nil {
+		engine.Logger.Printf("CLI socket: reject connection without peer credentials: %v", err)
+		return
+	}
+	account := peerAccount(uid, known)
 	owner := fmt.Sprintf("cli-%d", cliSessionSeq.Add(1))
 	defer func() { _ = engine.ReleaseLock(owner) }()
 	dec := json.NewDecoder(conn)
@@ -66,16 +106,14 @@ func handleConn(conn net.Conn, engine *Engine) {
 			return
 		}
 		var out string
-		var err error
-		author := req.Author
-		if author == "" {
-			author = owner
-		}
-		if req.Line == "restore" {
+		author, err := socketAuthor(req.Author, owner, account)
+		switch {
+		case err != nil:
+		case req.Line == "restore":
 			out, err = engine.RestoreForAuthor(owner, author, req.Content)
-		} else if strings.HasPrefix(strings.TrimSpace(req.Line), "load ") {
+		case strings.HasPrefix(strings.TrimSpace(req.Line), "load "):
 			out, err = engine.LoadForAuthor(owner, author, req.Line, req.Content)
-		} else {
+		default:
 			out, err = engine.ExecuteForAuthorContext(owner, author, req.Line, req.Mode, req.Context)
 		}
 		resp := Response{OK: err == nil, Output: out}

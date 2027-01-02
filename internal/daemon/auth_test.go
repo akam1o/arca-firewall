@@ -72,3 +72,57 @@ func TestScopedAPITokenAndExternalIdentityAuthorization(t *testing.T) {
 		_ = err
 	}
 }
+
+func TestExternalIdentityExpires(t *testing.T) {
+	e := setupWebRBACEngine(t, &fakeDP{})
+	t.Cleanup(e.Close)
+	now := time.Now()
+	e.Now = func() time.Time { return now }
+
+	e.SetExternalIdentity("dave", "admin", nil)
+	now = now.Add(externalIdentityTTL - time.Second)
+	if err := e.Authorize("dave", "commit"); err != nil {
+		t.Fatalf("external identity rejected within its lifetime: %v", err)
+	}
+	now = now.Add(time.Second)
+	// "dave" is not an RBAC user, so only the default read-only role is left.
+	if err := e.Authorize("dave", "commit"); err == nil || !strings.Contains(err.Error(), `role "read-only"`) {
+		t.Fatalf("expired external identity still authorized: %v", err)
+	}
+	if err := e.Authorize("dave", "show"); err != nil {
+		t.Fatalf("default role denied after expiry: %v", err)
+	}
+
+	// Re-authentication renews the entry, and expired entries of other users
+	// are dropped rather than kept until the next commit.
+	e.SetExternalIdentity("erin", "operator", nil)
+	now = now.Add(externalIdentityTTL)
+	e.SetExternalIdentity("dave", "admin", nil)
+	if err := e.Authorize("dave", "commit"); err != nil {
+		t.Fatalf("renewed external identity rejected: %v", err)
+	}
+	if _, ok := e.externalIdentities["erin"]; ok || len(e.externalIdentities) != 1 {
+		t.Fatalf("expired identities retained: %v", e.externalIdentities)
+	}
+}
+
+func TestExternalIdentityCannotUseTokenName(t *testing.T) {
+	e := setupWebRBACEngine(t, &fakeDP{})
+	t.Cleanup(e.Close)
+	for _, line := range []string{"set system auth api-token ci token ci-token-secret-123 role admin", "commit"} {
+		if _, err := e.ExecuteForAuthorContext("test", "admin", line, "configure", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.Authorize("token:ci", "commit"); err != nil {
+		t.Fatalf("verified token author denied: %v", err)
+	}
+	// An external account named like the admin token gets neither the
+	// token's role nor the role its provider reported.
+	e.SetExternalIdentity("token:ci", "admin", nil)
+	for _, action := range []string{"show", "set", "commit"} {
+		if err := e.Authorize("token:ci", action); err == nil || !strings.Contains(err.Error(), "reserved for API tokens") {
+			t.Fatalf("%s as external token:ci: %v", action, err)
+		}
+	}
+}
