@@ -6,8 +6,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/akam1o/arca-firewall/internal/dataplane"
 )
 
 func setupRescueEngine(t *testing.T) (*Engine, *fakeDP) {
@@ -234,6 +232,4 @@ func TestSecretRedactionAcrossCLIAndAPIs(t *testing.T) {
 	if err := e.Authorize("admin", "backup"); err != nil {
 		t.Fatalf("admin backup should be allowed: %v", err)
 	}
-	// REST/Web redaction already covered; ensure dataplane sessions still typed.
-	_ = dataplane.Session{}
 }

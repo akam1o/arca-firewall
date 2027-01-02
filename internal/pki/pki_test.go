@@ -250,8 +250,7 @@ func TestManagerExpirationAlertsRenewalAndRevocation(t *testing.T) {
 	}
 	// Renew CRL to remove revocation and then replace cert with expired one.
 	writeFile(t, crlFile, crlPEM)
-	expired, expCertPEM, expKeyPEM := newTestLeaf(t, "web", 202, now.Add(-48*time.Hour), now.Add(-time.Hour), root, x509ServerAuth)
-	_ = expired
+	_, expCertPEM, expKeyPEM := newTestLeaf(t, "web", 202, now.Add(-48*time.Hour), now.Add(-time.Hour), root, x509ServerAuth)
 	writeFile(t, certFile, expCertPEM)
 	writeFile(t, keyFile, expKeyPEM)
 	rep = m.Check(cfg, now)

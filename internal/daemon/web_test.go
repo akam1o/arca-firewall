@@ -171,7 +171,7 @@ func TestWebRBACWorkflowAndStaleCandidate(t *testing.T) {
 
 func TestWebCommitConfirmedCheckAndRollbackPersistence(t *testing.T) {
 	dp := &fakeDP{}
-	e := setupWebRBACEngineHelper(t, dp)
+	e := setupWebRBACEngine(t, dp)
 	owner := "web-confirm"
 	if err := e.WebLock(owner, "admin"); err != nil {
 		t.Fatal(err)
@@ -243,11 +243,6 @@ func TestWebCommitConfirmedCheckAndRollbackPersistence(t *testing.T) {
 	if e3.Pending != nil || len(e3.Committed.Policies) != 3 || len(dp3.applied.Policies) != 3 {
 		t.Fatalf("expired pending not rolled back on restart: pending=%v committed=%d applied=%d", e3.Pending, len(e3.Committed.Policies), len(dp3.applied.Policies))
 	}
-}
-
-// setupWebRBACEngineHelper avoids depending on setupWebRBACEngine's session fixture.
-func setupWebRBACEngineHelper(t *testing.T, dp *fakeDP) *Engine {
-	return setupWebRBACEngine(t, dp)
 }
 
 func TestWebSnapshotEditorsImpactAndWebTrace(t *testing.T) {

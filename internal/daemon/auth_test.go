@@ -65,12 +65,6 @@ func TestScopedAPITokenAndExternalIdentityAuthorization(t *testing.T) {
 	if err := e.Authorize("token:ci", "show"); err == nil || !strings.Contains(err.Error(), "revoked") {
 		t.Fatalf("revoked token was not rejected: %v", err)
 	}
-	if _, err := e.RESTConfig("token:ci", false); err != nil {
-		// RESTConfig only requires role for non-secret reads; server authentication
-		// rejects revoked tokens before reaching the engine. Engine Authorize and
-		// state-changing paths reject them.
-		_ = err
-	}
 }
 
 func TestExternalIdentityExpires(t *testing.T) {

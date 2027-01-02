@@ -104,7 +104,16 @@ func TestWatcherTailsEVELog(t *testing.T) {
 	}
 	// Disabled watcher ignores appended data.
 	eng.settings.Enabled = false
-	_, _ = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
+	f, err = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"event_type":"alert","src_ip":"192.0.2.30","dest_ip":"198.51.100.10","proto":"TCP","alert":{"action":"allowed","signature_id":1000003,"signature":"late alert","category":"Test","severity":2}}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
 	w.PollOnce()
 	if len(eng.alerts) != 2 {
 		t.Fatal("disabled watcher should not dispatch")

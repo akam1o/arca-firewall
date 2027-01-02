@@ -1,7 +1,6 @@
 package dhcp
 
 import (
-	"encoding/binary"
 	"net"
 	"testing"
 	"time"
@@ -258,5 +257,4 @@ func TestDHCPv4ServerPoolExhaustion(t *testing.T) {
 	if err != nil || offer == nil || offer.YIAddr.String() != "192.0.2.100" {
 		t.Fatalf("offer after expiry: %+v %v", offer, err)
 	}
-	_ = binary.BigEndian
 }
