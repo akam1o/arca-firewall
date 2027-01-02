@@ -12,7 +12,12 @@ import (
 func TestDriftUnknownAndIndependentTargets(t *testing.T) {
 	cfg := config.NewDefault()
 	path := filepath.Join(t.TempDir(), "frr.conf")
-	cfg.Routing = &config.RoutingConfig{FRR: config.FRRConfig{Enabled: true, ConfigFile: path, ReloadCommand: "/bin/sh"}}
+	// /bin/sh is a symbolic link on most Linux systems and not a valid reload command.
+	reload, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Routing = &config.RoutingConfig{FRR: config.FRRConfig{Enabled: true, ConfigFile: path, ReloadCommand: reload}}
 	if err := os.WriteFile(path, []byte(renderFRRForApply(cfg)), 0600); err != nil {
 		t.Fatal(err)
 	}

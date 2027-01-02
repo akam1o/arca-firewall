@@ -51,6 +51,11 @@ func newInlineTestEngine(t *testing.T) (*Engine, *fakeDP, string) {
 
 // helper to build config commands with a short Unix socket path
 func inlineTestConfig(dir, failure, timeout string) []string {
+	// /bin/sh is a symbolic link on most Linux systems and not a valid verdict-command.
+	command := filepath.Join(dir, "verdict")
+	if err := os.WriteFile(command, []byte("#!/bin/sh\n"), 0755); err != nil {
+		panic(err)
+	}
 	return []string{
 		"set security zones security-zone trust",
 		"set security zones security-zone untrust",
@@ -62,7 +67,7 @@ func inlineTestConfig(dir, failure, timeout string) []string {
 		"set suricata failure-policy " + failure,
 		"set suricata inspection-timeout " + timeout,
 		"set suricata verdict-socket " + filepath.Join(dir, "v.sock"),
-		"set suricata verdict-command /bin/sh",
+		"set suricata verdict-command " + command,
 		"set security policies from-zone trust to-zone untrust policy allow-web match protocol tcp destination-port 443",
 		"set security policies from-zone trust to-zone untrust policy allow-web then permit inspect",
 		"set security policies from-zone trust to-zone untrust policy allow-dns match protocol udp destination-port 53",
