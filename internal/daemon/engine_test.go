@@ -307,7 +307,7 @@ func TestApplyFailureRestoresPrevious(t *testing.T) {
 	}
 }
 
-func TestV02ReferencesPolicyMatchAndDiagnostics(t *testing.T) {
+func TestPolicyReferencesMatchAndDiagnostics(t *testing.T) {
 	dp := &fakeDP{}
 	e, _ := newTestEngine(t, dp)
 	setBasic(t, e)
