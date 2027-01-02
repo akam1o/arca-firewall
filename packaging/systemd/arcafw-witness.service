@@ -5,10 +5,15 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+# The witness refuses to start without ARCA_WITNESS_TOKEN. Set the token, the
+# listen address and the TLS files in /etc/arca-firewall/witness.env.
+Environment=ARCA_WITNESS_LISTEN=127.0.0.1:9500
 EnvironmentFile=-/etc/arca-firewall/witness.env
-ExecStart=/usr/bin/arcafw-witness --listen 0.0.0.0:9500 --ttl 5s
+ExecStart=/usr/bin/arcafw-witness --ttl 5s
 Restart=on-failure
 RestartSec=2
+# Exit status 2 is a configuration error that a restart cannot fix.
+RestartPreventExitStatus=2
 
 [Install]
 WantedBy=multi-user.target
