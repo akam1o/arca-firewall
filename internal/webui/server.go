@@ -4,8 +4,8 @@ package webui
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
 	"encoding/hex"
@@ -50,8 +50,9 @@ type Config struct {
 	Logger   *log.Logger
 }
 
-// LoadUsers reads a web users file with lines "username:password" or
-// "username:sha256:<hex>". Comments and blank lines are ignored.
+// LoadUsers reads a web users file with lines "username:<bcrypt hash>". The
+// legacy forms "username:sha256:<hex>" and "username:password" are still
+// read. Comments and blank lines are ignored.
 func LoadUsers(path string) (map[string]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -76,10 +77,8 @@ func LoadUsers(path string) (map[string]string, error) {
 		if name == "" || strings.ContainsAny(name, " \t\r\n") {
 			return nil, fmt.Errorf("web users line %d: invalid username", lineNo)
 		}
-		if strings.HasPrefix(pass, "sha256:") {
-			if _, err := hex.DecodeString(strings.TrimPrefix(pass, "sha256:")); err != nil {
-				return nil, fmt.Errorf("web users line %d: invalid sha256 password", lineNo)
-			}
+		if err := checkStoredPassword(pass); err != nil {
+			return nil, fmt.Errorf("web users line %d: %v", lineNo, err)
 		}
 		users[name] = pass
 	}
@@ -98,27 +97,22 @@ type Server struct {
 	engine   Engine
 	logger   *log.Logger
 	mux      *http.ServeMux
+	patterns []string
 	httpSrv  *http.Server
 	listener net.Listener
 	authSvc  *auth.Service
+	guard    *LoginGuard
 	tlsMu    sync.Mutex
 	tlsCfg   *tls.Config
 
-	mu       sync.Mutex
-	sessions map[string]*webSession
-}
+	now       func() time.Time
+	closeOnce sync.Once
+	closed    chan struct{}
 
-type webSession struct {
-	ID       string
-	User     string
-	CSRF     string
-	Created  time.Time
-	LastSeen time.Time
-	Flash    string
-	FlashErr bool
+	mu        sync.Mutex
+	sessions  map[string]*webSession
+	lastSweep time.Time
 }
-
-const sessionCookieName = "arca_web_session"
 
 func NewServer(addr, certFile, keyFile string, users map[string]string, engine Engine, logger *log.Logger) *Server {
 	if logger == nil {
@@ -128,14 +122,38 @@ func NewServer(addr, certFile, keyFile string, users map[string]string, engine E
 		cfg:      Config{Addr: addr, CertFile: certFile, KeyFile: keyFile, Users: users, Logger: logger},
 		engine:   engine,
 		logger:   logger,
+		guard:    NewLoginGuard(users),
+		now:      time.Now,
+		closed:   make(chan struct{}),
 		sessions: map[string]*webSession{},
+	}
+	for _, warning := range UserWarnings(users) {
+		logger.Printf("Web UI users file: %s", warning)
 	}
 	s.routes()
 	return s
 }
 
 // Handler returns the HTTP handler (used by tests with httptest TLS).
-func (s *Server) Handler() http.Handler { return s.mux }
+func (s *Server) Handler() http.Handler { return http.HandlerFunc(s.serveHTTP) }
+
+// maxBodyBytes bounds every request body read by the Web UI.
+const maxBodyBytes = 8 << 20
+
+func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	if r.ContentLength > maxBodyBytes {
+		http.Error(w, "request body exceeds 8 MiB", http.StatusRequestEntityTooLarge)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	s.mux.ServeHTTP(w, r)
+}
 
 // SetAuthService enables external authentication, API tokens and mTLS.
 func (s *Server) SetAuthService(svc *auth.Service) { s.authSvc = svc }
@@ -211,13 +229,14 @@ func (s *Server) Start() error {
 	tlsLn := tls.NewListener(ln, listenerCfg)
 	s.listener = tlsLn
 	s.httpSrv = &http.Server{
-		Handler:           s.mux,
+		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 	}
+	go s.sweepLoop()
 	go func() {
 		s.logger.Printf("Web UI listening on https://%s", tlsLn.Addr().String())
 		if err := s.httpSrv.Serve(tlsLn); err != nil && err != http.ErrServerClosed {
@@ -235,6 +254,7 @@ func (s *Server) Addr() string {
 }
 
 func (s *Server) Close() error {
+	s.closeOnce.Do(func() { close(s.closed) })
 	if s.httpSrv != nil {
 		return s.httpSrv.Close()
 	}
@@ -246,68 +266,53 @@ func (s *Server) Close() error {
 
 func (s *Server) routes() {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.authPage(s.handleDashboard))
-	mux.HandleFunc("GET /sessions", s.authPage(s.handleSessions))
-	mux.HandleFunc("GET /policies", s.authPage(s.handlePolicies))
-	mux.HandleFunc("GET /nat", s.authPage(s.handleNAT))
-	mux.HandleFunc("GET /zones", s.authPage(s.handleZones))
-	mux.HandleFunc("GET /network", s.authPage(s.handleNetwork))
-	mux.HandleFunc("GET /system", s.authPage(s.handleSystem))
-	mux.HandleFunc("GET /audit", s.authPage(s.handleAudit))
-	mux.HandleFunc("GET /trace", s.authPage(s.handleTrace))
-	mux.HandleFunc("GET /configuration", s.authPage(s.handleConfiguration))
-	mux.HandleFunc("POST /configuration/policy-move", s.authPage(s.handlePolicyMove))
-	mux.HandleFunc("POST /configuration/address", s.authPage(s.handleAddressEdit))
-	mux.HandleFunc("POST /configuration/nat", s.authPage(s.handleNATEdit))
-	mux.HandleFunc("POST /configuration/lock", s.authPage(s.handleLock))
-	mux.HandleFunc("POST /configuration/unlock", s.authPage(s.handleUnlock))
-	mux.HandleFunc("POST /configuration/commands", s.authPage(s.handleCommands))
-	mux.HandleFunc("POST /configuration/compare", s.authPage(s.handleCompare))
-	mux.HandleFunc("POST /configuration/check", s.authPage(s.handleCheck))
-	mux.HandleFunc("POST /configuration/commit", s.authPage(s.handleCommit))
-	mux.HandleFunc("POST /logout", s.authPage(s.handleLogout))
+	handle := func(pattern string, next func(http.ResponseWriter, *http.Request, string, *webSession)) {
+		s.patterns = append(s.patterns, pattern)
+		mux.HandleFunc(pattern, s.auth(next))
+	}
+	handle("GET /{$}", s.handleDashboard)
+	handle("GET /sessions", s.handleSessions)
+	handle("GET /policies", s.handlePolicies)
+	handle("GET /nat", s.handleNAT)
+	handle("GET /zones", s.handleZones)
+	handle("GET /network", s.handleNetwork)
+	handle("GET /system", s.handleSystem)
+	handle("GET /audit", s.handleAudit)
+	handle("GET /trace", s.handleTrace)
+	handle("GET /configuration", s.handleConfiguration)
+	handle("POST /configuration/policy-move", s.handlePolicyMove)
+	handle("POST /configuration/address", s.handleAddressEdit)
+	handle("POST /configuration/nat", s.handleNATEdit)
+	handle("POST /configuration/lock", s.handleLock)
+	handle("POST /configuration/unlock", s.handleUnlock)
+	handle("POST /configuration/commands", s.handleCommands)
+	handle("POST /configuration/compare", s.handleCompare)
+	handle("POST /configuration/check", s.handleCheck)
+	handle("POST /configuration/commit", s.handleCommit)
+	handle("POST /logout", s.handleLogout)
 
-	mux.HandleFunc("GET /api/session", s.authAPI(s.handleAPISession))
-	mux.HandleFunc("GET /api/snapshot", s.authAPI(s.handleAPISnapshot))
-	mux.HandleFunc("GET /api/sessions", s.authAPI(s.handleAPISessions))
-	mux.HandleFunc("GET /api/sessions/{id}", s.authAPI(s.handleAPISessionDetail))
-	mux.HandleFunc("GET /api/policies", s.authAPI(s.handleAPIPolicies))
-	mux.HandleFunc("GET /api/nat", s.authAPI(s.handleAPINAT))
-	mux.HandleFunc("GET /api/zones", s.authAPI(s.handleAPIZones))
-	mux.HandleFunc("GET /api/network", s.authAPI(s.handleAPINetwork))
-	mux.HandleFunc("GET /api/system", s.authAPI(s.handleAPISystem))
-	mux.HandleFunc("GET /api/configuration", s.authAPI(s.handleAPIConfiguration))
-	mux.HandleFunc("POST /api/trace", s.authAPI(s.handleAPITrace))
-	mux.HandleFunc("POST /api/configuration/policy-move", s.authAPI(s.handlePolicyMove))
-	mux.HandleFunc("POST /api/configuration/address", s.authAPI(s.handleAddressEdit))
-	mux.HandleFunc("POST /api/configuration/nat", s.authAPI(s.handleNATEdit))
-	mux.HandleFunc("POST /api/lock", s.authAPI(s.handleLock))
-	mux.HandleFunc("POST /api/unlock", s.authAPI(s.handleUnlock))
-	mux.HandleFunc("POST /api/candidate", s.authAPI(s.handleCommands))
-	mux.HandleFunc("POST /api/compare", s.authAPI(s.handleCompare))
-	mux.HandleFunc("POST /api/check", s.authAPI(s.handleCheck))
-	mux.HandleFunc("POST /api/commit", s.authAPI(s.handleCommit))
-	mux.HandleFunc("POST /api/logout", s.authAPI(s.handleLogout))
+	handle("GET /api/session", s.handleAPISession)
+	handle("GET /api/snapshot", s.handleAPISnapshot)
+	handle("GET /api/sessions", s.handleAPISessions)
+	handle("GET /api/sessions/{id}", s.handleAPISessionDetail)
+	handle("GET /api/policies", s.handleAPIPolicies)
+	handle("GET /api/nat", s.handleAPINAT)
+	handle("GET /api/zones", s.handleAPIZones)
+	handle("GET /api/network", s.handleAPINetwork)
+	handle("GET /api/system", s.handleAPISystem)
+	handle("GET /api/configuration", s.handleAPIConfiguration)
+	handle("POST /api/trace", s.handleAPITrace)
+	handle("POST /api/configuration/policy-move", s.handlePolicyMove)
+	handle("POST /api/configuration/address", s.handleAddressEdit)
+	handle("POST /api/configuration/nat", s.handleNATEdit)
+	handle("POST /api/lock", s.handleLock)
+	handle("POST /api/unlock", s.handleUnlock)
+	handle("POST /api/candidate", s.handleCommands)
+	handle("POST /api/compare", s.handleCompare)
+	handle("POST /api/check", s.handleCheck)
+	handle("POST /api/commit", s.handleCommit)
+	handle("POST /api/logout", s.handleLogout)
 	s.mux = mux
-}
-
-func (s *Server) checkPassword(user, pass string) bool {
-	stored, ok := s.cfg.Users[user]
-	if !ok {
-		// Still hash to reduce timing differences for unknown users.
-		sum := sha256.Sum256([]byte(pass))
-		_ = sum
-		return false
-	}
-	if strings.HasPrefix(stored, "sha256:") {
-		want, err := hex.DecodeString(strings.TrimPrefix(stored, "sha256:"))
-		if err != nil {
-			return false
-		}
-		sum := sha256.Sum256([]byte(pass))
-		return subtle.ConstantTimeCompare(sum[:], want) == 1
-	}
-	return subtle.ConstantTimeCompare([]byte(stored), []byte(pass)) == 1
 }
 
 type externalIdentitySetter interface {
@@ -323,122 +328,112 @@ func (s *Server) registerExternal(id auth.Identity) {
 	}
 }
 
-func (s *Server) authenticateRequest(r *http.Request) (string, auth.Identity, bool) {
+// authenticateRequest identifies the caller. A positive retry duration means
+// the attempt was refused by the login throttle without being verified.
+func (s *Server) authenticateRequest(r *http.Request) (string, auth.Identity, time.Duration) {
 	if s.authSvc != nil && r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
 		if id, err := s.authSvc.AuthenticateMTLS(r.TLS.PeerCertificates[0]); err == nil {
 			s.registerExternal(id)
-			return id.User, id, true
+			return id.User, id, 0
 		} else if len(s.cfg.Users) == 0 {
-			return "", auth.Identity{}, false
+			return "", auth.Identity{}, 0
 		}
 	}
 	if token := auth.BasicHeaderToken(r.Header.Get("Authorization")); token != "" {
 		if s.authSvc == nil {
-			return "", auth.Identity{}, false
+			return "", auth.Identity{}, 0
+		}
+		if wait := s.guard.Blocked(r.RemoteAddr); wait > 0 {
+			return "", auth.Identity{}, wait
 		}
 		id, err := s.authSvc.AuthenticateBearer(token)
 		if err != nil {
-			return "", auth.Identity{}, false
+			s.loginFailed("", s.guard.Failed(r.RemoteAddr))
+			return "", auth.Identity{}, 0
 		}
 		if id.Provider != "api-token" {
 			s.registerExternal(id)
 		}
-		return id.User, id, true
+		return id.User, id, 0
 	}
 	if user, pass, ok := r.BasicAuth(); ok && user != "" {
-		if s.checkPassword(user, pass) {
-			return user, auth.Identity{User: user, Provider: "local"}, true
-		}
+		var external func() bool
+		var id auth.Identity
 		if s.authSvc != nil && s.authSvc.Configured() {
-			if id, err := s.authSvc.AuthenticateBasic(user, pass); err == nil {
-				s.registerExternal(id)
-				return id.User, id, true
+			external = func() bool {
+				var err error
+				id, err = s.authSvc.AuthenticateBasic(user, pass)
+				return err == nil
 			}
 		}
+		res := s.guard.Password(r.Context(), r.RemoteAddr, user, pass, external)
+		switch res.Outcome {
+		case LoginLocal:
+			return user, auth.Identity{User: user, Provider: "local"}, 0
+		case LoginExternal:
+			s.registerExternal(id)
+			return id.User, id, 0
+		case LoginThrottled:
+			return "", auth.Identity{}, res.RetryAfter
+		}
+		s.loginFailed(user, res)
 	}
-	return "", auth.Identity{}, false
+	return "", auth.Identity{}, 0
 }
 
-func (s *Server) authenticate(r *http.Request) (string, bool) {
-	user, _, ok := s.authenticateRequest(r)
-	return user, ok
+func (s *Server) loginFailed(user string, res LoginResult) {
+	if res.Lockout == "" {
+		return
+	}
+	s.logger.Printf("Web UI login throttled: %s", res.Lockout)
+	s.engine.RecordAudit(AuditUser(user), "web-login", res.Lockout, fmt.Errorf("too many failed logins"))
 }
 
 func randomToken() string {
 	var b [24]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
-	}
+	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
 }
 
-func (s *Server) getSession(r *http.Request, user string) *webSession {
-	now := time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if c, err := r.Cookie(sessionCookieName); err == nil {
-		if sess := s.sessions[c.Value]; sess != nil && sess.User == user && now.Sub(sess.LastSeen) < 8*time.Hour {
-			sess.LastSeen = now
-			return sess
-		}
+type authContextKey struct{}
+
+type authContext struct {
+	user string
+	sess *webSession
+}
+
+// requireAuth authenticates the request and returns it with the caller and
+// session attached.
+func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) (*http.Request, string, *webSession, bool) {
+	user, id, wait := s.authenticateRequest(r)
+	if wait > 0 {
+		w.Header().Set("Retry-After", RetryAfterSeconds(wait))
+		http.Error(w, "too many failed login attempts; retry later", http.StatusTooManyRequests)
+		return r, "", nil, false
 	}
-	sess := &webSession{ID: randomToken(), User: user, CSRF: randomToken(), Created: now, LastSeen: now}
-	s.sessions[sess.ID] = sess
-	return sess
-}
-
-func (s *Server) setSessionCookie(w http.ResponseWriter, sess *webSession) {
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookieName, Value: sess.ID, Path: "/",
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
-		MaxAge: 8 * 60 * 60,
-	})
-}
-
-func (s *Server) clearSessionCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookieName, Value: "", Path: "/",
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: -1,
-	})
-}
-
-func (s *Server) requireAuth(w http.ResponseWriter, r *http.Request) (string, *webSession, bool) {
-	user, id, ok := s.authenticateRequest(r)
-	if !ok || user == "" {
+	if user == "" {
 		w.Header().Set("WWW-Authenticate", `Basic realm="arca-firewall", charset="UTF-8", Bearer`)
 		http.Error(w, "authentication required", http.StatusUnauthorized)
-		return "", nil, false
+		return r, "", nil, false
 	}
 	if len(id.Scopes) > 0 && !auth.ScopeAllows(id.Scopes, "show") {
 		http.Error(w, "permission denied: token scope does not allow read access", http.StatusForbidden)
-		return "", nil, false
+		return r, "", nil, false
 	}
-	sess := s.getSession(r, user)
-	s.setSessionCookie(w, sess)
-	return user, sess, true
+	sess, created := s.session(r, user)
+	if created {
+		s.setSessionCookie(w, sess)
+	}
+	r = r.WithContext(context.WithValue(r.Context(), authContextKey{}, &authContext{user: user, sess: sess}))
+	return r, user, sess, true
 }
 
-func (s *Server) authPage(next func(http.ResponseWriter, *http.Request, string, *webSession)) http.HandlerFunc {
+func (s *Server) auth(next func(http.ResponseWriter, *http.Request, string, *webSession)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		user, sess, ok := s.requireAuth(w, r)
+		r, user, sess, ok := s.requireAuth(w, r)
 		if !ok {
 			return
 		}
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
-		next(w, r, user, sess)
-	}
-}
-
-func (s *Server) authAPI(next func(http.ResponseWriter, *http.Request, string, *webSession)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		user, sess, ok := s.requireAuth(w, r)
-		if !ok {
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
 		next(w, r, user, sess)
 	}
 }
@@ -787,8 +782,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request, user str
 		selected = findSession(snap.Sessions, id)
 	}
 	// Preserve filters/selection in the return URL for policy/NAT views.
-	cur := *r.URL
-	cur.Path = "/sessions"
+	cur := url.URL{Path: "/sessions", RawQuery: r.URL.RawQuery}
 	if selected != nil {
 		vals := cur.Query()
 		vals.Set("selected", selected.ID)
@@ -885,6 +879,17 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request, user str
 		CurrentURL: cur.String(), ReturnURL: url.QueryEscape(cur.String()),
 		FilterQuery: filterQuery, PageLinks: pageLinks,
 	})
+}
+
+// sessionsReturnURL returns the "return" parameter when it points back at the
+// sessions view of this server, so the link cannot lead to another site.
+func sessionsReturnURL(r *http.Request) string {
+	raw := r.URL.Query().Get("return")
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || u.Path != "/sessions" || !strings.HasPrefix(raw, "/sessions") {
+		return ""
+	}
+	return raw
 }
 
 type policyQuery struct{ FromZone, ToZone, Q string }
@@ -1081,7 +1086,7 @@ func (s *Server) handlePolicies(w http.ResponseWriter, r *http.Request, user str
 </article>
 {{end}}
 </section>`
-	s.render(w, body, pageData{Title: "Policies", Snapshot: snap, User: user, CSRF: sess.CSRF, Owner: ownerFor(sess), PolicyFilter: q, Policies: rows, SelectedPolicy: selected, ReturnURL: r.URL.Query().Get("return")})
+	s.render(w, body, pageData{Title: "Policies", Snapshot: snap, User: user, CSRF: sess.CSRF, Owner: ownerFor(sess), PolicyFilter: q, Policies: rows, SelectedPolicy: selected, ReturnURL: sessionsReturnURL(r)})
 }
 
 type natQuery struct{ Q string }
@@ -1124,7 +1129,7 @@ func (s *Server) handleNAT(w http.ResponseWriter, r *http.Request, user string, 
 </article>
 {{end}}
 </section>`
-	s.render(w, body, pageData{Title: "NAT", Snapshot: snap, User: user, CSRF: sess.CSRF, Owner: ownerFor(sess), NATFilter: q, NATRules: rows, SelectedNAT: selected, ReturnURL: r.URL.Query().Get("return")})
+	s.render(w, body, pageData{Title: "NAT", Snapshot: snap, User: user, CSRF: sess.CSRF, Owner: ownerFor(sess), NATFilter: q, NATRules: rows, SelectedNAT: selected, ReturnURL: sessionsReturnURL(r)})
 }
 
 func (s *Server) handleZones(w http.ResponseWriter, r *http.Request, user string, sess *webSession) {
@@ -1593,6 +1598,7 @@ func (s *Server) handleLock(w http.ResponseWriter, r *http.Request, user string,
 		s.writeMutationError(w, r, 409, err)
 		return
 	}
+	s.setSessionLocked(sess, true)
 	s.afterMutation(w, r, user, sess, "configuration lock acquired", nil)
 }
 
@@ -1604,6 +1610,7 @@ func (s *Server) handleUnlock(w http.ResponseWriter, r *http.Request, user strin
 		s.writeMutationError(w, r, 409, err)
 		return
 	}
+	s.setSessionLocked(sess, false)
 	s.afterMutation(w, r, user, sess, "configuration lock released", nil)
 }
 
@@ -1719,10 +1726,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request, user strin
 	if !s.checkCSRF(w, r, sess) {
 		return
 	}
-	_ = s.engine.WebUnlock(ownerFor(sess), user)
-	s.mu.Lock()
-	delete(s.sessions, sess.ID)
-	s.mu.Unlock()
+	s.dropSession(sess)
 	s.clearSessionCookie(w)
 	if isAPI(r) {
 		s.writeJSON(w, 200, map[string]any{"ok": true})
@@ -1737,24 +1741,18 @@ func (s *Server) writeMutationError(w http.ResponseWriter, r *http.Request, code
 		return
 	}
 	// Re-render configuration with the error for HTML form submissions.
-	user, sess, ok := s.authenticateCurrent(w, r)
+	ac, ok := r.Context().Value(authContextKey{}).(*authContext)
 	if !ok {
+		http.Error(w, err.Error(), code)
 		return
 	}
+	user, sess := ac.user, ac.sess
 	snap, serr := s.engine.WebSnapshot(user)
 	if serr != nil {
 		http.Error(w, err.Error(), code)
 		return
 	}
 	s.renderConfig(w, r, user, sess, snap, err.Error(), true, false)
-}
-
-func (s *Server) authenticateCurrent(w http.ResponseWriter, r *http.Request) (string, *webSession, bool) {
-	user, ok := s.authenticate(r)
-	if !ok {
-		return "", nil, false
-	}
-	return user, s.getSession(r, user), true
 }
 
 func (s *Server) afterMutation(w http.ResponseWriter, r *http.Request, user string, sess *webSession, msg string, err error) {

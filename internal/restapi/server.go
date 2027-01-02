@@ -2,10 +2,7 @@
 package restapi
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
 	"crypto/tls"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -47,6 +44,7 @@ type Server struct {
 	httpSrv  *http.Server
 	listener net.Listener
 	authSvc  *auth.Service
+	guard    *webui.LoginGuard
 	tlsMu    sync.Mutex
 	tlsCfg   *tls.Config
 }
@@ -55,12 +53,21 @@ func NewServer(addr, certFile, keyFile string, users map[string]string, engine E
 	if logger == nil {
 		logger = log.New(os.Stderr, "arca-restapi: ", log.LstdFlags)
 	}
-	s := &Server{addr: addr, certFile: certFile, keyFile: keyFile, users: users, engine: engine, logger: logger}
+	s := &Server{addr: addr, certFile: certFile, keyFile: keyFile, users: users, engine: engine, logger: logger, guard: webui.NewLoginGuard(users)}
+	for _, warning := range webui.UserWarnings(users) {
+		logger.Printf("REST API users file: %s", warning)
+	}
 	s.routes()
 	return s
 }
 
-func (s *Server) Handler() http.Handler { return s.mux }
+func (s *Server) Handler() http.Handler { return http.HandlerFunc(s.serveHTTP) }
+
+func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
+	s.mux.ServeHTTP(w, r)
+}
 
 // SetAuthService enables external authentication, API tokens and mTLS.
 func (s *Server) SetAuthService(svc *auth.Service) { s.authSvc = svc }
@@ -132,7 +139,7 @@ func (s *Server) Start() error {
 	tlsLn := tls.NewListener(ln, listenerCfg)
 	s.listener = tlsLn
 	s.httpSrv = &http.Server{
-		Handler: s.mux, ReadHeaderTimeout: 10 * time.Second,
+		Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second,
 	}
 	go func() {
@@ -184,21 +191,11 @@ func (s *Server) routes() {
 	s.mux = mux
 }
 
-func (s *Server) checkPassword(user, pass string) bool {
-	stored, ok := s.users[user]
-	if !ok {
-		return false
-	}
-	if strings.HasPrefix(stored, "sha256:") {
-		want, err := hex.DecodeString(strings.TrimPrefix(stored, "sha256:"))
-		if err != nil {
-			return false
-		}
-		sum := sha256.Sum256([]byte(pass))
-		return subtle.ConstantTimeCompare(sum[:], want) == 1
-	}
-	return subtle.ConstantTimeCompare([]byte(stored), []byte(pass)) == 1
-}
+// throttledError reports a login attempt that was refused by the login
+// throttle without being verified.
+type throttledError struct{ retry time.Duration }
+
+func (e throttledError) Error() string { return "too many failed login attempts; retry later" }
 
 type externalIdentitySetter interface {
 	SetExternalIdentity(author, role string, scopes []string)
@@ -219,8 +216,12 @@ func (s *Server) authenticateRequest(r *http.Request) (string, auth.Identity, er
 		if s.authSvc == nil {
 			return "", auth.Identity{}, fmt.Errorf("bearer authentication not configured")
 		}
+		if wait := s.guard.Blocked(r.RemoteAddr); wait > 0 {
+			return "", auth.Identity{}, throttledError{wait}
+		}
 		id, err := s.authSvc.AuthenticateBearer(token)
 		if err != nil {
+			s.loginFailed("", s.guard.Failed(r.RemoteAddr))
 			return "", auth.Identity{}, err
 		}
 		if id.Provider != "api-token" {
@@ -230,19 +231,36 @@ func (s *Server) authenticateRequest(r *http.Request) (string, auth.Identity, er
 	}
 	// Local users file, then external RADIUS/TACACS+ Basic auth.
 	if user, pass, ok := r.BasicAuth(); ok && user != "" {
-		if s.checkPassword(user, pass) {
-			return user, auth.Identity{User: user, Provider: "local"}, nil
-		}
+		var external func() bool
+		var id auth.Identity
 		if s.authSvc != nil && s.authSvc.Configured() {
-			if id, err := s.authSvc.AuthenticateBasic(user, pass); err == nil {
-				s.registerExternal(id)
-				return id.User, id, nil
-			} else if len(s.users) == 0 {
-				return "", auth.Identity{}, err
+			external = func() bool {
+				var err error
+				id, err = s.authSvc.AuthenticateBasic(user, pass)
+				return err == nil
 			}
 		}
+		res := s.guard.Password(r.Context(), r.RemoteAddr, user, pass, external)
+		switch res.Outcome {
+		case webui.LoginLocal:
+			return user, auth.Identity{User: user, Provider: "local"}, nil
+		case webui.LoginExternal:
+			s.registerExternal(id)
+			return id.User, id, nil
+		case webui.LoginThrottled:
+			return "", auth.Identity{}, throttledError{res.RetryAfter}
+		}
+		s.loginFailed(user, res)
 	}
 	return "", auth.Identity{}, fmt.Errorf("authentication required")
+}
+
+func (s *Server) loginFailed(user string, res webui.LoginResult) {
+	if res.Lockout == "" {
+		return
+	}
+	s.logger.Printf("REST API login throttled: %s", res.Lockout)
+	s.engine.RecordAudit(webui.AuditUser(user), "rest-login", res.Lockout, fmt.Errorf("too many failed logins"))
 }
 
 func (s *Server) registerExternal(id auth.Identity) {
@@ -257,6 +275,11 @@ func (s *Server) registerExternal(id auth.Identity) {
 func (s *Server) auth(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		user, id, err := s.authenticateRequest(r)
+		if throttled, ok := err.(throttledError); ok {
+			w.Header().Set("Retry-After", webui.RetryAfterSeconds(throttled.retry))
+			s.writeError(w, http.StatusTooManyRequests, err)
+			return
+		}
 		if err != nil || user == "" {
 			w.Header().Set("WWW-Authenticate", `Basic realm="arca-firewall-rest", charset="UTF-8", Bearer`)
 			s.writeError(w, http.StatusUnauthorized, fmt.Errorf("authentication required"))
@@ -266,8 +289,14 @@ func (s *Server) auth(next func(http.ResponseWriter, *http.Request, string)) htt
 			s.writeError(w, http.StatusForbidden, fmt.Errorf("permission denied: token scope does not allow read access"))
 			return
 		}
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Cache-Control", "no-store")
+		// The engine decides between validate and commit; a token that holds
+		// neither scope is refused before its request body is read.
+		if r.Method != http.MethodGet && len(id.Scopes) > 0 && !auth.ScopeAllows(id.Scopes, "validate") && !auth.ScopeAllows(id.Scopes, "commit") {
+			err := fmt.Errorf("permission denied: token scope does not allow configuration changes")
+			s.engine.RecordAudit(user, "rest-"+strings.ToLower(r.Method), r.URL.Path, err)
+			s.writeError(w, http.StatusForbidden, err)
+			return
+		}
 		next(w, r, user)
 	}
 }
