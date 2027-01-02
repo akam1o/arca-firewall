@@ -1,21 +1,26 @@
-# IPsec VPN and IKEv2 remote access (v0.8, updated v0.35)
+# IPsec VPN and IKEv2 remote access
 
 English | [日本語](ipsec.ja.md)
 
-v0.8 adds IPv4 IKEv2 site-to-site IPsec VPN profiles applied through the VPP
-IKEv2 and IPsec plugins. v0.21 adds IPv6 endpoints and traffic selectors,
-certificate (RSA signature) authentication, NAT traversal (NAT-T), ESP over
-UDP, and multiple traffic-selector pairs per profile. v0.28.1 adds separate
-`security ike` (`proposal`, `policy`, `gateway`) and `security ipsec`
-(`proposal`, `policy`, `vpn`) hierarchies so proposals and policies can be
-reused across sites and VPNs can bind to an interfaces-managed tunnel such as
-`st0.0`. The legacy `security ipsec profile` / `set ipsec profile` syntax
-remains supported. v0.35 adds IKEv2 remote-access client profiles; see also
-[WireGuard VPN](wireguard.md).
+arca-firewall builds IKEv2 IPsec tunnels with the VPP IKEv2 and IPsec plugins.
+A site-to-site VPN connects two firewalls. A remote-access entry connects one
+client with a known address. Endpoints and traffic selectors can be IPv4 or
+IPv6, and peers authenticate with a pre-shared key or an RSA signature.
 
-## Separate IKE and IPsec hierarchy (v0.28.1)
+Each tunnel has its own interface, which belongs to a zone. Traffic that
+enters or leaves the tunnel is checked by the normal zone policies and
+sessions, so you still need policies that permit the protected subnets.
 
-Define IKE and ESP proposals/policies once, bind each remote peer to an IKE
+IPsec is Experimental. The release tests send no traffic through an IPsec
+tunnel. The support status is listed in the
+[feature matrix](feature-matrix.md). For clients whose address changes, see
+[WireGuard](wireguard.md).
+
+## Configuration
+
+### Site-to-site VPN
+
+Define IKE and ESP proposals and policies once, bind each peer to an IKE
 gateway, and bind each VPN to a tunnel interface and traffic selectors:
 
 ```
@@ -31,61 +36,68 @@ set security ipsec policy ipsec_pol proposals esp_prop
 set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ipsec-policy ipsec_pol traffic-selector local 192.0.2.0/24 remote 198.51.100.0/24 initiate
 ```
 
-(Use documentation addresses as shown; replace with your site addressing.)
+The addresses are documentation addresses. Replace them with your own.
 
-- `security ike proposal <name>` supports `encryption-algorithm`
-  (`aes-256-cbc`, `aes-192-cbc`, `aes-128-cbc`, `aes-256-gcm`,
-  `aes-128-gcm`), `hash-algorithm` (`sha-256`, `sha-384`, `sha-512`, `sha-1`,
-  `none`), `dh-group` (`group14`, `group15`, `group16`, `group19`, `group20`,
-  `group21`, `group2`, `group5`) and `lifetime-seconds`. VPP IKEv2 has no IKE
-  SA lifetime, so a commit accepts only the default of 28800 seconds; delete
-  any other value.
-- `security ike policy <name>` references one proposal (`proposals <name>`),
-  and sets
-  `pre-shared-key <key>` (or `pre-shared-key ascii-text <key>`), or
-  `auth-method rsa-sig certificate <peer-cert-file>` (using the global
-  `set security ipsec local-key`).
-- `security ike gateway <name>` binds `ike-policy`, `local-interface`,
-  `local-address` / `remote-address` (or `address`), optional identities,
-  `nat-traversal false`, `udp-encapsulation` and `initiator`. If the gateway
-  omits local/remote addresses, they are resolved from the bound tunnel
-  interface's `tunnel source` / `tunnel destination`; when both are present they
-  must match.
-- `security ipsec proposal <name>` sets `protocol esp`, encryption and
-  authentication algorithms, and `lifetime-seconds` (60..86400, default 3600),
-  which is applied as the lifetime of the ESP child SAs (see
-  [SA lifetime and rekeying](#sa-lifetime-and-rekeying)).
-  `security ipsec policy <name>` references one proposal.
-- A VPP IKEv2 profile offers one IKE and one ESP transform set and has no DH
-  group for child SAs. A commit therefore refuses an IKE or IPsec policy with
-  more than one proposal and an IPsec policy with
-  `perfect-forward-secrecy keys <group>`, naming the statement to delete. The
-  syntax is still parsed, so a stored configuration that contains these
-  statements loads, is reported in the daemon log at startup and can be
-  edited; it cannot be committed again until they are removed. SRX difference:
-  Junos negotiates several proposals and PFS groups; here each policy carries
-  exactly one transform set and child SAs are rekeyed without a new DH
-  exchange.
-- `security ipsec vpn <name>` binds `bind-interface st0.0` (st<N> or st<N>.0),
-  `ike gateway <gateway>`, `ike ipsec-policy <policy>`, one or more
-  `traffic-selector local <cidr> remote <cidr>` pairs, optional `zone`,
-  `protocol`/`port-range` narrowing and `initiate`. The zone is taken from the
-  tunnel interface's unit zone when `zone` is omitted. Binding the same tunnel
-  interface to two VPNs is rejected.
-- Proposals and policies are reusable: multiple gateways can reference the same
-  IKE policy/proposal and multiple VPNs can reference the same IPsec
-  policy/proposal. VPN names must not collide with legacy profile names.
-- The effective VPN is converted to the same VPP IKEv2/IPsec profile model as
-  legacy profiles, using the bound tunnel interface (`st0.0` uses the logical
-  `st0` interface created by `interfaces st0 tunnel ...`). Removing a VPN
-  withdraws its profile and remote-subnet routes but leaves an
-  interfaces-managed `st0` interface in place.
-- `arcafwctl show security ike [proposals|policies|gateways]` lists the IKE
-  hierarchy; `show security ipsec` lists effective legacy and VPN profiles with
-  their tunnel interface. `show configuration | display set` and NETCONF XML
-  round-trip the new hierarchy.
+| Statement | Keywords |
+| --- | --- |
+| `security ike proposal <name>` | `encryption-algorithm` (`aes-256-cbc`, `aes-192-cbc`, `aes-128-cbc`, `aes-256-gcm`, `aes-128-gcm`; default `aes-256-cbc`), `hash-algorithm` (`sha-256`, `sha-384`, `sha-512`, `sha-1`, `none`; default `sha-256`), `dh-group` (`group14`, `group15`, `group16`, `group19`, `group20`, `group21`, `group2`, `group5`; default `group14`), `lifetime-seconds` (only 28800 is accepted at commit) |
+| `security ike policy <name>` | `proposals <proposal>`, and either `pre-shared-key <key>` or `auth-method rsa-sig certificate <peer-certificate-file>` |
+| `security ike gateway <name>` | `ike-policy <policy>`, `local-interface <interface>`, `local-address <ip>`, `remote-address <ip>`, `local-id <id>`, `remote-id <id>`, `nat-traversal <true\|false>`, `udp-encapsulation`, `initiator` |
+| `security ipsec proposal <name>` | `protocol esp`, `encryption-algorithm` (same values as IKE), `authentication-algorithm` (`sha-256`, `sha-384`, `sha-512`, `sha-1`, `none`; default `sha-256`), `lifetime-seconds` (60-86400, default 3600) |
+| `security ipsec policy <name>` | `proposals <proposal>` |
+| `security ipsec vpn <name>` | `bind-interface <st<N>\|st<N>.0>`, `ike gateway <gateway>`, `ike ipsec-policy <policy>`, one or more `traffic-selector local <cidr> remote <cidr>`, `zone <zone>`, `protocol <any\|tcp\|udp\|icmp>`, `port-range <start>-<end>`, `initiate` |
 
-## IKEv2 remote access (v0.35)
+- Names consist of letters, digits and underscores, up to 48 characters. The
+  VPP IKEv2 CLI does not accept hyphens.
+- A pre-shared key has 8 to 128 characters and no whitespace.
+- When the gateway has no `local-address` or `remote-address`, the addresses
+  come from `tunnel source` and `tunnel destination` of the bound interface.
+  When both are set they have to match.
+- When the VPN has no `zone`, the zone of the tunnel interface unit is used.
+- One tunnel interface can be bound to one VPN. The pair of local and remote
+  endpoint addresses has to be unique among all profiles.
+- Either `initiator` on the gateway or `initiate` on the VPN makes this side
+  start the IKEv2 exchange. Set it on one side only.
+- Proposals and policies can be shared: several gateways can use one IKE
+  policy and several VPNs can use one IPsec policy. A VPN name must not be the
+  name of a legacy profile.
+- `port-range` requires `protocol tcp` or `protocol udp`.
+- `delete security ike <proposal|policy|gateway> <name> [keyword]` and
+  `delete security ipsec <proposal|policy|vpn> <name> [keyword]` remove an
+  entry or reset one keyword.
+
+For RSA signature authentication, set the local private key once with
+`set security ipsec local-key <file>` and name the certificate of the peer in
+the IKE policy. See [Certificate authentication](#certificate-authentication).
+
+### Settings that commit refuses
+
+A VPP IKEv2 profile carries one IKE transform set and one ESP transform set.
+It has no DH group for child SAs and no IKE SA lifetime. `commit check` and
+`commit` therefore refuse the following and name the statement to delete:
+
+| Setting | Message |
+| --- | --- |
+| IKE proposal with `lifetime-seconds` other than 28800 | `security ike proposal <name> lifetime-seconds <n> cannot be applied: VPP ikev2 has no IKE SA lifetime; delete lifetime-seconds` |
+| IKE policy with more than one proposal | `security ike policy <name> has <n> proposals: VPP ikev2 offers one IKE transform set per profile; keep one proposal` |
+| IPsec policy with more than one proposal | `security ipsec policy <name> has <n> proposals: VPP ikev2 offers one ESP transform set per profile; keep one proposal` |
+| IPsec policy with `perfect-forward-secrecy keys <group>` | `security ipsec policy <name> perfect-forward-secrecy keys <group> cannot be applied: VPP ikev2 has no DH group for child SAs; delete perfect-forward-secrecy` |
+
+A proposal without `lifetime-seconds` is accepted. The value 28800 is shown
+for it and has no effect.
+
+The statements are still parsed. A stored configuration that contains them
+loads, the daemon logs `warning: stored configuration: <message>` at startup,
+and you can edit the configuration. It cannot be committed until the
+statements are removed.
+
+Difference from Junos SRX: Junos negotiates several proposals, PFS groups and
+an IKE SA lifetime. Here each policy carries exactly one transform set, child
+SAs are rekeyed without a new DH exchange, and the IKE SA has no lifetime.
+
+### Remote access
+
+A remote-access entry defines one client:
 
 ```
 set security ike proposal ike_prop encryption-algorithm aes-256-cbc hash-algorithm sha-256 dh-group group14
@@ -98,45 +110,43 @@ set security ike remote-access client1 gateway ra_gw ipsec-policy esp_pol \
     client-address 10.9.0.2/32 local-subnet 10.10.0.0/24 zone vpn
 ```
 
-- `security ike remote-access <name>` defines one remote-access client. It
-  references an `ike gateway` (local interface, local address, transforms,
-  NAT-T/UDP settings and IKE policy), an `ipsec-policy` (ESP transforms), the
-  client public `remote-address` (or the gateway's remote-address), optional
-  `client-id` (defaults to the client inner IP), required `client-address`
-  (inner CIDR) and `local-subnet` (protected network), and a tunnel `zone`.
-  `pre-shared-key <key>` optionally overrides the IKE policy PSK per client.
-- Each active client becomes an effective IPsec profile named `ra_<name>` with
-  tunnel interface `ipsec-ra_<name>`, remote IKE ID `client-id`, and traffic
-  selectors `local-subnet <-> client-address`. The tunnel interface is assigned
-  to the configured zone, so zone policies provide per-client access control.
-  The derived profile is validated with the same rules as legacy/VPN profiles
-  (unique endpoint pair, key/auth, selector families).
-- **Split tunnel:** set `local-subnet` to the protected internal prefix (for
-  example `10.10.0.0/24`) and permit `vpn -> trust` policies for the client.
-  **Full tunnel:** set `local-subnet 0.0.0.0/0` (or `::/0`) and configure
-  `vpn -> untrust` policy plus SNAT/DNAT for internet egress as needed.
-- **Revocation:** `revoked` or `disabled` retains the entry for audit/status
-  but excludes it from `EffectiveIPsecProfiles`. On the next commit the daemon
-  removes its VPP IKEv2 profile, remote-subnet route and tunnel interface; VPP
-  tears down the associated SAs when the tunnel interface is deleted. Removing
-  the entry with `delete security ike remote-access <name>` has the same effect.
-- `show security ike remote-access` lists clients and states;
-  `show security ipsec` includes `ra_<name>` effective profiles;
-  `show configuration | display set` and NETCONF XML round-trip the hierarchy.
-  Human/API/audit output masks PSKs.
-- VPP 26.10 IKEv2 responder profiles used here require a known client public
-  endpoint to create the fixed per-client IPIP tunnel and zone binding.
-  Dynamic-endpoint road-warrior clients should use [WireGuard](wireguard.md);
-  CA-chain/CRL/OCSP certificate revocation remains out of scope.
+| Keyword | Meaning |
+| --- | --- |
+| `gateway <gateway>` | IKE gateway that supplies the local interface, local address, IKE policy and NAT-T settings. It needs a `local-address`. |
+| `ipsec-policy <policy>` | IPsec policy that supplies the ESP transforms and lifetime. |
+| `remote-address <ip>` | Public address of the client. Required here or on the gateway. |
+| `client-id <id>` | Remote IKE identity. Defaults to the inner address of the client. |
+| `client-address <cidr>` | Inner address of the client. Required. |
+| `local-subnet <cidr>` | Network that the client reaches through the tunnel. Required. |
+| `zone <zone>` | Zone of the tunnel interface. |
+| `pre-shared-key <key>` | Key for this client instead of the key of the IKE policy. Not allowed with an `rsa-sig` policy. |
+| `revoked`, `disabled` | Keeps the entry but removes the client from the data plane. |
 
-## Legacy profile configuration
+- The name has up to 45 characters. Each active client becomes a profile named
+  `ra_<name>` with the tunnel interface `ipsec-ra_<name>` and the traffic
+  selectors `local-subnet` and `client-address`.
+- The tunnel interface belongs to the configured zone, so zone policies
+  control what each client reaches.
+- Split tunnel: set `local-subnet` to the internal prefix, for example
+  `10.10.0.0/24`, and permit the client from `vpn` to `trust`. Full tunnel: set
+  `local-subnet 0.0.0.0/0` (or `::/0`), permit `vpn` to `untrust` and add
+  source NAT for Internet access as needed.
+- Revocation: the commit that sets `revoked` or `disabled`, or that deletes
+  the entry with `delete security ike remote-access <name>`, removes the IKEv2
+  profile, the route and the tunnel interface from VPP.
+- The client address has to be known in advance, because the firewall creates
+  a fixed tunnel to it.
 
-Configure an IPsec profile on each firewall and assign its tunnel interface to a
-zone. Traffic entering/leaving the tunnel is evaluated by the normal zone
-policies (including stateful sessions), so permit rules for the protected
-subnets are still required.
+### Legacy profile syntax
 
-IPv4 PSK example:
+One statement can define a whole tunnel. `set ipsec profile <name> ...` and
+`set security ipsec profile <name> ...` are aliases of each other and remain
+supported. A legacy profile has no proposals: it uses AES-CBC-256,
+HMAC-SHA2-256-128 and DH group 14 (modp-2048) for IKE, AES-CBC-256 and
+HMAC-SHA2-256-128 for ESP, and no configured ESP lifetime. It creates its own
+tunnel interface named `ipsec-<name>`.
+
+IPv4 with a pre-shared key:
 
 ```
 arca-fw# set ipsec profile site_b zone untrust interface host-ens20 \
@@ -151,7 +161,7 @@ arca-fw# commit check
 arca-fw# commit
 ```
 
-IPv6 with multiple traffic selectors, NAT-T and ESP over UDP:
+IPv6 with several traffic selectors, NAT-T and ESP over UDP:
 
 ```
 arca-fw# set security ipsec profile site6 zone untrust interface host-ens20 \
@@ -161,22 +171,6 @@ arca-fw# set security ipsec profile site6 zone untrust interface host-ens20 \
     pre-shared-key <pre-shared-key> initiator \
     nat-traversal true udp-encap
 ```
-
-Certificate authentication (RSA signature):
-
-```
-arca-fw# set ipsec local-key /etc/arca-firewall/ipsec/local.key
-arca-fw# set security ipsec profile site_cert zone untrust interface host-ens20 \
-    local-address 198.51.100.1 remote-address 203.0.113.2 \
-    local-subnet 10.10.1.0/24 remote-subnet 10.20.1.0/24 \
-    auth-method rsa-sig certificate /etc/arca-firewall/ipsec/peer.pem
-```
-
-`local-key` is the PEM private key used by VPP to sign IKEv2 AUTH payloads;
-`certificate` is the peer's PEM X.509 certificate whose public key is used to
-verify the peer's signature. Both files must be readable by VPP.
-
-Profile fields:
 
 | Field | Meaning |
 | --- | --- |
@@ -195,180 +189,228 @@ Profile fields:
 | `initiator` | Set on one side to initiate the IKEv2 SA |
 | `protocol` / `port-range` | Optional traffic-selector narrowing (`any`, `tcp`, `udp`, `icmp`) |
 
-The profile name is restricted to letters, digits and underscores because the
-VPP IKEv2 CLI token parser does not accept hyphens.
+The keywords can be given in any order. `delete ipsec profile <name>` removes
+a profile with its tunnel and routes. `delete ipsec local-key` removes the
+path of the local key.
 
-`set ipsec profile` can be used with the keywords above in any order. Use
-`delete ipsec profile <name>` to remove a profile and its tunnel/route, and
-`delete ipsec local-key` to remove the global local key path.
+### Certificate authentication
 
-## IPv6 and multiple traffic selectors
+```
+arca-fw# set ipsec local-key /etc/arca-firewall/ipsec/local.key
+arca-fw# set security ipsec profile site_cert zone untrust interface host-ens20 \
+    local-address 198.51.100.1 remote-address 203.0.113.2 \
+    local-subnet 10.10.1.0/24 remote-subnet 10.20.1.0/24 \
+    auth-method rsa-sig certificate /etc/arca-firewall/ipsec/peer.pem
+```
 
-- Endpoints must be both IPv4 or both IPv6. Each `local-subnet`/`remote-subnet`
-  pair must use the same address family, and all pairs in a profile must use the
-  same family. Outer endpoints and inner selectors may use different families
-  (IPv4-in-IPv6 and IPv6-in-IPv4 are handled by the IPIP tunnel and VPP).
-- Repeat `local-subnet`/`remote-subnet` pairs to configure multiple traffic
-  selectors in one profile. Each remote selector is installed as a route via
-  the tunnel interface.
-- VPP 26.10 IKEv2 profiles hold one local and one remote traffic-selector range.
-  For multiple pairs, arca-firewall negotiates the smallest covering CIDR for
-  each side and routes only the configured remote selectors through the tunnel;
-  zone policies still filter the protected traffic. Use separate profiles if
-  peers require exact per-pair TS negotiation.
+`local-key` is the PEM private key with which VPP signs the IKEv2 AUTH
+payload. There is one local key for all profiles. `certificate` is the PEM
+X.509 certificate of the peer; VPP verifies the signature of the peer with its
+public key. VPP has to be able to read both files. `rsa-sig` requires both.
+
+### Keyword aliases
+
+The following short forms are accepted on input. `show | display set` prints
+the names in the left column.
+
+| Keyword | Aliases |
+| --- | --- |
+| IKE proposal `encryption-algorithm` | `encryption` |
+| IKE proposal `hash-algorithm` | `integrity-algorithm` |
+| IKE proposal `lifetime-seconds` | `lifetime` |
+| IKE policy `proposals` | `proposal` |
+| IKE policy `pre-shared-key` | `psk`; the key can follow `ascii-text` or `text` |
+| IKE policy `auth-method` | `authentication`, `auth` |
+| IKE policy `certificate` | `cert-file`, `peer-cert` |
+| IKE gateway `ike-policy` | `policy` |
+| IKE gateway `remote-address` | `address` |
+| IKE gateway `local-interface` | `interface` |
+| IKE gateway `local-id`, `remote-id` | `local-identity`, `remote-identity` |
+| IKE gateway `nat-traversal` | `nat-t`; `disable-natt` and `no-nat-t` turn it off |
+| IKE gateway `udp-encapsulation` | `udp-encap` |
+| IPsec proposal `authentication-algorithm` | `integrity-algorithm` |
+| IPsec policy `perfect-forward-secrecy` | `pfs` |
+| IPsec VPN `bind-interface` | `interface` |
+| IPsec VPN `ike gateway`, `ike ipsec-policy` | `gateway`, `ipsec-policy`, `policy` |
+| IPsec VPN `traffic-selector local <cidr> remote <cidr>` | `local-subnet <cidr>` with `remote-subnet <cidr>` |
+| IPsec VPN `initiate` | `initiator` |
+| Remote access `gateway`, `ipsec-policy`, `pre-shared-key` | `ike-gateway`, `policy`, `psk` |
+| Algorithm `aes-256-gcm` | `aes-gcm-256` (the same pattern for the other AES values) |
+
+## Traffic selectors and address families
+
+- Both endpoints are IPv4 or both are IPv6. Each `local-subnet` and
+  `remote-subnet` pair uses one address family, and all pairs of a profile use
+  the same family. The endpoints and the selectors can use different families:
+  the IPIP tunnel carries IPv4 in IPv6 and IPv6 in IPv4.
+- Repeat the pair to configure several traffic selectors in one profile. Each
+  remote selector is installed as a route through the tunnel interface.
+- A VPP IKEv2 profile holds one local and one remote traffic-selector range.
+  For several pairs, arca-firewall negotiates the smallest CIDR that covers
+  each side and routes only the configured remote selectors into the tunnel.
+  Zone policies still filter the traffic. Use separate profiles when the peer
+  requires an exact selector per pair.
 
 ## NAT traversal
 
-- NAT-T is enabled by default in VPP IKEv2. Use `nat-traversal false` (or the
-  `disable-natt` flag) to disable it.
-- With NAT-T active, IKE and ESP use UDP 4500. `udp-encap` forces ESP over UDP
-  even when NAT-T detection is not triggered.
-- The `arca_fw` plugin bypasses locally terminated IKE/ESP-in-UDP traffic
-  matching configured endpoint pairs (UDP 4500 and protocol 50) for both IPv4
-  and IPv6 after the inner packet has already been evaluated by zone policy.
+- NAT-T is on by default in VPP IKEv2. `nat-traversal false` or `disable-natt`
+  turns it off.
+- With NAT-T active, IKE and ESP use UDP 4500. `udp-encapsulation` (legacy
+  `udp-encap`) sends ESP over UDP even when no NAT is detected.
 
-## VPP mapping
+## How a profile is applied
 
-For each effective profile (legacy or derived from `security ipsec vpn`) the
-daemon:
+For each effective profile (a legacy profile, a VPN or an active remote-access
+client) the daemon runs `vppctl` commands in this order:
 
-1. sets the global local key (`set ikev2 local key <file>`) when configured;
-2. for legacy profiles creates an IPIP tunnel (`create ipip tunnel src <local>
-   dst <remote>`) and renames it to `ipsec-<profile>`; VPN profiles use their
-   bound tunnel interface (for example `st0` for `bind-interface st0.0`);
-3. assigns a deterministic tunnel address (`169.254.0.0/16` for IPv4 inner
-   selectors or `fd00::/8` for IPv6 inner selectors) to enable input on the
-   tunnel interface;
-4. adds `IFACE ipsec-<profile> <zone>` to the `arca_fw` plugin configuration;
-5. configures the VPP IKEv2 profile (PSK or RSA signature/certificate, local/
-   remote IDs, traffic selectors, responder interface/address, tunnel
-   interface, optional `disable natt` and `udp-encap`) and initiates the SA
-   when `initiator` is set;
-6. adds a route for each `remote-subnet` via the tunnel interface.
+1. It sets the local key (`set ikev2 local key <file>`) when one is
+   configured.
+2. For legacy and remote-access profiles it creates an IPIP tunnel
+   (`create ipip tunnel src <local> dst <remote>`) and renames it to
+   `ipsec-<profile>`. A VPN uses its bound interface, for example `st0` for
+   `bind-interface st0.0`.
+3. It assigns an address to the tunnel interface so that VPP accepts input on
+   it. The address is derived from the profile, from `169.254.0.0/16` for IPv4
+   selectors or `fd00::/8` for IPv6 selectors.
+4. It configures the IKEv2 profile: authentication, identities, traffic
+   selectors, responder interface and address, tunnel interface, the IKE and
+   ESP transforms, the ESP lifetime, and `disable natt` and `udp-encap` when
+   configured. With `initiator` it then starts the exchange
+   (`ikev2 initiate sa-init <profile>`).
+5. It adds a route for each remote selector through the tunnel interface.
 
-Fixed transforms:
+The plugin configuration binds the tunnel interface to its zone and lists the
+endpoint pair of each profile.
 
-- IKE: AES-CBC-256, HMAC-SHA2-256-128, DH group modp-2048
-- ESP: AES-CBC-256, HMAC-SHA2-256-128
+On commit, the daemon compares the effective profiles with those of the
+previous configuration. When no profile changed, the profiles in VPP are left
+untouched and the SAs stay up. When any profile was added, changed or removed,
+the daemon removes and creates every profile again, so all tunnels negotiate
+again. Removing a VPN leaves its `st<N>` interface in place.
 
-The package depends on `vpp-crypto-engines`, which provides the synchronous
-crypto handlers required by VPP IPsec. Restart VPP after installing/upgrading
-the crypto engine package.
+The routes to the remote selectors point at the tunnel interface only. There
+is no route for them through the WAN interface.
+
+The plugin does not apply zone policy to the following packets:
+
+- Packets that VPP itself originates, such as IKEv2 requests.
+- UDP packets with port 500 or 4500 that leave through the interface on which
+  they arrived. These are IKEv2 responses.
+- ESP (IP protocol 50) and UDP 4500 between the endpoint pair of a configured
+  profile, in either direction, for IPv4 and IPv6. The inner packet has
+  already been checked by zone policy. The plugin accepts up to 64 endpoint
+  pairs.
+
+ESP that passes through the firewall between other hosts is ordinary transit
+traffic. Filter it with a zone policy that matches `protocol esp`; see
+[management](management.md).
+
+The package depends on `vpp-crypto-engines`, which provides the crypto
+handlers that VPP IPsec needs. Restart VPP after you install or upgrade that
+package.
 
 ## SA lifetime and rekeying
 
-For a profile derived from `security ipsec vpn` or `security ike
-remote-access`, the IPsec proposal's `lifetime-seconds` is sent to VPP as
+For a VPN and for a remote-access client, `lifetime-seconds` of the IPsec
+proposal is sent to VPP as
 `ikev2 profile set <profile> sa-lifetime <seconds> 10 30 0`:
 
-- the ESP child SA lifetime is `<seconds>` plus up to 10 seconds of jitter;
-- a rekey that receives no answer is repeated every 30 seconds;
-- there is no byte limit.
+- The lifetime of an ESP child SA is `<seconds>` plus up to 10 seconds of
+  jitter.
+- A rekey that receives no answer is repeated every 30 seconds.
+- There is no byte limit.
 
-VPP starts the rekey only on the side that initiated the SA (`initiator` /
+VPP starts the rekey only on the side that initiated the SA (`initiator` or
 `initiate`). A responder keeps its SAs until the peer rekeys or deletes them,
-so set the lifetime on the initiating side. Legacy `security ipsec profile`
-entries have no proposal and no lifetime keyword; VPP's default applies to
-them. The IKE SA itself has no lifetime in VPP IKEv2 and is not re-established
-on a timer.
+so set the lifetime on the initiating side.
+
+A legacy profile has no proposal and no lifetime keyword; VPP's default
+applies to it. The IKE SA has no lifetime in VPP IKEv2 and is not
+re-established on a timer.
 
 ## Handling of keys
 
-- Pre-shared keys are masked as `********` in `show`, `show | display set`,
-  `show | compare`, the audit log, REST/web output and support bundles, and in
-  any error the daemon reports for a failed VPP command.
-- The daemon configures VPP through `vppctl`, and the pre-shared key is one of
-  the command's arguments (`ikev2 profile set <profile> auth shared-key-mic
-  string <key>`). While that command runs, a local user who can list processes
-  can read the key from the process table. Restrict shell access to the
-  firewall host accordingly.
+- Pre-shared keys are shown as `********` in `show configuration`,
+  `show | display set`, `show | compare`, the audit log, the web UI, REST
+  responses and the support bundle. NETCONF and gNMI return an empty value.
+  Errors that the daemon reports for a failed VPP command do not contain the
+  key.
+- The daemon configures VPP through `vppctl`, and the key is an argument of
+  the command (`ikev2 profile set <profile> auth shared-key-mic string
+  <key>`). While that command runs, a local user who can list processes can
+  read the key from `/proc/<pid>/cmdline`. Restrict shell access to the
+  firewall host.
 - VPP writes every CLI command, including this one, to its CLI log when
-  `unix { log <file> }` is configured in `startup.conf`. Keep that file
-  readable by root only, or leave the option out.
-- `vppctl show ikev2 profile` prints the key in clear.
-- VPP expands `$` and `\` in CLI input before it stores the key. Use
-  pre-shared keys made of letters, digits and other punctuation.
+  `unix { log <file> }` is set in `startup.conf`. Keep that file readable by
+  root only, or leave the option out.
+- `vppctl show ikev2 profile` prints the key in clear text.
+- VPP expands macros in CLI input, which alters a key that contains `$` or
+  `\` before VPP stores it. Use keys that contain neither character.
 
-## Status and operations
+## Status
 
-- `arcafwctl show security ike` lists IKE proposals, policies and gateways;
-  `arcafwctl show security ipsec` lists effective profiles (legacy and VPN,
-  including auth, NAT-T state, traffic selectors and tunnel interface) and
-  active IKEv2 SAs.
-- `arcafwctl show security ipsec sa` returns the IKEv2 SA status (the VPP 26.10
-  detailed SA formatter is not used because it can crash on partial SAs).
-- Prometheus metrics include `arca_firewall_ipsec_profiles`.
-- Configuration changes are reconciled on commit: unchanged profiles keep their
-  IKEv2 SAs; changed/removed profiles are torn down and recreated. When the
-  tunnel/SA is down the remote-subnet route becomes a drop (no cleartext
-  fallback), so protected traffic is blocked rather than leaking.
-- `show configuration | display set` round-trips all new IPsec fields, and
-  NETCONF XML exposes the same fields (including repeated traffic selectors).
+| Command | Output |
+| --- | --- |
+| `show security ike` | IKE proposals, policies, gateways and remote-access clients. Add `proposals`, `policies`, `gateways` or `remote-access` to show one table. |
+| `show security ipsec` | The effective profiles with zone, interface, endpoints, selectors, authentication, NAT-T, role and tunnel interface, followed by `IKEv2 SAs:` and the output of `vppctl show ikev2 sa`. |
+| `show security ipsec sa` | The same output as `show security ipsec`. |
 
-## Plugin handling
+- The remote-access table shows each client as `active`, `revoked` or
+  `disabled`.
+- Without an SA the SA part reads `No active IPsec SAs.`. When VPP cannot be
+  queried it reads `IPsec status unavailable: <error>`.
+- The daemon does not use the detailed SA listing of VPP 26.10, because that
+  listing can crash VPP on a half-established SA.
+- Metrics: `arca_firewall_ipsec_profiles` is the number of effective profiles
+  and `arca_firewall_ike_remote_access_clients` the number of active clients.
+- `show configuration | display set` and NETCONF XML carry every IPsec
+  statement.
 
-- Locally generated IKEv2 requests carry the VPP locally-originated flag and
-  bypass transit policy.
-- IKEv2 responses reuse the incoming buffer/RX interface; the plugin bypasses
-  same-interface IKE UDP 500/4500 traffic in postrouting (IPv4 and IPv6).
-- Outbound encrypted ESP packets (IP protocol 50) and ESP-in-UDP (UDP 4500)
-  matching a configured local endpoint pair bypass transit policy after the
-  inner packet has already been evaluated by zone policy (IPv4 and IPv6).
+## Limitations
 
-## Verification (v0.35 additions)
+- A remote-access client needs a configured public address. Use
+  [WireGuard](wireguard.md) for clients whose address changes. There is no EAP
+  and no address pool.
+- There is one transform set per policy, no PFS for child SAs and no IKE SA
+  lifetime. Only the initiating side starts a rekey.
+- Any change to an IPsec profile renegotiates all tunnels.
+- Certificate authentication uses one local private key for all profiles and
+  one configured peer certificate per profile. CA chains, CRL and OCSP are not
+  supported, and no certificate chain is sent. To revoke a peer, delete or
+  disable its entry.
+- NAT-T uses UDP 4500. The port cannot be changed.
+- Several traffic selectors are negotiated as one covering CIDR per side.
+- SAs are not synchronised between HA nodes. The profiles are part of the
+  synchronised configuration, and the new active node negotiates again after a
+  failover.
+- `show security ipsec sa` shows no per-SA detail.
 
-- Config tests cover IKEv2 remote-access parsing, effective profile derivation,
-  split/full selectors, per-client PSK override, revocation exclusion, RenderSet
-  and NETCONF XML round-trip, and validation failures.
-- Dataplane tests cover remote-access VPP IKEv2 profile/tunnel/route commands and
-  revocation removing profile, route and tunnel; daemon tests cover status and
-  metrics. WireGuard config/dataplane/daemon tests cover interface creation,
-  peers/routes, per-client policies, split/full guidance, revocation and
-  withdrawal; see [wireguard.md](wireguard.md).
+## Verification
 
-## Verification (v0.28.1 additions)
+All checks of IPsec on the current tree are Go tests. They run with `go test`
+and need no VPP. Nothing has been run against VPP on the current tree: IKEv2
+negotiation, traffic through a tunnel, rekeying and behaviour when a tunnel is
+down are `NOT_RUN` at L3 and L4. The release gate contains no IPsec entry.
 
-- Config tests cover parsing, validation, reuse of proposals/policies across
-  gateways/VPNs, st0.0 binding, effective profile derivation, RenderSet and
-  NETCONF XML round-trip, scoped show and delete operations.
-- Dataplane tests cover VPP IKEv2 commands for proposal transforms, tunnel
-  binding to st0, route installation only via the tunnel (no WAN fallback) and
-  VPN withdrawal leaving the interfaces-managed st0 in place.
-- Daemon tests cover `show security ike`, `show security ipsec` and effective
-  profile metrics; CLI tests cover completion and context validation.
+L1 tests check one package. L2 tests run the daemon or the VPP driver against
+a fake data plane or a stand-in `vppctl` and compare the commands that would
+be sent.
 
-## Verification (v0.21)
+| Subject | Level | Tests |
+| --- | --- | --- |
+| Hierarchy syntax, validation, effective profiles | L1 | `TestIKEIPsecHierarchyReuseBindingAndRoundTrip`, `TestIKEIPsecHierarchyValidationFailures`, `TestProposalFieldsFallBackToDefaultsWhenOmittedOrDeleted`, `TestIPsecProfileConfig`, `TestIPsecIPv6CertificateNATAndMultipleSelectors` in `internal/config`; `TestIKEIPsecHierarchyXMLRoundTrip`, `TestConfigXMLIPsecRoundTrip` in `internal/netconf`; `TestIKEIPsecCompletionAndContexts` in `internal/cli` |
+| Settings that commit refuses | L1, L2 | `TestCommitRejectsIPsecSettingsVPPCannotExpress` in `internal/config` and in `internal/daemon`; `TestStoredConfigurationWithUnenforcedSettingsLoadsAndWarns` in `internal/daemon` |
+| ESP lifetime | L1, L2 | `TestEffectiveIPsecProfilesCarryTheProposalLifetime` in `internal/config`; `TestIPsecProposalLifetimeIsAppliedAsChildSALifetime`, `TestIPsecLifetimeChangeReconfiguresTheProfile`, `TestLegacyIPsecProfileWithoutLifetimeKeepsVPPDefault` in `internal/dataplane` |
+| Commands sent to VPP | L2 | `TestIPsecReconcileCommands`, `TestIPsecIPv6CertNATMultipleSelectorsReconcile`, `TestRenderVPPConfigIPsecTunnelInterface`, `TestRenderVPPConfigIPsecVPNBoundToSt0`, `TestIPsecReconcileVPNBoundToSt0AndWithdraw` in `internal/dataplane` |
+| Remote access and revocation | L1, L2 | `TestWireGuardAndIKERevocationExcludesEffectiveConfig`, `TestWireGuardAndRemoteAccessValidation` in `internal/config`; `TestIKERemoteAccessReconcileAndRevoke` in `internal/dataplane`; `TestVPNDaemonStatusAndRevocation` in `internal/daemon` |
+| Status and metrics | L2 | `TestIKEIPsecHierarchyShowAndMetrics` in `internal/daemon` |
+| Masking of keys | L1, L2 | `TestRedactedCloneClearsSecretsAndPreservesStructure` in `internal/config`; `TestRedactSecretsCoversEverySecretStatement`, `TestSecretStatementsAreMaskedInAuditAndDisplaySet` in `internal/daemon`; `TestFailedIKEv2AuthCommandDoesNotReportPreSharedKey`, `TestSecretArgumentsReachVppctlUnchanged`, `TestVPPRefusalEchoingSecretIsScrubbed` in `internal/dataplane` |
 
-- Automated tests cover IPv6 endpoints/selectors, certificate auth rendering,
-  NAT-T disable, `udp-encap`, multiple selector pairs, `RenderSet` round-trip,
-  NETCONF XML round-trip, VPP reconcile commands (IPv6 IPIP tunnel/address,
-  `set ikev2 local key`, `auth rsa-sig cert-file`, `disable natt`, `udp-encap`,
-  per-selector routes) and covering-prefix calculation.
-- The VPP plugin changes (IPv6/IPv4 local endpoint pairs, UDP 4500/ESP bypass)
-  are built against VPP 26.10 headers.
+The plugin code that exempts IKE and ESP of local endpoints from zone policy
+has no test.
 
-## Known limitations
-
-- IKEv2 remote access uses per-client profiles with a configured client public
-  endpoint (fixed per-client tunnel/zone); dynamic-endpoint road warriors are
-  supported through WireGuard. IKEv2 CA-chain/CRL/OCSP revocation is not
-  implemented; revocation uses `revoked`/`disabled`/delete and tears down the
-  profile/tunnel.
-- Transforms are configurable through IKE/IPsec proposals, one transform set
-  per policy. PFS for child SAs, more than one proposal per policy and an IKE
-  SA lifetime cannot be expressed by a VPP 26.10 IKEv2 profile and are refused
-  at commit. The ESP lifetime is applied, but only the initiating side starts
-  a rekey.
-- Certificate authentication uses a single global local private key and a
-  configured peer certificate (public key) per profile; CA chains, CRL/OCSP and
-  multiple local keys are not implemented. IKEv2 AUTH uses RSA signatures and
-  sends no certificate chain.
-- NAT-T uses UDP 4500; a custom `ipsec-over-udp` port is not configurable.
-- Multiple traffic selectors use a covering CIDR in the VPP IKEv2 profile as
-  described above; VPP 26.10 does not support multiple TS entries in one
-  profile.
-- Local IPsec endpoint pairs bypass transit policy, but transit ESP is filtered
-  by zone policy (`protocol esp`). See [management.md](management.md) for ESP
-  filtering and tunnel-failure verification.
-- IPsec SAs are not synchronized by HA. Configuration profiles are synced to
-  the standby; after failover IKEv2 re-negotiates the SA with the peer.
+One lab run on an earlier release is recorded in
+[management](management.md). On the v0.11.0 package, a tunnel between two
+firewalls carried HTTPS. After the IKE SA was deleted, the route to the remote
+subnet dropped the traffic and no cleartext packet left the firewall. The run
+has not been repeated since.

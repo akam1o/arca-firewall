@@ -1,27 +1,34 @@
-# IPsec VPN・IKEv2 リモートアクセス（v0.8、v0.35 更新）
+# IPsec VPN・IKEv2 リモートアクセス
 
 [English](ipsec.md) | 日本語
 
-v0.8 では、VPP の IKEv2／IPsec プラグインを使用する IPv4 IKEv2 サイト間 IPsec
-VPN プロファイルを追加しました。v0.21 では IPv6 端点・トラフィックセレクタ、
-証明書（RSA 署名）認証、NAT トラバーサル（NAT-T）、ESP over UDP、1 プロファイル
-での複数トラフィックセレクタ対応を追加しました。v0.28.1 では `security ike`
-（`proposal`、`policy`、`gateway`）と `security ipsec`（`proposal`、`policy`、
-`vpn`）の階層を分離し、プロポーザル／ポリシーを複数拠点で再利用でき、VPN を
-`st0.0` のような interfaces 管理トンネルへバインドできます。従来の
-`security ipsec profile`／`set ipsec profile` 構文も引き続き利用できます。
+arca-firewall は VPP の IKEv2 プラグインと IPsec プラグインを使って IKEv2 の IPsec
+トンネルを構成します。サイト間 VPN は 2 台のファイアウォールを接続します。
+リモートアクセスの設定は、アドレスが決まっているクライアント 1 台を接続します。
+端点とトラフィックセレクタには IPv4 と IPv6 のどちらも使えます。相手の認証には
+事前共有鍵または RSA 署名を使います。
 
-## IKE と IPsec の設定階層分離（v0.28.1）
+トンネルごとに専用のインターフェースがあり、そのインターフェースはゾーンに
+属します。トンネルを出入りする通信は通常のゾーンポリシーとセッションで検査される
+ため、保護対象のサブネットを許可するポリシーが必要です。
 
-IKE／ESP のプロポーザルとポリシーを一度定義し、拠点ごとの IKE ゲートウェイと
-トンネルインターフェースにバインドする VPN を設定します:
+IPsec は Experimental です。リリース時の試験では IPsec トンネルに通信を流して
+いません。対応状況は[機能対応表](feature-matrix.ja.md)を参照してください。
+アドレスが変わるクライアントには [WireGuard](wireguard.ja.md) を使ってください。
+
+## 設定
+
+### サイト間 VPN
+
+IKE と ESP のプロポーザルおよびポリシーを一度定義し、相手ごとに IKE ゲートウェイを
+設定し、VPN ごとにトンネルインターフェースとトラフィックセレクタを指定します。
 
 ```
 set interfaces st0 tunnel source 192.0.2.1 destination 198.51.100.2
 set interfaces st0 unit 0 zone untrust
 
 set security ike proposal ike_prop encryption-algorithm aes-256-cbc hash-algorithm sha-384 dh-group group15 lifetime-seconds 28800
-set security ike policy ike_pol proposals ike_prop pre-shared-key <事前共有鍵>
+set security ike policy ike_pol proposals ike_prop pre-shared-key <pre-shared-key>
 set security ike gateway site_b_gw ike-policy ike_pol local-interface host-ens20 local-address 192.0.2.1 remote-address 198.51.100.2 initiator
 
 set security ipsec proposal esp_prop protocol esp encryption-algorithm aes-gcm-256 authentication-algorithm none lifetime-seconds 3600
@@ -29,57 +36,71 @@ set security ipsec policy ipsec_pol proposals esp_prop
 set security ipsec vpn site_b bind-interface st0.0 ike gateway site_b_gw ike ipsec-policy ipsec_pol traffic-selector local 192.0.2.0/24 remote 198.51.100.0/24 initiate
 ```
 
-（上記は文書用アドレスの例です。実際の拠点アドレスに置き換えてください。）
+アドレスは文書用の例です。実際の環境のアドレスに置き換えてください。
 
-- `security ike proposal <name>` は `encryption-algorithm`（`aes-256-cbc`、
-  `aes-192-cbc`、`aes-128-cbc`、`aes-256-gcm`、`aes-128-gcm`）、
-  `hash-algorithm`（`sha-256`、`sha-384`、`sha-512`、`sha-1`、`none`）、
-  `dh-group`（`group14`、`group15`、`group16`、`group19`、`group20`、`group21`、
-  `group2`、`group5`）、`lifetime-seconds` に対応します。VPP の IKEv2 には IKE SA の
-  ライフタイムがないため、コミットで受け付けるのは既定値の 28800 秒だけです。それ以外の
-  値は削除してください。
-- `security ike policy <name>` は 1 つのプロポーザル（`proposals <name>`）を参照し、
-  `pre-shared-key <key>`（`pre-shared-key ascii-text <key>` も可）または
-  `auth-method rsa-sig certificate <peer-cert-file>`（グローバル
-  `set security ipsec local-key` を使用）を設定します。
-- `security ike gateway <name>` は `ike-policy`、`local-interface`、
-  `local-address`／`remote-address`（別名 `address`）、任意の ID、
-  `nat-traversal false`、`udp-encapsulation`、`initiator` を設定します。
-  ゲートウェイで local／remote アドレスを省略した場合は、バインド先トンネル
-  インターフェースの `tunnel source`／`tunnel destination` から解決されます。
-  両方を指定した場合は一致している必要があります。
-- `security ipsec proposal <name>` は `protocol esp`、暗号化／認証アルゴリズム、
-  `lifetime-seconds`（60〜86400、既定 3600）を設定します。ライフタイムは ESP の
-  子 SA のライフタイムとして適用されます（[SA のライフタイムとリキー](#sa-のライフタイムとリキー)
-  を参照）。`security ipsec policy <name>` は 1 つのプロポーザルを参照します。
-- VPP の IKEv2 プロファイルが提示できる変換方式は IKE と ESP それぞれ 1 組で、子 SA 用の
-  DH グループはありません。そのため、複数のプロポーザルを持つ IKE／IPsec ポリシーと、
-  `perfect-forward-secrecy keys <group>` を持つ IPsec ポリシーはコミット時に拒否され、
-  削除すべき設定が示されます。構文の解析は引き続き行うため、これらを含む保存済みの設定は
-  読み込めます。デーモンは起動時にログへ記録し、設定は編集できますが、削除するまで
-  再度コミットすることはできません。SRX との差異: Junos は複数のプロポーザルと PFS
-  グループをネゴシエートしますが、本製品では各ポリシーが変換方式を 1 組だけ持ち、子 SA は
-  新しい DH 交換なしでリキーされます。
-- `security ipsec vpn <name>` は `bind-interface st0.0`（`st<N>` または
-  `st<N>.0`）、`ike gateway <gateway>`、`ike ipsec-policy <policy>`、1 つ以上の
-  `traffic-selector local <cidr> remote <cidr>`、任意の `zone`、`protocol`／
-  `port-range`、`initiate` を設定します。`zone` を省略した場合はトンネル
-  インターフェースのユニットゾーンを使用します。同じトンネルインターフェースを
-  複数 VPN へバインドする設定は拒否されます。
-- プロポーザル／ポリシーは再利用可能で、複数ゲートウェイが同じ IKE
-  ポリシー／プロポーザルを参照し、複数 VPN が同じ IPsec ポリシー／プロポーザルを
-  参照できます。VPN 名は従来プロファイル名と重複できません。
-- 有効な VPN は従来プロファイルと同じ VPP IKEv2／IPsec プロファイルモデルへ変換され、
-  バインド先トンネルインターフェース（`st0.0` は `interfaces st0 tunnel ...` で
-  作成する論理インターフェース `st0`）を使用します。VPN を削除するとプロファイルと
-  リモートサブネットルートを撤回しますが、interfaces 管理の `st0` インターフェースは
-  削除しません。
-- `arcafwctl show security ike [proposals|policies|gateways]` で IKE 階層を表示し、
-  `show security ipsec` で従来プロファイルと VPN の有効プロファイルをトンネル
-  インターフェース付きで表示します。`show configuration | display set` と NETCONF XML
-  は新しい階層を往復します。
+| ステートメント | キーワード |
+| --- | --- |
+| `security ike proposal <name>` | `encryption-algorithm`（`aes-256-cbc`、`aes-192-cbc`、`aes-128-cbc`、`aes-256-gcm`、`aes-128-gcm`。既定値 `aes-256-cbc`）、`hash-algorithm`（`sha-256`、`sha-384`、`sha-512`、`sha-1`、`none`。既定値 `sha-256`）、`dh-group`（`group14`、`group15`、`group16`、`group19`、`group20`、`group21`、`group2`、`group5`。既定値 `group14`）、`lifetime-seconds`（commit で受け付けるのは 28800 だけです） |
+| `security ike policy <name>` | `proposals <proposal>` と、`pre-shared-key <key>` または `auth-method rsa-sig certificate <peer-certificate-file>` のいずれか |
+| `security ike gateway <name>` | `ike-policy <policy>`、`local-interface <interface>`、`local-address <ip>`、`remote-address <ip>`、`local-id <id>`、`remote-id <id>`、`nat-traversal <true\|false>`、`udp-encapsulation`、`initiator` |
+| `security ipsec proposal <name>` | `protocol esp`、`encryption-algorithm`（値は IKE と同じ）、`authentication-algorithm`（`sha-256`、`sha-384`、`sha-512`、`sha-1`、`none`。既定値 `sha-256`）、`lifetime-seconds`（60-86400、既定値 3600） |
+| `security ipsec policy <name>` | `proposals <proposal>` |
+| `security ipsec vpn <name>` | `bind-interface <st<N>\|st<N>.0>`、`ike gateway <gateway>`、`ike ipsec-policy <policy>`、1 組以上の `traffic-selector local <cidr> remote <cidr>`、`zone <zone>`、`protocol <any\|tcp\|udp\|icmp>`、`port-range <start>-<end>`、`initiate` |
 
-## IKEv2 リモートアクセス（v0.35）
+- 名前に使えるのは英字、数字、アンダースコアで、最大 48 文字です。VPP の IKEv2
+  CLI はハイフンを受け付けません。
+- 事前共有鍵は 8〜128 文字で、空白を含められません。
+- ゲートウェイに `local-address` または `remote-address` がない場合は、バインドした
+  インターフェースの `tunnel source` と `tunnel destination` を使います。両方を
+  設定した場合は一致している必要があります。
+- VPN に `zone` がない場合は、トンネルインターフェースのユニットのゾーンを
+  使います。
+- 1 つのトンネルインターフェースにバインドできる VPN は 1 つです。ローカルと
+  リモートの端点アドレスの組は、すべてのプロファイルの中で一意でなければ
+  なりません。
+- ゲートウェイの `initiator` または VPN の `initiate` を指定した側が IKEv2 の交換を
+  開始します。片側だけに指定してください。
+- プロポーザルとポリシーは共用できます。複数のゲートウェイが 1 つの IKE ポリシーを、
+  複数の VPN が 1 つの IPsec ポリシーを参照できます。VPN の名前は従来形式の
+  プロファイル名と重複できません。
+- `port-range` には `protocol tcp` または `protocol udp` が必要です。
+- `delete security ike <proposal|policy|gateway> <name> [keyword]` と
+  `delete security ipsec <proposal|policy|vpn> <name> [keyword]` で、項目の削除や
+  キーワード 1 つの初期化ができます。
+
+RSA 署名で認証する場合は、`set security ipsec local-key <file>` でローカルの秘密鍵を
+一度設定し、IKE ポリシーに相手の証明書を指定します。[証明書認証](#証明書認証)を
+参照してください。
+
+### commit が拒否する設定
+
+VPP の IKEv2 プロファイルが持てるのは、IKE の変換セット 1 つと ESP の変換セット
+1 つです。子 SA 用の DH グループと IKE SA のライフタイムはありません。そのため
+`commit check` と `commit` は次の設定を拒否し、削除すべきステートメントを示します。
+
+| 設定 | メッセージ |
+| --- | --- |
+| `lifetime-seconds` が 28800 以外の IKE プロポーザル | `security ike proposal <name> lifetime-seconds <n> cannot be applied: VPP ikev2 has no IKE SA lifetime; delete lifetime-seconds` |
+| プロポーザルが 2 つ以上ある IKE ポリシー | `security ike policy <name> has <n> proposals: VPP ikev2 offers one IKE transform set per profile; keep one proposal` |
+| プロポーザルが 2 つ以上ある IPsec ポリシー | `security ipsec policy <name> has <n> proposals: VPP ikev2 offers one ESP transform set per profile; keep one proposal` |
+| `perfect-forward-secrecy keys <group>` を持つ IPsec ポリシー | `security ipsec policy <name> perfect-forward-secrecy keys <group> cannot be applied: VPP ikev2 has no DH group for child SAs; delete perfect-forward-secrecy` |
+
+`lifetime-seconds` のないプロポーザルは受け付けます。その場合は 28800 と表示
+されますが、効果はありません。
+
+これらのステートメントは構文としては解釈されます。これらを含む保存済みの設定は
+読み込まれ、デーモンは起動時に `warning: stored configuration: <message>` を
+ログへ記録します。設定の編集もできます。ただし、該当するステートメントを削除する
+まで commit はできません。
+
+Junos SRX との違い: Junos は複数のプロポーザル、PFS グループ、IKE SA の
+ライフタイムをネゴシエーションします。arca-firewall では、ポリシーごとの変換
+セットは 1 つだけで、子 SA のリキーでは新しい DH 交換を行わず、IKE SA に
+ライフタイムはありません。
+
+### リモートアクセス
+
+リモートアクセスの設定 1 件がクライアント 1 台に対応します。
 
 ```
 set security ike proposal ike_prop encryption-algorithm aes-256-cbc hash-algorithm sha-256 dh-group group14
@@ -92,86 +113,69 @@ set security ike remote-access client1 gateway ra_gw ipsec-policy esp_pol \
     client-address 10.9.0.2/32 local-subnet 10.10.0.0/24 zone vpn
 ```
 
-- `security ike remote-access <name>` は 1 つのリモートアクセスクライアントを
-  定義します。`ike gateway`（ローカルインターフェース、ローカルアドレス、変換、
-  NAT-T／UDP 設定、IKE ポリシー）、`ipsec-policy`（ESP 変換）、クライアントの
-  公開 `remote-address`（省略時はゲートウェイの remote-address）、任意の
-  `client-id`（省略時はクライアント内側 IP）、必須の `client-address`（内側 CIDR）
-  と `local-subnet`（保護ネットワーク）、トンネルの `zone` を参照します。
-  `pre-shared-key <key>` でクライアントごとに IKE ポリシーの PSK を上書きできます。
-- 有効な各クライアントは `ra_<name>` という有効 IPsec プロファイル（トンネル
-  インターフェース `ipsec-ra_<name>`、リモート IKE ID `client-id`、トラフィック
-  セレクタ `local-subnet <-> client-address`）になります。トンネルインターフェース
-  は指定ゾーンへ割り当てられ、ゾーンポリシーでクライアント別アクセス制御を適用
-  できます。導出プロファイルは従来／VPN プロファイルと同じ規則（エンドポイント
-  ペア一意性、鍵／認証、セレクタファミリ）で検証されます。
-- **スプリットトンネル:** `local-subnet` を保護内部プレフィックス（例:
-  `10.10.0.0/24`）にし、クライアント用に `vpn -> trust` ポリシーを許可します。
-  **フルトンネル:** `local-subnet 0.0.0.0/0`（または `::/0`）にし、必要に応じて
-  `vpn -> untrust` ポリシーとインターネット出口用の SNAT／DNAT を設定します。
-- **失効:** `revoked`／`disabled` はエントリを監査・状態表示用に残しつつ
-  `EffectiveIPsecProfiles` から除外します。次回コミットで VPP の IKEv2 プロファイル、
-  リモートサブネットルート、トンネルインターフェースを削除し、トンネル削除により
-  VPP が関連 SA を切断します。`delete security ike remote-access <name>` でも同様
-  です。
-- `show security ike remote-access` がクライアントと状態を表示し、
-  `show security ipsec` は `ra_<name>` 有効プロファイルを含みます。
-  `show configuration | display set` と NETCONF XML は階層を往復します。人間向け
-  表示・API・監査ログは PSK を伏せます。
-- VPP 26.10 の IKEv2 レスポンダプロファイルはクライアントの公開エンドポイントを
-  使ってクライアントごとの固定 IPIP トンネルとゾーン割り当てを作成します。動的
-  エンドポイントのロードウォリアーは [WireGuard](wireguard.ja.md) を使用してください。
-  CA チェーン／CRL／OCSP による証明書失効は引き続き対象外です。
+| キーワード | 意味 |
+| --- | --- |
+| `gateway <gateway>` | ローカルインターフェース、ローカルアドレス、IKE ポリシー、NAT-T の設定を与える IKE ゲートウェイです。`local-address` が必要です。 |
+| `ipsec-policy <policy>` | ESP の変換とライフタイムを与える IPsec ポリシーです。 |
+| `remote-address <ip>` | クライアントのグローバル側アドレスです。ここかゲートウェイのどちらかに必要です。 |
+| `client-id <id>` | リモートの IKE ID です。省略するとクライアントの内側アドレスになります。 |
+| `client-address <cidr>` | クライアントの内側アドレスです。必須です。 |
+| `local-subnet <cidr>` | クライアントがトンネル経由で到達するネットワークです。必須です。 |
+| `zone <zone>` | トンネルインターフェースのゾーンです。 |
+| `pre-shared-key <key>` | IKE ポリシーの鍵の代わりに使う、このクライアント専用の鍵です。`rsa-sig` のポリシーとは併用できません。 |
+| `revoked`、`disabled` | 設定を残したまま、クライアントをデータプレーンから外します。 |
 
-## 従来のプロファイル設定
+- 名前は最大 45 文字です。有効なクライアントはそれぞれ `ra_<name>` という
+  プロファイルになり、トンネルインターフェースは `ipsec-ra_<name>`、トラフィック
+  セレクタは `local-subnet` と `client-address` です。
+- トンネルインターフェースは指定したゾーンに属するため、クライアントごとの
+  到達範囲をゾーンポリシーで制御できます。
+- スプリットトンネル: `local-subnet` に内部のプレフィックス（例: `10.10.0.0/24`）を
+  指定し、`vpn` から `trust` へクライアントを許可します。フルトンネル:
+  `local-subnet 0.0.0.0/0`（または `::/0`）を指定し、`vpn` から `untrust` を
+  許可して、必要に応じてインターネット接続用の送信元 NAT を追加します。
+- 失効: `revoked` や `disabled` を設定する commit、または
+  `delete security ike remote-access <name>` で設定を削除する commit が、VPP から
+  IKEv2 プロファイル、ルート、トンネルインターフェースを削除します。
+- ファイアウォールはクライアント宛ての固定トンネルを作るため、クライアントの
+  アドレスが事前に分かっている必要があります。
 
-両方のファイアウォールに IPsec プロファイルを設定し、トンネルインターフェースを
-ゾーンへ割り当てます。トンネルを通過する通信も通常のゾーンポリシー（ステートフル
-セッションを含む）で評価されるため、保護対象サブネットを許可するルールが必要です。
+### 従来形式のプロファイル
 
-IPv4・事前共有鍵の例:
+1 つのステートメントでトンネル全体を定義することもできます。
+`set ipsec profile <name> ...` と `set security ipsec profile <name> ...` は互いの
+別名で、引き続き使えます。従来形式のプロファイルにはプロポーザルがありません。
+IKE には AES-CBC-256、HMAC-SHA2-256-128、DH グループ 14（modp-2048）を、ESP には
+AES-CBC-256 と HMAC-SHA2-256-128 を使い、ESP のライフタイムは設定されません。
+トンネルインターフェースは `ipsec-<name>` という名前で専用に作成されます。
+
+IPv4 と事前共有鍵:
 
 ```
 arca-fw# set ipsec profile site_b zone untrust interface host-ens20 \
     local-address 10.10.2.1 remote-address 10.10.2.2 \
     local-subnet 10.10.1.0/24 remote-subnet 10.20.1.0/24 \
-    pre-shared-key <事前共有鍵> initiator
+    pre-shared-key <pre-shared-key> initiator
 arca-fw# set ipsec profile site_a zone untrust interface host-ens20 \
     local-address 10.10.2.2 remote-address 10.10.2.1 \
     local-subnet 10.20.1.0/24 remote-subnet 10.10.1.0/24 \
-    pre-shared-key <事前共有鍵>
+    pre-shared-key <pre-shared-key>
 arca-fw# commit check
 arca-fw# commit
 ```
 
-IPv6・複数トラフィックセレクタ・NAT-T・ESP over UDP の例:
+IPv6、複数のトラフィックセレクタ、NAT-T、ESP over UDP:
 
 ```
 arca-fw# set security ipsec profile site6 zone untrust interface host-ens20 \
     local-address 2001:db8:1::1 remote-address 2001:db8:2::1 \
     local-subnet 2001:db8:10::/64 remote-subnet 2001:db8:20::/64 \
     local-subnet 2001:db8:11::/64 remote-subnet 2001:db8:21::/64 \
-    pre-shared-key <事前共有鍵> initiator \
+    pre-shared-key <pre-shared-key> initiator \
     nat-traversal true udp-encap
 ```
 
-証明書認証（RSA 署名）の例:
-
-```
-arca-fw# set ipsec local-key /etc/arca-firewall/ipsec/local.key
-arca-fw# set security ipsec profile site_cert zone untrust interface host-ens20 \
-    local-address 198.51.100.1 remote-address 203.0.113.2 \
-    local-subnet 10.10.1.0/24 remote-subnet 10.20.1.0/24 \
-    auth-method rsa-sig certificate /etc/arca-firewall/ipsec/peer.pem
-```
-
-`local-key` は VPP が IKEv2 AUTH ペイロードの署名に使う PEM 秘密鍵、
-`certificate` は相手の署名検証に使う相手側 PEM X.509 証明書（公開鍵）です。
-いずれも VPP から読み取れる必要があります。
-
-プロファイルの項目:
-
-| 項目 | 意味 |
+| フィールド | 意味 |
 | --- | --- |
 | `name` | プロファイル名（英数字とアンダースコア、最大 48 文字） |
 | `zone` | トンネルインターフェース `ipsec-<name>` を割り当てるゾーン |
@@ -188,172 +192,227 @@ arca-fw# set security ipsec profile site_cert zone untrust interface host-ens20 
 | `initiator` | 片側に指定して IKEv2 SA を開始 |
 | `protocol` / `port-range` | 任意のトラフィックセレクタ絞り込み（`any`、`tcp`、`udp`、`icmp`） |
 
-VPP IKEv2 の CLI トークンパーサはハイフンを受け付けないため、プロファイル名は
-英数字とアンダースコアに制限しています。
+キーワードは順不同で指定できます。`delete ipsec profile <name>` はプロファイルと
+そのトンネル、ルートを削除します。`delete ipsec local-key` はローカル鍵のパスを
+削除します。
 
-キーワードは順不同で指定できます。削除は `delete ipsec profile <name>`、グローバル
-ローカル鍵パスの削除は `delete ipsec local-key` です。
+### 証明書認証
 
-## IPv6 と複数トラフィックセレクタ
+```
+arca-fw# set ipsec local-key /etc/arca-firewall/ipsec/local.key
+arca-fw# set security ipsec profile site_cert zone untrust interface host-ens20 \
+    local-address 198.51.100.1 remote-address 203.0.113.2 \
+    local-subnet 10.10.1.0/24 remote-subnet 10.20.1.0/24 \
+    auth-method rsa-sig certificate /etc/arca-firewall/ipsec/peer.pem
+```
 
-- 端点は IPv4 同士または IPv6 同士である必要があります。各
-  `local-subnet`/`remote-subnet` ペアは同じアドレスファミリ、プロファイル内の
-  全ペアも同じアドレスファミリにします。外側端点と内側セレクタは別ファミリでも
-  構いません（IPv4-in-IPv6、IPv6-in-IPv4 は IPIP トンネルと VPP が扱います）。
-- `local-subnet`/`remote-subnet` を繰り返して 1 プロファイルに複数トラフィック
-  セレクタを設定できます。各リモートセレクタはトンネルインターフェース経由の
-  ルートとして追加されます。
-- VPP 26.10 の IKEv2 プロファイルはローカル／リモート各 1 範囲のトラフィック
-  セレクタのみ保持します。複数ペアの場合、arca-firewall は各側の最小の包含 CIDR を
-  ネゴシエーションし、設定されたリモートセレクタだけをトンネルへルーティングします。
-  保護対象通信は引き続きゾーンポリシーでフィルタされます。ペアごとの正確な TS 交渉が
-  必要な場合はプロファイルを分けてください。
+`local-key` は、VPP が IKEv2 の AUTH ペイロードに署名するための PEM 形式の秘密鍵
+です。ローカル鍵は全プロファイルで共通の 1 つです。`certificate` は相手の PEM 形式の
+X.509 証明書で、VPP はその公開鍵で相手の署名を検証します。どちらのファイルも VPP が
+読める必要があります。`rsa-sig` には両方が必要です。
+
+### キーワードの別名
+
+入力時には次の短縮形も使えます。`show | display set` は左列の名前で表示します。
+
+| キーワード | 別名 |
+| --- | --- |
+| IKE プロポーザルの `encryption-algorithm` | `encryption` |
+| IKE プロポーザルの `hash-algorithm` | `integrity-algorithm` |
+| IKE プロポーザルの `lifetime-seconds` | `lifetime` |
+| IKE ポリシーの `proposals` | `proposal` |
+| IKE ポリシーの `pre-shared-key` | `psk`。鍵の前に `ascii-text` または `text` を置けます |
+| IKE ポリシーの `auth-method` | `authentication`、`auth` |
+| IKE ポリシーの `certificate` | `cert-file`、`peer-cert` |
+| IKE ゲートウェイの `ike-policy` | `policy` |
+| IKE ゲートウェイの `remote-address` | `address` |
+| IKE ゲートウェイの `local-interface` | `interface` |
+| IKE ゲートウェイの `local-id`、`remote-id` | `local-identity`、`remote-identity` |
+| IKE ゲートウェイの `nat-traversal` | `nat-t`。`disable-natt` と `no-nat-t` は無効化を表します |
+| IKE ゲートウェイの `udp-encapsulation` | `udp-encap` |
+| IPsec プロポーザルの `authentication-algorithm` | `integrity-algorithm` |
+| IPsec ポリシーの `perfect-forward-secrecy` | `pfs` |
+| IPsec VPN の `bind-interface` | `interface` |
+| IPsec VPN の `ike gateway`、`ike ipsec-policy` | `gateway`、`ipsec-policy`、`policy` |
+| IPsec VPN の `traffic-selector local <cidr> remote <cidr>` | `local-subnet <cidr>` と `remote-subnet <cidr>` の組 |
+| IPsec VPN の `initiate` | `initiator` |
+| リモートアクセスの `gateway`、`ipsec-policy`、`pre-shared-key` | `ike-gateway`、`policy`、`psk` |
+| アルゴリズム `aes-256-gcm` | `aes-gcm-256`（ほかの AES の値も同じ規則です） |
+
+## トラフィックセレクタとアドレスファミリ
+
+- 端点は両方とも IPv4 か、両方とも IPv6 です。`local-subnet` と `remote-subnet` の
+  各組は同じアドレスファミリを使い、1 つのプロファイル内のすべての組も同じ
+  ファミリを使います。端点とセレクタのファミリは異なっていても構いません。IPIP
+  トンネルが IPv4 over IPv6 と IPv6 over IPv4 を運びます。
+- 1 つのプロファイルに複数のトラフィックセレクタを設定するには、組を繰り返し
+  指定します。リモート側の各セレクタは、トンネルインターフェース経由のルートとして
+  登録されます。
+- VPP の IKEv2 プロファイルが持てるのは、ローカルとリモートのトラフィックセレクタの
+  範囲を 1 つずつです。組が複数ある場合、arca-firewall は各側を包含する最小の
+  CIDR でネゴシエーションし、設定したリモート側セレクタだけをトンネルへ
+  ルーティングします。通信の可否は引き続きゾーンポリシーが決めます。相手が
+  組ごとに厳密なセレクタを要求する場合は、プロファイルを分けてください。
 
 ## NAT トラバーサル
 
-- NAT-T は VPP IKEv2 で既定で有効です。無効にするには `nat-traversal false`
-  （または `disable-natt` フラグ）を指定します。
-- NAT-T 有効時、IKE と ESP は UDP 4500 を使用します。`udp-encap` は NAT-T 検出が
-  ない場合も ESP を UDP にカプセル化します。
-- `arca_fw` プラグインは、設定済み端点ペアに一致するローカル終端の IKE／ESP-in-UDP
-  （UDP 4500 とプロトコル 50）を IPv4／IPv6 とも postrouting でバイパスします。
-  内側パケットは既にゾーンポリシーで評価済みです。
+- VPP の IKEv2 では NAT-T が既定で有効です。`nat-traversal false` または
+  `disable-natt` で無効にできます。
+- NAT-T が有効なとき、IKE と ESP は UDP 4500 を使います。`udp-encapsulation`
+  （従来形式では `udp-encap`）を指定すると、NAT が検出されない場合でも ESP を UDP で
+  送ります。
 
-## VPP への対応付け
+## プロファイルの反映
 
-各有効プロファイル（従来プロファイルまたは `security ipsec vpn` から導出）について
-デーモンは次を行います:
+デーモンは、有効なプロファイル（従来形式のプロファイル、VPN、有効なリモート
+アクセスクライアント）ごとに、次の順で `vppctl` コマンドを実行します。
 
-1. 設定があればグローバルローカル鍵を設定（`set ikev2 local key <file>`）
-2. 従来プロファイルは IPIP トンネルを作成（`create ipip tunnel src <local>
-   dst <remote>`）して `ipsec-<profile>` にリネームし、VPN プロファイルは
-   バインド先トンネルインターフェース（`bind-interface st0.0` なら `st0`）を使用
-3. トンネルインターフェースで入力を有効にするため決定的なアドレスを割り当て
-   （IPv4 内側セレクタは `169.254.0.0/16`、IPv6 内側セレクタは `fd00::/8`）
-4. `arca_fw` プラグイン設定に `IFACE ipsec-<profile> <zone>` を追加
-5. VPP IKEv2 プロファイル（PSK または RSA 署名／証明書、ローカル／リモート ID、
-   トラフィックセレクタ、responder インターフェース・アドレス、トンネル
-   インターフェース、任意の `disable natt`／`udp-encap`）を設定し、`initiator`
-   指定時は SA を開始
-6. 各 `remote-subnet` のルートをトンネルインターフェース経由で追加
+1. ローカル鍵が設定されていれば、それを設定します
+   （`set ikev2 local key <file>`）。
+2. 従来形式とリモートアクセスのプロファイルでは、IPIP トンネルを作成し
+   （`create ipip tunnel src <local> dst <remote>`）、名前を `ipsec-<profile>` に
+   変更します。VPN はバインドしたインターフェースを使います。たとえば
+   `bind-interface st0.0` なら `st0` です。
+3. VPP が入力を受け付けるように、トンネルインターフェースへアドレスを割り当て
+   ます。アドレスはプロファイルから決まり、IPv4 セレクタでは `169.254.0.0/16`、
+   IPv6 セレクタでは `fd00::/8` の範囲です。
+4. IKEv2 プロファイルを設定します。内容は、認証、ID、トラフィックセレクタ、
+   レスポンダのインターフェースとアドレス、トンネルインターフェース、IKE と ESP の
+   変換、ESP のライフタイム、および設定されている場合の `disable natt` と
+   `udp-encap` です。`initiator` があれば、続けて交換を開始します
+   （`ikev2 initiate sa-init <profile>`）。
+5. リモート側のセレクタごとに、トンネルインターフェース経由のルートを追加
+   します。
 
-固定変換方式:
+プラグイン設定では、トンネルインターフェースをゾーンに対応付け、各プロファイルの
+端点の組を列挙します。
 
-- IKE: AES-CBC-256、HMAC-SHA2-256-128、DH グループ modp-2048
-- ESP: AES-CBC-256、HMAC-SHA2-256-128
+commit のとき、デーモンは有効なプロファイルを直前の設定のものと比較します。
+どのプロファイルも変わっていなければ、VPP 内のプロファイルには手を加えず、SA は
+維持されます。プロファイルが 1 つでも追加、変更、削除されると、デーモンはすべての
+プロファイルを削除して作り直すため、すべてのトンネルが再ネゴシエーションします。
+VPN を削除しても、その `st<N>` インターフェースは残ります。
 
-パッケージは VPP IPsec に必要な同期暗号ハンドラを提供する
-`vpp-crypto-engines` に依存します。暗号エンジンパッケージの導入・更新後は VPP を
+リモート側セレクタへのルートは、トンネルインターフェースだけを指します。WAN
+インターフェース経由のルートは作りません。
+
+プラグインは次のパケットにゾーンポリシーを適用しません。
+
+- IKEv2 の要求など、VPP 自身が生成したパケット。
+- 受信したインターフェースからそのまま出ていく、ポート 500 または 4500 の UDP
+  パケット。IKEv2 の応答が該当します。
+- 設定済みプロファイルの端点の組の間を流れる ESP（IP プロトコル 50）と UDP 4500。
+  方向は問わず、IPv4 と IPv6 の両方が対象です。内側のパケットはすでにゾーン
+  ポリシーで検査されています。プラグインが扱える端点の組は 64 までです。
+
+ほかのホスト間でファイアウォールを通過する ESP は、通常の通過通信です。
+`protocol esp` に一致するゾーンポリシーで制御してください。
+[管理プレーン](management.ja.md)を参照してください。
+
+パッケージは `vpp-crypto-engines` に依存します。これは VPP の IPsec に必要な暗号
+ハンドラを提供します。このパッケージをインストールまたは更新した後は、VPP を
 再起動してください。
 
 ## SA のライフタイムとリキー
 
-`security ipsec vpn` または `security ike remote-access` から導出されたプロファイルでは、
-IPsec プロポーザルの `lifetime-seconds` を
-`ikev2 profile set <profile> sa-lifetime <seconds> 10 30 0` として VPP へ送ります:
+VPN とリモートアクセスクライアントでは、IPsec プロポーザルの `lifetime-seconds` を
+`ikev2 profile set <profile> sa-lifetime <seconds> 10 30 0` として VPP へ渡します。
 
-- ESP の子 SA のライフタイムは `<seconds>` に最大 10 秒のジッターを加えた値です。
-- 応答のないリキーは 30 秒ごとに再送されます。
+- ESP の子 SA のライフタイムは、`<seconds>` に最大 10 秒のジッタを加えた値です。
+- 応答のないリキーは 30 秒ごとに繰り返します。
 - バイト数による上限はありません。
 
-VPP がリキーを開始するのは SA を開始した側（`initiator`／`initiate`）だけです。
-レスポンダは相手がリキーまたは削除するまで SA を保持するため、ライフタイムは開始側で
-設定してください。従来の `security ipsec profile` にはプロポーザルもライフタイムの
-キーワードもなく、VPP の既定値が適用されます。VPP の IKEv2 では IKE SA 自体に
-ライフタイムがなく、タイマーによる再確立は行われません。
+VPP がリキーを開始するのは、SA の接続を開始した側（`initiator` または `initiate`）
+だけです。レスポンダは、相手がリキーまたは削除するまで SA を保持します。そのため、
+ライフタイムは接続を開始する側に設定してください。
+
+従来形式のプロファイルにはプロポーザルもライフタイムのキーワードもなく、VPP の
+既定値が適用されます。VPP の IKEv2 では IKE SA にライフタイムがなく、タイマーに
+よる再確立は行いません。
 
 ## 鍵の取り扱い
 
-- 事前共有鍵は `show`、`show | display set`、`show | compare`、監査ログ、REST／Web の
-  出力、サポートバンドル、および VPP コマンドの失敗時にデーモンが報告するエラーの中で
-  `********` としてマスクされます。
-- デーモンは `vppctl` を通じて VPP を設定し、事前共有鍵はそのコマンドの引数の 1 つに
-  なります（`ikev2 profile set <profile> auth shared-key-mic string <key>`）。この
-  コマンドの実行中は、プロセス一覧を参照できるローカルユーザーがプロセステーブルから鍵を
-  読み取れます。ファイアウォールホストへのシェルアクセスはそれを前提に制限してください。
-- `startup.conf` に `unix { log <file> }` を設定している場合、VPP はこのコマンドを含む
-  すべての CLI コマンドを CLI ログへ書き込みます。このファイルを root だけが読めるように
-  するか、このオプションを設定しないでください。
+- 事前共有鍵は、`show configuration`、`show | display set`、`show | compare`、
+  監査ログ、Web UI、REST の応答、サポートバンドルで `********` と表示されます。
+  NETCONF と gNMI は空の値を返します。VPP コマンドの失敗時にデーモンが報告する
+  エラーにも鍵は含まれません。
+- デーモンは `vppctl` で VPP を設定し、鍵はそのコマンドの引数になります
+  （`ikev2 profile set <profile> auth shared-key-mic string <key>`）。この
+  コマンドの実行中は、プロセス一覧を見られるローカルユーザーが
+  `/proc/<pid>/cmdline` から鍵を読み取れます。ファイアウォールホストへのシェル
+  アクセスを制限してください。
+- `startup.conf` に `unix { log <file> }` を設定していると、VPP はこのコマンドを
+  含むすべての CLI コマンドを CLI ログへ書き込みます。そのファイルを root だけが
+  読めるようにするか、このオプションを設定しないでください。
 - `vppctl show ikev2 profile` は鍵を平文で表示します。
-- VPP は鍵を保存する前に、CLI 入力中の `$` と `\` を展開します。事前共有鍵には英数字と
-  それ以外の記号を使用してください。
+- VPP は CLI 入力のマクロを展開するため、`$` または `\` を含む鍵は保存前に
+  変化します。どちらの文字も含まない鍵を使ってください。
 
-## 状態と運用
+## 状態の確認
 
-- `arcafwctl show security ike` で IKE プロポーザル、ポリシー、ゲートウェイを表示し、
-  `arcafwctl show security ipsec` で従来プロファイルと VPN の有効プロファイル
-  （認証方式、NAT-T 状態、トラフィックセレクタ、トンネルインターフェースを含む）と
-  アクティブな IKEv2 SA を表示します。
-- `arcafwctl show security ipsec sa` で IKEv2 SA の状態を返します（VPP 26.10 の
-  詳細表示は途中状態の SA でクラッシュする場合があるため使用しません）。
-- Prometheus メトリクスに `arca_firewall_ipsec_profiles` があります。
-- コミット時に設定を差分適用し、変更のないプロファイルの IKEv2 SA は維持し、
-  変更・削除されたプロファイルは再作成します。トンネル／SA 停止時はリモート
-  サブネットのルートが drop になり（平文へのフォールバックなし）、保護対象通信は
-  漏洩せず遮断されます。
-- `show configuration | display set` は新しい IPsec 項目を往復でき、NETCONF XML も
-  同じ項目（複数トラフィックセレクタを含む）を公開します。
+| コマンド | 出力 |
+| --- | --- |
+| `show security ike` | IKE のプロポーザル、ポリシー、ゲートウェイ、リモートアクセスクライアント。`proposals`、`policies`、`gateways`、`remote-access` を付けると 1 つの表だけを表示します。 |
+| `show security ipsec` | 有効なプロファイルのゾーン、インターフェース、端点、セレクタ、認証、NAT-T、役割、トンネルインターフェース。続いて `IKEv2 SAs:` と `vppctl show ikev2 sa` の出力を表示します。 |
+| `show security ipsec sa` | `show security ipsec` と同じ出力です。 |
 
-## プラグインでの扱い
+- リモートアクセスの表は、各クライアントを `active`、`revoked`、`disabled` の
+  いずれかで示します。
+- SA がなければ、SA の部分は `No active IPsec SAs.` になります。VPP に問い合わせ
+  られない場合は `IPsec status unavailable: <error>` になります。
+- デーモンは VPP 26.10 の SA 詳細表示を使いません。確立途中の SA があると VPP が
+  異常終了することがあるためです。
+- メトリクス: `arca_firewall_ipsec_profiles` は有効なプロファイルの数、
+  `arca_firewall_ike_remote_access_clients` は有効なクライアントの数です。
+- `show configuration | display set` と NETCONF XML は、IPsec のすべての
+  ステートメントを扱います。
 
-- ローカル生成の IKEv2 リクエストは VPP の locally-originated フラグを持ち、
-  転送ポリシーをバイパスします。
-- IKEv2 レスポンスは受信バッファと RX インターフェースを再利用するため、プラグインは
-  同一インターフェースの IKE UDP 500/4500 を postrouting でバイパスします（IPv4／IPv6）。
-- 設定済みローカル端点ペアに一致する暗号化済み ESP（IP プロトコル 50）および
-  ESP-in-UDP（UDP 4500）は、内側パケットが既にゾーンポリシーで評価済みのため
-  転送ポリシーをバイパスします（IPv4／IPv6）。
+## 制限事項
 
-## 検証結果（v0.35 追加分）
+- リモートアクセスクライアントには、設定済みのグローバル側アドレスが必要です。
+  アドレスが変わるクライアントには [WireGuard](wireguard.ja.md) を使って
+  ください。EAP とアドレスプールはありません。
+- 変換セットはポリシーごとに 1 つで、子 SA の PFS と IKE SA のライフタイムは
+  ありません。リキーを開始するのは接続を開始した側だけです。
+- IPsec プロファイルを 1 つでも変更すると、すべてのトンネルが再ネゴシエーション
+  します。
+- 証明書認証では、全プロファイル共通のローカル秘密鍵 1 つと、プロファイルごとに
+  設定した相手の証明書 1 つを使います。CA チェーン、CRL、OCSP には対応せず、
+  証明書チェーンも送信しません。相手を失効させるには、その設定を削除または
+  無効化してください。
+- NAT-T は UDP 4500 を使います。ポートは変更できません。
+- 複数のトラフィックセレクタは、各側を包含する 1 つの CIDR としてネゴシエーション
+  します。
+- SA は HA ノード間で同期しません。プロファイルは同期対象の設定に含まれ、
+  切り替え後は新しいアクティブノードが再ネゴシエーションします。
+- `show security ipsec sa` は SA ごとの詳細を表示しません。
 
-- 設定テストで IKEv2 リモートアクセスの解析、有効プロファイル導出、スプリット／
-  フルトンネルのセレクタ、クライアント別 PSK 上書き、失効除外、RenderSet／
-  NETCONF XML 往復、検証エラーを確認しました。
-- データプレーンテストでリモートアクセスの VPP IKEv2 プロファイル／トンネル／
-  ルートコマンドと失効時のプロファイル／ルート／トンネル削除、デーモンテストで
-  状態とメトリクスを確認しました。WireGuard の設定／データプレーン／デーモモン
-  テストでインターフェース作成、ピア／ルート、クライアント別ポリシー、スプリット／
-  フルトンネル、失効、撤回を確認しました（[wireguard.ja.md](wireguard.ja.md) 参照）。
+## 検証
 
-## 検証結果（v0.28.1 追加分）
+現在のツリーにある IPsec の確認は、すべて Go の試験です。`go test` で実行でき、
+VPP は不要です。現在のツリーでは VPP を相手にした試験を何も実行していません。
+IKEv2 のネゴシエーション、トンネルを通る通信、リキー、トンネル断時の動作は、
+L3 と L4 で `NOT_RUN` です。判定試験に IPsec の項目はありません。
 
-- 設定テストで解析、検証、プロポーザル／ポリシーの複数ゲートウェイ・VPN での再利用、
-  `st0.0` バインド、有効プロファイル導出、RenderSet と NETCONF XML 往復、階層別表示、
-  削除操作を確認しました。
-- データプレーンテストでプロポーザル変換を含む VPP IKEv2 コマンド、`st0` へのトンネル
-  バインド、トンネルのみを経由するルート追加（WAN へのフォールバックなし）、VPN 削除時
-  に interfaces 管理の `st0` を維持することを確認しました。
-- デーモンテストで `show security ike`、`show security ipsec`、有効プロファイル数の
-  メトリクスを、CLI テストで補完とコンテキスト検証を確認しました。
+L1 の試験は 1 つのパッケージを対象にします。L2 の試験は、模擬データプレーンまたは
+代用の `vppctl` を相手にデーモンや VPP ドライバーを動かし、送信されるはずの
+コマンドを照合します。
 
-## 検証結果（v0.21）
+| 対象 | 区分 | 試験 |
+| --- | --- | --- |
+| 階層の構文、検証、有効なプロファイル | L1 | `internal/config` の `TestIKEIPsecHierarchyReuseBindingAndRoundTrip`、`TestIKEIPsecHierarchyValidationFailures`、`TestProposalFieldsFallBackToDefaultsWhenOmittedOrDeleted`、`TestIPsecProfileConfig`、`TestIPsecIPv6CertificateNATAndMultipleSelectors`。`internal/netconf` の `TestIKEIPsecHierarchyXMLRoundTrip`、`TestConfigXMLIPsecRoundTrip`。`internal/cli` の `TestIKEIPsecCompletionAndContexts` |
+| commit が拒否する設定 | L1、L2 | `internal/config` と `internal/daemon` の `TestCommitRejectsIPsecSettingsVPPCannotExpress`。`internal/daemon` の `TestStoredConfigurationWithUnenforcedSettingsLoadsAndWarns` |
+| ESP のライフタイム | L1、L2 | `internal/config` の `TestEffectiveIPsecProfilesCarryTheProposalLifetime`。`internal/dataplane` の `TestIPsecProposalLifetimeIsAppliedAsChildSALifetime`、`TestIPsecLifetimeChangeReconfiguresTheProfile`、`TestLegacyIPsecProfileWithoutLifetimeKeepsVPPDefault` |
+| VPP へ送るコマンド | L2 | `internal/dataplane` の `TestIPsecReconcileCommands`、`TestIPsecIPv6CertNATMultipleSelectorsReconcile`、`TestRenderVPPConfigIPsecTunnelInterface`、`TestRenderVPPConfigIPsecVPNBoundToSt0`、`TestIPsecReconcileVPNBoundToSt0AndWithdraw` |
+| リモートアクセスと失効 | L1、L2 | `internal/config` の `TestWireGuardAndIKERevocationExcludesEffectiveConfig`、`TestWireGuardAndRemoteAccessValidation`。`internal/dataplane` の `TestIKERemoteAccessReconcileAndRevoke`。`internal/daemon` の `TestVPNDaemonStatusAndRevocation` |
+| 状態表示とメトリクス | L2 | `internal/daemon` の `TestIKEIPsecHierarchyShowAndMetrics` |
+| 鍵のマスク | L1、L2 | `internal/config` の `TestRedactedCloneClearsSecretsAndPreservesStructure`。`internal/daemon` の `TestRedactSecretsCoversEverySecretStatement`、`TestSecretStatementsAreMaskedInAuditAndDisplaySet`。`internal/dataplane` の `TestFailedIKEv2AuthCommandDoesNotReportPreSharedKey`、`TestSecretArgumentsReachVppctlUnchanged`、`TestVPPRefusalEchoingSecretIsScrubbed` |
 
-- 自動テストで IPv6 端点・セレクタ、証明書認証の描画、NAT-T 無効化、
-  `udp-encap`、複数セレクタペア、`RenderSet` 往復、NETCONF XML 往復、VPP 差分適用
-  コマンド（IPv6 IPIP トンネル／アドレス、`set ikev2 local key`、
-  `auth rsa-sig cert-file`、`disable natt`、`udp-encap`、セレクタ別ルート）、
-  包含 CIDR 計算を確認しました。
-- VPP プラグインの変更（IPv4／IPv6 ローカル端点ペア、UDP 4500／ESP バイパス）は
-  VPP 26.10 ヘッダでビルド確認済みです。
+ローカル端点の IKE と ESP をゾーンポリシーの対象外にするプラグインのコードには、
+試験がありません。
 
-## 既知の制約
-
-- IKEv2 リモートアクセスはクライアントごとの公開エンドポイントを設定する固定トンネル／
-  ゾーンのプロファイルです。動的エンドポイントのロードウォリアーは WireGuard で
-  対応します。IKEv2 の CA チェーン／CRL／OCSP 失効は未実装で、失効は
-  `revoked`／`disabled`／削除によりプロファイル／トンネルを切断します。
-- 変換方式は IKE／IPsec プロポーザルで設定でき、ポリシーごとに 1 組です。子 SA の PFS、
-  ポリシーあたり複数のプロポーザル、IKE SA のライフタイムは VPP 26.10 の IKEv2
-  プロファイルでは表現できないため、コミット時に拒否されます。ESP のライフタイムは
-  適用されますが、リキーを開始するのは開始側だけです。
-- 証明書認証はグローバルな単一ローカル秘密鍵とプロファイルごとの相手証明書（公開鍵）を
-  使用します。CA チェーン、CRL/OCSP、複数ローカル鍵は未対応です。IKEv2 AUTH は RSA
-  署名を使用し、証明書チェーンは送信しません。
-- NAT-T は UDP 4500 を使用します。カスタムの `ipsec-over-udp` ポートは設定できません。
-- 複数トラフィックセレクタは上記のとおり VPP IKEv2 プロファイルで包含 CIDR を使用
-  します。VPP 26.10 は 1 プロファイルに複数 TS エントリを保持できません。
-- ローカル IPsec の端点ペアは転送ポリシーをバイパスしますが、通過 ESP は
-  ゾーンポリシー（`protocol esp`）でフィルタされます。ESP フィルタとトンネル停止
-  検証は [management.ja.md](management.ja.md) を参照してください。
-- HA は IPsec SA を同期しません。設定プロファイルはスタンバイへ同期され、フェイル
-  オーバー後はピアとの間で IKEv2 が SA を再ネゴシエーションします。
+過去のリリースでのラボ試験が 1 件、[管理プレーン](management.ja.md)に記録されて
+います。v0.11.0 のパッケージで、2 台のファイアウォール間のトンネルが HTTPS を
+運びました。IKE SA を削除した後は、リモートサブネットへのルートが通信を破棄し、
+平文のパケットはファイアウォールから出ませんでした。この試験はその後再実行して
+いません。
