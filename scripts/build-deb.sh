@@ -67,13 +67,15 @@ install -m644 "$ROOT/configs/example.json" "$DOC/config.example.json"
 # postinst creates /etc/arca-firewall/config.json from this template.
 install -m644 "$ROOT/packaging/debian/config.json" "$STAGE/usr/share/arca-firewall/config.json"
 cat > "$STAGE/etc/arca-firewall/vpp-ifaces.conf" <<'EOF'
-# <linux-ifname> <vpp-ifname> [mac <mac>] [rx-queues <n>] <address/prefix> [<address/prefix> ...]
+# <linux-ifname> <vpp-ifname> [mac <mac>] [virtual-mac <mac>] [rx-queues <n>] [vlan <id>] [bond <bond-ifname>] <address/prefix> [...]
+# bond <bond-ifname> [mode <active|passive>] [mac <mac>] [virtual-mac <mac>] <address/prefix> [...]
 # ens19 host-ens19 192.0.2.1/24 2001:db8:1::1/64
 # ens20 host-ens20 198.51.100.1/24 2001:db8:2::1/64
 EOF
 install -m644 "$ROOT/README.md" "$DOC/README.md"
 cat > "$DOC/vpp-ifaces.conf.example" <<'EOF'
-# <linux-ifname> <vpp-ifname> [mac <mac>] [rx-queues <n>] <address/prefix> [<address/prefix> ...]
+# <linux-ifname> <vpp-ifname> [mac <mac>] [virtual-mac <mac>] [rx-queues <n>] [vlan <id>] [bond <bond-ifname>] <address/prefix> [...]
+# bond <bond-ifname> [mode <active|passive>] [mac <mac>] [virtual-mac <mac>] <address/prefix> [...]
 # ens19 host-ens19 192.0.2.1/24 2001:db8:1::1/64
 # ens20 host-ens20 198.51.100.1/24 2001:db8:2::1/64
 EOF
