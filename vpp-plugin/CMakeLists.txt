@@ -17,4 +17,9 @@ add_vpp_plugin(arca_fw
 
 if (TARGET arca_fw_plugin)
   target_compile_definitions(arca_fw_plugin PRIVATE ARCA_FW_HAVE_GENERATED_API=1)
+  # These four are already errors in GCC 14 (Debian 13); make GCC 12
+  # (Debian 12) equally strict. Other warnings are reported, not fatal.
+  target_compile_options(arca_fw_plugin PRIVATE -Wall -Wextra
+    -Werror=implicit-function-declaration -Werror=implicit-int
+    -Werror=int-conversion -Werror=incompatible-pointer-types)
 endif()

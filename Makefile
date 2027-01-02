@@ -14,8 +14,7 @@ build:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN_DIR)/arcafw-witness ./cmd/arcafw-witness
 
 vpp-plugin:
-	cmake -S vpp-plugin -B $(VPP_BUILD_DIR) -DCMAKE_BUILD_TYPE=Release
-	cmake --build $(VPP_BUILD_DIR) -j
+	VPP_BUILD_DIR="$(abspath $(VPP_BUILD_DIR))" ./scripts/build-plugin.sh
 
 deb:
 	./scripts/build-deb.sh $(VERSION)
@@ -46,4 +45,4 @@ release-artifacts:
 	./scripts/release-artifacts.sh --artifacts-dir dist --version $(VERSION) --report-dir $(REPORT_DIR) --output-dir release-assets
 
 clean:
-	rm -rf $(BIN_DIR) $(VPP_BUILD_DIR) dist build/deb
+	rm -rf $(BIN_DIR) $(VPP_BUILD_DIR) build/arca_fw_plugin.so dist build/deb

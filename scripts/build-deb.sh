@@ -2,8 +2,8 @@
 # Build the arca-firewall Debian package for linux/amd64.
 #
 # Requires Go (linux/amd64 build) and a built VPP plugin .so. By default the
-# plugin is built with cmake against the installed VPP 26.10 development
-# headers, or set PLUGIN_SO to an existing arca_fw_plugin.so.
+# plugin is built with scripts/build-plugin.sh against the installed VPP 26.10
+# development headers, or set PLUGIN_SO to an existing arca_fw_plugin.so.
 #
 # Usage: scripts/build-deb.sh [version]
 # Output: dist/arca-firewall_<version>[-1.debian<major>]_amd64.deb
@@ -21,22 +21,11 @@ PLUGIN_SO="${PLUGIN_SO:-}"
 GO="${GO:-go}"
 
 if [ -z "$PLUGIN_SO" ]; then
-  if [ ! -f "$ROOT/vpp-plugin/arca_fw.c" ]; then
-    echo "error: vpp-plugin/arca_fw.c not found" >&2
-    exit 1
-  fi
-  BUILD_DIR="$ROOT/build/vpp-plugin"
-  cmake -S "$ROOT/vpp-plugin" -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release >/dev/null
-  cmake --build "$BUILD_DIR" -j >/dev/null
-  for candidate in "$BUILD_DIR/vpp_plugins/arca_fw_plugin.so" "$ROOT/build/vpp_plugins/arca_fw_plugin.so" "$BUILD_DIR/arca_fw_plugin.so" "/vpp_plugins/arca_fw_plugin.so"; do
-    if [ -f "$candidate" ]; then
-      PLUGIN_SO="$candidate"
-      break
-    fi
-  done
+  "$ROOT/scripts/build-plugin.sh" >&2
+  PLUGIN_SO="$ROOT/build/arca_fw_plugin.so"
 fi
-if [ -z "$PLUGIN_SO" ] || [ ! -f "$PLUGIN_SO" ]; then
-  echo "error: plugin .so not found (set PLUGIN_SO or install VPP dev headers/cmake)" >&2
+if [ ! -f "$PLUGIN_SO" ]; then
+  echo "error: plugin not found: $PLUGIN_SO" >&2
   exit 1
 fi
 
