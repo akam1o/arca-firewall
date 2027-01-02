@@ -3,12 +3,14 @@
 package capture
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -119,41 +121,66 @@ func (s Scope) Filter() string {
 	return strings.Join(parts, " and ")
 }
 
-func defaultRunner(ctx context.Context, name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+// tcpdumpPath is replaceable in tests.
+var tcpdumpPath = "tcpdump"
+
+// runTcpdump writes the capture to the already opened output through standard
+// output ("-w -"), so tcpdump never opens a path of its own.
+func runTcpdump(ctx context.Context, out *os.File, args ...string) error {
+	cmd := exec.CommandContext(ctx, tcpdumpPath, args...)
+	var stderr bytes.Buffer
+	cmd.Stdout = out
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s %s: %v: %s", tcpdumpPath, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
 }
 
 // Capture runs tcpdump with the scope, then enforces packet/byte limits by
-// rewriting the PCAP. Output is returned as bytes.
+// rewriting the PCAP. Output is returned as bytes. The capture is written
+// inside a private directory that is removed afterwards.
 func Capture(scope Scope, runner Runner) ([]byte, Stats, error) {
 	if err := scope.Normalize(); err != nil {
 		return nil, Stats{}, err
 	}
-	if runner == nil {
-		runner = defaultRunner
-	}
-	tmp, err := os.CreateTemp("", "arca-capture-*.pcap")
+	dir, err := os.MkdirTemp("", "arca-capture-")
 	if err != nil {
 		return nil, Stats{}, err
 	}
-	tmpPath := tmp.Name()
-	tmp.Close()
-	_ = os.Remove(tmpPath)
-	defer os.Remove(tmpPath)
-	args := []string{"-i", scope.Interface, "-n", "-s", fmt.Sprintf("%d", scope.SnapLen), "-c", fmt.Sprintf("%d", scope.MaxPackets), "-w", tmpPath}
+	defer os.RemoveAll(dir)
+	tmpPath := filepath.Join(dir, "capture.pcap")
+	target := tmpPath
+	if runner == nil {
+		target = "-"
+	}
+	args := []string{"-i", scope.Interface, "-n", "-s", fmt.Sprintf("%d", scope.SnapLen), "-c", fmt.Sprintf("%d", scope.MaxPackets), "-w", target}
 	if filter := scope.Filter(); filter != "" {
 		args = append(args, filter)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), scope.Duration)
 	defer cancel()
-	if err := runner(ctx, "tcpdump", args...); err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
+	if runner == nil {
+		out, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return nil, Stats{}, err
+		}
+		err = runTcpdump(ctx, out, args...)
+		if closeErr := out.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil && ctx.Err() != context.DeadlineExceeded {
+			return nil, Stats{}, err
+		}
+		if err != nil {
 			// Timeout is expected for duration-bounded captures; use whatever
-			// tcpdump flushed before termination if the file exists.
+			// tcpdump flushed before termination.
+			if info, statErr := os.Stat(tmpPath); statErr != nil || info.Size() == 0 {
+				return nil, Stats{}, fmt.Errorf("capture timed out without output: %w", err)
+			}
+		}
+	} else if err := runner(ctx, "tcpdump", args...); err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
 			if _, statErr := os.Stat(tmpPath); statErr != nil {
 				return nil, Stats{}, fmt.Errorf("capture timed out without output: %w", err)
 			}
