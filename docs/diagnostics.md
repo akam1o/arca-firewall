@@ -285,7 +285,7 @@ The daemon's Prometheus endpoint (`http://127.0.0.1:9101/metrics` in the package
 - Differences from Junos SRX: flow traceoptions take `match`, `records`, `duration` and `max-size` instead of `flag` and `packet-filter`, and they record session events, not the processing of each packet. The policy lookup command is `show security policy-match`; the SRX name `show security match-policies` is not accepted.
 - There is no per-packet trace through the firewall nodes. `show security flow trace` and `show security packet-trace` are predictions from the configuration plus a lookup of the live session. For a packet-level view of VPP use VPP's own `vppctl trace add` and `vppctl show trace`.
 - Dropped packets are only counted. No command shows the addresses of a dropped packet; use a capture for that.
-- Flow traceoptions record session events only, are limited to one window per change of the options, and lose their in-memory records on a daemon restart. An error while writing the file is not reported.
+- Flow traceoptions record session events only, are limited to one window per change of the options, and lose their in-memory records on a daemon restart. An error while writing the file is shown as `file-error` in `show security flow traceoptions`; it is not logged and raises no alarm.
 - The plugin keeps a bounded number of pending session events. When more sessions start and close within one second than the buffer holds, the oldest events are lost before the daemon reads them.
 - `capture` needs a Linux interface. Traffic on an interface that has no Linux counterpart cannot be captured with it.
 - The counters start again from 0 when VPP restarts. There is no command that clears them.
