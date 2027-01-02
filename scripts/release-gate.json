@@ -1,12 +1,12 @@
 {
-  "revision": 1,
-  "status": "lab VM profile; owner must confirm before 1.0",
+  "revision": 2,
+  "status": "confirmed for 1.0 on the lab VM profile",
   "lab_profile": "Debian 12/13 VM, 4 vCPU, 4 GiB, VPP 26.10, cpu { main-core 1 }, two RX queues per port, 1-vCPU TCP endpoints",
-  "derived_from": "v0.50.0 lab evidence (commit ec87d52), worst value of Debian 12 and 13. Floors are 50% of the worst value rounded down to 50 Mbps or 500 connections/s. Ceilings are 200% of the worst value rounded up to 5 ms or 500 ms, except HA failover, which uses the 8000 ms bound of the HA harness.",
+  "derived_from": "v0.50.0 lab evidence (commit ec87d52), six TCP runs (0, 1 and 2 workers on Debian 12 and 13). Throughput: 50% of the lowest run (1305.17 Mbps), the same floor for every worker count, because the same setup measured 1305 and 2582 Mbps on the two releases and no run showed throughput following the worker count. Connections/s: 70% of the lowest run (11573.47), rounded down to 500. Connect p99: 200% of the highest run (11.319 ms), rounded up to 5 ms. Restarts: the slowest run (1054 ms daemon, 1306 ms VPP) plus one more one-second poll of the measuring script, rounded up to 500 ms. HA failover: the 3500 ms the harness always waits plus 200% of the rest of the slowest run (5225.881 ms), rounded up to 500 ms.",
   "upgrade_from": "0.48.0",
   "tcp": {
-    "min_mbps": {"0": 800, "1": 650, "2": 700},
-    "min_cps": 5500,
+    "min_mbps": {"0": 650, "1": 650, "2": 650},
+    "min_cps": 8000,
     "max_p99_ms": 25
   },
   "recovery": {
@@ -14,6 +14,6 @@
     "max_vpp_restart_ms": 3000
   },
   "ha": {
-    "max_failover_ms": 8000
+    "max_failover_ms": 7000
   }
 }

@@ -117,7 +117,8 @@ reviewed change like any other; the gate reads the file from the tagged commit.
 chosen. The values are regression bounds for that VM, not performance claims for
 other hardware. In the measurements they were derived from, two workers were
 slower than one worker on Debian 12, and one worker was slower than none on
-Debian 13; the floors do not require throughput to grow with the worker count.
+Debian 13; the throughput floor is therefore the same for every worker count.
+The HA ceiling is lower than the 8000 ms at which the HA test itself gives up.
 
 ## Lab procedure before tagging
 
