@@ -1,0 +1,180 @@
+{
+  "profiles": {
+    "development": "host without root, VPP or lab tools",
+    "ci": "GitHub-hosted runner; same conditions as development",
+    "release": "no skip is expected: lab logs that contain SKIP are rejected"
+  },
+  "skips": [
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/dataplane.TestVPPAPITraffic",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "private VPP namespaces as root",
+      "release": "routed, bridged"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/dataplane.TestVPPSocketLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "private VPP namespaces as root",
+      "release": "routed, bridged"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/dataplane.TestVPPBridgeSetupLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "private VPP namespaces as root",
+      "release": "bridged"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/daemon.TestQoSConfigLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "private VPP namespaces as root",
+      "release": "routed, bridged"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/daemon.TestQoSCommandLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "private VPP namespaces as root",
+      "release": "routed"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/dataplane.TestVPPLeaseLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "private VPP namespaces as root",
+      "release": "writes"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/dataplane.TestVPPBlocksLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "private VPP namespaces as root",
+      "release": "writes"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/dataplane.TestVPPSessionDeltaLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "private VPP namespaces as root",
+      "release": "writes"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/dataplane.TestVPPNATRulesLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "private VPP namespaces as root",
+      "release": "writes"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/daemon.TestResourceAlarmsLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "private VPP namespaces as root",
+      "release": "alarms"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/daemon.TestIPSAlarmsLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "private VPP namespaces as root",
+      "release": "alarms"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/ha.TestPairManagerLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "two private VPP instances and the witness",
+      "release": "ha"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/daemon.TestCommitTrafficLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "TRex generator VM",
+      "release": "trex-128000"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/daemon.TestCommitTrafficSavedLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "TRex generator VM",
+      "release": "trex-128000"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/dataplane.TestVPPVLANLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "private VPP namespaces with 802.1Q",
+      "release": "not required: tagged bridging is run by hand with VPP_TEST_VLAN=1; the gate covers untagged bridging"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/daemon.TestIPSEngineLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "verdict adapter lab",
+      "release": "not required: Suricata inline IPS is Experimental; the gate covers first-packet delivery in ips"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/daemon.TestIPSEVELive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "Suricata on the lab host",
+      "release": "not required: Suricata inline IPS is Experimental"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/daemon.TestIPSSensorLive",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "Suricata on the lab host",
+      "release": "not required: Suricata IDS/IPS is Experimental"
+    },
+    {
+      "test": "github.com/akam1o/arca-firewall/internal/daemon.TestManagementIaC",
+      "profiles": [
+        "development",
+        "ci"
+      ],
+      "needs": "Terraform and ansible-core",
+      "release": "not required: the Terraform provider and Ansible collection are Experimental and are not release assets"
+    }
+  ]
+}

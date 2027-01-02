@@ -1,31 +1,40 @@
 """Synthetic profile fixtures never leave the temporary directory."""
+import copy
 import hashlib
+import io
 import itertools
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
-from validation_profiles import DEVELOPMENT, LAB, SUITES, evaluate, result
+sys.dont_write_bytecode = True
+from validation_profiles import DEVELOPMENT, LAB, SUITES, collect, evaluate, expected_skips, load_gate, result  # noqa: E402
+
+GATE = dict(revision=0, upgrade_from="1.1.0",
+            tcp=dict(min_mbps={"0": 100, "1": 150, "2": 200}, min_cps=2000, max_p99_ms=10),
+            recovery=dict(max_daemon_restart_ms=500, max_vpp_restart_ms=1000), ha=dict(max_failover_ms=4321))
 
 
 def fixture(name, osid="12"):
     if name == "freeze":
         services = "services=vpp=active arca-firewall-vpp-ifaces=active arca-firewalld=active"
         return "\n".join([
-            f"upgrade: version=0.48.0->1.2.3-1.debian{osid} config_preserved=true {services}",
-            "RESTORE v0.48.0 config=identical policy=loaded",
+            f"upgrade: version=1.1.0->1.2.3-1.debian{osid} config_preserved=true {services}",
+            "RESTORE v1.1.0 config=identical policy=loaded",
             "load: cli_pairs_ok=100 cli_pairs_failed=0",
             f"recovery: daemon_restart_ms=500 {services}",
             f"recovery: vpp_restart_ms=1000 {services}",
-            *(f"TCP workers={w} bytes=100 Mbps=1 connections=20 cps=4 p99_ms=10 verified=200 active=201" for w in range(3)),
-            f"downgrade: version=1.2.3-1.debian{osid}->0.48.0 config_preserved=true {services}",
+            *(f"TCP workers={w} bytes=100 Mbps={100 + 50 * w} connections=20 cps=2000 p99_ms=10 verified=200 active=201" for w in range(3)),
+            f"downgrade: version=1.2.3-1.debian{osid}->1.1.0 config_preserved=true {services}",
         ])
     if name in ("routed", "bridged"):
         lines = ["--- PASS: TestVPPAPITraffic (1s)", "--- PASS: TestVPPSocketLive (1s)",
-                 "CLI matches: {Workers:2 Shards:64 Sessions:2 SessionLimit:100000 NATFailures:0}"]
+                 "CLI matches: {Workers:2 Shards:64 Sessions:2 SessionLimit:100000 NATFailures:0}",
+                 "--- PASS: TestQoSConfigLive (1s)"]
         for ip in ("192.0.1.2", "2001:db8:1::2"):
             for label in ("permit", "blocked", "unblocked", "fenced", "renewed", "expired", "standalone", "default-deny"):
                 rx = int(label in ("permit", "unblocked", "renewed", "standalone"))
@@ -38,6 +47,8 @@ def fixture(name, osid="12"):
         else:
             lines.append("--- PASS: TestVPPBridgeSetupLive (1s)")
         return "\n".join(lines)
+    if name == "writes":
+        return "\n".join(["PASS: all nine arca-fw show commands"] + [f"--- PASS: TestVPP{t}Live (1s)" for t in ("Lease", "Blocks", "SessionDelta", "NATRules")])
     if name == "dhcp":
         return "--- PASS: TestDHCPv4EndToEndUDPDirectRelayRenewal (1s)\ndirect=192.0.2.100 relay=192.0.2.101 renewals=1 persisted=2\nDHCP VPP direct=6 relay=4 forwarded=4"
     if name == "ha":
@@ -76,34 +87,99 @@ class Profiles(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.sha = "a" * 40
+        tests = dict(fail=0, skip=1, failed=[], skipped=[sorted(expected_skips("ci"))[0]], **{"pass": 5})
         self.dev = dict(product="arca-firewall", profile="development", checks_passed=True,
                         version="1.2.3", environment=dict(git_commit=self.sha, git_dirty=False),
-                        checks=[result(k, "PASS") for k in DEVELOPMENT])
+                        checks=[result(k, "PASS") for k in DEVELOPMENT],
+                        go_tests={"go-test": tests, "terraform-provider-tests": dict(tests, skip=0, skipped=[])})
+        self.race = copy.deepcopy(tests)
         folder = self.root / "development-report"
         folder.mkdir()
         (folder / "race.sha").write_text(self.sha)
-        self.lab = {}
+        self.digest = {}
         for osid, suite in SUITES.items():
             d = self.root / ("candidate-" + suite)
             d.mkdir()
             filename = f"arca-firewall_1.2.3-1.debian{osid}_amd64.deb"
             (d / filename).write_text(osid)
-            digest = hashlib.sha256(osid.encode()).hexdigest()
-            (d / "SHA256SUMS").write_text(f"{digest}  dist/{filename}")
+            self.digest[osid] = hashlib.sha256(osid.encode()).hexdigest()
+            (d / "SHA256SUMS").write_text(f"{self.digest[osid]}  dist/{filename}")
             (d / "installed.sha").write_text(self.sha)
-            self.lab[osid] = dict(commit=self.sha, version="1.2.3", debian=osid, deb_sha256=digest,
-                                   tests={k: dict(status="PASS", measurements=fixture(k, osid)) for k in LAB})
+        self.measure()
+
+    def log(self, name, osid, body=None):
+        host = dict(hostname="lab" + osid, os=f"Debian GNU/Linux {osid} (test)", kernel="6.1.0", vpp="26.10-release")
+        return "\n".join([f"LAB {self.sha} 1.2.3 debian{osid} {self.digest[osid]}", "LAB HOST " + json.dumps(host),
+                          f"LAB START {name} 2026-01-02T03:04:05Z", "noise that the evidence file omits",
+                          body or fixture(name, osid), f"LAB END {name} 2026-01-02T03:05:00Z", f"LAB PASS {name}", ""])
+
+    def measure(self, edit=lambda name, osid, text: text, gate=GATE):
+        """Stage raw logs as the lab leaves them and collect them as the measurer does."""
+        logs = self.root / "lab"
+        for osid in SUITES:
+            (logs / osid).mkdir(parents=True, exist_ok=True)
+            for name in LAB:
+                (logs / osid / (name + ".log")).write_text(edit(name, osid, self.log(name, osid)))
+        collect(self.root, logs, self.sha, "1.2.3", gate)
+        self.lab = json.loads((self.root / "lab-evidence.json").read_text())
+
+    def rejected(self, old, new, only="freeze"):
+        with self.assertRaises(ValueError):
+            self.measure(lambda name, osid, text: text.replace(old, new) if name == only else text)
+
+    def passed(self, profile="release", dirty=False, gate=GATE):
+        (self.root / "development-report/validation-report.json").write_text(json.dumps(self.dev))
+        (self.root / "development-report/go-race.json").write_text(json.dumps(self.race))
+        (self.root / "lab-evidence.json").write_text(json.dumps(self.lab))
+        rows = evaluate(profile, [], self.root, "1.2.3", self.sha, dirty, gate)
+        return all(r["status"] == "PASS" for r in rows)
 
     def test_freeze(self):
         for field in ("verified=200", "active=201", "workers=2", "debian12", "config=identical", "cli_pairs_failed=0"):
-            self.lab["12"]["tests"]["freeze"]["measurements"] = fixture("freeze").replace(field, "missing")
-            self.assertFalse(self.passed())
+            self.rejected(field, "missing")
 
-    def passed(self, profile="release", dirty=False):
-        (self.root / "development-report/validation-report.json").write_text(json.dumps(self.dev))
-        (self.root / "lab-evidence.json").write_text(json.dumps(self.lab))
-        rows = evaluate(profile, [], self.root, "1.2.3", self.sha, dirty)
-        return all(r["status"] == "PASS" for r in rows)
+    def test_thresholds(self):
+        self.assertTrue(self.passed())
+        for path, limit in (("tcp min_mbps 0", 100.1), ("tcp min_mbps 1", 150.1), ("tcp min_mbps 2", 200.1),
+                            ("tcp min_cps", 2000.1), ("tcp max_p99_ms", 9.9), ("ha max_failover_ms", 4320.9),
+                            ("recovery max_daemon_restart_ms", 499), ("recovery max_vpp_restart_ms", 999)):
+            gate = copy.deepcopy(GATE)
+            *parents, key = path.split()
+            node = gate
+            for parent in parents:
+                node = node[parent]
+            node[key] = limit
+            self.assertFalse(self.passed(gate=gate), path)
+            node[key] = 0
+            self.assertFalse(self.passed(gate=gate), path + " disabled")
+        # The measurer cannot record a run that misses a threshold either.
+        self.rejected("workers=2 bytes=100 Mbps=200", "workers=2 bytes=100 Mbps=199.9")
+        self.rejected("cps=2000", "cps=1999")
+        self.rejected("p99_ms=10", "p99_ms=10.1")
+        self.rejected("daemon_restart_ms=500", "daemon_restart_ms=501")
+        self.rejected("vpp_restart_ms=1000", "vpp_restart_ms=1001")
+        self.rejected("elapsed_ms=4321", "elapsed_ms=4321.5", only="ha")
+
+    def test_shipped_thresholds(self):
+        gate = load_gate()
+        self.assertEqual(set(gate["tcp"]["min_mbps"]), {"0", "1", "2"})
+        broken = self.root / "gate.json"
+        for field in ('"upgrade_from": "0.48"', '"min_cps": 0', '"max_failover_ms": "8000"'):
+            key = field.split(":")[0]
+            lines = [field + "," if line.strip().startswith(key) else line
+                     for line in Path(__file__).with_name("release-gate.json").read_text().splitlines()]
+            broken.write_text("\n".join(lines))
+            with self.assertRaises(ValueError):
+                load_gate(broken)
+
+    def test_upgrade_origin(self):
+        self.assertEqual(self.lab["12"]["upgrade_from"], "1.1.0")
+        for origin in ("1.0.0", "1.2.3", "2.0.0", "1.1"):
+            self.assertFalse(self.passed(gate=dict(GATE, upgrade_from=origin)), origin)
+        self.lab["13"]["upgrade_from"] = "1.0.0"
+        self.assertFalse(self.passed())
+        for line in ("version=1.1.0->", "->1.1.0 config", "RESTORE v1.1.0"):
+            self.rejected(line, line.replace("1.1.0", "1.0.0"))
 
     def test_inventory(self):
         self.assertIn("trex-128000", LAB)
@@ -120,15 +196,17 @@ class Profiles(unittest.TestCase):
                     row["status"] = status
                     self.assertFalse(self.passed())
                 row["status"] = "PASS"
+                kept = row["measurements"]
                 row["measurements"] = ""
                 self.assertFalse(self.passed())
-                row["measurements"] = fixture(name, osid)
-        self.lab["12"]["tests"]["trex-128000"]["measurements"] = fixture("trex-128000").replace("rx=640000", "rx=639999")
-        self.assertFalse(self.passed())
+                row["measurements"] = kept
+        self.assertTrue(self.passed())
+        self.rejected("rx=640000", "rx=639999", only="trex-128000")
+        self.rejected("--- PASS: TestVPPNATRulesLive", "--- SKIP: TestVPPNATRulesLive", only="writes")
         self.assertTrue(self.passed("ci"))
 
     def test_identity(self):
-        for key in ("commit", "version", "deb_sha256", "debian"):
+        for key in ("commit", "version", "deb_sha256", "debian", "upgrade_from"):
             old = self.lab["13"][key]
             self.lab["13"][key] = "wrong"
             self.assertFalse(self.passed())
@@ -136,6 +214,49 @@ class Profiles(unittest.TestCase):
         self.dev["checks"].pop()
         self.assertFalse(self.passed())
         self.assertFalse(self.passed("ci"))
+
+    def test_raw_logs(self):
+        """Evidence must be exactly what the bundled raw logs produce."""
+        test = self.lab["12"]["tests"]["freeze"]
+        self.assertNotIn("noise", test["measurements"])
+        for key, value in (("log_sha256", "0" * 64), ("started", "2026-01-01T00:00:00Z"),
+                           ("finished", "2026-01-03T00:00:00Z"), ("host", dict(test["host"], hostname="other")),
+                           ("measurements", test["measurements"].replace("Mbps=200", "Mbps=900"))):
+            old, test[key] = test[key], value
+            self.assertFalse(self.passed(), key)
+            test[key] = old
+        self.assertTrue(self.passed())
+        bundle = self.root / "lab-logs.tar.gz"
+        good = bundle.read_bytes()
+
+        def rewrite(change):
+            with tarfile.open(fileobj=io.BytesIO(good), mode="r:gz") as old, tarfile.open(bundle, "w:gz") as new:
+                for member in old:
+                    data = change(member, old.extractfile(member).read())
+                    if data is not None:
+                        member.size = len(data)
+                        new.addfile(member, io.BytesIO(data))
+
+        rewrite(lambda member, data: data + b"edited\n" if member.name == "13/ha.log" else data)
+        self.assertFalse(self.passed())
+        rewrite(lambda member, data: None if member.name == "12/dhcp.log" else data)
+        self.assertFalse(self.passed())
+        bundle.write_bytes(good[:100])
+        self.assertFalse(self.passed())
+        bundle.unlink()
+        self.assertFalse(self.passed())
+        self.assertTrue(self.passed("ci"))
+        bundle.write_bytes(good)
+        self.assertTrue(self.passed())
+
+    def test_lab_record(self):
+        self.rejected("Debian GNU/Linux 12", "Debian GNU/Linux 13")
+        self.rejected('"vpp": "26.10', '"vpp": "25.10')
+        self.rejected("LAB END freeze 2026-01-02T03:05:00Z", "LAB END freeze 2026-01-02T03:04:04Z")
+        self.rejected("LAB START freeze", "LAB START other")
+        self.rejected("LAB PASS freeze", "")
+        self.rejected("a" * 40, "b" * 40)
+        self.rejected("noise", "--- SKIP: TestExample (0.00s)")
 
     def test_ci(self):
         self.assertTrue(self.passed("ci"))
@@ -147,23 +268,84 @@ class Profiles(unittest.TestCase):
             self.assertFalse(self.passed())
             file.write_bytes(data)
 
+    def test_go_results(self):
+        """ci and release refuse Go runs with a failure, an undeclared skip or no per-test record."""
+        runs = (self.dev["go_tests"]["go-test"], self.dev["go_tests"]["terraform-provider-tests"], self.race)
+        for run in runs:
+            for change in (dict(skipped=run["skipped"] + ["example.com/m.TestUndeclared"], skip=run["skip"] + 1),
+                           dict(fail=1, failed=["example.com/m.TestBroken"]), {"pass": 0}, dict(skip=7)):
+                old = dict(run)
+                run.update(change)
+                self.assertFalse(self.passed("ci"), change)
+                self.assertFalse(self.passed(), change)
+                run.clear()
+                run.update(old)
+        self.assertTrue(self.passed("ci"))
+        del self.dev["go_tests"]
+        self.assertFalse(self.passed("ci"))
+
+    def test_go_runner(self):
+        """The runner fails on FAIL and on undeclared SKIP, and names every skipped test."""
+        package = sorted(expected_skips("development"))[0].rsplit(".", 1)[0]
+        declared = sorted(name for name in expected_skips("development") if name.startswith(package + "."))
+        skips = [("skip", package, name.rsplit(".", 1)[1]) for name in declared]
+        fake = self.root / "go"
+
+        def run(*events):
+            lines = [json.dumps(dict(Action=a, Package=p, Test=t)) for a, p, t in events]
+            fake.write_text("#!/bin/sh\ncat <<'JSON'\n" + "\n".join(lines) + "\nJSON\n")
+            fake.chmod(0o755)
+            proc = subprocess.run([sys.executable, Path(__file__).with_name("go-test-report.py"), "--go", fake,
+                                   "--profile", "development", "--summary", self.root / "summary.json", "--", "./..."],
+                                  capture_output=True, text=True)
+            return proc.returncode, json.loads((self.root / "summary.json").read_text()), proc.stdout
+
+        code, summary, out = run(("pass", package, "TestA"), *skips)
+        self.assertEqual((code, summary["pass"], summary["fail"], summary["skipped"]), (0, 1, 0, declared))
+        for name in declared:
+            self.assertIn("SKIP (declared) " + name, out)
+        code, summary, out = run(("pass", package, "TestA"), *skips, ("skip", package, "TestNew"))
+        self.assertNotEqual(code, 0)
+        self.assertEqual(summary["unexpected_skips"], [package + ".TestNew"])
+        self.assertIn("SKIP (unexpected) " + package + ".TestNew", out)
+        code, summary, _ = run(("pass", package, "TestA"), ("fail", package, "TestB"), *skips)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(summary["failed"], [package + ".TestB"])
+        # A declared skip must name a test that still exists in a package that ran.
+        code, summary, _ = run(("pass", package, "TestA"), *skips[1:])
+        self.assertNotEqual(code, 0)
+        self.assertIn("declared skip names no test: " + declared[0], summary["reason"])
+        self.assertNotEqual(run(("skip", "example.com/empty", None))[0], 0)
+
     def test_signing_guard(self):
         self.assertTrue(self.passed())
         for path in self.root.glob("candidate-*/*.deb"):
             (self.root / path.name).write_bytes(path.read_bytes())
-        rows = evaluate("release", [], self.root, "1.2.3", self.sha, False)
+        rows = evaluate("release", [], self.root, "1.2.3", self.sha, False, GATE)
         report = dict(self.dev, profile="release", checks=rows, release_ready=True)
         script = Path(__file__).with_name("check-release-assets.py")
+        gate = self.root / "gate.json"
+        gate.write_text(json.dumps(GATE))
 
         def allowed():
             (self.root / "validation-report.json").write_text(json.dumps(report))
-            return subprocess.run([sys.executable, script, self.root, "1.2.3", self.sha],
+            return subprocess.run([sys.executable, script, self.root, "1.2.3", self.sha, gate],
                                   capture_output=True).returncode == 0
 
         self.assertTrue(allowed())
         for status in ("SKIP", "NOT RUN", "FAIL"):
             rows[-1]["status"] = status
             self.assertFalse(allowed())
+        rows[-1]["status"] = "PASS"
+        self.assertTrue(allowed())
+        bundle = self.root / "lab-logs.tar.gz"
+        good = bundle.read_bytes()
+        bundle.unlink()
+        self.assertFalse(allowed())
+        bundle.write_bytes(good)
+        gate.write_text(json.dumps(dict(GATE, ha=dict(max_failover_ms=1000))))
+        self.assertFalse(allowed())
+        gate.write_text(json.dumps(GATE))
         rows.pop()
         self.assertFalse(allowed())
 

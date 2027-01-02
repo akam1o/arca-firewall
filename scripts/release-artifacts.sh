@@ -7,8 +7,10 @@
 #     [--report-dir <dir>] [--output-dir <dir>] [--sign]
 #
 # --sign requires cosign and a signing identity (keyless OIDC in GitHub Actions
-# or COSIGN_KEY/CO SIGN_EXPERIMENTAL environment configured by the operator).
+# or COSIGN_KEY configured by the operator). It also requires lab-evidence.json
+# and lab-logs.tar.gz in the report directory.
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION=""
 ARTIFACTS_DIR=""
@@ -52,7 +54,7 @@ if [ ! -f "$OUTPUT_DIR/validation-report.json" ]; then
   exit 1
 fi
 if [[ $SIGN == 1 ]]; then
-  cp "$REPORT_DIR/lab-evidence.json" "$OUTPUT_DIR/"
+  cp "$REPORT_DIR/lab-evidence.json" "$REPORT_DIR/lab-logs.tar.gz" "$OUTPUT_DIR/"
   python3 "$ROOT/scripts/check-release-assets.py" "$OUTPUT_DIR" "$VERSION" "$(git -C "$ROOT" rev-parse HEAD)"
 fi
 # Generate SBOM and license review for the release.
@@ -68,10 +70,13 @@ if [ -f "$ROOT/integrations/terraform-provider-arca-firewall/go.mod" ]; then
 fi
 
 cd "$OUTPUT_DIR"
+shopt -s nullglob
+assets=(*.deb *.json *.xml *.md *.tar.gz)
+shopt -u nullglob
 if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum *.deb *.json *.xml *.md >SHA256SUMS
+  sha256sum -- "${assets[@]}" >SHA256SUMS
 elif command -v shasum >/dev/null 2>&1; then
-  shasum -a 256 *.deb *.json *.xml *.md >SHA256SUMS
+  shasum -a 256 -- "${assets[@]}" >SHA256SUMS
 else
   echo "error: sha256sum or shasum is required" >&2; exit 1
 fi
@@ -96,8 +101,7 @@ if [ "$SIGN" -eq 1 ]; then
     echo "error: --sign requires cosign" >&2
     exit 1
   fi
-  for f in *.deb *.json *.xml *.md SHA256SUMS; do
-    [ -f "$f" ] || continue
+  for f in "${assets[@]}" release-manifest.json SHA256SUMS; do
     cosign sign-blob --yes --bundle "${f}.sigstore.json" "$f" >/dev/null
   done
 fi

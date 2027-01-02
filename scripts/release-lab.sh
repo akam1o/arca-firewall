@@ -14,11 +14,21 @@ cp package/usr/bin/arcafw-witness witness
 ./package/usr/bin/arca-firewalld --version | grep -F "$version"
 mkdir -p logs
 echo "LAB $sha $version debian$os $(sha256sum "$deb" | cut -d' ' -f1)" >logs/header
+python3 - "$(hostname)" "$(. /etc/os-release; echo "$PRETTY_NAME")" "$(uname -r)" \
+  "$(dpkg-query -W -f '${Version}' vpp)" >>logs/header <<'PY'
+import json, sys
+print("LAB HOST " + json.dumps(dict(zip(("hostname", "os", "kernel", "vpp"), sys.argv[1:]))))
+PY
+stamp() {
+  echo "LAB $1 $2 $(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"logs/$2.log"
+}
 run() {
   local name=$1
   shift
   cp logs/header "logs/$name.log"
+  stamp START "$name"
   "$@" >>"logs/$name.log" 2>&1 || { tail -30 "logs/$name.log"; exit 1; }
+  stamp END "$name"
   echo "LAB PASS $name" | tee -a "logs/$name.log"
 }
 traffic() {
@@ -35,5 +45,6 @@ alarms() {
 run alarms alarms
 run routed traffic
 run bridged traffic VPP_TEST_BRIDGE=1
+run writes traffic VPP_TEST_WRITES=1
 run ips ips
 run ha traffic VPP_TEST_PAIR=1 VPP_TEST_WORKERS=0 VPP_TEST_HA=./ha.test VPP_TEST_WITNESS=./witness

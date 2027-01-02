@@ -1,18 +1,31 @@
 """Fail-closed profile aggregation. CI receipts come from this workflow's jobs."""
+from datetime import datetime
 import hashlib
+import io
 import json
 import math
 from pathlib import Path
 import re
 import runpy
 import sys
+import tarfile
+import zlib
 
 DEVELOPMENT = """go-test go-vet gofmt-check git-diff-check shell-syntax
 cross-build-linux-amd64 terraform-provider-tests ansible-py-compile
 license-review sbom-generate cli-consistency""".split()
 SUITES = {"12": "bookworm", "13": "trixie"}
-LAB = ("routed", "bridged", "ips", "dhcp", "ha", "alarms", "freeze", "trex-128000")
+LAB = ("routed", "bridged", "writes", "ips", "dhcp", "ha", "alarms", "freeze", "trex-128000")
 IPS = runpy.run_path(str(Path(__file__).with_name("check-ips-delivery.py")))["check"]
+SERVICES = "services=vpp=active arca-firewall-vpp-ifaces=active arca-firewalld=active *"
+STAMP = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
+KEEP = ("--- PASS:", "CLI matches:", "sent=1 received=", "qos=[{", "IPS_RESULT ",
+        "IPS_BUFFER ", "direct=", "Witness a->b ", "target=", "sessions=", "PASS mode=",
+        "HA_SYNC ", "Configuration generation:", "WARNING ", "CRITICAL ", "IPS_ALARM ",
+        "No active resource alarms", "inconsistent errors=", "TCP workers=", "RESTORE v",
+        "load: cli_pairs_ok=", "recovery: daemon_restart_ms=", "recovery: vpp_restart_ms=", "config_preserved=",
+        "commits=", "commit_ns=", "host-edge", "RULE trust|untrust|filler1 ",
+        "PASS: all nine arca-fw show commands")
 
 
 def require(condition, message):
@@ -38,10 +51,46 @@ def one(text, pattern):
     return rows[0]
 
 
-def measure(name, text):
+def release(version):
+    require(isinstance(version, str) and re.fullmatch(r"\d+\.\d+\.\d+", version), "not a release version")
+    return tuple(map(int, version.split(".")))
+
+
+def load_gate(path=Path(__file__).with_name("release-gate.json")):
+    """Thresholds and the upgrade origin that lab measurements must meet."""
+    return check_gate(read(path))
+
+
+def check_gate(gate):
+    release(gate["upgrade_from"])
+    limits = [gate["tcp"]["min_mbps"][str(w)] for w in range(3)]
+    limits += [gate["tcp"]["min_cps"], gate["tcp"]["max_p99_ms"], gate["ha"]["max_failover_ms"],
+               gate["recovery"]["max_daemon_restart_ms"], gate["recovery"]["max_vpp_restart_ms"]]
+    require(all(type(x) in (int, float) and math.isfinite(x) and x > 0 for x in limits), "invalid threshold")
+    return gate
+
+
+def expected_skips(profile, path=Path(__file__).with_name("expected-skips.json")):
+    declared = read(path)
+    require(profile in declared["profiles"], "unknown profile")
+    return {row["test"] for row in declared["skips"] if profile in row["profiles"]}
+
+
+def at_least(label, value, floor):
+    value = float(value)
+    require(math.isfinite(value) and value >= floor, f"{label}={value:g} is below the required {floor:g}")
+
+
+def at_most(label, value, ceiling):
+    value = float(value)
+    require(math.isfinite(value) and 0 < value <= ceiling, f"{label}={value:g} exceeds the allowed {ceiling:g}")
+
+
+def measure(name, text, gate, package):
     require(isinstance(text, str) and not re.search(r"\b(?:SKIP|FAIL|NOT_RUN|NOT RUN)\b", text),
             "invalid or incomplete live test")
     if name in ("routed", "bridged"):
+        one(text, r"--- PASS: TestQoSConfigLive .*")
         one(text, r"--- PASS: TestVPPAPITraffic .*")
         one(text, r"--- PASS: TestVPPSocketLive .*")
         one(text, r".*CLI matches: .*Workers:2 .*Sessions:2 .*NATFailures:0.*")
@@ -56,14 +105,25 @@ def measure(name, text):
             one(text, r".*Configuration generation: [1-9]\d* \(in-sync\)")
         else:
             one(text, r"--- PASS: TestVPPBridgeSetupLive .*")
+    elif name == "writes":
+        one(text, "PASS: all nine arca-fw show commands")
+        for test in ("TestVPPLeaseLive", "TestVPPBlocksLive", "TestVPPSessionDeltaLive", "TestVPPNATRulesLive"):
+            one(text, rf"--- PASS: {test} .*")
     elif name == "freeze":
-        one(text, r"RESTORE v0\.48\.0 config=identical policy=loaded")
+        previous, candidate = re.escape(gate["upgrade_from"]), re.escape(package)
+        for action, transition in (("upgrade", f"{previous}->{candidate}"), ("downgrade", f"{candidate}->{previous}")):
+            one(text, rf".*{action}: version={transition} config_preserved=true {SERVICES}")
+        one(text, rf"RESTORE v{previous} config=identical policy=loaded")
         one(text, r".*load: cli_pairs_ok=[1-9]\d* cli_pairs_failed=0")
         for service in ("daemon", "vpp"):
-            one(text, rf".*recovery: {service}_restart_ms=[1-9]\d* services=vpp=active arca-firewall-vpp-ifaces=active arca-firewalld=active *")
+            at_most(f"{service}_restart_ms", one(text, rf".*recovery: {service}_restart_ms=([1-9]\d*) {SERVICES}"),
+                    gate["recovery"][f"max_{service}_restart_ms"])
         for w in range(3):
             mbps, cps, latency, active = one(text, rf"TCP workers={w} bytes=[1-9]\d* Mbps=([\d.]+) connections=[1-9]\d* cps=([\d.]+) p99_ms=([\d.]+) verified=200 active=(\d+)")
-            require(int(active) >= 200 and all(math.isfinite(float(x)) and float(x) > 0 for x in (mbps, cps, latency)), "invalid TCP measurement")
+            require(int(active) >= 200, "invalid TCP measurement")
+            at_least(f"TCP workers={w} Mbps", mbps, gate["tcp"]["min_mbps"][str(w)])
+            at_least(f"TCP workers={w} cps", cps, gate["tcp"]["min_cps"])
+            at_most(f"TCP workers={w} p99_ms", latency, gate["tcp"]["max_p99_ms"])
     elif name == "ips":
         IPS([json.loads(s, object_pairs_hook=unique)
              for s in re.findall(r"^IPS_RESULT (.+)$", text, re.M)])
@@ -75,8 +135,8 @@ def measure(name, text):
         one(text, r".*direct=192\.0\.2\.100 relay=192\.0\.2\.101 renewals=1 persisted=2")
     elif name == "ha":
         one(text, "HA_SYNC active=current standby=current")
-        ms = float(one(text, r"Witness a->b fenced=1 roundtrips=33 old_delta=0 elapsed_ms=([0-9.]+)"))
-        require(math.isfinite(ms) and ms > 0, "invalid failover time")
+        at_most("HA failover elapsed_ms", one(text, r"Witness a->b fenced=1 roundtrips=33 old_delta=0 elapsed_ms=([0-9.]+)"),
+                gate["ha"]["max_failover_ms"])
     elif name == "alarms":
         one(text, r"--- PASS: TestResourceAlarmsLive .*")
         for label in ("sessions", "nat-ports"):
@@ -106,17 +166,53 @@ def measure(name, text):
         one(text, r"RULE trust\|untrust\|filler1 8192")
 
 
-def check_lab(entry, name, sha, version, osid, digest):
+def summarize(name, raw, sha, version, osid, digest, gate):
+    """Derive one evidence entry from a raw lab log; the release gate repeats this."""
+    text = raw.decode()
+    one(text, rf"LAB {sha} {re.escape(version)} debian{osid} {digest}")
+    host = json.loads(one(text, r"LAB HOST (\{.*\})"), object_pairs_hook=unique)
+    require(isinstance(host, dict) and set(host) == {"hostname", "os", "kernel", "vpp"} and
+            all(isinstance(v, str) and v for v in host.values()), "invalid lab host record")
+    require(host["os"].startswith(f"Debian GNU/Linux {osid} ") and host["vpp"].startswith("26.10"),
+            "lab host does not match the package target")
+    started = one(text, rf"LAB START {re.escape(name)} ({STAMP})")
+    finished = one(text, rf"LAB END {re.escape(name)} ({STAMP})")
+    require(datetime.strptime(started, "%Y-%m-%dT%H:%M:%SZ") <= datetime.strptime(finished, "%Y-%m-%dT%H:%M:%SZ"),
+            "lab test ended before it started")
+    one(text, "LAB PASS " + re.escape(name))
+    package = f"{version}-1.debian{osid}"
+    measure(name, text, gate, package)
+    selected = "\n".join(line for line in text.splitlines() if any(k in line for k in KEEP))
+    measure(name, selected, gate, package)
+    return dict(status="PASS", host=host, started=started, finished=finished,
+                log_sha256=hashlib.sha256(raw).hexdigest(), measurements=selected)
+
+
+def members():
+    return [f"{osid}/{name}.log" for osid in SUITES for name in LAB]
+
+
+def load_logs(path):
+    logs = {}
+    with tarfile.open(path, "r:gz") as bundle:
+        for member in bundle:
+            require(member.isfile() and member.name not in logs and member.size <= 64 << 20,
+                    "invalid lab log bundle member")
+            logs[member.name] = bundle.extractfile(member).read()
+    require(set(logs) == set(members()), "lab log bundle does not hold exactly the required logs")
+    return logs
+
+
+def check_lab(entry, name, sha, version, osid, digest, gate, logs):
     require(entry["commit"] == sha and entry["version"] == version and
+            entry["upgrade_from"] == gate["upgrade_from"] and
             entry["debian"] == osid and entry["deb_sha256"] == digest, "lab identity mismatch")
     require(set(entry["tests"]) == set(LAB), "incomplete lab inventory")
     test = entry["tests"][name]
     require(test["status"] == "PASS", "lab status is not PASS")
-    measure(name, test["measurements"])
-    if name == "freeze":
-        pkg = re.escape(version + "-1.debian" + osid)
-        for action, transition in (("upgrade", r"0\.48\.0->" + pkg), ("downgrade", pkg + r"->0\.48\.0")):
-            one(test["measurements"], rf".*{action}: version={transition} config_preserved=true services=vpp=active arca-firewall-vpp-ifaces=active arca-firewalld=active *")
+    raw = logs[f"{osid}/{name}.log"]
+    require(test["log_sha256"] == hashlib.sha256(raw).hexdigest(), "raw log hash mismatch")
+    require(test == summarize(name, raw, sha, version, osid, digest, gate), "evidence differs from its raw log")
 
 
 def package(root, osid, version, sha):
@@ -134,7 +230,17 @@ def result(name, status, reason="", command="profile evidence"):
                 command=command, duration_seconds=0)
 
 
-def evaluate(profile, records, root, version, sha, dirty):
+def go_tests(summary, profile):
+    """Per-test Go results: nothing failed and every skipped test is declared for the profile."""
+    require(isinstance(summary, dict) and type(summary.get("pass")) is int and summary["pass"] > 0 and
+            summary.get("fail") == 0 and summary.get("failed") == [] and
+            isinstance(summary.get("skipped"), list) and summary.get("skip") == len(summary["skipped"]) and
+            all(isinstance(name, str) for name in summary["skipped"]), "invalid Go test summary")
+    unexpected = sorted(set(summary["skipped"]) - expected_skips(profile))
+    require(not unexpected, "unexpected SKIP: " + ", ".join(unexpected))
+
+
+def evaluate(profile, records, root, version, sha, dirty, gate=None):
     require(profile in ("development", "ci", "release"), "unknown profile")
     extra = []
 
@@ -143,7 +249,8 @@ def evaluate(profile, records, root, version, sha, dirty):
             value = fn()
         except (FileNotFoundError, KeyError) as exc:
             extra.append(result(name, "NOT RUN", str(exc)))
-        except (OSError, ValueError, TypeError, AttributeError, IndexError) as exc:
+        except (OSError, ValueError, TypeError, AttributeError, IndexError, EOFError,
+                tarfile.TarError, zlib.error) as exc:
             extra.append(result(name, "FAIL", str(exc)))
         else:
             extra.append(result(name, "PASS"))
@@ -163,11 +270,17 @@ def evaluate(profile, records, root, version, sha, dirty):
                     r.get("status") in ("PASS", "SKIP", "FAIL", "NOT RUN") and
                     type(r.get("duration_seconds")) is int and isinstance(r.get("reason"), str) and
                     isinstance(r.get("command"), str) for r in checks), "invalid check format")
+            for name in ("go-test", "terraform-provider-tests"):
+                go_tests(report["go_tests"][name], "development")
             return checks
 
         records = check("development-provenance", development) or []
-        check("go-race", lambda: require((root / "development-report/race.sha").read_text().strip() == sha,
-                                         "missing matching race run"))
+
+        def race():
+            require((root / "development-report/race.sha").read_text().strip() == sha, "missing matching race run")
+            go_tests(read(root / "development-report/go-race.json"), "ci")
+
+        check("go-race", race)
         packages = {}
         for osid in SUITES:
             digest = check("plugin-deb-install-api-debian" + osid, lambda: package(root, osid, version, sha))
@@ -176,15 +289,21 @@ def evaluate(profile, records, root, version, sha, dirty):
                 extra[-1]["command"] = "CI build, install and socket smoke; SHA256 " + digest
         if profile == "release":
             def lab_data():
+                limits = check_gate(gate) if gate else load_gate()
+                require(release(limits["upgrade_from"]) < release(version),
+                        "upgrade_from must be an earlier release than the candidate")
                 lab = read(root / "lab-evidence.json")
                 require(set(lab) == set(SUITES), "expected Debian 12 and 13")
-                return lab
+                return limits, lab, load_logs(root / "lab-logs.tar.gz")
 
-            lab = check("lab-inventory", lab_data) or {}
+            limits, lab, logs = check("lab-inventory", lab_data) or ({}, {}, {})
+            if limits:
+                extra[-1]["command"] = "release-gate.json revision %s, upgrade from %s" % (
+                    limits.get("revision"), limits["upgrade_from"])
             for osid in SUITES:
                 for name in LAB:
                     check(f"{name}-debian{osid}", lambda: check_lab(
-                        lab[osid], name, sha, version, osid, packages[osid]))
+                        lab[osid], name, sha, version, osid, packages[osid], limits, logs))
 
     # Reconstruct the required inventory independently of supplied mandatory flags.
     rows = []
@@ -205,31 +324,30 @@ def evaluate(profile, records, root, version, sha, dirty):
     return rows + extra
 
 
-def collect(directory, sha, version, osid, digest):
-    """Retain only the measurement lines needed by the release verifier."""
-    tests = {}
-    for name in LAB:
-        text = (directory / (name + ".log")).read_text()
-        one(text, rf"LAB {sha} {version} debian{osid} {digest}")
-        one(text, "LAB PASS " + name)
-        measure(name, text)
-        keep = ("--- PASS:", "CLI matches:", "sent=1 received=", "qos=[{", "IPS_RESULT ",
-                "IPS_BUFFER ", "direct=", "Witness a->b ", "target=", "sessions=", "PASS mode=",
-                "HA_SYNC ", "Configuration generation:", "WARNING ", "CRITICAL ", "IPS_ALARM ",
-                "No active resource alarms", "inconsistent errors=", "TCP workers=", "RESTORE v0.",
-                "load: cli_pairs_ok=", "recovery: daemon_restart_ms=", "recovery: vpp_restart_ms=", "config_preserved=",
-                "commits=", "commit_ns=", "host-edge", "RULE trust|untrust|filler1 ")
-        selected = "\n".join(line for line in text.splitlines() if any(k in line for k in keep))
-        measure(name, selected)
-        tests[name] = {"status": "PASS", "measurements": selected}
-    return dict(commit=sha, version=version, debian=osid, deb_sha256=digest, tests=tests)
+def collect(root, logs, sha, version, gate):
+    """Write lab-evidence.json and lab-logs.tar.gz from the raw logs of both hosts."""
+    evidence = {}
+    with tarfile.open(root / "lab-logs.tar.gz", "w:gz") as bundle:
+        for osid in SUITES:
+            digest = package(root, osid, version, sha)
+            tests = {}
+            for name in LAB:
+                path = logs / osid / (name + ".log")
+                raw = path.read_bytes()
+                tests[name] = summarize(name, raw, sha, version, osid, digest, gate)
+                info = tarfile.TarInfo(f"{osid}/{name}.log")
+                info.size, info.mode, info.mtime = len(raw), 0o644, int(path.stat().st_mtime)
+                bundle.addfile(info, io.BytesIO(raw))
+            evidence[osid] = dict(commit=sha, version=version, upgrade_from=gate["upgrade_from"],
+                                  debian=osid, deb_sha256=digest, tests=tests)
+    (root / "lab-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
 
 
 if __name__ == "__main__":
     import subprocess
     root, logs = map(Path, sys.argv[1:])
-    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    version = one(Path("Makefile").read_text(), r"VERSION \?= ([0-9.]+)")
-    evidence = {osid: collect(logs / osid, sha, version, osid, package(root, osid, version, sha))
-                for osid in SUITES}
-    (root / "lab-evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    candidate = Path(__file__).parent.with_name("VERSION").read_text().strip()
+    limits = load_gate()
+    require(release(limits["upgrade_from"]) < release(candidate),
+            "upgrade_from must be an earlier release than the candidate")
+    collect(root, logs, subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(), candidate, limits)

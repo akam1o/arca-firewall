@@ -2,7 +2,8 @@
 # Release validation for arca-firewall (local/CI checks).
 #
 # Usage:
-#   scripts/release-validation.sh [--version <version>] [--report-dir <dir>] [--self-test]
+#   scripts/release-validation.sh [--profile development|ci|release] [--evidence-dir <dir>]
+#     [--version <version>] [--report-dir <dir>] [--self-test]
 #
 # Environment:
 #   GO                             Go command (default: go)
@@ -14,6 +15,7 @@
 # Local checks cannot authorize publication. Reports are written as JSON, JUnit XML
 # and Markdown to the report directory.
 set -uo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GO="${GO:-go}"
@@ -37,10 +39,15 @@ done
 cd "$ROOT"
 case "$PROFILE" in development|ci|release) ;; *) echo "invalid profile: $PROFILE" >&2; exit 2;; esac
 export PROFILE EVIDENCE_DIR SELF_TEST
+if ! command -v "$PYTHON" >/dev/null 2>&1; then
+  echo "error: Python is required to run and report the validation: $PYTHON" >&2
+  exit 1
+fi
 mkdir -p "$REPORT_DIR" || exit 1
 rm -f "$REPORT_DIR"/validation-report.{json,md,xml} || exit 1
 TMP_RECORDS="$(mktemp)"
 TMPDIR_RC="$(mktemp -d)"
+export GO_TESTS_DIR="$TMPDIR_RC/go-tests"
 cleanup() {
   rm -f "$TMP_RECORDS"
   if [ "${KEEP_TMP:-0}" != "1" ]; then
@@ -87,26 +94,27 @@ run_check() {
   fi
 }
 
-run_optional_script() {
-  local name="$1" script="$2"
-  local cmd="$script"
-  local t0 t1 out rc
-  t0=$(date +%s)
-  echo "==> ${name} (optional): ${cmd}"
-  out="$("$script" 2>&1)"
-  rc=$?
-  t1=$(date +%s)
-  local dur=$((t1 - t0))
-  if [ "$rc" -ne 0 ]; then
-    record "$name" "false" "FAIL" "$dur" "exit code ${rc}" "$cmd"
+# Go tests are judged per test: a failed test or a SKIP that the profile does
+# not declare in scripts/expected-skips.json fails the check.
+run_go_tests() {
+  local name="$1" dir="$2"; shift 2
+  local cmd="$GO test -json $* (in $dir)"
+  if is_forced_skip "$name"; then
+    record "$name" "true" "SKIP" "0" "forced skip by ARCA_VALIDATION_FORCE_SKIP" "$cmd"
     return 0
   fi
-  local skip_line
-  skip_line="$(printf '%s\n' "$out" | grep -m1 '^SKIP:' || true)"
-  if [ -n "$skip_line" ]; then
-    record "$name" "false" "SKIP" "$dur" "${skip_line#SKIP: }" "$cmd"
+  local t0 t1 rc reason
+  t0=$(date +%s)
+  echo "==> ${name}: ${cmd}"
+  "$PYTHON" scripts/go-test-report.py --go "$GO" --dir "$dir" --profile "$PROFILE" \
+    --summary "$GO_TESTS_DIR/$name.json" -- "$@"
+  rc=$?
+  t1=$(date +%s)
+  if [ "$rc" -eq 0 ]; then
+    record "$name" "true" "PASS" "$((t1 - t0))" "" "$cmd"
   else
-    record "$name" "false" "PASS" "$dur" "" "$cmd"
+    reason="$("$PYTHON" -c 'import json, sys; print(json.load(open(sys.argv[1]))["reason"])' "$GO_TESTS_DIR/$name.json" 2>/dev/null)"
+    record "$name" "true" "FAIL" "$((t1 - t0))" "${reason:-exit code ${rc}}" "$cmd"
   fi
 }
 
@@ -121,7 +129,7 @@ elif [[ $PROFILE == development ]]; then
     record "go-test" "true" "NOT RUN" "0" "Go command not found: $GO" "$GO test ./..."
     record "go-vet" "true" "NOT RUN" "0" "Go command not found: $GO" "$GO vet ./..."
   else
-    run_check "go-test" "true" "$GO" test ./...
+    run_go_tests "go-test" "." -count=1 ./...
     run_check "go-vet" "true" "$GO" vet ./...
   fi
 
@@ -174,7 +182,7 @@ elif [[ $PROFILE == development ]]; then
   fi
 
   if [ -d "integrations/terraform-provider-arca-firewall" ]; then
-    run_check "terraform-provider-tests" "true" bash -c "cd integrations/terraform-provider-arca-firewall && '$GO' test ./..."
+    run_go_tests "terraform-provider-tests" "integrations/terraform-provider-arca-firewall" -count=1 ./...
   else
     record "terraform-provider-tests" "true" "SKIP" "0" "integrations/terraform-provider-arca-firewall missing" "terraform provider tests"
   fi
@@ -187,7 +195,10 @@ elif [[ $PROFILE == development ]]; then
     if [ "${#pyfiles[@]}" -eq 0 ]; then
       return 2
     fi
-    "$PYTHON" -m py_compile "${pyfiles[@]}"
+    # Compile in memory; py_compile would leave __pycache__ in the tree.
+    "$PYTHON" -c 'import sys
+for path in sys.argv[1:]:
+    compile(open(path, encoding="utf-8").read(), path, "exec")' "${pyfiles[@]}"
   }
   if ! command -v "$PYTHON" >/dev/null 2>&1; then
     record "ansible-py-compile" "true" "SKIP" "0" "Python command not found: $PYTHON" "ansible-py-compile"
@@ -203,7 +214,7 @@ elif [[ $PROFILE == development ]]; then
     elif [ "$rc" -eq 2 ]; then
       record "ansible-py-compile" "true" "SKIP" "$((t1 - t0))" "no Ansible Python files" "ansible-py-compile"
     else
-      record "ansible-py-compile" "true" "FAIL" "$((t1 - t0))" "py_compile failed" "ansible-py-compile"
+      record "ansible-py-compile" "true" "FAIL" "$((t1 - t0))" "Python syntax error" "ansible-py-compile"
     fi
   fi
 
@@ -223,6 +234,12 @@ elif [[ $PROFILE == development ]]; then
         ok=0
       fi
     done
+    for f in packaging/scripts/*; do
+      [ -f "$f" ] || continue
+      if ! sh -n "$f"; then
+        ok=0
+      fi
+    done
     [ "$ok" -eq 1 ]
   }
   run_check "shell-syntax" "true" check_shell_syntax
@@ -238,20 +255,6 @@ elif [[ $PROFILE == development ]]; then
   else
     record "cli-consistency" "true" "NOT RUN" "0" "scripts/cli-consistency-validation.sh missing" "cli-consistency-validation.sh"
   fi
-
-  for pair in \
-    "dhcp-ipv6-live-validation:scripts/dhcp-ipv6-live-validation.sh" \
-    "qos-live-validation:scripts/qos-live-validation.sh" \
-    "suricata-live-validation:scripts/suricata-live-validation.sh" \
-    "vpp-binary-api-validation:scripts/vpp-binary-api-validation.sh" \
-    "vpp-ips-live-validation:scripts/vpp-ips-live-validation.sh"; do
-    name="${pair%%:*}"; script="${pair#*:}"
-    if [ -x "$script" ]; then
-      run_optional_script "$name" "$script"
-    else
-      record "$name" "false" "NOT RUN" "0" "$script missing" "$script"
-    fi
-  done
 fi
 
 GIT_COMMIT="unknown"
@@ -273,10 +276,6 @@ export REPORT_VERSION="$VERSION" REPORT_GENERATED_AT="$GENERATED_AT" REPORT_OS="
 export REPORT_HOST="$HOST_TEXT" REPORT_GO="$GO_VERSION" REPORT_GIT_COMMIT="$GIT_COMMIT"
 export REPORT_GIT_DIRTY="$GIT_DIRTY" REPORT_DIR="$REPORT_DIR" TMP_RECORDS="$TMP_RECORDS"
 
-if ! command -v "$PYTHON" >/dev/null 2>&1; then
-  echo "error: Python is required to generate validation reports: $PYTHON" >&2
-  exit 1
-fi
 "$PYTHON" - <<'PYREPORT'
 import json, os, sys, xml.etree.ElementTree as ET
 from pathlib import Path
@@ -300,10 +299,19 @@ with open(os.environ["TMP_RECORDS"], encoding="utf-8") as f:
             "command": command,
         })
 sys.path.insert(0,"scripts")
-from validation_profiles import evaluate
+from validation_profiles import evaluate, expected_skips
 profile = os.environ["PROFILE"]
+evidence = Path(os.environ["EVIDENCE_DIR"])
+go_tests = {p.stem: json.loads(p.read_text()) for p in sorted(Path(os.environ["GO_TESTS_DIR"]).glob("*.json"))}
+if profile != "development":
+    # These profiles judge the Go results recorded by the development and race runs.
+    try:
+        go_tests = json.loads((evidence / "development-report/validation-report.json").read_text())["go_tests"]
+        go_tests["go-race"] = json.loads((evidence / "development-report/go-race.json").read_text())
+    except (OSError, ValueError, KeyError, TypeError):
+        go_tests = {}
 if os.environ["SELF_TEST"] != "1":
-    records = evaluate(profile, records, Path(os.environ["EVIDENCE_DIR"]),
+    records = evaluate(profile, records, evidence,
                        os.environ["REPORT_VERSION"], os.environ["REPORT_GIT_COMMIT"],
                        os.environ["REPORT_GIT_DIRTY"] == "true")
 mandatory = [r for r in records if r["mandatory"]]
@@ -346,6 +354,7 @@ report = {
     "summary": summary,
     "blocking": [f"{r['name']}: {r['status']} ({r['reason'] or 'mandatory check'})" for r in blocking],
     "checks": records,
+    "go_tests": go_tests,
 }
 outdir = Path(os.environ["REPORT_DIR"])
 outdir.mkdir(parents=True, exist_ok=True)
@@ -414,6 +423,21 @@ for r in records:
     reason = r["reason"].replace("|", "\\|")
     lines.append(f"| {r['name']} | {'yes' if r['mandatory'] else 'no'} | {r['status']} | {r['duration_seconds']} | {reason} | `{cmd}` |")
 lines.append("")
+if go_tests:
+    declared = expected_skips("development" if profile == "development" else "ci")
+    lines.append("## Go tests")
+    lines.append("")
+    lines.append("| Run | PASS | FAIL | SKIP |")
+    lines.append("| --- | ---: | ---: | ---: |")
+    for name, run in go_tests.items():
+        lines.append(f"| {name} | {run['pass']} | {run['fail']} | {run['skip']} |")
+    lines.append("")
+    for name, run in go_tests.items():
+        for test in run["failed"]:
+            lines.append(f"- {name}: FAIL {test}")
+        for test in run["skipped"]:
+            lines.append(f"- {name}: SKIP {test} ({'declared' if test in declared else 'UNEXPECTED'})")
+    lines.append("")
 (outdir / "validation-report.md").write_text("\n".join(lines), encoding="utf-8")
 
 print("release-validation: pass=%d fail=%d skip=%d notrun=%d ready=%s version=%s" % (

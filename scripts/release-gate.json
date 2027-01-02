@@ -1,0 +1,19 @@
+{
+  "revision": 1,
+  "status": "lab VM profile; owner must confirm before 1.0",
+  "lab_profile": "Debian 12/13 VM, 4 vCPU, 4 GiB, VPP 26.10, cpu { main-core 1 }, two RX queues per port, 1-vCPU TCP endpoints",
+  "derived_from": "v0.50.0 lab evidence (commit ec87d52), worst value of Debian 12 and 13. Floors are 50% of the worst value rounded down to 50 Mbps or 500 connections/s. Ceilings are 200% of the worst value rounded up to 5 ms or 500 ms, except HA failover, which uses the 8000 ms bound of the HA harness.",
+  "upgrade_from": "0.48.0",
+  "tcp": {
+    "min_mbps": {"0": 800, "1": 650, "2": 700},
+    "min_cps": 5500,
+    "max_p99_ms": 25
+  },
+  "recovery": {
+    "max_daemon_restart_ms": 2500,
+    "max_vpp_restart_ms": 3000
+  },
+  "ha": {
+    "max_failover_ms": 8000
+  }
+}

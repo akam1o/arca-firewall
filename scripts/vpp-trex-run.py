@@ -1,5 +1,6 @@
 """Run a single TRex trial; require sender, receiver and VPP session agreement."""
 import argparse
+from datetime import datetime, timezone
 import re
 import shlex
 import subprocess
@@ -29,6 +30,7 @@ if args.release_lab:
     subprocess.run(command(args.dut, args.dut_dir, "bash", "-ec",
                            'sha256sum -c SHA256SUMS && cmp arca_fw_plugin.so package/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so && cat logs/header'),
                    check=True)
+    print(f"LAB START trex-{args.pps} {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}", flush=True)
 with subprocess.Popen(command(args.dut, args.dut_dir, "env", commit, "bash", "vpp-trex-lab.sh", "dut", args.mode),
                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as dut:
     for line in dut.stdout:
@@ -56,4 +58,5 @@ with subprocess.Popen(command(args.dut, args.dut_dir, "env", commit, "bash", "vp
             raise RuntimeError(f"DUT accounting mismatch: {pattern}")
     print(f"PASS mode={args.mode} pps={args.pps}")
     if args.release_lab:
+        print(f"LAB END trex-{args.pps} {datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}")
         print(f"LAB PASS trex-{args.pps}")
