@@ -173,27 +173,93 @@ func TestConfirmedCommitTimeoutRollback(t *testing.T) {
 	if _, err := e.Execute("set policy trust untrust allow-http match protocol tcp destination-port 80 then permit", "configure"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Execute("commit confirmed 5", "configure"); err != nil {
+	e.mu.Lock()
+	e.confirmUnit = 100 * time.Millisecond
+	e.mu.Unlock()
+	start := time.Now()
+	if _, err := e.Execute("commit confirmed 1", "configure"); err != nil {
 		t.Fatal(err)
 	}
-	if len(dp.applied.Policies) != 2 {
-		t.Fatal("confirmed commit not applied")
-	}
-	if e.Pending == nil {
-		t.Fatal("pending commit not recorded")
-	}
+	e.mu.Lock()
+	pending, applied := e.Pending != nil, len(dp.applied.Policies)
+	e.mu.Unlock()
 	// Persisted state must contain the pending deadline.
 	data, err := os.ReadFile(filepath.Join(dir, "state.json"))
 	if err != nil || !strings.Contains(string(data), "deadline") {
 		t.Fatalf("state not persisted: %v", err)
 	}
-	// Simulate expiry.
-	e.Pending.Deadline = time.Now().Add(-time.Second)
-	if err := e.rollbackActiveLocked(); err != nil {
+	if time.Since(start) < 100*time.Millisecond && (!pending || applied != 2) {
+		t.Fatalf("confirmed commit not active before its deadline: pending=%v policies=%d", pending, applied)
+	}
+	// The rollback must come from the deadline timer, with no further command.
+	rolledBack := false
+	for wait := time.Now().Add(10 * time.Second); time.Now().Before(wait); time.Sleep(10 * time.Millisecond) {
+		e.mu.Lock()
+		rolledBack = e.Pending == nil
+		e.mu.Unlock()
+		if rolledBack {
+			break
+		}
+	}
+	if !rolledBack {
+		t.Fatal("deadline timer did not roll the confirmed commit back")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(dp.applied.Policies) != 1 || dp.applied.Policies[0].Name != "allow-https" {
+		t.Fatalf("rollback did not restore committed configuration: %+v", dp.applied.Policies)
+	}
+	if len(e.Committed.Policies) != 1 || len(e.Candidate.Policies) != 1 {
+		t.Fatalf("committed=%d candidate=%d policies after rollback", len(e.Committed.Policies), len(e.Candidate.Policies))
+	}
+	var st persistentState
+	data, err = os.ReadFile(filepath.Join(dir, "state.json"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(dp.applied.Policies) != 1 || e.Pending != nil {
-		t.Fatal("rollback did not restore committed configuration")
+	if err := json.Unmarshal(data, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Pending != nil || len(st.Committed.Policies) != 1 {
+		t.Fatalf("rollback not persisted: pending=%v policies=%d", st.Pending != nil, len(st.Committed.Policies))
+	}
+}
+
+func TestConfirmedCommitRollbackFailureStopsForwarding(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	setBasic(t, e)
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("set policy trust untrust allow-http match protocol tcp destination-port 80 then permit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	e.confirmUnit = 50 * time.Millisecond
+	e.mu.Unlock()
+	if _, err := e.Execute("commit confirmed 1", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	dp.failApply = true
+	e.mu.Unlock()
+	done := false
+	for wait := time.Now().Add(10 * time.Second); time.Now().Before(wait); time.Sleep(10 * time.Millisecond) {
+		e.mu.Lock()
+		done = e.Pending == nil
+		e.mu.Unlock()
+		if done {
+			break
+		}
+	}
+	if !done {
+		t.Fatal("deadline timer did not run")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !dp.failClosed || !e.FailClosed || !strings.Contains(e.LastError, "rollback apply failed") {
+		t.Fatalf("failed rollback left forwarding open: dp=%v engine=%v last=%q", dp.failClosed, e.FailClosed, e.LastError)
 	}
 }
 

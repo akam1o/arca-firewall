@@ -65,6 +65,9 @@ type Engine struct {
 	DNSLookup func(host string) ([]string, error)
 	// Now returns the current time; nil uses time.Now.
 	Now func() time.Time
+	// confirmUnit is the length of one `commit confirmed` minute; zero uses
+	// time.Minute.
+	confirmUnit time.Duration
 	// HAStatus optionally reports HA state for status output and metrics.
 	HAStatus           func() (text string, enabled bool, active bool)
 	HASyncState        func() string
@@ -607,6 +610,13 @@ func (e *Engine) installFailClosedLocked(reason string) {
 	} else {
 		e.FailClosed = true
 	}
+}
+
+func (e *Engine) confirmMinute() time.Duration {
+	if e.confirmUnit > 0 {
+		return e.confirmUnit
+	}
+	return time.Minute
 }
 
 func (e *Engine) schedulePendingLocked() {
@@ -3604,7 +3614,7 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 		}
 		now := time.Now()
 		e.Pending = &PendingCommit{
-			Deadline: now.Add(time.Duration(minutes) * time.Minute),
+			Deadline: now.Add(time.Duration(minutes) * e.confirmMinute()),
 			Minutes:  minutes,
 			Previous: rollbackTarget.Clone(),
 			Applied:  next.Clone(),
