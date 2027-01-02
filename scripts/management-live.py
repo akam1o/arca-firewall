@@ -21,11 +21,22 @@ subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                 "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
                 "-keyout", key, "-out", cert, "-days", "1"], check=True, stderr=subprocess.PIPE)
 (root / "users").write_text("admin:pw\nviewer:pw\n")
+
+
+def netconf_key(user):
+    path = root / ("netconf-" + user)
+    subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", path], check=True)
+    raw = subprocess.check_output(["openssl", "pkey", "-in", path, "-pubout", "-outform", "DER"])[-32:]
+    blob = b"".join(len(part).to_bytes(4, "big") + part for part in (b"ssh-ed25519", raw))
+    return 'principals="%s" ssh-ed25519 %s\n' % (user, base64.b64encode(blob).decode())
+
+
+(root / "netconf_authorized_keys").write_text(netconf_key("admin") + netconf_key("viewer"))
 tls = ssl.create_default_context(cafile=str(cert))
 cmd = [sys.argv[1], "-socket", root / "cli-api", "-config", root / "config.json",
        "-state", root / "state.json", "-rescue", root / "rescue.json",
-       "-metrics-addr=", "-netconf-password=test-only",
-       "-netconf-host-key", root / "ssh-key", "-netconf-authorized-keys=",
+       "-metrics-addr=",
+       "-netconf-host-key", root / "ssh-key", "-netconf-authorized-keys", root / "netconf_authorized_keys",
        "-web-addr=127.0.0.1:9443", "-web-tls-cert", cert, "-web-tls-key", key, "-web-users", root / "users",
        "-rest-addr=127.0.0.1:9445", "-rest-tls-cert", cert, "-rest-tls-key", key,
        "-rest-users", root / "users", "-grpc-addr=127.0.0.1:9444", "-gnmi-addr=127.0.0.1:9339"]

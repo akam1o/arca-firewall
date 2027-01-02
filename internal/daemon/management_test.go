@@ -3,6 +3,8 @@ package daemon
 import (
 	"bufio"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -43,13 +45,13 @@ func mustMgmt(t *testing.T, err error) {
 	}
 }
 
-func managementSSH(t *testing.T, addr, user string) func(string, string) string {
+func managementSSH(t *testing.T, addr, user string, key ssh.Signer) func(string, string) string {
 	t.Helper()
 	raw, err := net.DialTimeout("tcp", addr, 5*time.Second)
 	mustMgmt(t, err)
 	t.Cleanup(func() { raw.Close() })
 	mustMgmt(t, raw.SetDeadline(time.Now().Add(30*time.Second)))
-	cc, ch, req, err := ssh.NewClientConn(raw, addr, &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.Password("test-only")}, HostKeyCallback: ssh.InsecureIgnoreHostKey()})
+	cc, ch, req, err := ssh.NewClientConn(raw, addr, &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{ssh.PublicKeys(key)}, HostKeyCallback: ssh.InsecureIgnoreHostKey()})
 	mustMgmt(t, err)
 	c := ssh.NewClient(cc, ch, req)
 	t.Cleanup(func() { c.Close() })
@@ -124,7 +126,14 @@ func TestManagementMatrix(t *testing.T) {
 			t.Cleanup(tr.CloseIdleConnections)
 			return &matrixHTTP{"https://127.0.0.1:" + port, &http.Client{Transport: tr}}
 		}
-		runManagementMatrix(t, root+"cli-api", "127.0.0.1:830", "127.0.0.1:9444", "127.0.0.1:9339", client("9443"), client("9445"))
+		keys := map[string]ssh.Signer{}
+		for _, user := range []string{"admin", "viewer"} {
+			data, err := os.ReadFile(root + "netconf-" + user)
+			mustMgmt(t, err)
+			keys[user], err = ssh.ParsePrivateKey(data)
+			mustMgmt(t, err)
+		}
+		runManagementMatrix(t, root+"cli-api", "127.0.0.1:830", "127.0.0.1:9444", "127.0.0.1:9339", client("9443"), client("9445"), keys)
 		return
 	}
 	dp := &fakeDP{}
@@ -136,7 +145,19 @@ func TestManagementMatrix(t *testing.T) {
 	}
 	const addr = "127.0.0.1:0"
 	dir := t.TempDir()
-	nc := netconf.NewServer(netconf.Config{Addr: addr, HostKeyPath: filepath.Join(dir, "host"), Password: "test-only"}, e, e.Logger)
+	keys, authorized := map[string]ssh.Signer{}, ""
+	for _, user := range []string{"admin", "viewer"} {
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		mustMgmt(t, err)
+		keys[user], err = ssh.NewSignerFromKey(priv)
+		mustMgmt(t, err)
+		sshPub, err := ssh.NewPublicKey(pub)
+		mustMgmt(t, err)
+		authorized += fmt.Sprintf("principals=%q %s", user, ssh.MarshalAuthorizedKey(sshPub))
+	}
+	keysPath := filepath.Join(dir, "netconf_authorized_keys")
+	mustMgmt(t, os.WriteFile(keysPath, []byte(authorized), 0600))
+	nc := netconf.NewServer(netconf.Config{Addr: addr, HostKeyPath: filepath.Join(dir, "host"), AuthorizedKeysPath: keysPath}, e, e.Logger)
 	gr := grpcapi.NewServer(addr, e, e.Logger)
 	gr.SetAuthService(e.AuthService())
 	gn := gnmisrv.NewServer(addr, e, e.Logger)
@@ -157,10 +178,10 @@ func TestManagementMatrix(t *testing.T) {
 	rest := httptest.NewTLSServer(restapi.NewServer(addr, "", "", users, e, e.Logger).Handler())
 	defer web.Close()
 	defer rest.Close()
-	runManagementMatrix(t, socket, nc.Addr(), gr.Addr(), gn.Addr(), &matrixHTTP{web.URL, web.Client()}, &matrixHTTP{rest.URL, rest.Client()})
+	runManagementMatrix(t, socket, nc.Addr(), gr.Addr(), gn.Addr(), &matrixHTTP{web.URL, web.Client()}, &matrixHTTP{rest.URL, rest.Client()}, keys)
 }
 
-func runManagementMatrix(t *testing.T, socket, nc, gr, gn string, web, rest *matrixHTTP) {
+func runManagementMatrix(t *testing.T, socket, nc, gr, gn string, web, rest *matrixHTTP, ncKeys map[string]ssh.Signer) {
 	conn, err := net.Dial("unix", socket)
 	mustMgmt(t, err)
 	t.Cleanup(func() { conn.Close() })
@@ -258,8 +279,8 @@ func runManagementMatrix(t *testing.T, socket, nc, gr, gn string, web, rest *mat
 	if _, err := gnc.Get(anonymous, &gnmi.GetRequest{}); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("gNMI without credentials: %v", err)
 	}
-	n := managementSSH(t, nc, "admin")
-	view := managementSSH(t, nc, "viewer")
+	n := managementSSH(t, nc, "admin", ncKeys["admin"])
+	view := managementSSH(t, nc, "viewer", ncKeys["viewer"])
 	view(edit, "permission denied")
 	cli("viewer", "set zone denied", "", false)
 	rpc("viewer", "set zone denied", false)
