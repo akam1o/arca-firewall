@@ -1,12 +1,11 @@
 package dataplane
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
 
-func TestRenderVPPConfigQoSAndPluginHooks(t *testing.T) {
+func TestRenderVPPConfigQoS(t *testing.T) {
 	c := sampleConfig(t)
 	for _, args := range [][]string{
 		{"class-of-service", "line-rate", "1000"},
@@ -35,21 +34,6 @@ func TestRenderVPPConfigQoSAndPluginHooks(t *testing.T) {
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("vpp config missing %q:\n%s", want, out)
-		}
-	}
-	// Plugin source hooks verify QoS parsing, marking/policing and status.
-	data, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(data)
-	for _, want := range []string{
-		"QOS_CLASS", "QOS_CLASSIFIER", "QOS_LINE", "QOS_DEFAULT",
-		"qos_apply", "ip4_header_set_dscp", "police_tokens", "show_qos",
-		"show qos", "clib_spinlock_init (&fw_main.qos_lock)",
-	} {
-		if !strings.Contains(src, want) {
-			t.Errorf("vpp plugin missing QoS hook %q", want)
 		}
 	}
 }

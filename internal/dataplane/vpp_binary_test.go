@@ -89,14 +89,6 @@ func TestVPPBinaryAPIComparisonBulkReadsAndReconnect(t *testing.T) {
 		return r2, nil
 	})
 	defer mon.Close()
-	// Bulk concurrent reads complete and do not block a simulated forwarding loop.
-	forwarding := make(chan struct{})
-	go func() {
-		for i := 0; i < 1000; i++ {
-			_ = i
-		}
-		close(forwarding)
-	}()
 	var wg sync.WaitGroup
 	for i := 0; i < 16; i++ {
 		wg.Add(1)
@@ -115,7 +107,6 @@ func TestVPPBinaryAPIComparisonBulkReadsAndReconnect(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	<-forwarding
 	// Simulate VPP restart: current reader errors, monitor reconnects to r2.
 	r1.failNext = true
 	if _, err := mon.Stats(context.Background()); err != nil {

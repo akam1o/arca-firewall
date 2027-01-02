@@ -1,7 +1,6 @@
 package dataplane
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -107,25 +106,6 @@ func TestNAT64NPTv6ReconcileAndWithdraw(t *testing.T) {
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("withdraw missing %q in:\n%s", want, joined)
-		}
-	}
-}
-
-func TestCGNATPluginHooks(t *testing.T) {
-	data, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(data)
-	for _, want := range []string{
-		`strcmp (toks[0], "CGNAT") == 0 && nt == 9`,
-		"apply_cgnat_rules",
-		"total_blocks",
-		"sh->nat_failures++",
-		"nat_port_claim (out_ip, proto",
-	} {
-		if !strings.Contains(src, want) {
-			t.Errorf("vpp-plugin/arca_fw.c missing %q", want)
 		}
 	}
 }

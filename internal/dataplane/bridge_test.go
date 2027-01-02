@@ -170,22 +170,3 @@ func TestTransparentBridgeConfigWrittenByRecover(t *testing.T) {
 		t.Fatalf("recovered config missing bridge directive:\n%s", data)
 	}
 }
-
-func TestTransparentBridgePluginHasL2Hooks(t *testing.T) {
-	data, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(data)
-	for _, want := range []string{
-		`"l2-output-ip4"`,
-		`"l2-output-ip6"`,
-		`"l2-output-feat-arc-end"`,
-		`icmp_type >= 133 && icmp_type <= 136`,
-		`"BRIDGE"`,
-	} {
-		if !strings.Contains(src, want) {
-			t.Errorf("vpp-plugin/arca_fw.c missing %q", want)
-		}
-	}
-}

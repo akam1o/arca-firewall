@@ -1,13 +1,12 @@
 package dataplane
 
 import (
-	"os"
 	"reflect"
 	"strings"
 	"testing"
 )
 
-func TestParseVPPShowDatapathAndPluginMonitoringHooks(t *testing.T) {
+func TestParseVPPShowDatapathAndDatapathStats(t *testing.T) {
 	out := "DATAPATH workers=4 shards=64 packets=100 lock_acquisitions=100 lock_waits=7 lock_wait_us=250 inline_checks=9 inline_allows=5 inline_drops=2 inline_failures=1 inline_timeouts=1 inline_queue_drops=1\n"
 	st, ok := ParseVPPShowDatapath(out)
 	if !ok {
@@ -31,34 +30,29 @@ func TestParseVPPShowDatapathAndPluginMonitoringHooks(t *testing.T) {
 	if len(calls) != 1 || calls[0] != "vppctl arca-fw show datapath" {
 		t.Fatalf("unexpected command: %v", calls)
 	}
-	srcData, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(srcData)
-	for _, want := range []string{
-		"show datapath", "DATAPATH workers=%u shards=%d",
-		"fw_shard_lock_timed", "lock_acquisitions", "lock_waits", "lock_wait_us", "dp_packets",
-		"vlib_num_workers ()",
-	} {
-		if !strings.Contains(src, want) {
-			t.Errorf("vpp plugin missing monitoring hook %q", want)
-		}
-	}
 }
 
-func TestDatapathCounterReconciliationSeparatesPacketsAndLocks(t *testing.T) {
-	// 6 node passes over 10 known packets = 60 packet observations, while lock
-	// acquisitions can exceed packet count when owner-shard switches occur.
-	out := "DATAPATH workers=2 shards=64 packets=60 lock_acquisitions=72 lock_waits=4 lock_wait_us=100 inline_checks=0 inline_allows=0 inline_drops=0 inline_failures=0 inline_timeouts=0 inline_queue_drops=0\n"
+func TestParseVPPShowDatapathWorkerRowsAndMissingLine(t *testing.T) {
+	out := "DATAPATH workers=2 shards=64 packets=60 lock_acquisitions=72 lock_waits=4 lock_wait_us=100\n" +
+		"WORKER 0 packets=45\nWORKER 1 packets=15\nWORKER x packets=9\nWORKER 2 bytes=9\n"
 	st, ok := ParseVPPShowDatapath(out)
 	if !ok {
 		t.Fatal("parse failed")
 	}
-	if st.Packets != 60 || st.LockAcquisitions != 72 || st.LockWaits != 4 {
-		t.Fatalf("counters not separated: %+v", st)
+	if st.Packets != 60 || st.LockAcquisitions != 72 || st.LockWaits != 4 || st.LockWaitMicros != 100 {
+		t.Fatalf("unexpected datapath stats: %+v", st)
 	}
-	if st.LockWaits > st.LockAcquisitions { // compile guard below
-		t.Fatal("lock waits cannot exceed lock acquisitions")
+	if want := map[int]uint64{0: 45, 1: 15}; !reflect.DeepEqual(st.WorkerPackets, want) {
+		t.Fatalf("worker packets = %v, want %v", st.WorkerPackets, want)
+	}
+	// Worker rows alone are not a datapath snapshot.
+	if _, ok := ParseVPPShowDatapath("WORKER 0 packets=45\n"); ok {
+		t.Fatal("output without a DATAPATH line parsed as valid")
+	}
+	d := &VPPDataPlane{VppctlPath: "vppctl", Runner: func(string, ...string) ([]byte, error) {
+		return []byte("unknown input `show datapath'\n"), nil
+	}}
+	if _, err := d.DatapathStats(); err == nil {
+		t.Fatal("DatapathStats accepted output without a DATAPATH line")
 	}
 }

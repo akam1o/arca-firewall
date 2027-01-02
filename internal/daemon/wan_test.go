@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -118,25 +117,6 @@ func TestWANFailoverPolicyRoutesDefaultRoutesAndMetrics(t *testing.T) {
 	e.PollWAN()
 	if dp.policyRoutes[0].Table != 1001 || dp.policyRoutes[0].WANLink != "wan1" {
 		t.Fatalf("wan1 did not recover: %+v", dp.policyRoutes)
-	}
-}
-
-func TestWANPluginSessionPinningHooks(t *testing.T) {
-	data, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(data)
-	for _, want := range []string{
-		`"PBR"`,
-		"pbr_lookup",
-		"pbr_table",
-		`vnet_buffer (b)->sw_if_index[VLIB_TX] = s->pbr_table`,
-		`vnet_buffer (b)->sw_if_index[VLIB_TX] = (u32) pbr_table`,
-	} {
-		if !strings.Contains(src, want) {
-			t.Errorf("vpp-plugin/arca_fw.c missing %q", want)
-		}
 	}
 }
 

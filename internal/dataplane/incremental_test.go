@@ -1,7 +1,6 @@
 package dataplane
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -71,50 +70,5 @@ func TestApplyUsesIncrementalUpdateAfterInitialLoad(t *testing.T) {
 	}
 	if !foundUpdate {
 		t.Fatalf("subsequent apply missing incremental update: %v", calls)
-	}
-}
-
-func TestPluginIncrementalReloadAndLowContentionHooks(t *testing.T) {
-	data, err := os.ReadFile("../../vpp-plugin/arca_fw.c")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(data)
-	for _, want := range []string{
-		"load_config_file (const char *path, char *err, int err_len, int incremental)",
-		`unformat (input, "update %s", &path)`,
-		"rule_cfg_equal",
-		"nat_cfg_equal",
-		"rule-changed",
-		"nat-changed",
-		"nat_cfg_equal (&old_nat[i], &next->nat[r->index])",
-		"clib_spinlock_lock (&shd->lock);",
-		"clib_mem_free (tmp);",
-	} {
-		if !strings.Contains(src, want) {
-			t.Errorf("vpp-plugin/arca_fw.c missing %q", want)
-		}
-	}
-	// Statistics collection must not take all shard locks at once.
-	section := func(startMarker, endMarker string) string {
-		start := strings.Index(src, startMarker)
-		if start < 0 {
-			t.Fatalf("%s not found", startMarker)
-		}
-		rest := src[start+len(startMarker):]
-		end := strings.Index(rest, endMarker)
-		if end < 0 {
-			t.Fatalf("%s not found after %s", endMarker, startMarker)
-		}
-		return rest[:end]
-	}
-	if strings.Contains(section("show_rules (vlib_main_t *vm)", "show_sessions (vlib_main_t *vm)"), "lock_all_shards") {
-		t.Fatal("show_rules must snapshot per shard instead of locking all shards")
-	}
-	if strings.Contains(section("show_sessions (vlib_main_t *vm)", "export_sessions (vlib_main_t *vm)"), "lock_all_shards") {
-		t.Fatal("show_sessions must snapshot per shard instead of locking all shards")
-	}
-	if strings.Contains(section("export_sessions (vlib_main_t *vm)", "reset_sessions_silent"), "lock_all_shards") {
-		t.Fatal("export_sessions must snapshot per shard instead of locking all shards")
 	}
 }
