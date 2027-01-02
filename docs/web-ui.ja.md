@@ -2,6 +2,8 @@
 
 [English](web-ui.md) · [ロードマップ](../ROADMAP.ja.md)
 
+v0.49.5 の Dashboard → [System capabilities](capabilities.ja.md) は稼働設定の依存関係を表示します。候補設定は `commit check` で確認してください。
+
 v0.23.0 でこの Web UI を実装しました。通信の調査と候補設定の編集・比較・検証・確定を CLI／NETCONF と同じ設定エンジンで扱います。v0.40 では構造化設定エディター、候補設定の影響分析、関連イベント付きの通信トレースを追加しました。画面案の数値とアドレスは架空の例です。
 
 ## Web UI の起動

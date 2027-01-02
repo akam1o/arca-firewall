@@ -91,7 +91,7 @@ v0.48.24 で新機能の追加を一区切りとし、v0.48.25～26 で既存機
 | v0.49.2 | Debian 12/13・VPP 結合試験と VPP 残課題 | 両 OS で HA、VPN、経路切り替え、DHCP、QoS、IPS、Web UI、Terraform、Ansible を実行し、下記の VPP 残課題（IPS 保持パケットの C 側実再投入、`vppctl` から Binary API への移行、設定リロードのダブルバッファ化）を完了する。環境・手順・判定結果を v0.48.7 の報告書に集約し、サポート対象の実通信試験をリリース時必須とする |
 | v0.49.3 | VPP・IPS・HA 改善版（配布候補） | v0.49.2 で進めた Binary API、設定更新、初回配送、HA 差分同期を統合する。両 OS の配布候補で必須試験を満たし、TRex の未着と未検証範囲を報告する |
 | v0.49.4 | 管理経路間の整合性（配布候補） | [Debian 12/13 検証記録](docs/management-consistency.ja.md)：CLI・Web UI・NETCONF・REST・gRPC・gNMI の共通設定、RBAC、共有ロック、確定待ちの競合、IaC 再適用、バックアップ復元後のルール順序と参照関係を確認。各 OS で単発 UDP 8 送信・6 受信・2 拒否。HA 中の IaC は未検証 |
-| v0.49.5 | 装置ごとの機能・依存関係診断 | `show system capabilities` と Web UI で利用可否と理由を表示する。必要な VPP プラグイン、FRR、IPS 判定器が利用できない場合に `commit check` が該当設定と不足条件を示すことを確認する |
+| v0.49.5 | 装置ごとの機能・依存関係診断（配布候補） | [Debian 12/13 検証](docs/capabilities.ja.md)：`show system capabilities` と Web UI の 9 項目が一致。NAT64 プラグイン、FRR、IPS 判定器の不足時に `commit check` と `commit` が該当設定と理由を表示。実 FRR 正常系は未検証 |
 | v0.49.6 | 設定と稼働状態の差分検知 | `show system configuration-drift` で適用すべき設定と VPP・FRR・nftables の管理対象を照合し、件数が同じでも内容の差を検出する。差分確認と権限検査を経た `request system reconcile` の結果を監査ログに残す |
 | v0.49.7 | 検証プロファイル | タグ作成前に `release.yml` の暫定的な `release_ready=true` を削除し、既定を `false` に戻す。`development`、`ci`、`release` ごとに必須試験を定義し、実通信を含む必須試験の欠落・スキップ・失敗時に公開されないことを自動試験する |
 | v0.49.8 | データプレーン整合性とリソース警報 | `show security dataplane consistency` で設定世代、セッション索引、NAT ポート所有、IPS キュー、HA 同期を確認する。セッション・NAT・バッファ・キューの使用率に応じた警告、重大警報、復旧を `show system alarms` で検証する |

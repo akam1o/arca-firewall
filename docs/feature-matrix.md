@@ -2,6 +2,8 @@
 
 English | [日本語](feature-matrix.ja.md)
 
+v0.49.5 candidate: [Device capabilities](capabilities.md) passed L3/L4 on Debian 12/13. Individual FRR daemon detection is L2 (Experimental).
+
 This matrix records per-feature support status, tested environments, unit,
 live traffic and HA results, and known limitations for `v0.49.1`. Current
 candidate evidence is kept strictly separate from historical lab measurements

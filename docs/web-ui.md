@@ -2,6 +2,8 @@
 
 [日本語](web-ui.ja.md) · [Roadmap](../ROADMAP.md)
 
+In v0.49.5, Dashboard → [System capabilities](capabilities.md) shows dependencies for the active configuration. Use `commit check` for the candidate.
+
 v0.23.0 implements this Web UI: traffic investigation, candidate editing, comparison, validation and commits share the same configuration engine as the CLI and NETCONF. v0.40 adds structured configuration editors, candidate impact review and flow tracing with related events. Addresses and measurements in the mockup are illustrative.
 
 ## Running the Web UI

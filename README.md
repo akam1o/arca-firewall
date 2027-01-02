@@ -172,7 +172,11 @@ plane decision and limitations, and
   using `google.protobuf.Struct`).
 - See [docs/history-rbac.md](docs/history-rbac.md) for commands and limitations.
 
-### Management consistency (v0.49.4 candidate)
+### Device capabilities (v0.49.5 candidate)
+
+Use `show system capabilities` or the Web UI dashboard to see availability, requirements and reasons. [Examples and test coverage](docs/capabilities.md)
+
+### Management consistency (v0.49.4)
 
 - REST and gNMI writes now report conflicts while the shared lock is held, candidate edits exist or a confirmed commit is pending. See [conflict handling](docs/management-consistency.md) before retrying automation.
 - NETCONF partial edits are atomic. Management paths now share inline IPS evaluator and PKI validation.
@@ -1234,7 +1238,7 @@ On Debian 12/13 amd64 with VPP 26.10:
 
 ```sh
 . /etc/os-release
-sudo dpkg -i "dist/arca-firewall_0.49.4-1.debian${VERSION_ID}_amd64.deb"
+sudo dpkg -i "dist/arca-firewall_0.49.5-1.debian${VERSION_ID}_amd64.deb"
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld

@@ -154,7 +154,11 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
-### 管理経路間の整合性（v0.49.4 配布候補）
+### 装置の機能診断（v0.49.5 配布候補）
+
+`show system capabilities` と Web UI の Dashboard で、利用可否・必須条件・理由を確認できます。[診断例と検証範囲](docs/capabilities.ja.md)
+
+### 管理経路間の整合性（v0.49.4）
 
 - REST・gNMI の書き込みは、共有ロック中、候補設定の編集中、`commit confirmed` の確定待ちに競合を返します。自動化で再試行する前に[競合の解消手順](docs/management-consistency.ja.md)を確認してください。
 - NETCONF の部分編集を一括処理し、各経路の設定検証にインライン IPS 判定器と PKI の確認を追加しました。
@@ -1140,7 +1144,7 @@ Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
 . /etc/os-release
-sudo dpkg -i "dist/arca-firewall_0.49.4-1.debian${VERSION_ID}_amd64.deb"
+sudo dpkg -i "dist/arca-firewall_0.49.5-1.debian${VERSION_ID}_amd64.deb"
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
