@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"net"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -664,6 +665,9 @@ type zoneProtectionRow struct {
 
 func formatStructured(v any, root, item, format string) (string, error) {
 	if format == "json" {
+		if rv := reflect.ValueOf(v); rv.Kind() == reflect.Slice && rv.IsNil() {
+			return "[]\n", nil
+		}
 		data, err := json.MarshalIndent(v, "", "  ")
 		if err != nil {
 			return "", err

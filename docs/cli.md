@@ -324,9 +324,10 @@ show security policies | match allow | except allow-http\s | count
 
 `match <regex>` keeps matching lines, `except <regex>` removes them and
 `count` replaces the output with `Count: <n>`. A pattern cannot contain
-spaces. `| display json` and `| display xml` print the whole result; filters
-on the same line are ignored. `| no-more` is accepted; the CLI does not page
-output.
+spaces. `| display json` and `| display xml` select the output format
+wherever they stand on the line, and the filters apply to the lines of that
+output. A list without entries is `[]` in JSON. `| no-more` is accepted; the
+CLI does not page output.
 
 `load` reads set commands from a file or from the terminal on the host where
 `arcafwctl` runs:

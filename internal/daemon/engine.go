@@ -1777,30 +1777,12 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 		}
 		return "", nil
 	case "show":
-		clean, format := extractDisplayFormat(tokens)
-		if format != "" {
-			return e.showStructuredLocked(clean, mode, ctx, format)
-		}
-		base, pipeline := splitPipeline(clean)
-		out, err := e.showLocked(base, mode, ctx)
-		if err != nil {
-			return "", err
-		}
-		return applyPipeline(out, pipeline)
+		return e.showPipelineLocked(tokens, mode, ctx)
 	case "run":
 		if len(tokens) < 2 {
 			return "", fmt.Errorf("usage: run show ...")
 		}
-		clean, format := extractDisplayFormat(tokens[1:])
-		if format != "" {
-			return e.showStructuredLocked(clean, "operational", nil, format)
-		}
-		base, pipeline := splitPipeline(clean)
-		out, err := e.showLocked(base, "operational", nil)
-		if err != nil {
-			return "", err
-		}
-		return applyPipeline(out, pipeline)
+		return e.showPipelineLocked(tokens[1:], "operational", nil)
 	case "set":
 		if err := e.checkLockLocked(owner); err != nil {
 			return "", err
@@ -1935,6 +1917,24 @@ func resolveToken(val string, candidates ...string) (string, error) {
 		return "", fmt.Errorf("unknown keyword %q", val)
 	}
 	return "", fmt.Errorf("ambiguous abbreviation %q (matches %s)", val, strings.Join(matches, ", "))
+}
+
+// showPipelineLocked runs a show command in text or in the format named by
+// | display, and applies the match, except and count filters to its lines.
+func (e *Engine) showPipelineLocked(tokens []string, mode string, ctx []string) (string, error) {
+	clean, format := extractDisplayFormat(tokens)
+	base, pipeline := splitPipeline(clean)
+	var out string
+	var err error
+	if format != "" {
+		out, err = e.showStructuredLocked(base, mode, ctx, format)
+	} else {
+		out, err = e.showLocked(base, mode, ctx)
+	}
+	if err != nil {
+		return "", err
+	}
+	return applyPipeline(out, pipeline)
 }
 
 // splitPipeline splits a show command from a trailing | match/except/count

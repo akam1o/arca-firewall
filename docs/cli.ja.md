@@ -329,9 +329,10 @@ show security policies | match allow | except allow-http\s | count
 
 `match <regex>` は一致する行だけを残し、`except <regex>` は一致する行を除き、
 `count` は出力を `Count: <n>` に置き換えます。パターンに空白は含められません。
-`| display json` と `| display xml` は結果全体を出力し、同じ行に書いた
-フィルターは無視されます。`| no-more` は受け付けますが、CLI はもともと出力を
-ページ単位で止めません。
+`| display json` と `| display xml` は、行のどこに書いても出力形式を選び、
+フィルターはその出力の各行に適用されます。項目のない一覧は、JSON では `[]` に
+なります。`| no-more` は受け付けますが、CLI はもともと出力をページ単位で
+止めません。
 
 `load` は、`arcafwctl` を実行しているホスト上のファイルまたは端末から set
 コマンドを読み込みます。

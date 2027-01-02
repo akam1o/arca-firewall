@@ -1229,6 +1229,27 @@ func TestShowPoliciesFiltersDetailAndStructured(t *testing.T) {
 	if len(parsed) != 1 || parsed[0]["key"] != "trust/untrust/allow-https" || parsed[0]["hits"].(float64) != 11 {
 		t.Fatalf("unexpected policy json: %+v", parsed)
 	}
+	out, err = e.Execute("show security policies from-zone untrust to-zone untrust | display json", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(out) != "[]" {
+		t.Fatalf("policy json without a matching policy = %q, want []", out)
+	}
+	out, err = e.Execute("show security policies | display json | match \"key\" | count", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(out) != "Count: 2" {
+		t.Fatalf("filters after display json = %q, want Count: 2", out)
+	}
+	out, err = e.Execute("show security policies | match allow-https | display json", "operational")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "allow-https") || strings.Contains(out, "allow-ssh") || strings.Contains(out, "{") {
+		t.Fatalf("filter before display json kept other lines:\n%s", out)
+	}
 	out, err = e.Execute("show security policies | display xml | no-more", "operational")
 	if err != nil {
 		t.Fatal(err)

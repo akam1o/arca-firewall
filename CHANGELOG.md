@@ -72,6 +72,7 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 - The deadline of the Suricata `verdict-command` is enforced when a child process of the helper keeps the output pipe open.
 - HA promotion creates a missing bond with `create bond mode lacp id <n>` under its configured name and adds members of a `passive` bond as passive; it sent `create bond mode active`, which VPP has no mode for. Not run against VPP (L3 `NOT_RUN`).
 - The packaged daemon unit creates `/var/log/arca-firewall` (mode 0750), the directory of the flow trace file.
+- `show ... | display json` and `| display xml` apply the `match`, `except` and `count` filters of the same line instead of ignoring them, and an empty list is `[]` in JSON instead of `null`.
 - `set security policies ... policy <name> match ... then ...` on one line is accepted, and a policy `set` with an error no longer leaves a policy with only the `match` part in the candidate.
 - VPP plugin: policy-based routing steers by the FIB index of the table and drops the packet when the table does not exist.
 - VPP plugin: each QoS token bucket is refilled from its own microsecond clock.
