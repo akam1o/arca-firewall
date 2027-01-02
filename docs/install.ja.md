@@ -85,10 +85,11 @@ echo "deb [trusted=yes] https://packagecloud.io/fdio/release/debian bookworm mai
 | --- | --- |
 | `arca-firewall_<version>-1.debian12_amd64.deb` | Debian 12 向けパッケージ |
 | `arca-firewall_<version>-1.debian13_amd64.deb` | Debian 13 向けパッケージ |
-| `SHA256SUMS` | パッケージ、レポート、SBOM の SHA-256 |
+| `SHA256SUMS` | パッケージ、レポート、ラボ試験のファイル、SBOM の SHA-256 |
 | `sbom.cdx.json`、`sbom-terraform-provider.cdx.json` | CycloneDX 形式のソフトウェア部品表（SBOM） |
 | `validation-report.md`、`.json`、`.xml` | このビルドに対するリリース判定試験の結果 |
 | `lab-evidence.json` | リリース判定試験の実通信試験で得た測定値 |
+| `lab-logs.tar.gz` | それらの試験の生ログ |
 | `license-review.md` | 依存する第三者ソフトウェアのライセンス |
 | `release-manifest.json` | リリースファイルの一覧 |
 | `<file>.sigstore.json` | 上の各ファイルに 1 つずつ付く Sigstore の署名バンドル |
@@ -143,10 +144,12 @@ Debian 13 では `debian13` のファイルを使います。パッケージは�
 | --- | --- |
 | `/usr/bin/arca-firewalld`、`/usr/bin/arcafwctl`、`/usr/bin/arcafw-witness` | デーモン、CLI、HA 用の Witness |
 | `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so` | VPP プラグイン |
-| `/etc/arca-firewall/config.json` | 確定済みの設定（更新しても保持されます） |
 | `/etc/arca-firewall/vpp-ifaces.conf` | 通信用インターフェースの対応付け（更新しても保持されます） |
-| `/usr/share/doc/arca-firewall/` | 環境ファイルと設定のサンプル |
+| `/usr/share/arca-firewall/config.json` | 最初の設定のひな形 |
+| `/usr/share/doc/arca-firewall/` | 環境ファイルと設定のサンプル、第三者ソフトウェアのライセンス表示、変更履歴 |
 | `arca-firewalld.service`、`arca-firewall-vpp-ifaces.service`、`arcafw-witness.service` | systemd ユニット |
+
+`/etc/arca-firewall/config.json` がなければ、インストール時にひな形から作成され、デフォルトルートを持つ Linux のインターフェースが `mgmt` ゾーンに割り当てられます。割り当てたインターフェースは出力に表示され、デフォルトルートがないホストでは警告が表示されます。すでにある `config.json` は、更新でも再インストールでも置き換えられません。インストール時に、`/etc/arca-firewall` はモード 0750、`config.json` はモード 0600 に設定されます。
 
 導入しただけでは、どのサービスも有効化も起動もされません。
 
@@ -160,7 +163,7 @@ ens19 host-ens19 192.0.2.1/24 2001:db8:1::1/64
 ens20 host-ens20 198.51.100.1/24 2001:db8:2::1/64
 ```
 
-- VPP のインターフェース名は、Linux のインターフェース名の前に `host-` を付けたものです。
+- 2 番目の項目は、VPP でのインターフェース名です。この文書では、Linux のインターフェース名の前に `host-` を付けた名前を使います。
 - アドレスには、そのネットワークでファイアウォールが使うアドレスを書きます。アドレスは VPP に設定されます。同じ NIC に Linux 側でアドレスを設定しないでください。
 - 管理用 NIC は書きません。管理用 NIC は Linux に残します。
 
@@ -174,13 +177,15 @@ ens20 host-ens20 198.51.100.1/24 2001:db8:2::1/64
 | `vlan <id>` | サブインターフェース `<vpp-interface>.<id>` を作成し、アドレスをそこに設定する |
 | `bond <bond-interface>` | インターフェースをボンドのメンバーにする |
 
-このサービスはエラーを報告しません。VPP が受け付けなかった行は、何も表示されないまま無視されます。初回起動の後に `vppctl show interface address` で結果を確かめてください。
+ボンドは、`bond <bond-interface> [mode active|passive] [options] <address/prefix> ...` の形式で 1 行に書きます。このファイルで作るボンドは LACP だけで、それ以外のモードは拒否されます。LACP を使わない静的なボンドは CLI で設定します（`aggregated-ether-options lacp on`。[network.ja.md](network.ja.md) を参照）。ボンド名の末尾の数字が VPP のボンド ID になるので、2 つのボンドには末尾の数字が異なる名前を付けてください。
+
+このサービスは、VPP を変更する前にファイル全体を検査します。不正な行がある場合は、何も適用せずに失敗として終了します。VPP がコマンドを拒否した場合は、エラーを報告したうえで残りの行を適用し、失敗として終了します。エラーは `systemctl status arca-firewall-vpp-ifaces` と `journalctl -u arca-firewall-vpp-ifaces` で確認できます。初回起動の後に `vppctl show interface address` で結果を確かめてください。
 
 ## サービスの起動
 
-最初に起動する前に、管理用 NIC を確認します。同梱の設定には、`eth0` を割り当てた `mgmt` ゾーンと、そのゾーンからファイアウォールへの SSH を許可するポリシーが 1 つずつ入っています。デーモンが起動すると、`to-zone local` のポリシーで許可していない着信はすべて Linux 側で破棄されます。
+最初に起動する前に、管理用 NIC を確認します。インストール時に作成された設定には、`mgmt` ゾーンと、そのゾーンからファイアウォールへの SSH を許可するポリシーが 1 つずつ入っています。デーモンが起動すると、`to-zone local` のポリシーで許可していない着信はすべて Linux 側で破棄されます。
 
-- 管理用 NIC の名前が `eth0` でない場合は、`/etc/arca-firewall/config.json` の `"interfaces"` にある `eth0` を実際の名前に書き換えます。デーモンがこのファイルを読むのは、最初の起動のときだけです。それ以降は `/var/lib/arca-firewall/state.json` に状態を保持し、`config.json` は commit のたびに書き直します。起動後の変更は CLI から行ってください。
+- `/etc/arca-firewall/config.json` の `"interfaces"` で、管理用 NIC が `mgmt` に割り当てられていることを確かめます（例: `"interfaces": {"ens18": "mgmt"}`）。インストール時にデフォルトルートがないという警告が表示された場合は、この対応表が空なので、管理用 NIC を自分で追加してください。デーモンがこのファイルを読むのは、最初の起動のときだけです。それ以降は `/var/lib/arca-firewall/state.json` に状態を保持し、`config.json` は commit のたびに書き直します。起動後の変更は CLI から行ってください。
 - SSH が引き続き使えることを確かめるまで、ホストのコンソールから操作できる状態を保ちます。
 
 プラグインを読み込ませるために VPP を再起動し、続けてサービスを有効にして起動します。
@@ -266,8 +271,8 @@ CLI はローカルの Unix ソケットを使うので、準備は不要です�
 | --- | --- | --- |
 | Prometheus メトリクス | `127.0.0.1:9101`、認証なし | ユニットファイル |
 | NETCONF over SSH | `127.0.0.1:830` | `/etc/arca-firewall/netconf.env` |
-| gNMI | `127.0.0.1:9339` | 環境ファイルの `ARCA_GNMI_ADDR` |
-| gRPC | `127.0.0.1:9444` | ユニットファイル |
+| gNMI | 無効 | `/etc/arca-firewall/web.env` の `ARCA_GNMI_ADDR` |
+| gRPC | 無効 | `/etc/arca-firewall/web.env` の `ARCA_GRPC_ADDR` |
 | Web UI（HTTPS） | 無効 | `/etc/arca-firewall/web.env` |
 | REST API（HTTPS） | 無効 | `/etc/arca-firewall/web.env` |
 
@@ -275,8 +280,10 @@ Web UI と REST API を有効にする手順は次のとおりです。
 
 1. `/usr/share/doc/arca-firewall/web.env.example` を `/etc/arca-firewall/web.env` にコピーし、`ARCA_WEB_ADDR` と `ARCA_REST_ADDR` を設定します。たとえば `127.0.0.1:9443` と `127.0.0.1:9445` です。
 2. TLS の証明書と鍵を `/etc/arca-firewall/web-tls.crt` と `/etc/arca-firewall/web-tls.key` に置きます。
-3. `/etc/arca-firewall/web_users` をモード `0600` で作成します。各行は `username:password` または `username:sha256:<hex>` の形式です。
+3. `/etc/arca-firewall/web_users` をモード `0600` で作成します。各行は `username:<bcrypt ハッシュ>` の形式で、`htpasswd -nBC 12 <username>` でこの形式の行を出力できます。以前の形式である `username:password` と `username:sha256:<hex>` の行も使えますが、起動時に警告がログに出ます。
 4. デーモンを再起動します: `sudo systemctl restart arca-firewalld`
+
+gRPC と gNMI は、同じファイルで `ARCA_GRPC_ADDR` と `ARCA_GNMI_ADDR` を設定すると有効になります。すべての要求に API トークンまたは外部認証サーバーの資格情報が必要で、設定の変更には RBAC を有効にしておく必要があります。ループバック以外のアドレスを指定する場合は TLS の証明書と鍵（`ARCA_GRPC_TLS_CERT`、`ARCA_GRPC_TLS_KEY`、`ARCA_GNMI_TLS_CERT`、`ARCA_GNMI_TLS_KEY`）が必要で、指定しないとデーモンは起動しません。
 
 ほかのホストから接続するには、ループバックではなく管理用 NIC のアドレスで待ち受けるように設定し、管理ゾーンからそのポートへの通信を許可します。
 

@@ -18,7 +18,9 @@ releases.
 
 ## Reporting a vulnerability
 
-Report vulnerabilities privately through GitHub:
+Vulnerabilities are reported privately through GitHub private vulnerability
+reporting. The form is not active yet: the repository is private, and the form
+becomes available when the repository is public. From then on:
 
 1. Open <https://github.com/akam1o/arca-firewall/security>.
 2. Select **Report a vulnerability**.
@@ -95,7 +97,8 @@ Not treated as vulnerabilities:
 - Behaviour that the documentation lists as a limitation, such as settings
   that are accepted but not enforced. Report these as ordinary issues.
 - Actions by a user who already has root on the firewall host. The CLI socket
-  is writable by root only.
+  has mode 0660 and belongs to root; a local account other than root that is
+  given access to it can act only under its own account name.
 - The lab, benchmark and validation scripts under `scripts/` and the test
   adapters they install. They are meant for disposable test machines.
 - Vulnerabilities in VPP, FRR, Suricata, the Linux kernel or Debian packages.
@@ -105,10 +108,11 @@ Not treated as vulnerabilities:
 
 ## Hardening summary
 
-- Keep management services on a dedicated management interface. The gRPC,
-  gNMI, NETCONF and metrics listeners bind to loopback by default, and the Web
-  UI and REST API are disabled until you configure an address. See
-  [management](docs/management.md).
+- Keep management services on a dedicated management interface. The NETCONF
+  and metrics listeners bind to loopback by default, and the Web UI, REST API,
+  gRPC and gNMI are disabled until you configure an address. The daemon
+  refuses to start when gRPC or gNMI is given an address outside loopback
+  without a TLS certificate and key. See [management](docs/management.md).
 - Permit access to the firewall itself with explicit `to-zone local` policies
   and narrow source addresses. Inbound connections that no such policy
   permits are dropped.
@@ -120,8 +124,13 @@ Not treated as vulnerabilities:
 - Use a certificate issued for the host for the Web UI and REST API. See
   [PKI](docs/pki.md).
 - Keep `/etc/arca-firewall` and `/var/lib/arca-firewall` readable by root
-  only. Backups, the rescue configuration and support bundles made with
-  `include-secrets` contain keys and passwords; store them accordingly.
+  only. The daemon writes the configuration with mode 0600, and the package
+  and the systemd unit set the directories to 0750. Secrets in the configuration are stored in
+  clear text and are protected by the file mode only. Backups, the rescue
+  configuration and support bundles made with `include-secrets` contain keys
+  and passwords; store them accordingly.
+- Protect HA traffic. The HA token is mandatory, and peer and witness traffic
+  beyond loopback needs TLS. See [high availability](docs/ha.md).
 - Verify the checksums and signatures of release assets before installing.
   See the [installation guide](docs/install.md).
 - Use `commit confirmed` for changes that can cut your own management access.

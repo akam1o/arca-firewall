@@ -117,7 +117,7 @@ sent. Statistics, session and QoS counter reads prefer the Binary API too. See
 | File | Content |
 |---|---|
 | `/var/lib/arca-firewall/state.json` | Committed and candidate configuration, a pending confirmed commit, the last 100 revisions, the last 1000 audit entries, threat-feed state. Mode 0600, replaced atomically |
-| `/etc/arca-firewall/config.json` | Copy of the committed configuration. Read at startup only when `state.json` does not exist |
+| `/etc/arca-firewall/config.json` | Copy of the committed configuration, mode 0600. Read at startup only when `state.json` does not exist |
 | `/var/lib/arca-firewall/rescue.json` | Checksummed backup bundle written by `request system configuration rescue save` |
 
 `rollback <n>` and `rollback rescue` load a stored revision or the rescue
@@ -182,7 +182,8 @@ event of an idle session can be reported late.
 
 NAT is IPv4 only: source NAT (single address or pool, optional port range),
 destination NAT, static NAT, twice NAT and CGNAT with deterministic port
-blocks. Translated ports are claimed in a separate hash so that two workers
+blocks. Source NAT always translates the source port; without a configured
+port range the port is taken from 1024-65535. Translated ports are claimed in a separate hash so that two workers
 never hand out the same port; when none is free the packet is dropped and
 counted as a NAT failure. See [nat.md](nat.md).
 
@@ -249,17 +250,24 @@ Throughput and scaling measurements are in [performance.md](performance.md).
   is not matched against the session of its datagram.
 - **Queues.** No queueing or scheduling. `police-rate` and `rate` are both
   token buckets that drop excess packets; `rate` does not delay them, and queue
-  priority and `queue-limit` have no effect. A class with both `police-rate`
-  and `rate` drops all its traffic once the initial burst is spent (known bug).
+  priority and `queue-limit` have no effect. Each bucket keeps its own
+  microsecond clock; this refill code has not yet been run on VPP.
   See [qos.md](qos.md).
 - **Screens.** Only the land check and the SYN-flood, UDP-flood and IP-sweep
-  thresholds are enforced. The IP-sweep threshold limits the rate of packets
-  that start a new flow; it does not detect scanning. Rate thresholds of
-  screens and zone protection are counted per shard, so a zone as a whole can
-  admit more than the configured value. See [dos.md](dos.md).
+  thresholds are enforced, and `commit` refuses every other screen option. The
+  thresholds are rate limits for a whole zone without per-source tracking. The
+  IP-sweep threshold limits the rate of packets of every protocol that start a
+  new flow; it does not detect scanning. Rate thresholds of screens and zone
+  protection are counted per shard, so a zone as a whole can admit more than
+  the configured value. See [dos.md](dos.md).
 - **IPv6 NAT.** The plugin translates IPv4 only.
 - **Routing instances.** The plugin stores a VRF name per interface, but no VPP
-  FIB table is created or bound. Policy-based routing is unverified. Both are
+  FIB table is created and no interface is bound to one, for routing instances
+  and for multi-WAN links alike. They therefore neither isolate nor steer
+  routing, and VPP refuses a route into such a table; the daemon reports the
+  refusal (see [routing.md](routing.md)). Policy-based routing sends a matching
+  packet to the FIB table with the configured table ID and drops it when that
+  table does not exist; it has not been run on VPP. All of these are
   Experimental.
 - **Deep inspection.** The plugin matches zones, addresses, protocol and ports.
   Application-level decisions come from an external IPS.
@@ -295,9 +303,9 @@ resulting interfaces and packets.
 | Function | VPP component | Limits |
 |---|---|---|
 | Host interfaces | `af_packet` | Created by `vpp-ifaces.sh` from `vpp-ifaces.conf` |
-| Bonds | `lacp` | Always created in LACP mode |
+| Bonds | `lacp` | Mode `active` or `passive` creates an LACP bond, `on` a static bond without LACP. Changing between `on` and an LACP mode recreates the bond and interrupts its traffic. See [network.md](network.md) |
 | VLAN sub-interfaces, bridge domains, routes | VPP core | See [network.md](network.md) |
-| IPsec | `ikev2`, one IPIP tunnel per profile | Lifetime and PFS settings are not applied; only the first proposal is used; remote access has no EAP and no address pool. See [ipsec.md](ipsec.md) |
+| IPsec | `ikev2`, one IPIP tunnel per profile | One proposal per policy and no PFS; `commit` refuses PFS, a second proposal and an IKE lifetime other than 28800 seconds. The ESP lifetime is applied, and only the initiating side starts a rekey. Remote access has no EAP and no address pool. See [ipsec.md](ipsec.md) |
 | WireGuard | `wireguard` | See [wireguard.md](wireguard.md) |
 | NAT64 | `nat64` | The `dns64` flag is displayed only. See [nat64.md](nat64.md) |
 | NPTv6 | `npt66` | — |
@@ -332,8 +340,8 @@ session listings as the plugin's.
 | CLI socket | `/run/arca-firewall/arcafw.sock` | Unix socket, mode 0660 |
 | Prometheus metrics, health | `127.0.0.1:9101` | `/metrics`, `/healthz` |
 | NETCONF over SSH | `127.0.0.1:830` | See [netconf.md](netconf.md) |
-| gNMI | `127.0.0.1:9339` | See [gnmi.md](gnmi.md) |
-| gRPC API | `127.0.0.1:9444` | The packaged unit has no setting for it |
+| gNMI | disabled | Set `ARCA_GNMI_ADDR`; see [gnmi.md](gnmi.md) |
+| gRPC API | disabled | Set `ARCA_GRPC_ADDR`; see [history-rbac.md](history-rbac.md) |
 | REST API | disabled | Set `ARCA_REST_ADDR`; see [rest-api.md](rest-api.md) |
 | Web UI | disabled | Set `ARCA_WEB_ADDR`; see [web-ui.md](web-ui.md) |
 | SNMP | `127.0.0.1:1161` when configured | SNMPv3 only, 13 OIDs, no traps |
@@ -351,9 +359,12 @@ inside its own plugin. When the plugin's lease runs out, all six
 forwarding nodes drop every packet, so a node that loses the witnesses stops
 forwarding without being told to. With HA disabled the fence is turned off.
 
-The active node sends its configuration and sessions to the standby over HTTP:
-a full session copy periodically, and changes in between as ordered batches
-that the standby applies through the Binary API. On takeover the standby brings
+The active node sends its configuration and sessions to the standby over
+HTTPS, authenticated with a shared token; plain HTTP is accepted only on
+loopback or with `ARCA_HA_INSECURE_PLAINTEXT=1`. It sends a full session copy
+periodically, and changes in between as ordered batches that the standby
+applies through the Binary API. Each configuration sync carries a sequence
+number, and the standby refuses a sync that is older than the one it holds. On takeover the standby brings
 up the interfaces and addresses listed in `vpp-ifaces.conf`. Roles, timers and
 failover procedures are in [ha.md](ha.md).
 

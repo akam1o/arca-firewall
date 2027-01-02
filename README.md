@@ -92,9 +92,10 @@ step, including how to verify the release signatures.
    ens20 host-ens20 198.51.100.1/24 2001:db8:2::1/64
    ```
 
-3. The packaged configuration permits SSH from a zone named `mgmt` bound to
-   `eth0`. If your management NIC has another name, edit
-   `/etc/arca-firewall/config.json` before the first start, and keep console
+3. Installation creates `/etc/arca-firewall/config.json`. It permits SSH from
+   a zone named `mgmt` and puts the interfaces that carry a default route in
+   that zone; the installation output names them, or warns when the host has
+   no default route. Check the file before the first start and keep console
    access: once the daemon runs, Linux drops inbound connections that no
    `to-zone local` policy permits. Then restart VPP so that it loads the plugin
    and enable the services; the package does not start them for you:
@@ -179,24 +180,30 @@ likely to affect a deployment are:
   measured virtual machines throughput did not increase with the number of VPP
   workers; see [performance](docs/performance.md).
 - IP fragments are not handled by the data plane.
-- NAT is IPv4 only. Behaviour when a source NAT port range is exhausted is not
-  part of the release gate.
+- NAT is IPv4 only. Source NAT always translates the source port, from
+  1024-65535 unless a port range is configured. Behaviour when a source NAT
+  port range is exhausted is not part of the release gate.
 - Session, rule, zone and NAT table sizes are compiled into the plugin
   (100,000 sessions, 4,096 rules, 64 zones, 256 NAT rules).
 - DHCP server, relay and client, DHCPv6 prefix delegation and router
   advertisements can be configured, but the daemon opens no socket for them.
 - QoS has no queues. `rate` drops packets above the rate instead of delaying
-  them, and priority and queue limit have no effect. A class that sets both
-  `police-rate` and `rate` drops all of its traffic. QoS is not applied to
-  bridged traffic.
-- Only the land, SYN-flood, UDP-flood and IP-sweep screens are enforced.
-- IPsec lifetime and PFS settings are not applied and only the first proposal
-  is used. IPsec and WireGuard have no traffic test in the release gate.
-- Routing instances do not create a VPP table. Bond interfaces are always LACP.
-- High availability is active/standby for two nodes and needs a witness. It is
-  verified with both nodes in one virtual machine.
+  them, and priority and queue limit have no effect. QoS is not applied to
+  bridged traffic. The token-bucket code changed after the last run on VPP and
+  has not been run on VPP since.
+- Screens enforce the land check and three rate limits for a whole zone (SYN
+  flood, UDP flood, IP sweep) without tracking sources; `commit` refuses every
+  other screen option.
+- IPsec uses one proposal per policy and has no PFS; `commit` refuses PFS, a
+  second proposal and an IKE lifetime other than 28800 seconds. IPsec and
+  WireGuard have no traffic test in the release gate.
+- Routing instances and multi-WAN links create no VPP routing table and bind
+  no interface to one, so they neither isolate nor steer routing.
+- High availability is active/standby for two nodes and needs a witness and a
+  shared token; traffic between the nodes and the witness needs TLS unless it
+  stays on loopback. It is verified with both nodes in one virtual machine.
 - `commit confirmed` expiry and `rollback rescue` are covered by unit tests
   only.
-- The management APIs other than the CLI are Experimental. The Web UI and REST
-  API are disabled by default; the metrics endpoint has no authentication and
-  listens on loopback by default.
+- The management APIs other than the CLI are Experimental. The Web UI, REST
+  API, gRPC and gNMI are disabled by default; the metrics endpoint has no
+  authentication and listens on loopback by default.

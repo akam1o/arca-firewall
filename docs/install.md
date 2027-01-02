@@ -110,10 +110,11 @@ Each release on
 | --- | --- |
 | `arca-firewall_<version>-1.debian12_amd64.deb` | Package for Debian 12 |
 | `arca-firewall_<version>-1.debian13_amd64.deb` | Package for Debian 13 |
-| `SHA256SUMS` | SHA-256 of the packages, reports and SBOMs |
+| `SHA256SUMS` | SHA-256 of the packages, reports, lab files and SBOMs |
 | `sbom.cdx.json`, `sbom-terraform-provider.cdx.json` | CycloneDX software bills of materials |
 | `validation-report.md`, `.json`, `.xml` | Result of the release gate for this build |
 | `lab-evidence.json` | Measurements from the traffic tests of the release gate |
+| `lab-logs.tar.gz` | Raw logs of those tests |
 | `license-review.md` | Licences of third-party dependencies |
 | `release-manifest.json` | List of the release files |
 | `<file>.sigstore.json` | Sigstore signature bundle, one per file above |
@@ -179,10 +180,17 @@ On Debian 13 use the `debian13` file. The package installs:
 | --- | --- |
 | `/usr/bin/arca-firewalld`, `/usr/bin/arcafwctl`, `/usr/bin/arcafw-witness` | Daemon, CLI, HA witness |
 | `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so` | VPP plugin |
-| `/etc/arca-firewall/config.json` | Committed configuration (kept on upgrade) |
 | `/etc/arca-firewall/vpp-ifaces.conf` | Data interface mapping (kept on upgrade) |
-| `/usr/share/doc/arca-firewall/` | Example environment files and configuration |
+| `/usr/share/arca-firewall/config.json` | Template of the first configuration |
+| `/usr/share/doc/arca-firewall/` | Example environment files and configuration, third-party notices, changelog |
 | `arca-firewalld.service`, `arca-firewall-vpp-ifaces.service`, `arcafw-witness.service` | systemd units |
+
+The installation creates `/etc/arca-firewall/config.json` from the template
+when the file does not exist, and puts the Linux interfaces that carry a
+default route in the zone `mgmt`. It prints the interfaces it used, or a
+warning when the host has no default route. An existing `config.json` is never
+replaced, on upgrade or on reinstallation. The installation sets
+`/etc/arca-firewall` to mode 0750 and `config.json` to mode 0600.
 
 Installing does not enable or start any service.
 
@@ -198,7 +206,8 @@ ens19 host-ens19 192.0.2.1/24 2001:db8:1::1/64
 ens20 host-ens20 198.51.100.1/24 2001:db8:2::1/64
 ```
 
-- The VPP interface name is `host-` followed by the Linux interface name.
+- The second field is the name of the interface in VPP. `host-` followed by
+  the Linux interface name is the convention used in this documentation.
 - The addresses are the firewall's addresses on that network. They are
   configured in VPP; do not configure an address on the same NIC in Linux.
 - Do not list the management NIC. It stays with Linux.
@@ -213,19 +222,30 @@ Options, placed between the interface names and the addresses:
 | `vlan <id>` | Create the sub-interface `<vpp-interface>.<id>` and put the addresses on it |
 | `bond <bond-interface>` | Make the interface a member of a bond |
 
-The service does not report errors: a line that VPP rejects is skipped
-silently. Check the result with `vppctl show interface address` after the
-first start.
+A bond has its own line, `bond <bond-interface> [mode active|passive]
+[options] <address/prefix> ...`. A bond in this file is an LACP bond; any
+other mode is refused. A static bond without LACP is configured through the
+CLI (`aggregated-ether-options lacp on`, see [network.md](network.md)). The
+number that ends the bond name is its VPP bond ID, so two bonds need names
+that end in different numbers.
+
+The service checks the whole file before it changes VPP; when a line is
+invalid, it applies nothing and fails. When VPP rejects a command, it reports
+the error, still applies the remaining lines and then fails. `systemctl status arca-firewall-vpp-ifaces` and
+`journalctl -u arca-firewall-vpp-ifaces` show the errors. Check the result
+with `vppctl show interface address` after the first start.
 
 ## Start the services
 
-Before the first start, check the management NIC. The packaged configuration
-has one zone, `mgmt`, bound to `eth0`, and one policy that permits SSH from
+Before the first start, check the management NIC. The configuration created
+at installation has one zone, `mgmt`, and one policy that permits SSH from
 that zone to the firewall. Once the daemon runs, Linux drops every inbound
 connection that no `to-zone local` policy permits.
 
-- If the management NIC is not called `eth0`, replace `eth0` under
-  `"interfaces"` in `/etc/arca-firewall/config.json` with its name. The daemon
+- Check that `"interfaces"` in `/etc/arca-firewall/config.json` maps your
+  management NIC to `mgmt`, for example `"interfaces": {"ens18": "mgmt"}`. If
+  the installation printed the warning about a missing default route, the map
+  is empty and you must add the NIC yourself. The daemon
   reads this file only on its very first start. From then on it keeps its
   state in `/var/lib/arca-firewall/state.json` and rewrites `config.json` on
   every commit, so later changes must be made through the CLI.
@@ -334,8 +354,8 @@ installation:
 | --- | --- | --- |
 | Prometheus metrics | `127.0.0.1:9101`, no authentication | unit file |
 | NETCONF over SSH | `127.0.0.1:830` | `/etc/arca-firewall/netconf.env` |
-| gNMI | `127.0.0.1:9339` | `ARCA_GNMI_ADDR` in an environment file |
-| gRPC | `127.0.0.1:9444` | unit file |
+| gNMI | disabled | `ARCA_GNMI_ADDR` in `/etc/arca-firewall/web.env` |
+| gRPC | disabled | `ARCA_GRPC_ADDR` in `/etc/arca-firewall/web.env` |
 | Web UI (HTTPS) | disabled | `/etc/arca-firewall/web.env` |
 | REST API (HTTPS) | disabled | `/etc/arca-firewall/web.env` |
 
@@ -347,8 +367,17 @@ To enable the Web UI and the REST API:
 2. Place a TLS certificate and key at `/etc/arca-firewall/web-tls.crt` and
    `/etc/arca-firewall/web-tls.key`.
 3. Create `/etc/arca-firewall/web_users` with mode `0600`. Each line is
-   `username:password` or `username:sha256:<hex>`.
+   `username:<bcrypt hash>`; `htpasswd -nBC 12 <username>` prints such a
+   line. Lines of the older forms `username:password` and
+   `username:sha256:<hex>` still work and log a warning at start.
 4. Restart the daemon: `sudo systemctl restart arca-firewalld`.
+
+gRPC and gNMI are enabled by setting `ARCA_GRPC_ADDR` and `ARCA_GNMI_ADDR` in
+the same file. Every request must carry an API token or the credentials of an
+external authentication server, configuration changes need RBAC to be
+enabled, and an address outside loopback needs a TLS certificate and key
+(`ARCA_GRPC_TLS_CERT`, `ARCA_GRPC_TLS_KEY`, `ARCA_GNMI_TLS_CERT`,
+`ARCA_GNMI_TLS_KEY`); without them the daemon does not start.
 
 To reach an interface from another host, bind it to the address of the
 management NIC instead of loopback and permit the port from the management
