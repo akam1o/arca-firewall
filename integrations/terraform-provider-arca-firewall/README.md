@@ -1,16 +1,35 @@
-# Terraform provider for arca-firewall (v0.24)
+# Terraform provider for arca-firewall
 
 This provider manages the complete firewall configuration through the
 idempotent arca-firewall REST API (`PUT /api/v1/config`).
 
-## Build
+## Build and install
+
+The provider is not published in the Terraform Registry and no provider binary
+is attached to releases. Build it from a checkout of the same version as the
+firewall and point Terraform at the directory that holds the binary:
 
 ```
 cd integrations/terraform-provider-arca-firewall
-go build -o terraform-provider-arca .
+mkdir -p "$HOME/.terraform.d/arca"
+go build -o "$HOME/.terraform.d/arca/terraform-provider-arca" .
 ```
 
-Install it into your Terraform plugin directory (or use a local dev override).
+`~/.terraformrc` (use the absolute path of that directory):
+
+```
+provider_installation {
+  dev_overrides {
+    "local/arca" = "/home/you/.terraform.d/arca"
+  }
+  direct {}
+}
+```
+
+Configurations then name the provider as `source = "local/arca"`, as in
+[examples/main.tf](examples/main.tf). With a development override Terraform
+uses the binary directly; `terraform init` is not needed for this provider and
+`plan`/`apply` print a warning that the override is in effect.
 
 ## Provider configuration
 

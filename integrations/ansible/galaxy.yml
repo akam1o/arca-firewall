@@ -1,6 +1,6 @@
 namespace: akam1o
 name: arca_firewall
-version: 0.24.0
+version: 0.50.0
 readme: README.md
 authors:
   - arca-firewall maintainers

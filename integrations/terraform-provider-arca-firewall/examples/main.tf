@@ -1,8 +1,9 @@
 terraform {
   required_providers {
+    # Built from this repository and installed with a development override;
+    # see ../README.md.
     arca = {
-      source  = "akam1o/arca-firewall"
-      version = "0.24.0"
+      source = "local/arca"
     }
   }
 }

@@ -1,4 +1,4 @@
-# Ansible modules for arca-firewall (v0.24)
+# Ansible modules for arca-firewall
 
 Ansible modules using the authenticated HTTPS REST API:
 
@@ -9,12 +9,23 @@ Ansible modules using the authenticated HTTPS REST API:
   applying. Invalid configuration fails without changing the running config.
 - `akam1o.arca_firewall.arca_firewall_info`: read status, configuration,
   sessions, policies, NAT rules, zone matrix, network, system or audit entries.
+  `include_secrets: true` returns passwords and keys in the task result; the
+  module refuses it unless the task also sets `no_log: true`.
+
+## Install
+
+The collection is not published on Ansible Galaxy and is not attached to
+releases. Copy it from a checkout of the same version as the firewall:
+
+```
+mkdir -p ~/.ansible/collections/ansible_collections/akam1o
+cp -R integrations/ansible ~/.ansible/collections/ansible_collections/akam1o/arca_firewall
+```
+
+Then use `akam1o.arca_firewall.arca_firewall_config` as in
+`playbooks/example.yml`.
 
 ## Usage
-
-Copy or install `integrations/ansible` as a collection (for example into
-`~/.ansible/collections/ansible_collections/akam1o/arca_firewall`), then use
-`akam1o.arca_firewall.arca_firewall_config` as in `playbooks/example.yml`.
 
 The REST API must be enabled on `arca-firewalld` with TLS, users and RBAC
 (`--rest-addr`, `--rest-tls-cert`, `--rest-tls-key`, `--rest-users`). Writes

@@ -24,6 +24,24 @@ grep -q 'mandatory check SKIP' "$TMP/validation-report.xml"
 grep -q 'NOT READY' "$TMP/validation-report.md"
 grep -q 'self-test-mandatory-skip' "$TMP/validation-report.md"
 echo "PASS: release-validation self-test blocks on skipped/failed mandatory checks"
+
+# Version check: the tag and the Ansible collection must match VERSION.
+V="$TMP/version"
+mkdir -p "$V/scripts" "$V/integrations/ansible"
+cp "$ROOT/scripts/check-version.sh" "$V/scripts/"
+echo 1.2.3 >"$V/VERSION"
+echo "version: 1.2.3" >"$V/integrations/ansible/galaxy.yml"
+[ "$(bash "$V/scripts/check-version.sh" v1.2.3)" = 1.2.3 ]
+if bash "$V/scripts/check-version.sh" v1.2.4 >"$V/out" 2>&1 || ! grep -q "expected tag 'v1.2.3'" "$V/out"; then
+  echo "FAIL: a tag that differs from VERSION was accepted" >&2
+  exit 1
+fi
+echo "version: 1.2.2" >"$V/integrations/ansible/galaxy.yml"
+if bash "$V/scripts/check-version.sh" >"$V/out" 2>&1 || ! grep -q "galaxy.yml has version '1.2.2'" "$V/out"; then
+  echo "FAIL: an Ansible collection version that differs from VERSION was accepted" >&2
+  exit 1
+fi
+echo "PASS: version check rejects a mismatched tag and collection version"
 python3 "$ROOT/scripts/test-validation-profiles.py"
 bash "$ROOT/scripts/test-vpp-ifaces.sh"
 bash "$ROOT/scripts/test-packaging.sh"

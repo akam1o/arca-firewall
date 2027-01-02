@@ -30,8 +30,8 @@ options:
   include_secrets:
     description:
       - Include full config secrets (requires RBAC admin).
-      - The secrets are returned in C(data). Set the C(no_log) keyword on the
-        task so Ansible does not print or log them.
+      - The secrets are part of the task result, so the module refuses this
+        option unless the task sets C(no_log=true).
     type: bool
     default: false
   validate_certs:
@@ -62,8 +62,8 @@ EXAMPLES = r'''
     password: "{{ vault_arca_password }}"
     section: config
     include_secrets: true
-  register: fw_config
   no_log: true
+  register: fw_config
 '''
 
 RETURN = r'''
@@ -93,6 +93,8 @@ def main():
         supports_check_mode=True,
     )
     section = module.params["section"]
+    if section == "config" and module.params["include_secrets"] and not module.no_log:
+        module.fail_json(msg="include_secrets puts passwords and keys in the task result; set no_log: true on this task")
     if section == "status":
         path = "/api/v1/status"
     elif section == "config":
