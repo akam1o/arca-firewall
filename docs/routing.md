@@ -1,31 +1,64 @@
-# FRR integration, BGP, OSPF, BFD, shared routing syntax and multi-WAN/PBR (v0.25, updated v0.34)
+# Routing: static routes, FRR (BGP, OSPF, BFD), routing instances, multi-WAN and policy-based routing
 
 English | [日本語](routing.ja.md)
 
-v0.25 integrates FRR (Free Range Routing) as the dynamic routing control plane.
-arca-firewall renders the FRR configuration for BGP, OSPF and BFD, reloads FRR
-on commit, reads learned routes from `vtysh`, and synchronizes them into the
-VPP FIB so zone policies apply to the interface/zone of the active route.
+This guide describes how routes reach the VPP FIB: static routes from the
+configuration, routes that FRR (Free Range Routing) learns through BGP and
+OSPF, the default routes of multi-WAN links, and policy-based routing in the
+firewall plugin. The support status of each feature is defined in the
+[feature matrix](feature-matrix.md):
 
-v0.28 adds the routing hierarchy shared with arca-router: static routes under
-`routing-options`, BGP groups/neighbors/networks, OSPF interfaces and BFD
-profiles under `protocols`, prefix lists and policy statements under
-`policy-options`, and VRFs under `routing-instances`. Static and dynamic routes
-install the next-hop IP and output interface (including multiple ECMP paths and
-VRF table IDs) in the VPP FIB. The v0.25 `set routing ...` syntax remains
-available as a compatibility alias. v0.34 adds multi-WAN links with ICMP health
-monitoring and policy-based routing (PBR).
+| Feature | Status |
+| --- | --- |
+| Static routes and ECMP | Experimental |
+| BGP, OSPF and BFD through FRR | Experimental |
+| Routing instances (VRF) | Experimental, not complete: an instance does not isolate routing |
+| Multi-WAN and policy-based routing | Experimental, not complete: the per-link routing tables are not created |
 
-## Shared routing hierarchy (v0.28)
+None of these features is part of the release gate.
+
+## Static routes
+
+```
+set routing-options static route 203.0.113.0/24 next-hop 192.0.2.2
+set routing-options static route 203.0.113.0/24 next-hop 192.0.2.3
+set routing-options static route 2001:db8:100::/64 next-hop 2001:db8:1::2
+```
+
+Syntax: `set routing-options static route <prefix> next-hop <ip>
+[distance <1-255>] [bfd]`.
+
+- Repeat the statement with another `next-hop` to add an equal-cost path.
+- The next hop has the address family of the prefix.
+- `delete routing-options static route <prefix>` removes the route. Add
+  `next-hop <ip>` to remove one path.
+- The daemon installs static routes in VPP itself, with or without FRR, as
+  `ip route add <prefix> via <next-hop> <interface>`, one command per path.
+- The daemon finds the interface of a next hop among the addresses configured
+  with `set interfaces <name> unit <n> family inet|inet6 address`. A route is
+  installed only when its first next hop lies in one of these subnets.
+  Otherwise the route is not installed, no error is reported, and `show route`
+  lists it with `-` as the interface. An address that exists only in
+  `/etc/arca-firewall/vpp-ifaces.conf` does not count. A later next hop
+  outside these subnets is sent to VPP without an interface.
+- `distance` is written into the FRR configuration and shown in the `METRIC`
+  column. It does not change the route in VPP. A route that FRR learned for
+  the same prefix replaces the static route, whatever the distance.
+- `bfd` is written into the FRR configuration only. The daemon keeps the
+  static route in VPP when the BFD session goes down.
+
+## Dynamic routing through FRR
+
+FRR is a separate package and is not installed with arca-firewall. The daemon
+writes the FRR configuration, reloads FRR at commit, reads the routes FRR has
+selected and installs them in VPP. It does not start or supervise the FRR
+daemons.
 
 ```
 set routing frr enabled true
 
 set routing-options autonomous-system 65001
 set routing-options router-id 192.0.2.1
-set routing-options static route 203.0.113.0/24 next-hop 192.0.2.2 distance 10
-set routing-options static route 203.0.113.0/24 next-hop 192.0.2.3
-set routing-options static route 2001:db8:100::/64 next-hop 2001:db8:1::2
 
 set protocols bgp group EBGP type external
 set protocols bgp group EBGP import IMPORT
@@ -33,7 +66,6 @@ set protocols bgp group EBGP export EXPORT
 set protocols bgp group EBGP neighbor 192.0.2.2 peer-as 65002 description uplink local-address 192.0.2.1 bfd
 set protocols bgp network 203.0.113.0/24 route-map EXPORT
 
-set protocols ospf router-id 192.0.2.1
 set protocols ospf area 0.0.0.0 interface eth1 passive metric 10 priority 5 bfd
 set protocols bfd profile arca receive-interval 200 transmit-interval 250 detect-multiplier 4
 
@@ -45,211 +77,45 @@ set policy-options policy-statement IMPORT term 20 from protocol bgp
 set policy-options policy-statement IMPORT term 20 then local-preference 200
 set policy-options policy-statement EXPORT term 10 from prefix-list PL
 set policy-options policy-statement EXPORT term 10 then accept
-
-set routing-instances BLUE instance-type vrf
-set routing-instances BLUE route-distinguisher 65001:100
-set routing-instances BLUE vrf-target target:65001:100
-set routing-instances BLUE vrf-import IMPORT
-set routing-instances BLUE vrf-export EXPORT
-set routing-instances BLUE interface eth2
 ```
 
-- `routing-options static route <prefix> next-hop <ip> [distance <n>] [bfd]`
-  accepts repeated `next-hop` clauses for ECMP; the first next hop is mirrored
-  in legacy output. Next-hop IPs are resolved to configured interfaces and
-  their VRF table IDs when installed in VPP.
-- `protocols bgp group <name>` supports `type internal|external`, `import` and
-  `export` policies, group `neighbor` and `network` entries; group policies are
-  applied to member neighbors.
-- `protocols ospf` supports `router-id`, `area <area> interface <iface>`
-  with `passive`, `metric`/`cost`, `priority` and `bfd`.
-- `protocols bfd profile <name>` supports `receive-interval`,
-  `transmit-interval` and `detect-multiplier` (aliases `min-rx`, `min-tx`,
-  `multiplier`).
-- `policy-options prefix-list <name> <prefix>...` and
-  `policy-statement <name> term <term> from ... then ...` define FRR prefix
-  lists and route maps. Supported `from` conditions: `prefix-list`, `protocol`,
-  `neighbor`, `validation-state`, `as-path`; actions: `accept`, `reject`,
-  `local-preference`, `community`.
-- `routing-instances <name>` defines a VRF with `instance-type vrf`,
-  `route-distinguisher`, `vrf-target [import|export]`, `vrf-import`,
-  `vrf-export`, `interface` and `table`. Interfaces bound to a VRF use its
-  table ID for VPP route installation; if `table` is omitted a free table ID is
-  allocated. See [Routing instance limitations](#routing-instance-limitations)
-  before relying on a VRF.
-- The same hierarchies work from the top level or after `edit`; scoped
-  `show`/`show | display set`, completion, `?` and unambiguous abbreviations
-  are generated from the shared schema.
-
-### Routing instance limitations
-
-A routing instance is accepted, stored and displayed, but it does not give a
-separate routing table in the data plane:
-
-- The daemon does not create the VPP FIB table (`ip table add <id>`,
-  `ip6 table add <id>`) and does not bind the instance's interfaces to it
-  (`set interface ip table <iface> <id>`). All interfaces stay in the default
-  FIB, so traffic entering a VRF interface is forwarded with the main table and
-  overlapping prefixes cannot be kept apart.
-- Routes resolved to a VRF interface are sent as `ip route add <prefix> table
-  <id> via ...`. VPP refuses them while the table does not exist (`ip route:
-  Nonexistent table id <id>`); see [Route sync errors](#route-sync-errors).
-- The generated FRR configuration contains only `vrf <name>` / `exit-vrf`.
-  `route-distinguisher`, `vrf-target`, `vrf-import` and `vrf-export` are not
-  rendered, and learned routes are read from FRR's default VRF only.
-- The VRF table ID is passed to the firewall plugin, which keeps sessions and
-  SNAT port allocation separate per VRF (see [network.md](network.md)).
-
-SRX difference: on Junos a `vrf` routing instance has its own forwarding
-table; here it only labels firewall state.
-## Multi-WAN and policy-based routing (v0.34)
-
-```
-set routing-options wan-link wan1 interface host-eth2 gateway 198.51.100.1 \
-    probe 192.0.2.254 interval 2 timeout 1 failure-threshold 3 success-threshold 2 \
-    priority 10 table 1001
-set routing-options wan-link wan2 interface host-eth3 gateway 203.0.113.1 \
-    probe 198.51.100.254 interval 2 timeout 1 failure-threshold 3 success-threshold 2 \
-    priority 20 table 1002
-set routing-options policy-based-route web \
-    from-zone trust source-address 192.0.2.0/24 destination-address 203.0.113.0/24 \
-    protocol tcp destination-port 443 then wan-link wan1
-```
-
-- `wan-link <name> interface <iface> gateway <ip>` defines a WAN uplink. The
-  interface must already be assigned to a zone and must not be in a VRF.
-  `gateway` (alias `next-hop`) is the default gateway installed in the link's
-  VPP table.
-- `probe <ip>` enables ICMP health probing (same address family as the
-  gateway). `interval` defaults to 5 seconds, `timeout` to 2 seconds,
-  `failure-threshold` to 3 and `success-threshold` to 2. A link becomes healthy
-  on its first successful probe, goes down after consecutive failures reach
-  `failure-threshold`, and recovers after consecutive successes reach
-  `success-threshold`. `priority` defaults to 100 (lower is preferred).
-- `table <id>` sets the VPP FIB table for the WAN (1..65535, unique across WAN
-  links and VRFs). If omitted, a free table starting at 1000 is allocated.
-  `disabled` keeps the configuration but excludes the link from probes,
-  effective PBR rules and default-route selection.
-- `policy-based-route <name>` matches optional `from-zone`, `source-address`
-  and `destination-address` (literal IP/CIDR, named address, address set or
-  address book; address family must match the referenced WAN), `protocol`
-  (`tcp`, `udp`, `icmp`, `icmpv6`, `any`) and `destination-port`, then selects
-  `wan-link <name>`. Rules are evaluated in configuration order by the VPP
-  plugin before route lookup. If the preferred WAN is unhealthy, the next
-  healthy enabled WAN of the same address family is selected by priority; if
-  none is healthy, that PBR rule is omitted and main-table routing (if any
-  healthy WAN exists) applies.
-- The daemon runs WAN probes in the monitor loop (and after commit/startup).
-  The default prober executes `ping -n -c 1 -W <timeout> -I <linux-if> <probe>`
-  (`-6` for IPv6), mapping `host-<iface>` or `host-interface` to the Linux
-  interface. Tests can inject a prober; install `iputils-ping` in production.
-- Effective PBR rules are rendered as `PBR <from-zone|any> <src-csv>
-  <dst-csv> <proto> <port> <table>` and reloaded into the VPP plugin when link
-  health or configuration changes. The plugin sets the packet's VPP FIB table
-  before route lookup and stores the selected table in the session
-  (`pbr_table`).
-- For each address family, the daemon installs a default route in every enabled
-  WAN table and a main-table default route via the highest-priority healthy
-  WAN. `show security wan` shows link health, effective PBR rules and errors;
-  Prometheus exports `arca_firewall_wan_link_healthy{link}`,
-  `arca_firewall_wan_probes_total{link,result}` and
-  `arca_firewall_policy_routes`.
-- The daemon does not create the per-WAN VPP FIB tables (`ip table add <id>`,
-  `ip6 table add <id>`). While a WAN table does not exist, VPP refuses its
-  default route, the refusal is reported as described under
-  [Route sync errors](#route-sync-errors), and traffic that a PBR rule or a
-  pinned session sends to that table has no route there. The main-table
-  default route via the highest-priority healthy WAN is installed
-  independently, so failover of traffic that no PBR rule matches does not
-  depend on the WAN tables.
-
-### Failover, established sessions, return paths and SNAT
-
-- **New flows** follow the current healthy WAN selection and PBR rules. When
-  the preferred WAN fails (or recovers), the daemon updates effective PBR
-  rules and the main-table default route; new sessions use the new WAN table.
-- **Established sessions** remain pinned to the WAN table stored in the
-  session at creation (`pbr_table`) until timeout or TCP close/reset. They are
-  not migrated by failover; packets for a pinned session continue to use its
-  original WAN table (and therefore drop if that WAN is down) while new flows
-  use the healthy WAN. The per-WAN table default routes are retained while the
-  link is enabled so the pinned path still has a route. Session sync carries
-  `pbr_table` as an optional 16th token; older 13/15-token snapshots remain
-  accepted with table 0.
-- **Return paths** rely on the existing reverse-session lookup: replies arriving
-  on the WAN interface match the session's reverse key (interface VRF 0),
-  reverse NAT is applied, and the packet is routed to the internal network in
-  the main table/VRF. Pinning the forward path prevents a reply arriving on the
-  old WAN from being sent out a different WAN. If WAN interfaces are placed in
-  different zones, return traffic and policy must permit each WAN's zone.
-- **SNAT** is applied by the normal zone-pair policy and remains attached to
-  the session; translated source address/port and `nat_port_claimed` are not
-  changed on failover. Port allocation is unique per protocol/source IP/source
-  VRF across WANs, so an existing SNAT mapping cannot collide with a new flow
-  selected onto another WAN. When WANs share one zone (for example `untrust`),
-  a single SNAT rule covers both; when they use separate zones, configure SNAT
-  rules for each egress zone.
-- Bridge-domain transparent traffic does not use PBR; it remains L2-filtered as
-  described in [network.md](network.md).
-
-## Legacy routing configuration (v0.25)
-
-```
-arca-fw# set routing frr enabled true
-arca-fw# set routing frr config-file /etc/frr/frr.conf
-arca-fw# set routing frr reload-command /usr/lib/frr/frr-reload.py
-arca-fw# set routing frr sync-routes true
-
-arca-fw# set routing bfd enabled true
-arca-fw# set routing bfd timers 300 300 3
-
-arca-fw# set routing bgp local-as 65001
-arca-fw# set routing bgp router-id 192.0.2.1
-arca-fw# set routing bgp neighbor 203.0.113.2 remote-as 65002 \
-    description uplink password <password> update-source eth2 bfd \
-    route-map-in RM-IN route-map-out RM-OUT
-arca-fw# set routing bgp network 10.10.1.0/24 route-map RM-NET
-
-arca-fw# set routing ospf router-id 192.0.2.1
-arca-fw# set routing ospf interface eth2 area 0.0.0.0 bfd cost 10
-arca-fw# commit check
-arca-fw# commit
-```
-
-Commands:
-
-| Command | Meaning |
+| Statement | Meaning |
 | --- | --- |
-| `set routing frr enabled <true\|false>` | Enable/disable daemon-managed FRR config and route sync |
-| `set routing frr config-file <path>` | FRR config file written by the daemon (default `/etc/frr/frr.conf`); must be a file directly in `/etc/frr` |
-| `set routing frr reload-command <path>` | Reload script run as `<path> --reload <config-file>` (default `/usr/lib/frr/frr-reload.py`); must be a root-owned executable that only root can replace |
-| `set routing frr sync-routes <true\|false>` | Synchronize learned BGP/OSPF/ISIS routes into the VPP FIB (default true) |
-| `set routing bgp local-as <asn>` | Local BGP AS number |
-| `set routing bgp router-id <ipv4>` | BGP router ID |
-| `set routing bgp neighbor <ip> remote-as <asn> [description <text>] [password <pw>] [update-source <iface>] [bfd] [route-map-in <name>] [route-map-out <name>]` | BGP neighbor |
-| `set routing bgp network <cidr> [route-map <name>]` | Network advertised by BGP |
-| `set routing ospf router-id <ipv4>` | OSPF router ID |
-| `set routing ospf interface <iface> area <area> [passive] [bfd] [cost <n>]` | OSPF interface (must be zone-assigned) |
-| `set routing bfd enabled <true\|false>` | Enable BFD profile |
-| `set routing bfd timers <min-rx> <min-tx> <multiplier>` | BFD timers in ms and detect multiplier (also `min-rx`, `min-tx`, `multiplier`) |
-| `delete routing [frr [enabled]\|bgp [neighbor <ip>\|network <cidr>]\|ospf [interface <iface>]\|bfd]` | Remove routing configuration |
-| `set routing-options ...` | Shared routing-options (`autonomous-system`, `router-id`, `static route`) |
-| `set protocols bgp\|ospf\|bfd ...` | Shared protocol hierarchy (BGP groups/neighbors/networks, OSPF areas/interfaces, BFD profiles) |
-| `set policy-options prefix-list\|policy-statement ...` | Shared routing policy hierarchy |
-| `set routing-instances <name> ...` | VRF instance and interface binding |
-| `delete routing-options\|protocols\|policy-options\|routing-instances ...` | Remove shared routing entries |
+| `set routing frr enabled <true\|false>` | Write the FRR configuration, reload FRR and read routes from it. Default `false` |
+| `set routing-options autonomous-system <asn>` | Local AS number, 1-4294967295 |
+| `set routing-options router-id <ipv4>` | Router ID of BGP and OSPF. `set protocols bgp router-id` and `set protocols ospf router-id` set one protocol only |
+| `set protocols bgp group <name> type <internal\|external>` | Stored and displayed. FRR derives the session type from the AS numbers |
+| `set protocols bgp group <name> import <policy>` | Policy statement applied to routes received from the neighbours of the group |
+| `set protocols bgp group <name> export <policy>` | Policy statement applied to routes sent to the neighbours of the group |
+| `set protocols bgp group <name> neighbor <ip> peer-as <asn> [description <text>] [local-address <ip>] [bfd]` | BGP neighbour. `local-address` becomes `update-source` in FRR |
+| `set protocols bgp network <prefix> [route-map <name>]` | Prefix that BGP advertises. `set protocols bgp group <name> network` is the same statement; the network is not tied to the group |
+| `set protocols ospf area <area> interface <iface> [passive] [metric <0-65535>] [priority <0-255>] [bfd]` | OSPFv2 interface. The interface has to be assigned to a zone. `cost` is an alias of `metric` |
+| `set protocols bfd profile <name> [receive-interval <ms>] [transmit-interval <ms>] [detect-multiplier <n>]` | BFD timers, 10-60000 ms, multiplier 2-255. Defaults 300, 300 and 3 |
+| `set policy-options prefix-list <name> <prefix>...` | Prefix list. IPv4 and IPv6 prefixes can be mixed |
+| `set policy-options policy-statement <name> term <term> from <condition> <value>` | Match condition: `prefix-list`, `protocol`, `neighbor`, `validation-state <valid\|invalid\|unknown>`, `as-path` |
+| `set policy-options policy-statement <name> term <term> then <action>` | Action: `accept`, `reject`, `local-preference <n>`, `community <value>` |
 
-Validation checks absolute FRR/reload paths, AS numbers, IPv4 router IDs,
-neighbor addresses/duplicates, BGP prefixes, OSPF interfaces assigned to zones,
-OSPF areas/costs, BFD timers/multiplier, and that BFD-using neighbors/OSPF
-interfaces have `routing bfd enabled true`. BGP passwords are masked in
-`show configuration` (and redacted in audit logs/Web views).
+- A group policy replaces the inbound or outbound route map of every
+  neighbour in the group. A policy statement that a group references has to
+  exist.
+- There is one set of BFD timers. The profile name is accepted and discarded,
+  and FRR always receives the profile `arca`. `bfd` on a neighbour or on an
+  OSPF interface turns BFD on with the default timers when no profile is
+  configured.
+- `set protocols ospf3` is accepted as another spelling of `set protocols
+  ospf`. Both configure OSPFv2. The daemon does not generate OSPFv3 or IS-IS
+  configuration.
+- `from as-path <name>` is written as `match as-path <name>`. The daemon
+  does not generate the AS-path access list that the name refers to.
+- The MD5 password of a BGP neighbour exists only in the
+  [short form](#short-forms). `show configuration` does not display it.
+- The same statements work from the top level and after `edit`. Completion,
+  `?` and `show | display set` use the same hierarchy.
 
-## FRR configuration rendering and reload
+### The FRR configuration file
 
-On commit (or rollback/restore) the daemon writes the generated FRR config
-atomically (mode 0600) and runs the reload command only when the file content
-changes:
+At each commit, rollback and restore, the daemon renders the whole FRR
+configuration from the active configuration:
 
 ```
 frr defaults traditional
@@ -280,190 +146,367 @@ interface eth2
 !
 ```
 
-If writing or reloading FRR fails, the commit fails and the previous
-configuration (including the previous FRR config) is restored by the same
-fail-safe apply path. When FRR is disabled, the daemon writes a minimal FRR
-config and reloads it to withdraw managed routing configuration; route sync
-stops and previously managed routes are removed from the VPP FIB.
+- The file replaces everything in `config-file`. Statements added to FRR by
+  hand are lost at the next reload.
+- When the content differs from the file on disk, the daemon writes the file
+  through a temporary file in the same directory, with mode 0600, and runs
+  `<reload-command> --reload <config-file>`. An unchanged file is not written
+  and FRR is not reloaded.
+- A failed write or reload fails the commit, and the daemon restores the
+  previous configuration, including the previous FRR file.
+- Static routes are written as `ip route` and `ipv6 route` lines, prefix
+  lists as `ip prefix-list` and `ipv6 prefix-list`, and policy statements as
+  route maps. A term becomes a `deny` entry only with `then reject`.
+  `validation-state unknown` becomes `match rpki notfound`.
+- BGP neighbours and networks are written directly under `router bgp`,
+  without `address-family` blocks. Redistribution is not generated.
+- A routing instance is written as `vrf <name>` and `exit-vrf` only.
+- Interface names are written unchanged. FRR has to know the interface under
+  the name used in the firewall configuration.
+- `set routing frr enabled false` writes a file with the four header lines
+  only and reloads FRR once. The routes learned from FRR are then removed
+  from VPP. Static routes stay.
 
-The daemon writes the FRR config and runs the reload command as root, so a
-commit that enables FRR checks both paths:
+The daemon writes the file and runs the reload command as root. A commit
+that enables FRR therefore checks both paths:
 
-- `config-file` must be an absolute path without whitespace, `.`/`..` or
-  repeated slashes, naming a file directly in `/etc/frr`. An existing entry at
-  that path must be a regular file, not a symbolic link or a directory. The
-  file is written to a temporary name in the same directory and renamed into
-  place.
-- `reload-command` must be an absolute path to a regular executable file that
-  is owned by root and not writable by group or others. Every directory
-  leading to it must be root-owned and not writable by group or others (a
-  sticky directory is accepted). A symbolic link is refused; configure the file
-  it points to. `show system capabilities` lists the reason in the `FRR` row.
+- `config-file` is an absolute path without whitespace, `.`, `..` or repeated
+  slashes, and names a file directly in `/etc/frr`. An existing entry at that
+  path has to be a regular file: a symbolic link or a directory is refused.
+- `reload-command` is an absolute path to an existing, regular, executable
+  file that root owns and that group and others cannot write. Every directory
+  on the way to it has to be owned by root and not writable by group or
+  others, unless it has the sticky bit. A symbolic link is refused: configure
+  the file it points to.
+- `vtysh -c 'show daemons'` has to answer and list `zebra`, `staticd` when
+  static routes are configured, `bgpd` when BGP is configured, `ospfd` when
+  OSPF is configured, and `bfdd` when BFD is used.
 
-A stored configuration that already names another `config-file` still loads;
-the daemon logs the problem at startup and the next commit is refused until
-the path is corrected.
+`show system capabilities` prints the result in the `FRR` row. A commit that
+enables FRR is refused while the row is unavailable. A stored configuration
+with another `config-file` still loads; the daemon logs the problem at
+startup and refuses the next commit until the path is corrected.
 
-FRR is not bundled (`Suggests: frr` in the Debian package). Install FRR and
-make sure the configured reload script exists and meets the rules above.
-The generated config uses FRR interface names matching the firewall
-`interfaces` map (for VPP integration, use the interface names visible to FRR,
-for example through FRR's VPP plugin or Linux/VPP mapping).
+[Configuration drift](configuration-drift.md) describes how the daemon
+compares the file and the running FRR configuration with the active
+configuration.
 
-## Route learning, withdrawal and zone policy
+## Routing instances
 
-The daemon monitor loop calls `Engine.PollRouting` every second (when FRR is
-enabled; static routes are also synchronized when FRR is disabled):
+```
+set routing-instances BLUE instance-type vrf
+set routing-instances BLUE route-distinguisher 65001:100
+set routing-instances BLUE vrf-target target:65001:100
+set routing-instances BLUE vrf-import IMPORT
+set routing-instances BLUE vrf-export EXPORT
+set routing-instances BLUE interface eth2
+```
 
-1. Runs `vtysh -c "show ip route json"` and `vtysh -c "show ipv6 route json"`.
-2. Parses selected dynamic routes (`bgp`, `ospf`, `ospf6`, `isis`) including all
-   active ECMP next hops. Connected, kernel and static routes from FRR are
-   ignored because static routes are taken from `routing-options`.
-3. Merges configured static routes (each with all configured next hops),
-   resolves each next hop to an output interface and VRF table ID using
-   `interfaces` and `routing-instances`, and maps the interface to its firewall
-   zone.
-4. Compares with the in-memory route table and logs/counts learned, changed and
-   withdrawn routes (`routing learned|changed|withdrawn ...`).
-5. Synchronizes the complete managed route set to the VPP FIB via
-   `vppctl ip route del/add <prefix> [table <id>] via <next-hop> <interface>
-   [weight <n>] [preference <n>]`. Only paths previously managed by
-   arca-firewall are removed on withdrawal; IPsec routes are untouched.
+| Statement | Meaning |
+| --- | --- |
+| `instance-type vrf` | The only instance type |
+| `table <id>` | Table ID, 1-65535. Without it the instance takes the lowest free ID |
+| `interface <iface>` | Puts the interface into the instance |
+| `route-distinguisher <rd>` | Stored and displayed only |
+| `vrf-target [import\|export] <target>` | Stored and displayed only |
+| `vrf-import <policy>`, `vrf-export <policy>` | Stored and displayed only. The policy statement has to exist |
+
+[Interfaces](network.md#vrfs) describes what the table ID does in the
+firewall plugin and the short forms `set vrf` and `set interfaces <iface>
+vrf`.
+
+### Routing instance limitations
+
+A routing instance is accepted, stored and displayed, but it has no routing
+table of its own in the data plane:
+
+- The daemon does not create the VPP FIB table (`ip table add <id>`,
+  `ip6 table add <id>`) and does not bind the interfaces of the instance to
+  it (`set interface ip table <iface> <id>`). Every interface stays in the
+  default FIB. Traffic that arrives on a VRF interface is forwarded with the
+  main table, and overlapping prefixes are not kept apart.
+- A route that resolves to a VRF interface is sent to VPP as `ip route add
+  <prefix> table <id> via ...`. VPP refuses it while the table does not exist
+  (`ip route: Nonexistent table id <id>`). See
+  [Route sync errors](#route-sync-errors).
+- `route-distinguisher`, `vrf-target`, `vrf-import` and `vrf-export` are not
+  written into the FRR configuration. Learned routes are read from the
+  default VRF of FRR only.
+- The table ID is passed to the firewall plugin, which keeps sessions and
+  source NAT port allocation separate per VRF.
+
+## Multi-WAN and policy-based routing
+
+A WAN link is an uplink with a gateway and an optional health probe. The
+daemon keeps a default route through the best healthy link. A policy-based
+route sends matching new flows to the routing table of one link.
+
+```
+set routing-options wan-link wan1 interface host-eth2 gateway 198.51.100.1 probe 192.0.2.254 interval 2 timeout 1 failure-threshold 3 success-threshold 2 priority 10 table 1001
+set routing-options wan-link wan2 interface host-eth3 gateway 203.0.113.1 probe 198.51.100.254 interval 2 timeout 1 failure-threshold 3 success-threshold 2 priority 20 table 1002
+set routing-options policy-based-route web from-zone trust source-address 192.0.2.0/24 destination-address 203.0.113.0/24 protocol tcp destination-port 443 then wan-link wan1
+```
+
+Options of `set routing-options wan-link <name>`:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `interface <iface>` | required | Uplink interface. It has to be assigned to a zone and must not be in a VRF |
+| `gateway <ip>` | required | Next hop of the default route. `next-hop` is an alias |
+| `probe <ip>` | none | Address to ping, in the address family of the gateway. A link without `probe` always counts as up |
+| `interval <1-3600>` | 5 | Seconds between probes |
+| `timeout <1-60>` | 2 | Seconds to wait for a reply |
+| `failure-threshold <1-100>` | 3 | Consecutive failures that take the link down |
+| `success-threshold <1-100>` | 2 | Consecutive successes that bring the link up again |
+| `priority <1-65535>` | 100 | Lower is preferred. Links with the same priority are ordered by name |
+| `table <1-65535>` | lowest free ID from 1000 | Routing table of the link, unique among WAN links and VRFs |
+| `disabled` | enabled | Keeps the link in the configuration without probing or using it |
+
+Options of `set routing-options policy-based-route <name>`:
+
+| Option | Meaning |
+| --- | --- |
+| `from-zone <zone>` | Source zone. Without it the rule matches every zone |
+| `source-address <address>`, `destination-address <address>` | IP address, CIDR, named address, address set or address book. The address family has to be that of the WAN link |
+| `protocol <tcp\|udp\|icmp\|icmpv6\|esp\|any>` | Protocol. Default `any` |
+| `destination-port <1-65535>` | Destination port. Required with `tcp` and `udp`, not accepted with other protocols |
+| `then wan-link <name>` | Required. The preferred WAN link |
+| `disabled` | Keeps the rule in the configuration without using it |
+
+`delete routing-options wan-link <name>` and `delete routing-options
+policy-based-route <name>` remove an entry.
+
+Health checks:
+
+- The daemon runs `ping -n -c 1 -W <timeout> -I <linux-interface> <probe>`
+  once per `interval`, with `-6` for IPv6. Install `iputils-ping`. The Linux
+  interface is `eth2` for the VPP interface `host-eth2`.
+- A link counts as up until its first probe has finished. A failed first
+  probe takes it down at once. After that the thresholds apply.
+
+Routes:
+
+- For each address family the daemon installs a default route in the main
+  table through the up link with the lowest `priority` value. When that link
+  goes down, the route moves to the next up link.
+- A static or learned default route takes the place of this main-table route.
+- The daemon also sends a default route for the table of every enabled link,
+  whether the link is up or down.
+
+Policy-based routes:
+
+- The plugin evaluates the rules in configuration order before the route
+  lookup and uses the first match. It holds up to 256 rules.
+- When the preferred link is down, the rule uses the up link of the same
+  address family with the lowest `priority` value. When no link is up, the
+  rule is left out and the main table decides.
+- The plugin stores the table in the session. Later packets of the session
+  in the forward direction keep using it until the session ends, also after a
+  failover. A session pinned to a link that is down loses its packets; new
+  flows use the link that is up.
+- Reply packets match the session in the reverse direction and are routed
+  with the main table after NAT is reversed.
+- Source NAT follows the zone policy and does not change at a failover. One
+  rule covers all WAN links that share a zone. Links in different zones need
+  one rule per zone.
+- HA session synchronisation carries the table only when both nodes run 0.34
+  or later.
+- Bridged traffic is not policy-routed.
+
+**The per-link tables are not created.** The daemon does not create the VPP
+FIB table of a WAN link (`ip table add <id>`, `ip6 table add <id>`). Unless
+the table was created outside the daemon:
+
+- VPP refuses the default route of that table, and the refusal is reported as
+  described in [Route sync errors](#route-sync-errors).
+- The plugin drops every packet that a policy-based route or a pinned session
+  sends to that table.
+
+The main-table default route does not depend on these tables, so failover of
+traffic that matches no policy-based route works without them.
+
+## Short forms
+
+The following statements are aliases. They produce the same configuration as
+the hierarchy above.
+
+| Short form | Meaning |
+| --- | --- |
+| `set routing frr config-file <path>` | FRR configuration file. Default `/etc/frr/frr.conf` |
+| `set routing frr reload-command <path>` | Reload program. Default `/usr/lib/frr/frr-reload.py` |
+| `set routing frr sync-routes <true\|false>` | `false` stops the daemon from changing routes in VPP. Default `true` |
+| `set routing bgp local-as <asn>` | `set routing-options autonomous-system` |
+| `set routing bgp router-id <ipv4>` | `set protocols bgp router-id` |
+| `set routing bgp neighbor <ip> remote-as <asn> [description <text>] [password <password>] [update-source <iface>] [bfd] [route-map-in <name>] [route-map-out <name>]` | BGP neighbour outside a group |
+| `set routing bgp network <prefix> [route-map <name>]` | `set protocols bgp network` |
+| `set routing ospf router-id <ipv4>` | `set protocols ospf router-id` |
+| `set routing ospf interface <iface> area <area> [passive] [bfd] [cost <n>]` | `set protocols ospf area <area> interface <iface>` |
+| `set routing bfd enabled <true\|false>` | Turns BFD on or off |
+| `set routing bfd timers <min-rx> <min-tx> <multiplier>` | `set protocols bfd profile`. `min-rx`, `min-tx` and `multiplier` can also be set one at a time |
+| `delete routing [frr [enabled]\|bgp [neighbor <ip>\|network <cidr>]\|ospf [interface <iface>]\|bfd]` | Removes the routing configuration or a part of it |
+
+- `sync-routes false` also stops the installation of static routes and WAN
+  default routes, not only of learned routes.
+- `bfd` in `set routing bgp neighbor` and `set routing ospf interface` needs
+  `set routing bfd enabled true`.
+- `route-map-in`, `route-map-out` and `route-map` take the name of a policy
+  statement. The name is not checked.
+
+## How routes reach VPP
+
+Once per second the daemon:
+
+1. Reads the static routes from the active configuration.
+2. With FRR enabled, runs `vtysh -c "show ip route json"` and `vtysh -c
+   "show ipv6 route json"`. It keeps the selected route of each prefix when
+   the protocol is `bgp`, `ospf`, `ospf6` or `isis`, with every active next
+   hop. Connected, kernel and static routes of FRR are ignored.
+3. Merges the routes. A learned route replaces a static route with the same
+   prefix. The WAN default routes are added.
+4. Looks up the zone and the VRF table of each path from its interface.
+5. Compares the result with the routes it holds, logs each change as
+   `routing learned`, `routing changed` or `routing withdrawn`, and counts it.
+6. When something changed, runs `vppctl ip route del` and `vppctl ip route
+   add <prefix> [table <id>] via <next-hop> <interface> [weight <n>]
+   [preference <n>]` for each path. It removes only paths that it installed
+   itself. Routes of IPsec tunnels are not touched.
+
+- The daemon passes the interface name that FRR reports to VPP unchanged and
+  uses it to look up the zone. A learned route is installed only when FRR
+  reports the interface under its VPP name. No mapping between Linux and VPP
+  interface names is applied.
+- When `vtysh` fails, the error is reported and nothing is synchronised in
+  that poll, static and WAN routes included.
+- After a route moves to another interface, the zone of the new interface
+  decides which policy applies. A prefix that moves from an `untrust`
+  interface to a `backup` interface is then matched by `trust` to `backup`
+  policies.
+- The route table and the change counter are held in memory. After a daemon
+  restart the routes are read again. They are not synchronised between HA
+  nodes: each node runs its own FRR.
+- The next hop has to be reachable through the interface (ARP or neighbour
+  discovery in VPP).
+- One `vppctl` process is started per path. The time to synchronise a large
+  table grows with the number of paths.
 
 ### Route sync errors
 
 `vppctl` exits successfully even when VPP refuses a command, so the daemon
-reads VPP's answer for every route it adds. A refused path is not recorded as
-installed, the remaining paths are still synchronized, and the refusals are
-reported together:
+reads the reply of VPP for every path it adds. A refused path is not recorded
+as installed, the remaining paths are still synchronised, and the refusals
+are reported together:
 
 ```
 Routing error: sync route 10.20.0.0/16 table 10 via 192.0.2.2 host-eth2: ip route: Nonexistent table id 10
 ```
 
-- `show security routing` prints the error and `arca_firewall_routing_healthy`
-  is 0 for as long as a path is refused, not only during the poll that sent the
-  command. The daemon log records the error once when it appears or changes.
-- At most five refusals are listed, followed by `and <n> more`.
-- When VPP answers that a table does not exist, the other paths of that table
-  are not sent in the same synchronization.
-- Refused paths are sent again at the next synchronization that follows a
-  route or configuration change, and the error clears when they are accepted.
-  The daemon does not retry on every poll.
+- While a path is refused, `show security routing` and `show system status`
+  keep showing the error, not only during the poll that sent the command, and
+  `arca_firewall_routing_healthy` is 0. The daemon log records the error once,
+  when it appears or changes.
+- Up to five refusals are listed, followed by `and <n> more`.
+- When VPP reports that a table does not exist, the other paths into that
+  table are not sent in the same synchronisation.
+- A refused path is sent again at the next synchronisation, which happens
+  after a route or the configuration changes. When VPP accepts it, the error
+  clears. The daemon does not retry on every poll.
 
-The usual cause is a route into a VRF or WAN table that does not exist in VPP
-(see [Routing instance limitations](#routing-instance-limitations)).
+The usual cause is a route into the table of a VRF or a WAN link that does
+not exist in VPP. See
+[Routing instance limitations](#routing-instance-limitations).
 
-Because the VPP route points to the interface of the active route, VPP's
-interface zone and the normal zone-pair policy decide forwarding after a route
-change. For example, if a prefix moves from an `untrust` interface to a
-`backup` interface, the `trust -> backup` policy applies instead of
-`trust -> untrust`. Convergence after failure is verified by route withdrawal
-or next-hop/interface change in FRR output updating the VPP route and zone
-mapping.
+## Show commands
 
-## Status and metrics
+| Command | Output |
+| --- | --- |
+| `show security routing` | FRR state, file and reload command, BGP, OSPF and BFD settings, number of routes and changes, the routing error, one line per route, then the output of `show security wan` |
+| `show route [terse\|<prefix>]` | One line per path: prefix, protocol, next hop, interface, zone, table and metric. `<prefix>` has to match exactly |
+| `show bgp summary` | Local AS, router ID and the configured neighbours with remote AS and group |
+| `show security wan` | Links with interface, gateway, table, priority, state (`up`, `down`, `disabled`), probe and failure counts and the last error; the policy-based routes in effect; the WAN error |
+| `show system status` | `Routing: enabled\|disabled (routes=N changes=M)` and the routing error |
+| `show system capabilities` | The `FRR` row with the reason when FRR cannot be used |
+| `show configuration \| display set` | The routing configuration as `set` statements |
 
-- `arcafwctl show security routing` shows FRR/BGP/OSPF/BFD configuration, route
-  sync state, last routing error, learned route count/change count and a route
-  table with prefix, protocol, next-hop, interface, zone and metric.
-- `arcafwctl show route [terse|<prefix>]` lists dynamic and static routes with
-  prefix, protocol, next-hop, interface, zone, VRF table and metric (one row per
-  ECMP path); `arcafwctl show bgp summary` lists configured BGP neighbors with
-  remote AS, group and state.
-- `arcafwctl show system status` includes `Routing: enabled|disabled
-  (routes=N changes=M)` and routing errors when configured.
-- Prometheus metrics:
-  - `arca_firewall_routing_enabled`
-  - `arca_firewall_routing_healthy`
-  - `arca_firewall_routes{protocol="bgp|ospf|ospf6|isis"}`
-  - `arca_firewall_route_changes_total`
-- `show configuration | display set` and NETCONF XML round-trip the routing
-  configuration.
+- `show bgp summary` prints `configured` in the `STATE` column for every
+  neighbour. It does not read the session state. Use `vtysh -c "show bgp
+  summary"` for that.
+- `Routing: enabled` and `Routing: disabled` report whether FRR is enabled,
+  not whether routes are installed.
+- NETCONF carries the routing configuration in both directions.
 
-## Verification (v0.28 additions)
+Prometheus metrics:
 
-- Config tests cover shared `routing-options`, `protocols`, `policy-options`
-  and `routing-instances` parsing, static ECMP, BGP groups/neighbors,
-  OSPF priority/BFD, BFD profiles, prefix-list/policy-statement rendering,
-  validation failures, scoped show/display set, delete operations and
-  RenderSet round-trip.
-- FRR rendering tests cover static IPv4/IPv6 routes, VRF declarations, BGP
-  groups and route maps, prefix lists, policy route maps and OSPF priority/BFD.
-- Dataplane tests cover next-hop IP + interface + VRF table + weight ECMP
-  installation, per-path updates/withdrawals.
-- Daemon tests cover static route resolution/sync, `show route`,
-  `show bgp summary` and zone mapping; CLI tests cover completion and context
-  validation; NETCONF tests cover XML round-trip.
+| Metric | Meaning |
+| --- | --- |
+| `arca_firewall_routing_enabled` | 1 when FRR is enabled |
+| `arca_firewall_routing_healthy` | 1 when FRR is enabled and there is no routing error |
+| `arca_firewall_routes{protocol}` | Routes the daemon holds, per protocol: `bgp`, `ospf`, `ospf6`, `isis`, `static`, `wan` |
+| `arca_firewall_route_changes_total` | Learned, changed and withdrawn routes |
+| `arca_firewall_wan_link_healthy{link}` | 1 when the link is up |
+| `arca_firewall_wan_probes_total{link,result}` | Probes per link, `result` is `success` or `failure` |
+| `arca_firewall_policy_routes` | Policy-based routes in effect |
 
-## Verification (v0.25)
-
-- Config tests cover FRR/BGP/OSPF/BFD parsing, defaults, validation failures,
-  password masking, RenderSet round-trip and delete commands.
-- NETCONF XML round-trip test covers routing config.
-- Routing tests cover FRR config rendering, `show ip route json`/IPv6 parsing
-  (selected routes, active next-hop, connected-route filtering), route table
-  learned/changed/withdrawn transitions and protocol counts.
-- Dataplane tests cover FRR config writing/reload skip on unchanged content,
-  vtysh route reads, and VPP route add/change/delete synchronization.
-- Engine tests cover route learning, route change/convergence to a backup zone,
-  correct zone policy selection after the route change, withdrawal, error
-  reporting/metrics, and routing logs.
-
-## Verification (v0.34 additions)
-
-- Config tests cover WAN link parsing/defaults/auto table allocation, PBR rules,
-  validation (duplicate table, probe family, undefined WAN/zone, address family
-  mismatch), JSON/RenderSet round-trip and delete operations.
-- Routing tests cover health thresholds, same-family fallback selection,
-  recovery, disabled/no-probe links, effective PBR rules and per-WAN/main-table
-  default route paths.
-- Dataplane tests cover `PBR` rendering with failover tables and plugin config
-  reload via `SyncPolicyRoutes`; daemon tests cover commit/startup WAN sync,
-  failover of effective PBR and main default route, retained per-WAN table
-  route, recovery, `show security wan`, `show security routing` and metrics.
-- NETCONF tests cover WAN/PBR XML round-trip; plugin source tests verify the
-  `PBR` parser, `pbr_lookup` and session `pbr_table` pinning hooks.
+`arca_firewall_routing_healthy` is 0 whenever FRR is disabled, also when
+static routes are installed without error. With static routes only, read the
+routing error from `show security routing`.
 
 ## Limitations
 
-- Multi-WAN health checks use ICMP echo via host `ping`; other probe types
-  (HTTP/TCP) are not implemented. PBR matches from-zone, source/destination,
-  protocol and destination port only; it does not match ingress interface,
-  DSCP or user identity. Established sessions are pinned to their original WAN
-  and are not migrated on failover. WAN links must use IPv4 or IPv6 gateways
-  with probes of the same family; PBR address constraints must match the WAN
-  family. HA session sync preserves `pbr_table` when both peers run v0.34 or
-  later; older peers import sessions without pinning.
-- FRR runs as an external process; arca-firewall generates its config and
-  reloads it via the configured `frr-reload.py`-compatible command. It does not
-  embed FRR or manage FRR daemons/unit lifecycle.
-- Route synchronization installs the next-hop IP and output interface
-  (`ip route ... [table <id>] via <next-hop> <interface>`), including ECMP
-  paths and VRF table IDs. The VPP adjacency for the next hop (ARP/ND/neighbor)
-  must still be reachable through that interface.
-- VPP FIB tables for routing instances and WAN links are not created and
-  interfaces are not bound to them; routes into such a table are refused by
-  VPP and reported as a routing error. A routing instance does not isolate
-  routing, and its `route-distinguisher`, `vrf-target`, `vrf-import` and
-  `vrf-export` are not rendered to FRR.
-- Each route path is installed with its own `vppctl` process, so the time to
-  synchronize a large table grows with the number of paths.
-- BGP, OSPF/OSPFv3 and IS-IS dynamic routes plus configured static routes are
-  synchronized; connected, kernel, blackhole and FRR-managed static routes are
-  not synchronized.
-- Prefix lists and policy statements are defined by arca-firewall and rendered
-  into FRR route maps/prefix lists. BGP neighbors use their resolved
-  import/export route maps; route redistribution outside BGP group import/export
-  is not generated.
-- FRR config rendering applies group import/export to member neighbors and
-  global BGP networks; advanced FRR features (EVPN, VRRP, route reflection,
-  communities beyond set, AS-path prepend, etc.) are not modeled.
-- BFD global profile timers are applied to BGP neighbors via `bfd profile
-  arca`; OSPF interface BFD uses FRR defaults/profile support depending on the
-  FRR version.
-- Route table and change counters are in-memory; they are re-learned from FRR
-  after daemon restart and are not HA-synchronized (each node runs FRR).
-- FRR config and route sync are applied by the daemon process; `/etc/frr` must
-  be writable by the daemon user and the reload command must meet the
-  ownership rules described under the FRR commands.
+- Routing instances and the per-link tables of WAN links do not exist in VPP.
+  An instance does not isolate routing, and a policy-based route into a
+  missing table drops the traffic it matches.
+- A static route needs an interface address configured with `set interfaces`.
+  Without one, the route is not installed and no error is reported.
+- Learned routes need the same interface names in FRR and in VPP.
+- OSPFv3, IS-IS, BGP address families, redistribution, route reflection,
+  EVPN, AS-path prepending and community actions other than `set` are not
+  generated. FRR statements outside the generated file are overwritten.
+- `distance` and `bfd` on a static route, the BGP group `type` and the BFD
+  profile name have no effect in VPP.
+- BGP session state is not shown by the firewall CLI.
+- WAN health checks use ICMP echo from the host `ping`. There is no TCP or
+  HTTP probe.
+- A policy-based route matches the source zone, addresses, protocol and
+  destination port. It does not match the incoming interface, DSCP or user
+  identity.
+- Established sessions stay on their WAN link and do not move at a failover.
+- Route state is not synchronised between HA nodes.
+
+### Differences from Junos SRX
+
+- A `vrf` routing instance on Junos has its own forwarding table. Here it
+  labels firewall sessions and source NAT ports and does not separate routes.
+- Junos runs the routing protocols itself. Here FRR runs them, and the
+  firewall generates the FRR configuration.
+- `set routing-options wan-link` and `set routing-options policy-based-route`
+  do not exist on Junos, which uses filter-based forwarding and APBR.
+- A policy statement becomes an FRR route map. Only the `from` and `then`
+  keywords listed above are accepted.
+- `show bgp summary` lists the configuration, not the peer state.
+- `set routing frr ...` has no Junos counterpart.
+
+## Verification
+
+The levels are defined in the [feature matrix](feature-matrix.md). Nothing
+beyond the Go tests has been run on the current tree, and no lab result is
+recorded for the features in this guide: BGP and OSPF adjacencies, route
+installation in VPP, WAN failover and policy-based routing with traffic are
+`NOT_RUN`.
+
+| Check | Level | Covers |
+| --- | --- | --- |
+| `TestSharedRoutingSyntaxParseRenderAndRoundTrip`, `TestSharedRoutingValidationFailures`, `TestRoutingConfigFRRBGPOSPFBFD` (`internal/config`) | L1 | Parsing, validation, `delete` and rendering of the routing hierarchy and the short forms |
+| `TestWANLinkAndPolicyBasedRouteConfigRoundTrip`, `TestWANLinkNormalizeAutoTableAndDelete`, `TestWANLinkAndPolicyBasedRouteValidation` (`internal/config`) | L1 | WAN links and policy-based routes: defaults, table allocation, validation |
+| The `TestCheckCommandFile...` and `TestCheckOutputFile...` tests (`internal/config`) | L1 | Ownership, mode and location rules for `reload-command` and `config-file` |
+| `TestRoutingSyntaxXMLRoundTrip`, `TestWANConfigXMLRoundTrip` (`internal/netconf`) | L1 | NETCONF XML round trip |
+| `TestRenderFRRConfigBGPOSPFBFD`, `TestRenderFRRConfigSharedRoutingSyntax`, `TestParseFRRRoutesAndRouteTable` (`internal/routing`) | L1 | The generated FRR configuration, parsing of the FRR route JSON, learned, changed and withdrawn routes |
+| `TestWANMonitorHealthFallbackRecoveryAndRoutes`, `TestWANMonitorDisabledAndNoProbeLinks` (`internal/routing`) | L2 | Thresholds, fallback, recovery and default routes with a stand-in prober |
+| `TestRoutingApplyFRRConfigAndSyncRoutes`, `TestFRRCapabilities`, `TestFRRReloadCommandMustNotBeReplaceableByOthers`, `TestFRRConfigIsWrittenThroughAPrivateTemporaryFile` (`internal/dataplane`) | L2 | Writing the FRR file, skipping the reload for an unchanged file, the capability row; FRR is a recorded command runner |
+| `TestSyncRoutesNextHopECMPAndVRFTable`, `TestSyncRoutesReportsRouteRefusedForMissingTable`, `TestSyncRoutesLimitsReportedRefusals`, `TestSyncRoutesReinstallsPathWithdrawnEarlier`, `TestVPPRejection` (`internal/dataplane`) | L2 | The `ip route` commands and the handling of refusals, against recorded VPP replies |
+| `TestRenderVPPConfigWANPolicyRoutes`, `TestSyncPolicyRoutesReloadsAppliedConfig` (`internal/dataplane`) | L2 | The `PBR` lines written for the plugin and the reload after a link change |
+| `TestRoutingRouteLearningWithdrawalAndZonePolicy`, `TestSharedRoutingStaticSyncShowRouteAndBGPSummary`, `TestRouteSyncRefusalStaysVisibleUntilRoutesInstall`, `TestWANFailoverPolicyRoutesDefaultRoutesAndMetrics` (`internal/daemon`) | L2 | The poll loop, zone lookup, `show` output, error reporting and metrics with a stand-in data plane |
+| `VPP_TEST_MANAGEMENT=1 VPP_TEST_FRR=1` with `scripts/vpp-api-traffic.sh` | L3 | Starts `zebra` and `staticd`, commits one static route and checks that the daemon writes the FRR file, reloads FRR and detects and repairs drift. No BGP or OSPF session. Not part of the release gate. `NOT_RUN`: no recorded run |
+
+Policy-based routing in the plugin is compiled with the plugin and has no
+test of its own: steering by FIB table, the drop for a missing table and the
+pinning of sessions have not been run against VPP (L3 and L4 `NOT_RUN`).
