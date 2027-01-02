@@ -96,7 +96,7 @@ func v02Config(t *testing.T) Config {
 			t.Fatalf("set %v: %v", args, err)
 		}
 	}
-	// Replace baseline policy with overlapping v0.2 rules.
+	// Replace baseline policy with overlapping rules.
 	if err := c.Delete([]string{"policy", "trust", "untrust", "allow-https"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1337,7 +1337,7 @@ func TestNATPoolsTwiceAndHairpinConfig(t *testing.T) {
 	}
 }
 
-func TestIPsecV021IPv6CertificateNATAndMultipleSelectors(t *testing.T) {
+func TestIPsecIPv6CertificateNATAndMultipleSelectors(t *testing.T) {
 	c := NewDefault()
 	applyLines(t, &c,
 		"set security zones security-zone trust",

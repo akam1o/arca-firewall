@@ -623,7 +623,7 @@ func TestTraceFlowPoolTwiceHairpin(t *testing.T) {
 	}
 }
 
-func TestIPsecV021IPv6CertNATMultipleSelectorsReconcile(t *testing.T) {
+func TestIPsecIPv6CertNATMultipleSelectorsReconcile(t *testing.T) {
 	c := sampleConfig(t)
 	if err := c.Set([]string{"ipsec", "local-key", "/etc/arca/local.key"}); err != nil {
 		t.Fatal(err)

@@ -42,7 +42,7 @@ func TestRenderVPPConfigSynchronousInlineIPS(t *testing.T) {
 	if strings.Contains(out, "INSPECT_RULE inside|outside|allow-other") {
 		t.Fatalf("non-inspected policy should not emit INSPECT_RULE:\n%s", out)
 	}
-	// Reactive IPS mode keeps the v0.22 behavior and emits no inline directives.
+	// Reactive IPS mode emits no inline directives.
 	c2 := c.Clone()
 	c2.Suricata.Mode = "ips"
 	out2 := RenderVPPConfig(c2)

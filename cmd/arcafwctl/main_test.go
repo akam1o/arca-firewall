@@ -127,7 +127,7 @@ func TestShellContextAndLoad(t *testing.T) {
 	}
 }
 
-func TestShellV131(t *testing.T) {
+func TestShellEditAndCommitQuit(t *testing.T) {
 	dir := t.TempDir()
 	sock := filepath.Join(dir, "test.sock")
 	ln, err := net.Listen("unix", sock)

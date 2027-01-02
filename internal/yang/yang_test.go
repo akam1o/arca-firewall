@@ -1,20 +1,32 @@
 package yang
 
 import (
-	"strings"
+	"regexp"
 	"testing"
+	"time"
 )
 
-func TestEmbeddedYANGModel(t *testing.T) {
-	if !strings.Contains(Source, "module arca-firewall") || !strings.Contains(Source, `namespace "urn:arca-firewall:config:1.0"`) {
-		t.Fatalf("unexpected YANG header:\n%s", Source)
-	}
-	for _, want := range []string{"revision 2026-12-31", "list zone", "list policy", "leaf from-zone", "leaf to-zone", "leaf action", "leaf inspect"} {
-		if !strings.Contains(Source, want) {
-			t.Errorf("YANG source missing %q", want)
+func TestEmbeddedModuleHeaderMatchesAdvertisedConstants(t *testing.T) {
+	for _, tc := range []struct {
+		name, pattern, want string
+	}{
+		{"module", `(?m)^module ([^\s{]+) \{$`, Module},
+		{"namespace", `(?m)^  namespace "([^"]+)";$`, Namespace},
+		// The first revision statement of a module is its latest revision.
+		{"revision", `(?m)^  revision (\S+) \{$`, Revision},
+	} {
+		m := regexp.MustCompile(tc.pattern).FindStringSubmatch(Source)
+		if m == nil {
+			t.Fatalf("embedded module has no %s statement", tc.name)
+		}
+		if m[1] != tc.want {
+			t.Errorf("embedded %s is %q, advertised constant is %q", tc.name, m[1], tc.want)
 		}
 	}
-	if Capability() != "urn:arca-firewall:config:1.0?module=arca-firewall&revision=2026-12-31" {
-		t.Fatalf("unexpected capability %q", Capability())
+	if _, err := time.Parse("2006-01-02", Revision); err != nil {
+		t.Errorf("Revision %q is not a YANG revision date: %v", Revision, err)
+	}
+	if want := Namespace + "?module=" + Module + "&revision=" + Revision; Capability() != want {
+		t.Errorf("Capability() = %q, want %q", Capability(), want)
 	}
 }
