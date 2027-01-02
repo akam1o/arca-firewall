@@ -17,6 +17,7 @@ import (
 
 const (
 	DefaultSessionLimit   = 100000
+	MaxSessionLimit       = 100000
 	DefaultTCPEstablished = 3600
 	DefaultTCPUnreplied   = 30
 	DefaultUDPTimeout     = 30

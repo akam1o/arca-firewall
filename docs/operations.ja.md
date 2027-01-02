@@ -201,6 +201,7 @@ VPP を再起動するまでは、古いプラグインと新しいデーモン�
 - **インライン IPS**: 新しく作る設定では、検査に失敗した通信を破棄します。0.50.0 が保存した設定では `failure-policy pass` が維持されます。検査の失敗時に破棄するには、`failure-policy drop` を設定してください。
 - **スクリーン**: `commit` は、プラグインが適用しないスクリーンのオプションをすべて拒否します。`show security screen` は、保存済みのそのようなオプションに `(not enforced)` と表示します。次の変更までに削除してください。使い続けられるオプションは [CLI](cli.ja.md) に挙げています。
 - **IPsec**: `commit` は、`perfect-forward-secrecy`、ポリシーの 2 つ目のプロポーザル、28800 以外の IKE の `lifetime-seconds` を拒否します。削除してください。IPsec プロポーザルの `lifetime-seconds` は実際に適用されるようになりました。期限が来ると、イニシエーター側が ESP SA を鍵更新します。
+- **セッション数の上限**: `commit` は、プラグインのセッションテーブルの大きさである 100000 を超える `security flow session-limit` を拒否します。100000 以下に設定してください。
 - **bond**: `lacp on` は、LACP を使わない静的な bond を作成します。`passive` は LACP に応答するだけです。0.50.0 は、どのモードでも LACP を能動的にネゴシエートしていました。対向装置の設定を合わせるか、`active` を設定してください。
 - **FRR と Suricata のコマンド**: `routing frr reload-command` と Suricata の `verdict-command` は、root が所有し、グループとその他のユーザーが書き込めない通常ファイルでなければなりません。シンボリックリンクは使えません。条件を満たさないと、`commit` は拒否されます。
 - **出力ファイル**: `routing frr config-file` は `/etc/frr` の直下のファイル、フロートレースのファイルは `/var/log/arca-firewall` の直下のファイルでなければなりません。ほかの場所を指す保存済みの設定は読み込めますが、起動時に警告が記録され、修正するまで次の `commit` は拒否されます。

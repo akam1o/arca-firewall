@@ -125,7 +125,7 @@ What to do:
 
 | Resource | At the limit | Action |
 |---|---|---|
-| `sessions` | New flows are dropped and counted as `session-limit-drops`. | Find the sources with `show security flow session top-talkers`; raise `security flow session-limit` or limit sources with [zone protection](dos.md). |
+| `sessions` | New flows are dropped and counted as `session-limit-drops`. | Find the sources with `show security flow session top-talkers`; raise `security flow session-limit` when it is below 100000, or limit sources with [zone protection](dos.md). |
 | `nat-ports` | New translations fail and are counted as `nat-translation-failures`. | Add addresses to the pool or widen the port range; see [NAT](nat.md). |
 | `ips-buffers` | A further packet that waits for a verdict on that worker is not held, so it is not delivered when the verdict arrives. It is counted in `drops=` on the `IPS_BUFFER` line of `vppctl arca-fw show inline`. | Check that the IPS evaluator answers in time; see [Suricata integration](suricata.md). |
 | `ips-queue` | A new verdict request on that verdict worker is not queued. The packet gets the `suricata failure-policy` action (`pass` or `drop`) at once and is counted as `queue-drops`. | Same as `ips-buffers`. |
@@ -156,7 +156,7 @@ The release gate runs its `alarms` entry on Debian 12 and Debian 13 against a pr
 - NAT port usage and IPS buffer and queue usage have no metric.
 - The audit runs with all VPP workers stopped at the barrier, so forwarding pauses for the duration of the scan of all session slots. Avoid running it in a tight loop.
 - The alarm thresholds (80% and 95%) and the IPS limits (64 packets per forwarding worker, 64 requests per verdict worker) are fixed.
-- The plugin's session table is sized for 100000 sessions. The configuration accepts a larger `security flow session-limit`, but the table cannot hold that many sessions, and the `sessions` alarm then reads lower than the real fill level.
+- The plugin's session table is sized for 100000 sessions, and `commit` refuses a larger `security flow session-limit`. A larger value stored by an earlier release still loads; the table cannot hold that many sessions, and the `sessions` alarm then reads lower than the real fill level until the value is corrected.
 - `nat-ports` reports only the fullest range. Other ranges can be close to their limit without a line of their own.
 - The audit covers the plugin's own tables. It does not check VPP interfaces, routes, IPsec or WireGuard state, the nftables table for `to-zone local`, or Linux conntrack.
 - An `inconsistent` result produced by a real defect, as opposed to the conflicting sessions the gate imports, has not been reproduced in a test.

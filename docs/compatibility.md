@@ -228,6 +228,7 @@ Stored settings that still load and that the next `commit` refuses:
   attack-threshold`, `udp flood threshold` and `icmp ip-sweep threshold`.
 - IPsec `perfect-forward-secrecy`, a second proposal in an IKE or IPsec
   policy, and an IKE `lifetime-seconds` other than 28800.
+- A `security flow session-limit` above 100000.
 - `routing frr config-file` outside `/etc/frr` and a flow trace file outside
   `/var/log/arca-firewall`.
 - `routing frr reload-command` and the Suricata `verdict-command` when the

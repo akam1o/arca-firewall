@@ -239,6 +239,21 @@ func TestProposalFieldsFallBackToDefaultsWhenOmittedOrDeleted(t *testing.T) {
 	}
 }
 
+func TestCommitRejectsASessionLimitAboveTheSessionTable(t *testing.T) {
+	c := NewDefault()
+	applyLines(t, &c, "set security flow session-limit 100000")
+	if err := c.ValidateCommit(); err != nil {
+		t.Fatalf("session-limit at the table size: %v", err)
+	}
+	applyLines(t, &c, "set security flow session-limit 100001")
+	if err := c.Validate(); err != nil {
+		t.Fatalf("a stored session-limit above the table size must still load: %v", err)
+	}
+	if err := c.ValidateCommit(); err == nil || !strings.Contains(err.Error(), "security flow session-limit 100001 exceeds the 100000 sessions") {
+		t.Fatalf("session-limit above the table size: %v", err)
+	}
+}
+
 func TestCommitChecksFilesTheDaemonWrites(t *testing.T) {
 	fakePaths(t, map[string]PathStat{}, nil)
 	c := NewDefault()

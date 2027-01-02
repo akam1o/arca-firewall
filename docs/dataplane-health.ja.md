@@ -125,7 +125,7 @@ No active resource alarms
 
 | リソース | 上限に達したときの動作 | 対処 |
 |---|---|---|
-| `sessions` | 新しいフローは破棄され、`session-limit-drops` に加算されます。 | `show security flow session top-talkers` で送信元を特定します。`security flow session-limit` を引き上げるか、[ゾーン保護](dos.ja.md)で送信元を制限します。 |
+| `sessions` | 新しいフローは破棄され、`session-limit-drops` に加算されます。 | `show security flow session top-talkers` で送信元を特定します。`security flow session-limit` が 100000 未満なら引き上げるか、[ゾーン保護](dos.ja.md)で送信元を制限します。 |
 | `nat-ports` | 新しい変換は失敗し、`nat-translation-failures` に加算されます。 | プールにアドレスを追加するか、ポート範囲を広げます。[NAT](nat.ja.md) を参照してください。 |
 | `ips-buffers` | そのワーカーで判定を待つ次のパケットは保留されないため、判定が届いても配送されません。`vppctl arca-fw show inline` の `IPS_BUFFER` 行の `drops=` に加算されます。 | IPS の判定プログラムが時間内に応答しているかを確認します。[Suricata 連携](suricata.ja.md)を参照してください。 |
 | `ips-queue` | その判定ワーカーへの新しい判定要求はキューに入りません。パケットには `suricata failure-policy` の動作（`pass` または `drop`）がすぐに適用され、`queue-drops` に加算されます。 | `ips-buffers` と同じです。 |
@@ -156,7 +156,7 @@ No active resource alarms
 - NAT ポートの使用率と、IPS のバッファーおよびキューの使用率にはメトリクスがありません。
 - 監査の間、VPP の全ワーカーはバリアで停止します。全セッションスロットを走査する間は転送が止まるため、短い間隔で繰り返し実行しないでください。
 - アラームのしきい値（80% と 95%）と IPS の上限（転送ワーカーごとに 64 パケット、判定ワーカーごとに 64 要求）は固定です。
-- プラグインのセッションテーブルは 100000 セッション分の大きさです。これより大きい `security flow session-limit` も設定できますが、テーブルにはその数のセッションが入らず、`sessions` アラームは実際より低い使用率を示します。
+- プラグインのセッションテーブルは 100000 セッション分の大きさで、`commit` はこれより大きい `security flow session-limit` を拒否します。以前の版が保存した大きな値は読み込めますが、テーブルにはその数のセッションが入らず、値を直すまで `sessions` アラームは実際より低い使用率を示します。
 - `nat-ports` は最も埋まっている範囲だけを表示します。ほかの範囲が上限に近くても、個別の行は表示されません。
 - 監査の対象はプラグイン自身のテーブルです。VPP のインターフェース、経路、IPsec や WireGuard の状態、`to-zone local` 用の nftables テーブル、Linux の conntrack は確認しません。
 - 判定試験が取り込む矛盾したセッションによるものを除き、実際の不具合による `inconsistent` を試験で再現したことはありません。

@@ -341,6 +341,8 @@ Data plane:
   a policy and an IKE `lifetime-seconds` other than 28800. Delete them. The
   `lifetime-seconds` of an IPsec proposal now takes effect: the initiator
   rekeys the ESP SA when it expires.
+- **Session limit**: `commit` refuses a `security flow session-limit` above
+  100000, the size of the session table of the plugin. Set 100000 or less.
 - **Bonds**: `lacp on` creates a static bond without LACP, and `passive`
   only answers LACP. 0.50.0 negotiated LACP actively in every mode. Make the
   peer match, or set `active`.

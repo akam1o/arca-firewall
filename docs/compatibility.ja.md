@@ -142,6 +142,7 @@ CLI 以外の管理 API は、現在すべて Experimental です。以下の規
 - `client-id` のない OIDC プロバイダー、および `issuer` か `jwks-url` が `https` でない OIDC プロバイダー（ループバックのホストを除きます）。
 - `tcp land`、`tcp syn-flood attack-threshold`、`udp flood threshold`、`icmp ip-sweep threshold` 以外のスクリーンのオプション。
 - IPsec の `perfect-forward-secrecy`、IKE または IPsec のポリシーの 2 つ目のプロポーザル、28800 以外の IKE の `lifetime-seconds`。
+- 100000 を超える `security flow session-limit`。
 - `/etc/frr` の外を指す `routing frr config-file` と、`/var/log/arca-firewall` の外を指すフロートレースのファイル。
 - `routing frr reload-command` と Suricata の `verdict-command` のうち、root が所有し、グループとその他のユーザーが書き込めない通常ファイルになっていないもの。
 

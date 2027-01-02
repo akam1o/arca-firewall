@@ -18,6 +18,9 @@ func (c Config) CommitProblems() []string {
 	out = append(out, c.unenforcedScreenProblems()...)
 	out = append(out, c.unsupportedIPsecProblems()...)
 	out = append(out, c.unsafeOutputFileProblems()...)
+	if c.Flow.SessionLimit > MaxSessionLimit {
+		out = append(out, fmt.Sprintf("security flow session-limit %d exceeds the %d sessions the data plane table holds; set %d or less", c.Flow.SessionLimit, MaxSessionLimit, MaxSessionLimit))
+	}
 	return out
 }
 
