@@ -106,7 +106,8 @@ ens21 host-ens21 vlan 100 10.0.100.1/24
 	}
 	joined := strings.Join(calls, "\n")
 	for _, want := range []string{
-		"vppctl create bond mode active",
+		"vppctl create bond mode lacp id 0",
+		"vppctl set interface name BondEthernet0 bond0",
 		"vppctl bond add bond0 host-ens19",
 		"vppctl set interface state bond0 up",
 		"vppctl set interface ip address bond0 10.0.0.1/24",
@@ -165,5 +166,47 @@ func TestVirtualMACInIfacesAndPromote(t *testing.T) {
 	}
 	if strings.Contains(joined, "02:00:00:00:00:19") {
 		t.Fatalf("base MAC used instead of virtual MAC:\n%s", joined)
+	}
+}
+
+func TestPromoteCreatesBondsAsTheBootScriptDoes(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "vpp-ifaces.conf")
+	data := `ens19 wan0 bond uplink07
+bond uplink07 mode passive 10.0.0.1/24
+ens20 host-ens20 bond bond1
+bond bond1 10.0.1.1/24
+`
+	if err := os.WriteFile(p, []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	c := &VPPInterfaceController{
+		ConfPath: p,
+		Runner: func(name string, args ...string) ([]byte, error) {
+			calls = append(calls, name+" "+strings.Join(args, " "))
+			return []byte("ok"), nil
+		},
+	}
+	if err := c.Promote(); err != nil {
+		t.Fatal(err)
+	}
+	joined := "\n" + strings.Join(calls, "\n") + "\n"
+	for _, want := range []string{
+		"vppctl create bond mode lacp id 7",
+		"vppctl set interface name BondEthernet7 uplink07",
+		"vppctl set interface name host-ens19 wan0",
+		"vppctl bond add uplink07 wan0 passive",
+		"vppctl create bond mode lacp id 1",
+		"vppctl set interface name BondEthernet1 bond1",
+		"vppctl bond add bond1 host-ens20",
+	} {
+		if !strings.Contains(joined, "\n"+want+"\n") {
+			t.Errorf("missing call %q in:%s", want, joined)
+		}
+	}
+	for _, unwanted := range []string{"create bond mode passive", "create bond mode active", "set interface name host-ens20"} {
+		if strings.Contains(joined, unwanted) {
+			t.Errorf("unexpected call %q in:%s", unwanted, joined)
+		}
 	}
 }

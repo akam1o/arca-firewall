@@ -38,7 +38,7 @@ type InterfaceController interface {
 // Format:
 //
 //	<linux-if> <vpp-if> [mac <mac>] [rx-queues <n>] [vlan <id>] [bond <bond-if>] <addr/prefix>...
-//	bond <bond-if> [mode <active|passive|on>] [mac <mac>] <addr/prefix>...
+//	bond <bond-if> [mode <active|passive>] [mac <mac>] [virtual-mac <mac>] <addr/prefix>...
 func ParseIfacesConf(path string) ([]InterfaceSpec, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -155,6 +155,18 @@ func (c *VPPInterfaceController) effectiveMAC(s InterfaceSpec) string {
 	return s.MAC
 }
 
+// bondID is the number that ends a bond name, or 0.
+func bondID(name string) string {
+	i := len(name)
+	for i > 0 && name[i-1] >= '0' && name[i-1] <= '9' {
+		i--
+	}
+	if n, err := strconv.Atoi(name[i:]); err == nil && i > 0 {
+		return strconv.Itoa(n)
+	}
+	return "0"
+}
+
 // Promote creates/sets up the VPP interfaces and assigns addresses.
 func (c *VPPInterfaceController) Promote() error {
 	if _, err := c.run(c.vppctlPath(), "show", "version"); err != nil {
@@ -164,14 +176,19 @@ func (c *VPPInterfaceController) Promote() error {
 	if err != nil {
 		return err
 	}
-	// First create host interfaces and bonds.
+	// First create host interfaces and bonds, as arca-firewall-vpp-ifaces
+	// does at boot. They normally exist already, so failures are ignored.
+	passive := map[string]bool{}
 	for _, s := range specs {
 		if s.IsBond {
-			mode := s.Mode
-			if mode == "" {
-				mode = "active"
+			// A bond is an LACP bond whose VPP id is the number that ends its
+			// name; active or passive is an option of each member.
+			passive[s.VPPIf] = s.Mode == "passive"
+			id := bondID(s.VPPIf)
+			_, _ = c.run(c.vppctlPath(), "create", "bond", "mode", "lacp", "id", id)
+			if actual := "BondEthernet" + id; actual != s.VPPIf {
+				_, _ = c.run(c.vppctlPath(), "set", "interface", "name", actual, s.VPPIf)
 			}
-			_, _ = c.run(c.vppctlPath(), "create", "bond", "mode", mode)
 			continue
 		}
 		_, _ = c.run("ip", "link", "set", s.LinuxIf, "up")
@@ -180,6 +197,9 @@ func (c *VPPInterfaceController) Promote() error {
 			createArgs = append(createArgs, "num-rx-queues", strconv.Itoa(s.RxQueues))
 		}
 		_, _ = c.run(c.vppctlPath(), createArgs...)
+		if actual := "host-" + s.LinuxIf; actual != s.VPPIf {
+			_, _ = c.run(c.vppctlPath(), "set", "interface", "name", actual, s.VPPIf)
+		}
 		if s.VLAN > 0 {
 			_, _ = c.run(c.vppctlPath(), "create", "sub-interfaces", s.VPPIf, strconv.Itoa(s.VLAN))
 		}
@@ -206,7 +226,11 @@ func (c *VPPInterfaceController) Promote() error {
 			_, _ = c.run(c.vppctlPath(), "set", "interface", "mac", "address", target, mac)
 		}
 		if s.Bond != "" {
-			_, _ = c.run(c.vppctlPath(), "bond", "add", s.Bond, s.VPPIf)
+			add := []string{"bond", "add", s.Bond, s.VPPIf}
+			if passive[s.Bond] {
+				add = append(add, "passive")
+			}
+			_, _ = c.run(c.vppctlPath(), add...)
 			_, _ = c.run(c.vppctlPath(), "set", "interface", "state", s.VPPIf, "up")
 		} else if _, err := c.run(c.vppctlPath(), "set", "interface", "state", target, "up"); err != nil {
 			return fmt.Errorf("promote %s: %w", target, err)
