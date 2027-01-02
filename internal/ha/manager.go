@@ -171,6 +171,7 @@ type Manager struct {
 	lastTry  time.Time
 	leaseExp time.Time
 	stopCh   chan struct{}
+	stopOnce sync.Once
 	server   *http.Server
 	listener net.Listener
 
@@ -391,7 +392,7 @@ func (m *Manager) Stop() {
 	if !m.cfg.Enabled {
 		return
 	}
-	close(m.stopCh)
+	m.stopOnce.Do(func() { close(m.stopCh) })
 	if m.server != nil {
 		_ = m.server.Close()
 	}

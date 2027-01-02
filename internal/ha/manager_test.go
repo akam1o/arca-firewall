@@ -233,6 +233,29 @@ func TestManagerPromotesAndDemotesOnLeaseFailure(t *testing.T) {
 	}
 }
 
+func TestManagerStopTwice(t *testing.T) {
+	ts := httptest.NewServer(&testWitness{})
+	defer ts.Close()
+	m := NewManager(Config{
+		Enabled:        true,
+		Token:          testToken,
+		NodeID:         "fw-a",
+		Preferred:      "standby",
+		ListenAddr:     "127.0.0.1:0",
+		WitnessURL:     ts.URL,
+		IfacesConf:     filepath.Join(t.TempDir(), "none"),
+		Heartbeat:      50 * time.Millisecond,
+		StandbyTimeout: 100 * time.Millisecond,
+		LeaseTTL:       time.Second,
+		PluginLease:    2,
+	}, newTestEngine(t, &fakeDP{}), &fakeIfaces{}, log.New(io.Discard, "", 0))
+	if err := m.Start(); err != nil {
+		t.Fatal(err)
+	}
+	m.Stop()
+	m.Stop()
+}
+
 func TestManagerSyncConfigAndSessionsOnStandby(t *testing.T) {
 	w := &testWitness{holder: "fw-a", expires: time.Now().Add(time.Hour)}
 	ts := httptest.NewServer(w)
