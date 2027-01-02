@@ -30,6 +30,8 @@ type fakeEngine struct {
 	lockOwner   string
 	allowed     []string
 	deny        map[string]bool
+	authorized  []string
+	audits      []string
 }
 
 func newFakeEngine(c config.Config) *fakeEngine {
@@ -157,12 +159,19 @@ func (f *fakeEngine) AllowedManagementSources() []string {
 	return append([]string(nil), f.allowed...)
 }
 func (f *fakeEngine) Authorize(author, action string) error {
+	f.mu.Lock()
+	f.authorized = append(f.authorized, author+":"+action)
+	f.mu.Unlock()
 	if f.deny != nil && f.deny[action] {
 		return fmt.Errorf("permission denied: user %q cannot perform %q", author, action)
 	}
 	return nil
 }
-func (f *fakeEngine) RecordAudit(author, action, detail string, err error) {}
+func (f *fakeEngine) RecordAudit(author, action, detail string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.audits = append(f.audits, author+":"+action+":"+detail)
+}
 
 func testConfig() config.Config {
 	c := config.NewDefault()

@@ -6,9 +6,9 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/pem"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -17,15 +17,33 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/akam1o/arca-firewall/internal/config"
+	"github.com/akam1o/arca-firewall/internal/webui"
 	"github.com/akam1o/arca-firewall/internal/yang"
 )
 
 const BaseNamespace = "urn:ietf:params:xml:ns:netconf:base:1.0"
+
+const (
+	maxAuthTries                   = 3
+	maxChannelsPerConnection       = 4
+	defaultHandshakeTimeout        = 20 * time.Second
+	defaultIdleTimeout             = 30 * time.Minute
+	defaultMaxConnections          = 64
+	defaultMaxConnectionsPerSource = 8
+	defaultMaxSessions             = 32
+	defaultMaxMessageBytes         = 16 << 20
+	refusalLogInterval             = 10 * time.Second
+	// framingSlack covers a chunk header or an end-of-message marker read
+	// after the message itself has reached the size limit.
+	framingSlack = 16
+)
 
 // Engine is the daemon interface used by the NETCONF server.
 type Engine interface {
@@ -43,12 +61,62 @@ type Engine interface {
 	RecordAudit(author, action, detail string, err error)
 }
 
-// Config configures the NETCONF over SSH server.
+// Config configures the NETCONF over SSH server. Zero limits select the
+// defaults.
 type Config struct {
 	Addr               string
 	HostKeyPath        string
 	AuthorizedKeysPath string
 	Password           string
+
+	HandshakeTimeout        time.Duration
+	IdleTimeout             time.Duration
+	MaxConnections          int
+	MaxConnectionsPerSource int
+	MaxSessions             int
+	MaxMessageBytes         int
+}
+
+func (c Config) handshakeTimeout() time.Duration {
+	if c.HandshakeTimeout > 0 {
+		return c.HandshakeTimeout
+	}
+	return defaultHandshakeTimeout
+}
+
+func (c Config) idleTimeout() time.Duration {
+	if c.IdleTimeout > 0 {
+		return c.IdleTimeout
+	}
+	return defaultIdleTimeout
+}
+
+func (c Config) maxConnections() int {
+	if c.MaxConnections > 0 {
+		return c.MaxConnections
+	}
+	return defaultMaxConnections
+}
+
+func (c Config) maxConnectionsPerSource() int {
+	if c.MaxConnectionsPerSource > 0 {
+		return c.MaxConnectionsPerSource
+	}
+	return defaultMaxConnectionsPerSource
+}
+
+func (c Config) maxSessions() int {
+	if c.MaxSessions > 0 {
+		return c.MaxSessions
+	}
+	return defaultMaxSessions
+}
+
+func (c Config) maxMessageBytes() int {
+	if c.MaxMessageBytes > 0 {
+		return c.MaxMessageBytes
+	}
+	return defaultMaxMessageBytes
 }
 
 // Server serves NETCONF RPCs over SSH subsystem "netconf".
@@ -59,6 +127,14 @@ type Server struct {
 	listener net.Listener
 	signer   ssh.Signer
 	sessions atomic.Uint64
+	guard    *webui.LoginGuard
+
+	mu          sync.Mutex
+	closed      bool
+	conns       map[net.Conn]string
+	sources     map[string]int
+	active      int
+	lastRefusal time.Time
 }
 
 // NewServer creates a NETCONF server.
@@ -66,7 +142,14 @@ func NewServer(cfg Config, engine Engine, logger *log.Logger) *Server {
 	if logger == nil {
 		logger = log.New(os.Stderr, "arca-netconf: ", log.LstdFlags)
 	}
-	return &Server{cfg: cfg, engine: engine, logger: logger}
+	return &Server{
+		cfg:     cfg,
+		engine:  engine,
+		logger:  logger,
+		guard:   webui.NewLoginGuard(nil),
+		conns:   map[net.Conn]string{},
+		sources: map[string]int{},
+	}
 }
 
 // Start loads the host key, listens and accepts SSH connections.
@@ -76,6 +159,7 @@ func (s *Server) Start() error {
 		return fmt.Errorf("netconf host key: %w", err)
 	}
 	s.signer = signer
+	s.warnAuthorizedKeys()
 	ln, err := net.Listen("tcp", s.cfg.Addr)
 	if err != nil {
 		return err
@@ -93,12 +177,23 @@ func (s *Server) Addr() string {
 	return s.listener.Addr().String()
 }
 
-// Close stops accepting connections.
+// Close stops accepting connections and ends the open ones.
 func (s *Server) Close() error {
-	if s.listener != nil {
-		return s.listener.Close()
+	s.mu.Lock()
+	s.closed = true
+	conns := make([]net.Conn, 0, len(s.conns))
+	for conn := range s.conns {
+		conns = append(conns, conn)
 	}
-	return nil
+	s.mu.Unlock()
+	var err error
+	if s.listener != nil {
+		err = s.listener.Close()
+	}
+	for _, conn := range conns {
+		_ = conn.Close()
+	}
+	return err
 }
 
 func (s *Server) acceptLoop() {
@@ -109,6 +204,114 @@ func (s *Server) acceptLoop() {
 		}
 		go s.handleConn(conn)
 	}
+}
+
+func connSource(addr net.Addr) string {
+	if tcp, ok := addr.(*net.TCPAddr); ok {
+		return tcp.IP.String()
+	}
+	return addr.String()
+}
+
+// track admits conn unless the server is closing or a connection limit is
+// reached.
+func (s *Server) track(conn net.Conn) error {
+	src := connSource(conn.RemoteAddr())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errors.New("server is closing")
+	}
+	if len(s.conns) >= s.cfg.maxConnections() {
+		return fmt.Errorf("limit of %d connections reached", s.cfg.maxConnections())
+	}
+	if s.sources[src] >= s.cfg.maxConnectionsPerSource() {
+		return fmt.Errorf("limit of %d connections per source reached", s.cfg.maxConnectionsPerSource())
+	}
+	s.conns[conn] = src
+	s.sources[src]++
+	return nil
+}
+
+func (s *Server) untrack(conn net.Conn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	src, ok := s.conns[conn]
+	if !ok {
+		return
+	}
+	delete(s.conns, conn)
+	if s.sources[src]--; s.sources[src] <= 0 {
+		delete(s.sources, src)
+	}
+}
+
+func (s *Server) beginSession() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active >= s.cfg.maxSessions() {
+		return false
+	}
+	s.active++
+	return true
+}
+
+func (s *Server) endSession() {
+	s.mu.Lock()
+	s.active--
+	s.mu.Unlock()
+}
+
+// logRefusal reports connections and sessions refused by a limit without
+// letting a flood of them fill the log.
+func (s *Server) logRefusal(format string, args ...any) {
+	s.mu.Lock()
+	now := time.Now()
+	quiet := now.Sub(s.lastRefusal) < refusalLogInterval
+	if !quiet {
+		s.lastRefusal = now
+	}
+	s.mu.Unlock()
+	if !quiet {
+		s.logger.Printf(format, args...)
+	}
+}
+
+// idleTimer closes a connection that sends no request for a while.
+type idleTimer struct {
+	mu    sync.Mutex
+	after time.Duration
+	timer *time.Timer
+	done  bool
+}
+
+func newIdleTimer(after time.Duration, expire func()) *idleTimer {
+	t := &idleTimer{after: after}
+	t.timer = time.AfterFunc(after, func() {
+		t.mu.Lock()
+		done := t.done
+		t.done = true
+		t.mu.Unlock()
+		if !done {
+			expire()
+		}
+	})
+	return t
+}
+
+func (t *idleTimer) touch() {
+	t.mu.Lock()
+	if !t.done {
+		t.timer.Reset(t.after)
+	}
+	t.mu.Unlock()
+}
+
+func (t *idleTimer) stop() {
+	t.mu.Lock()
+	t.done = true
+	t.timer.Stop()
+	t.mu.Unlock()
 }
 
 func loadOrCreateHostKey(path string) (ssh.Signer, error) {
@@ -142,27 +345,6 @@ func loadOrCreateHostKey(path string) (ssh.Signer, error) {
 	return signer, nil
 }
 
-func (s *Server) authorizedKey(key ssh.PublicKey) bool {
-	if s.cfg.AuthorizedKeysPath == "" {
-		return false
-	}
-	data, err := os.ReadFile(s.cfg.AuthorizedKeysPath)
-	if err != nil {
-		return false
-	}
-	for len(data) > 0 {
-		pub, _, _, rest, err := ssh.ParseAuthorizedKey(data)
-		if err != nil {
-			break
-		}
-		if bytes.Equal(pub.Marshal(), key.Marshal()) {
-			return true
-		}
-		data = rest
-	}
-	return false
-}
-
 func sourceAllowed(addr net.Addr, allowed []string) bool {
 	if len(allowed) == 0 {
 		return true
@@ -188,72 +370,107 @@ func sourceAllowed(addr net.Addr, allowed []string) bool {
 }
 
 func (s *Server) handleConn(conn net.Conn) {
-	if !sourceAllowed(conn.RemoteAddr(), s.engine.AllowedManagementSources()) {
-		s.logger.Printf("netconf connection from %s rejected by management allowed-sources", conn.RemoteAddr())
-		_ = conn.Close()
+	defer conn.Close()
+	remote := conn.RemoteAddr()
+	if !sourceAllowed(remote, s.engine.AllowedManagementSources()) {
+		s.logger.Printf("netconf connection from %s rejected by management allowed-sources", remote)
 		return
 	}
+	if err := s.track(conn); err != nil {
+		s.logRefusal("netconf connection from %s refused: %v", remote, err)
+		return
+	}
+	defer s.untrack(conn)
+	user := ""
 	sshCfg := &ssh.ServerConfig{
 		ServerVersion: "SSH-2.0-arca-firewall",
+		MaxAuthTries:  maxAuthTries,
 		PublicKeyCallback: func(c ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			if s.authorizedKey(key) {
-				return &ssh.Permissions{}, nil
+			user = c.User()
+			if err := s.authenticateKey(user, key); err != nil {
+				return nil, err
 			}
-			return nil, fmt.Errorf("unauthorized key")
-		},
-		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
-			if s.cfg.Password != "" && subtle.ConstantTimeCompare(pass, []byte(s.cfg.Password)) == 1 {
-				return &ssh.Permissions{}, nil
-			}
-			return nil, fmt.Errorf("unauthorized password")
+			return &ssh.Permissions{}, nil
 		},
 	}
+	if s.cfg.Password != "" {
+		sshCfg.PasswordCallback = func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			user = c.User()
+			if err := s.authenticatePassword(remote.String(), user, pass); err != nil {
+				return nil, err
+			}
+			return &ssh.Permissions{}, nil
+		}
+	}
 	sshCfg.AddHostKey(s.signer)
+	timeout := s.cfg.handshakeTimeout()
+	started := time.Now()
+	_ = conn.SetDeadline(started.Add(timeout))
 	sconn, chans, reqs, err := ssh.NewServerConn(conn, sshCfg)
 	if err != nil {
-		_ = conn.Close()
+		var authErr *ssh.ServerAuthError
+		switch {
+		case time.Since(started) >= timeout:
+			s.logger.Printf("netconf connection from %s closed: SSH handshake not completed within %s", remote, timeout)
+		case errors.As(err, &authErr):
+			s.logger.Printf("netconf login as %q from %s failed: %v", webui.AuditUser(user), remote, err)
+		}
 		return
 	}
 	defer sconn.Close()
+	_ = conn.SetDeadline(time.Time{})
+	idle := newIdleTimer(s.cfg.idleTimeout(), func() {
+		s.logger.Printf("netconf connection from %s (%s) closed after %s without a request", remote, sconn.User(), s.cfg.idleTimeout())
+		_ = sconn.Close()
+	})
+	defer idle.stop()
 	go ssh.DiscardRequests(reqs)
+	var channels atomic.Int32
 	for newChan := range chans {
 		if newChan.ChannelType() != "session" {
 			_ = newChan.Reject(ssh.UnknownChannelType, "only session channels are supported")
+			continue
+		}
+		if channels.Load() >= maxChannelsPerConnection {
+			_ = newChan.Reject(ssh.ResourceShortage, "too many session channels")
 			continue
 		}
 		ch, chReqs, err := newChan.Accept()
 		if err != nil {
 			continue
 		}
-		go s.handleSession(ch, chReqs, sconn.User())
+		channels.Add(1)
+		go func() {
+			defer channels.Add(-1)
+			s.handleSession(ch, chReqs, sconn.User(), idle)
+		}()
 	}
 }
 
-func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request, user string) {
-	started := false
+func (s *Server) handleSession(ch ssh.Channel, reqs <-chan *ssh.Request, user string, idle *idleTimer) {
+	defer ch.Close()
 	for req := range reqs {
-		switch req.Type {
-		case "subsystem":
-			var payload struct{ Name string }
-			if err := ssh.Unmarshal(req.Payload, &payload); err == nil && payload.Name == "netconf" {
-				if req.WantReply {
-					_ = req.Reply(true, nil)
-				}
-				started = true
-				go s.serveNETCONF(ch, user)
-				return
-			}
+		var payload struct{ Name string }
+		if req.Type != "subsystem" || ssh.Unmarshal(req.Payload, &payload) != nil || payload.Name != "netconf" {
 			if req.WantReply {
 				_ = req.Reply(false, nil)
 			}
-		default:
-			if req.WantReply {
-				_ = req.Reply(false, nil)
-			}
+			continue
 		}
-	}
-	if !started {
-		_ = ch.Close()
+		if !s.beginSession() {
+			s.logRefusal("netconf session for %s refused: limit of %d sessions reached", user, s.cfg.maxSessions())
+			if req.WantReply {
+				_ = req.Reply(false, nil)
+			}
+			return
+		}
+		defer s.endSession()
+		if req.WantReply {
+			_ = req.Reply(true, nil)
+		}
+		go ssh.DiscardRequests(reqs)
+		s.serveNETCONF(ch, user, idle)
+		return
 	}
 }
 
@@ -269,48 +486,95 @@ var serverHelloPrefix = `<?xml version="1.0" encoding="UTF-8"?>
   </capabilities>
 </hello>`
 
-func (s *Server) serveNETCONF(ch ssh.Channel, user string) {
-	defer ch.Close()
+func (s *Server) serveNETCONF(ch ssh.Channel, user string, idle *idleTimer) {
 	reader := bufio.NewReader(ch)
 	writer := bufio.NewWriter(ch)
+	limit := s.cfg.maxMessageBytes()
 	sid := s.sessions.Add(1)
 	owner := fmt.Sprintf("netconf-%d", sid)
 	defer func() { _ = s.engine.ReleaseLock(owner) }()
+	// A message over the size limit cannot be skipped, so the session ends
+	// after the error is reported.
+	tooBig := func(err error) {
+		var big messageTooBigError
+		if errors.As(err, &big) {
+			s.logger.Printf("netconf session %d of %s closed: %v", sid, user, err)
+			_ = writeMessage(writer, rpcError("", "rpc", "too-big", err.Error()))
+		}
+	}
 	hello := strings.Replace(serverHelloPrefix, "</capabilities>", fmt.Sprintf("</capabilities>\n  <session-id>%d</session-id>", sid), 1)
 	if err := writeMessage(writer, hello); err != nil {
 		return
 	}
-	clientHello, err := readMessage(reader)
+	clientHello, err := readMessageLimit(reader, limit)
 	if err != nil {
+		tooBig(err)
 		return
 	}
 	if !strings.Contains(clientHello, "<hello") {
 		s.logger.Printf("netconf session from %s: expected client hello", user)
 		return
 	}
+	idle.touch()
 	s.logger.Printf("netconf session %d opened by %s", sid, user)
 	defer s.logger.Printf("netconf session %d closed", sid)
 	for {
-		msg, err := readMessage(reader)
+		msg, err := readMessageLimit(reader, limit)
 		if err != nil {
+			tooBig(err)
 			return
 		}
+		idle.touch()
 		reply, closeSession := s.handleRPC(owner, user, msg)
 		if reply != "" {
 			if err := writeMessage(writer, reply); err != nil {
 				return
 			}
 		}
+		idle.touch()
 		if closeSession {
 			return
 		}
 	}
 }
 
+type messageTooBigError struct{ limit int }
+
+func (e messageTooBigError) Error() string {
+	return fmt.Sprintf("message exceeds the limit of %d bytes", e.limit)
+}
+
+// readLine reads one line of at most budget bytes plus framing.
+func readLine(r *bufio.Reader, budget, limit int) (string, error) {
+	var line []byte
+	for {
+		part, err := r.ReadSlice('\n')
+		if len(line)+len(part) > budget+framingSlack {
+			return "", messageTooBigError{limit}
+		}
+		if err == nil && line == nil {
+			return string(part), nil
+		}
+		line = append(line, part...)
+		if err == nil {
+			return string(line), nil
+		}
+		if err != bufio.ErrBufferFull {
+			return "", err
+		}
+	}
+}
+
 func readMessage(r *bufio.Reader) (string, error) {
+	return readMessageLimit(r, defaultMaxMessageBytes)
+}
+
+// readMessageLimit reads one message in chunked or end-of-message framing.
+// The declared chunk size is checked before any of the chunk is stored.
+func readMessageLimit(r *bufio.Reader, limit int) (string, error) {
 	var out strings.Builder
 	for {
-		line, err := r.ReadString('\n')
+		line, err := readLine(r, limit-out.Len(), limit)
 		if err != nil {
 			return "", err
 		}
@@ -322,33 +586,34 @@ func readMessage(r *bufio.Reader) (string, error) {
 			return out.String(), nil
 		}
 		if strings.HasPrefix(trimmed, "#") {
-			n, err := strconv.Atoi(strings.TrimSpace(trimmed[1:]))
-			if err != nil || n < 0 {
-				return "", fmt.Errorf("invalid NETCONF chunk header %q", trimmed)
+			n, err := strconv.ParseUint(strings.TrimSpace(trimmed[1:]), 10, 32)
+			if err != nil {
+				return "", fmt.Errorf("invalid NETCONF chunk header")
 			}
-			buf := make([]byte, n)
-			if _, err := io.ReadFull(r, buf); err != nil {
+			if n > uint64(limit-out.Len()) {
+				return "", messageTooBigError{limit}
+			}
+			if _, err := io.CopyN(&out, r, int64(n)); err != nil {
 				return "", err
 			}
-			out.Write(buf)
 			continue
 		}
 		// Fallback for endpoints using EOM framing (]]>]]>).
-		if idx := strings.Index(trimmed, "]]>]]>"); idx >= 0 {
-			out.WriteString(trimmed[:idx])
-			return out.String(), nil
-		}
-		out.WriteString(line)
 		for {
-			line, err := r.ReadString('\n')
-			if err != nil {
-				return "", err
-			}
 			if idx := strings.Index(line, "]]>]]>"); idx >= 0 {
+				if out.Len()+idx > limit {
+					return "", messageTooBigError{limit}
+				}
 				out.WriteString(line[:idx])
 				return out.String(), nil
 			}
+			if out.Len()+len(line) > limit {
+				return "", messageTooBigError{limit}
+			}
 			out.WriteString(line)
+			if line, err = readLine(r, limit-out.Len(), limit); err != nil {
+				return "", err
+			}
 		}
 	}
 }
