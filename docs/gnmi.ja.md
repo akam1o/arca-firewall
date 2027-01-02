@@ -1,8 +1,8 @@
-# gNMI 管理 API（v0.39）
+# gNMI 管理 API
 
 [English](gnmi.md) | 日本語
 
-v0.49.4 以降、Set は[設定競合](management-consistency.ja.md)で `Aborted`、RBAC 拒否で `PermissionDenied` を返します。再試行前に現在の設定を再取得してください。
+Set は[設定競合](management-consistency.ja.md)で `Aborted`、RBAC 拒否で `PermissionDenied` を返します。再試行前に現在の設定を再取得してください。
 
 gNMI サーバは、OpenConfig 風のパスで arca-firewall 設定を gRPC 経由で読み書き
 します。既定では無効で、`--gnmi-addr`（または `ARCA_GNMI_ADDR`）を設定したときだけ
@@ -72,7 +72,7 @@ REST の設定変更と同様に `system rbac enabled` が false の間は `Perm
 プロセスに Bearer トークンが見えます。ホストを他のユーザーと共有する場合は TLS を
 使用してください。
 
-## 検証結果（v0.39）
+## 検証結果
 
 - 実 gNMI gRPC サーバを起動するテストで、Capabilities、Get、ゾーン／ポリシー／
   インターフェースの Set 更新・置換・削除、冪等再適用、`/config` 全体取得、

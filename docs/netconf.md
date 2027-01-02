@@ -1,12 +1,12 @@
-# NETCONF over SSH (v0.9, updated v0.39)
+# NETCONF over SSH
 
 English | [日本語](netconf.ja.md)
 
-v0.9 adds a NETCONF over SSH server (RFC 6241/6242, SSH subsystem `netconf`)
-to `arca-firewalld`. It exposes the candidate/running configuration workflow
-using the same validation, apply and rollback engine as `arcafwctl`. v0.39
-adds an embedded YANG model and partial `edit-config` updates for zones,
-policies, interfaces and hostname.
+`arca-firewalld` includes a NETCONF over SSH server (RFC 6241/6242, SSH
+subsystem `netconf`). It exposes the candidate/running configuration workflow
+using the same validation, apply and rollback engine as `arcafwctl`, with an
+embedded YANG model and partial `edit-config` updates for zones, policies,
+interfaces and hostname.
 
 ## Deployment
 
@@ -42,7 +42,8 @@ Because `to-zone local` traffic is filtered by the Linux nftables management
 plane, add a management permit rule for TCP/830 as well:
 
 ```
-set policy mgmt local allow-netconf match protocol tcp destination-port 830 then permit
+set security policies from-zone mgmt to-zone local policy allow-netconf match protocol tcp destination-port 830
+set security policies from-zone mgmt to-zone local policy allow-netconf then permit
 commit
 ```
 
@@ -124,13 +125,13 @@ Advertised capabilities include:
 | --- | --- |
 | `<get>` | Returns the running configuration |
 | `<get-config>` | Returns running or candidate configuration |
-| `<edit-config>` | Replaces the candidate configuration from `<config>` (legacy default) or applies partial updates with `default-operation`/`operation` attributes (v0.39); validates before accepting |
+| `<edit-config>` | Replaces the candidate configuration from `<config>` (legacy default) or applies partial updates with `default-operation`/`operation` attributes; validates before accepting |
 | `<validate>` | Validates the candidate (or running) configuration |
 | `<commit>` | Commits the candidate through the normal apply/commit path |
 | `<commit><confirmed/><confirm-timeout>N</confirm-timeout></commit>` | Confirmed commit with rollback timeout (default 5 minutes) |
 | `<discard-changes/>` | Resets the candidate to the running configuration |
 | `<cancel-commit/>` | Cancels a pending confirmed commit by rolling back |
-| `<lock><target><candidate/></target></lock>` | Acquires the shared candidate configuration lock (v0.11) |
+| `<lock><target><candidate/></target></lock>` | Acquires the shared candidate configuration lock |
 | `<unlock><target><candidate/></target></unlock>` | Releases the shared lock if held by this session |
 | `<close-session/>` | Returns `<ok/>` and closes the session |
 
@@ -141,7 +142,7 @@ Unsupported operations return an `<rpc-error>` with
 returns `too-big` and ends the session; the size declared in a chunk header is
 checked before any of the chunk is read.
 
-### Partial `edit-config` (v0.39)
+### Partial `edit-config`
 
 When `default-operation` is `merge` or `none`, or any element carries an
 `operation` attribute, `edit-config` applies a partial update to the current
@@ -166,7 +167,7 @@ The YANG model is embedded from `internal/yang/arca-firewall.yang` (module
 `2026-12-31`) and advertised in the hello capability. `<startup>`, subtree
 filtering and `<copy-config>` are still not implemented.
 
-### Shared configuration lock (v0.11)
+### Shared configuration lock
 
 - The candidate configuration has one lock shared with `arcafwctl`.
 - CLI interactive `configure` acquires the lock for that connection; `exit` or
@@ -176,7 +177,7 @@ filtering and `<copy-config>` are still not implemented.
 - While locked by another session, mutating CLI/NETCONF operations are rejected
   (`lock-denied` for NETCONF); read-only `get`, `get-config`, `validate` remain
   available.
-- `management.allowed_sources` (v0.11) is also enforced by the NETCONF SSH
+- `management.allowed_sources` is also enforced by the NETCONF SSH
   server before the SSH handshake. See [management.md](management.md).
 
 ## Configuration XML
@@ -234,7 +235,7 @@ Configuration is represented in namespace `urn:arca-firewall:config:1.0`:
 when configuring them. Access to NETCONF must still be restricted like any
 other privileged management interface.
 
-## Verification (v0.9)
+## Verification
 
 Verified on Debian 13 amd64 with the v0.9.0 package, VPP 26.10 and OpenSSH /
 Paramiko clients:

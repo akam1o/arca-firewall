@@ -1,10 +1,11 @@
-# IPFIX, Syslog, top talkers, packet tracing, SNMPv3, capture and support bundles (v0.17, updated v0.32)
+# IPFIX, Syslog, top talkers, packet tracing, SNMPv3, capture and support bundles
 
 English | [日本語](telemetry.ja.md)
 
-v0.17 adds flow export, session logging, traffic visibility, packet tracing and
-machine-readable/rich CLI output. v0.32 adds a read-only SNMPv3/USM agent,
-scoped/size-limited PCAP capture and sanitized support bundles.
+This guide covers flow export, session logging, traffic visibility, packet
+tracing and machine-readable/rich CLI output, together with the read-only
+SNMPv3/USM agent, scoped/size-limited PCAP capture and sanitized support
+bundles.
 
 ## IPFIX and Syslog configuration
 
@@ -83,7 +84,7 @@ diagnostics, flow sessions, NAT, address books, applications, zone protection
 and configuration. `| no-more` is accepted as a no-op because the CLI does not
 paginate output.
 
-## SNMPv3 agent (v0.32)
+## SNMPv3 agent
 
 ```
 set system snmp enabled true
@@ -134,7 +135,7 @@ set system snmp v3 user monitor auth-protocol SHA-256 auth-password <auth-secret
   `show system status` and Prometheus metrics, so SNMP polls can be compared
   directly with CLI output. Human/API/audit output masks SNMP passwords.
 
-## Packet capture (v0.32)
+## Packet capture
 
 ```
 capture interface host-eth1 protocol tcp source 192.0.2.0/24 destination 198.51.100.0/24 \
@@ -155,7 +156,7 @@ capture interface host-eth1 protocol tcp source 192.0.2.0/24 destination 198.51.
   (simple filename via `file <name>`); `capture` requires an admin role.
   `tcpdump` must be installed (`Suggests: tcpdump` in the Debian package).
 
-## Support bundles (v0.32)
+## Support bundles
 
 ```
 arcafwctl support-bundle /tmp/arca-support.tar.gz
@@ -183,7 +184,7 @@ arcafwctl support-bundle /tmp/arca-support.tar.gz include-secrets
 - IPFIX template/data sets are sent every export; no template refresh timer or
   option templates are implemented.
 - Syslog exports session events and logs; configuration audit/commit logging is
-  provided by the v0.19 audit log (`show system audit`, see
+  provided by the audit log (`show system audit`, see
   [history-rbac.md](history-rbac.md)).
 - Packet tracing uses configured policy/NAT data and the observed session
   table; it does not query the VPP FIB/adjacency to display the resolved

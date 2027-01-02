@@ -1,10 +1,10 @@
-# Web UI 画面案（v0.23.0、v0.40.0 更新）
+# Web UI 画面案
 
-[English](web-ui.md) · [ロードマップ](../ROADMAP.ja.md)
+[English](web-ui.md) | 日本語
 
-v0.49.5 の Dashboard → [System capabilities](capabilities.ja.md) は稼働設定の依存関係を表示します。候補設定は `commit check` で確認してください。
+Dashboard → [System capabilities](capabilities.ja.md) は稼働設定の依存関係を表示します。候補設定は `commit check` で確認してください。
 
-v0.23.0 でこの Web UI を実装しました。通信の調査と候補設定の編集・比較・検証・確定を CLI／NETCONF と同じ設定エンジンで扱います。v0.40 では構造化設定エディター、候補設定の影響分析、関連イベント付きの通信トレースを追加しました。画面案の数値とアドレスは架空の例です。
+Web UI はこの画面案を実装しています。通信の調査と候補設定の編集・比較・検証・確定を CLI／NETCONF と同じ設定エンジンで扱います。構造化設定エディター、候補設定の影響分析、関連イベント付きの通信トレースもあります。画面案の数値とアドレスは架空の例です。
 
 ## Web UI の起動
 
@@ -135,7 +135,7 @@ Web UI 自身のオリジンに限定しフレーム内表示を禁止する `Co
 確定待ち  残り 04:32  ·  14:35 UTC に自動復旧    [差分を確認] [Commit]
 ```
 
-## 構造化エディターと影響分析（v0.40）
+## 構造化エディターと影響分析
 
 **Configuration** ページは生の `set`/`delete` コマンドに加えて構造化エディターを提供します。
 各エディターは共有ロック、RBAC の `operator`／`admin`、CSRF トークン、任意の
@@ -153,7 +153,7 @@ Web UI 自身のオリジンに限定しフレーム内表示を禁止する `Co
   `set/delete security nat ...` で保存／削除します。既存ルールの更新は削除＋設定で
   置換するため、省略したフィールドが残りません。候補の既存ルールも表示します。
 - **差分と影響**: Compare は秘密情報を伏せた候補差分を表示し、Configuration ページと
-  `GET /api/configuration` は v0.38 のポリシー影響分析
+  `GET /api/configuration` はポリシー影響分析
   （`config.AnalyzePolicyImpact`）の `impact` を表示します。ポリシー変更、代表的な
   テストフローの判定変化、影響を受けるアクティブセッション、管理アクセス警告を含みます。
   Commit／Commit Confirmed は確認済み候補ハッシュを要求し、古いハッシュは HTTP
@@ -162,7 +162,7 @@ Web UI 自身のオリジンに限定しフレーム内表示を禁止する `Co
   `POST /api/configuration/address`、`POST /api/configuration/nat` は HTML フォームと
   同じフィールドを JSON またはフォームで受け付け、更新後のスナップショットを返します。
 
-## 通信トレースと関連イベント（v0.40）
+## 通信トレースと関連イベント
 
 - **Trace**（`/trace` と `POST /api/trace`）は from-zone、to-zone、プロトコル、
   送信元／宛先アドレス、任意の送信元／宛先ポートを受け付けます。

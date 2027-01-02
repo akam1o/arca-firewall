@@ -1,4 +1,4 @@
-# 管理経路間の整合性（v0.49.4 配布候補）
+# 管理経路間の整合性
 
 [English](management-consistency.md) | 日本語
 

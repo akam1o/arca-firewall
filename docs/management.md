@@ -1,9 +1,10 @@
-# Management controls, ESP filtering and shared locks (v0.11, updated v0.43)
+# Management controls, ESP filtering and shared locks
 
 English | [日本語](management.ja.md)
 
-v0.11 adds management source restrictions, zone-policy filtering for transit
-ESP, and a shared configuration lock between `arcafwctl` and NETCONF.
+This guide covers management source restrictions, host inbound traffic
+permissions, zone-policy filtering for transit ESP, the configuration lock
+shared by `arcafwctl` and NETCONF, and the rescue configuration.
 
 ## Management source restrictions
 
@@ -38,7 +39,7 @@ disallowed.
 The setting is available in JSON (`management.allowed_sources`), NETCONF XML
 (`<management><allowed-source>...</allowed-source></management>`) and CLI.
 
-## Host inbound traffic permissions (v0.27.1)
+## Host inbound traffic permissions
 
 Zone `host-inbound-traffic` permissions restrict traffic from a zone to the
 firewall itself and are combined with `to-zone local` policies:
@@ -69,10 +70,11 @@ set security policies from-zone mgmt to-zone local policy allow-ssh then permit
 
 ## Transit ESP filtering and local IPsec
 
-Zone policies can now match `protocol esp` (IP protocol 50):
+Zone policies can match `protocol esp` (IP protocol 50):
 
 ```
-arca-fw# set policy trust untrust allow-esp match protocol esp then permit
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-esp match protocol esp
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-esp then permit
 arca-fw# commit
 ```
 
@@ -109,7 +111,7 @@ The candidate configuration has a single shared lock across CLI and NETCONF:
   the shared lock.
 - `arcafwctl show system status` reports the current lock owner.
 
-## Verification (v0.11)
+## Verification
 
 Verified on Debian 13 amd64 with VPP 26.10 and the v0.11.0 package:
 
@@ -134,7 +136,7 @@ Verified on Debian 13 amd64 with VPP 26.10 and the v0.11.0 package:
   rejected while NETCONF held the lock; closing the NETCONF session without
   unlock released the lock and CLI edits succeeded.
 
-## Rescue configuration and management recovery (v0.43)
+## Rescue configuration and management recovery
 
 Save a known-good configuration before risky management changes:
 

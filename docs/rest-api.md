@@ -1,9 +1,9 @@
-# REST API, Terraform and Ansible (v0.24, updated v0.39)
+# REST API, Terraform and Ansible
 
 English | [日本語](rest-api.ja.md)
 
-v0.24 adds an authenticated HTTPS REST API for declarative configuration
-management, plus Terraform provider and Ansible module integrations. Applying
+The authenticated HTTPS REST API manages the configuration declaratively. A
+Terraform provider and Ansible modules use it. Applying
 an identical configuration is a no-op, and invalid updates leave the running
 configuration, candidate, pending deadline and data plane untouched.
 
@@ -63,8 +63,8 @@ arca-firewalld --rest-addr 127.0.0.1:9445 \
 | GET | `/api/v1/config` | Committed config: `hash`, `revision`, redacted `set`; add `?include_secrets=true` as admin for full `config`/`set` |
 | PUT | `/api/v1/config` | Idempotently validate and apply a complete configuration |
 | POST | `/api/v1/validate` | Validate a proposed configuration without changing anything |
-| GET/PUT/DELETE | `/api/v1/config/zones/{name}` | Read/add/delete one zone via partial apply (v0.39) |
-| GET/PUT/DELETE | `/api/v1/config/policies/{from}/{to}/{name}` | Read/upsert/delete one policy via partial apply (v0.39) |
+| GET/PUT/DELETE | `/api/v1/config/zones/{name}` | Read/add/delete one zone via partial apply |
+| GET/PUT/DELETE | `/api/v1/config/policies/{from}/{to}/{name}` | Read/upsert/delete one policy via partial apply |
 | GET | `/api/v1/sessions` | Active/recently ended sessions (optional `source`, `protocol`, `limit` query) |
 | GET | `/api/v1/policies` | Running policies with hits/diagnostics |
 | GET | `/api/v1/nat` | Running NAT rules with attempts |
@@ -112,7 +112,7 @@ raw JSON config:
 - If applying a valid configuration fails in the data plane, the previous
   configuration is restored using the same fail-safe path as `commit`; the
   committed configuration and revision are not updated.
-- Since v0.49.4, a shared lock, uncommitted candidate edits or a pending confirmed
+- A shared lock, uncommitted candidate edits or a pending confirmed
   commit block direct writes (HTTP 409), including identical reapplication.
   Resolve the [configuration conflict](management-consistency.md) before retrying.
 - A valid changed update applies atomically, records a revision with the authenticated username and comment, and
@@ -121,7 +121,7 @@ raw JSON config:
 - Actions and failures are recorded in the audit log (`commit`/`validate`
   actions with author, time and outcome).
 
-### Individual resources (v0.39)
+### Individual resources
 
 `GET/PUT/DELETE /api/v1/config/zones/{name}` and
 `GET/PUT/DELETE /api/v1/config/policies/{from}/{to}/{name}` mutate one object
@@ -201,7 +201,7 @@ Source: `integrations/ansible/` (collection `akam1o.arca_firewall`).
 
 See `integrations/ansible/README.md` and `playbooks/example.yml`.
 
-## Verification (v0.24)
+## Verification
 
 - REST API tests cover HTTPS/auth, config GET (redacted/secret admin), PUT
   JSON/raw JSON/set formats, dry-run validation, invalid JSON/config status
@@ -219,7 +219,7 @@ See `integrations/ansible/README.md` and `playbooks/example.yml`.
 ## Limitations
 
 - REST API supports full-configuration declarative `PUT /api/v1/config` plus
-  individual zone and policy resources (v0.39); other object types and
+  individual zone and policy resources; other object types and
   candidate lock/edit/commit-confirmed workflows remain in CLI/NETCONF/Web UI/
   gRPC.
 - REST API uses HTTPS with local/external Basic auth, Bearer API tokens/OIDC and

@@ -1,9 +1,9 @@
-# REST API・Terraform・Ansible（v0.24、v0.39 更新）
+# REST API・Terraform・Ansible
 
 [English](rest-api.md) | 日本語
 
-v0.24 では、宣言的な設定管理のための認証付き HTTPS REST API と、Terraform
-プロバイダー／Ansible モジュール連携を追加しました。同じ設定を再適用しても変更は
+認証付きの HTTPS REST API で、設定を宣言的に管理します。Terraform
+プロバイダーと Ansible モジュールがこの API を使います。同じ設定を再適用しても変更は
 発生せず、無効な更新は稼働設定・候補設定・確定待ち期限・データプレーンを変更しません。
 
 ## REST API の有効化
@@ -57,8 +57,8 @@ arca-firewalld --rest-addr 127.0.0.1:9445 \
 | GET | `/api/v1/config` | 確定設定: `hash`、`revision`、伏せ字の `set`。admin は `?include_secrets=true` で完全な `config`／`set` |
 | PUT | `/api/v1/config` | 完全設定を検証して冪等に適用 |
 | POST | `/api/v1/validate` | 提案設定を変更せずに検証 |
-| GET/PUT/DELETE | `/api/v1/config/zones/{name}` | ゾーン 1 件の読み取り／追加／削除（部分適用、v0.39） |
-| GET/PUT/DELETE | `/api/v1/config/policies/{from}/{to}/{name}` | ポリシー 1 件の読み取り／更新・追加／削除（部分適用、v0.39） |
+| GET/PUT/DELETE | `/api/v1/config/zones/{name}` | ゾーン 1 件の読み取り／追加／削除（部分適用） |
+| GET/PUT/DELETE | `/api/v1/config/policies/{from}/{to}/{name}` | ポリシー 1 件の読み取り／更新・追加／削除（部分適用） |
 | GET | `/api/v1/sessions` | アクティブ／終了済みセッション（任意で `source`、`protocol`、`limit`） |
 | GET | `/api/v1/policies` | 稼働ポリシーとヒット／診断 |
 | GET | `/api/v1/nat` | 稼働 NAT ルールと試行回数 |
@@ -101,11 +101,24 @@ arca-firewalld --rest-addr 127.0.0.1:9445 \
   リビジョン、稼働データプレーンは変更されません。
 - 有効な設定のデータプレーン適用に失敗した場合は `commit` と同じ復元経路で直前の
   設定へ戻し、確定設定とリビジョンは更新しません。
-- v0.49.4 以降、共有ロック中・未確定の候補変更あり・確定待ちの間は同一設定の再適用も含めて直接書き込みを拒否します（HTTP 409）。[競合の解消](management-consistency.ja.md)後に再試行してください。
+- 共有ロック中・未確定の候補変更あり・確定待ちの間は同一設定の再適用も含めて直接書き込みを拒否します（HTTP 409）。[競合の解消](management-consistency.ja.md)後に再試行してください。
 - 有効な変更は原子的に適用し、認証ユーザーとコメントで
   リビジョンを記録し、`{"changed":true,"hash":"...","revision":N,"message":"configuration applied","diff":"..."}`
   （差分は伏せ字）を返します。
 - 操作と失敗は監査ログ（`commit`／`validate` の実行者、時刻、結果）に記録します。
+
+### 個別リソース
+
+`GET/PUT/DELETE /api/v1/config/zones/{name}` と
+`GET/PUT/DELETE /api/v1/config/policies/{from}/{to}/{name}` は 1 オブジェクトを
+同じ検証・適用経路で変更し、無関係な設定とポリシー順序を保持します。PUT は
+ポリシー JSON 本文と任意の `comment`／`expected_hash` を受け付け、DELETE も任意の
+`comment`／`expected_hash`（`If-Match` ヘッダーまたは `?expected_hash=` も可）を
+受け付けます。同一オブジェクトの PUT 再適用は `changed:false` の冪等 no-op です。
+`expected_hash`／`If-Match` が現在の確定設定ハッシュと一致しない場合は HTTP 409
+競合を返し、状態を変更しません。GET は `{exists, hash, revision, ...}`（ポリシーは
+`policy` オブジェクトを含む）を返し、存在しない場合は 404 ではなく `exists:false`
+を返します。
 
 ### ステータスコード
 
@@ -122,14 +135,16 @@ arca-firewalld --rest-addr 127.0.0.1:9445 \
 ## 使用例
 
 ```sh
+# 状態と、秘密情報を伏せた設定を読む
 curl -u admin:secret https://127.0.0.1:9445/api/v1/status
 curl -u admin:secret https://127.0.0.1:9445/api/v1/config
 
+# 検証する（稼働設定は変更しない）
 curl -u admin:secret -X POST https://127.0.0.1:9445/api/v1/validate \
   -H 'Content-Type: application/json' \
   -d '{"format":"json","config":{"hostname":"fw1","zones":["trust"],"interfaces":{"eth1":"trust"}}}'
 
-# 2 回目の同一リクエストは changed:false を返す
+# 冪等な適用: 2 回目の同一リクエストは changed:false を返す
 curl -u admin:secret -X PUT https://127.0.0.1:9445/api/v1/config \
   -H 'Content-Type: application/json' \
   -d '{"format":"json","config":{"hostname":"fw1","zones":["trust"],"interfaces":{"eth1":"trust"}},"comment":"deploy"}'
@@ -169,20 +184,7 @@ curl -u admin:secret -X PUT https://127.0.0.1:9445/api/v1/config \
 
 `integrations/ansible/README.md` と `playbooks/example.yml` を参照。
 
-### 個別リソース（v0.39）
-
-`GET/PUT/DELETE /api/v1/config/zones/{name}` と
-`GET/PUT/DELETE /api/v1/config/policies/{from}/{to}/{name}` は 1 オブジェクトを
-同じ検証・適用経路で変更し、無関係な設定とポリシー順序を保持します。PUT は
-ポリシー JSON 本文と任意の `comment`／`expected_hash` を受け付け、DELETE も任意の
-`comment`／`expected_hash`（`If-Match` ヘッダーまたは `?expected_hash=` も可）を
-受け付けます。同一オブジェクトの PUT 再適用は `changed:false` の冪等 no-op です。
-`expected_hash`／`If-Match` が現在の確定設定ハッシュと一致しない場合は HTTP 409
-競合を返し、状態を変更しません。GET は `{exists, hash, revision, ...}`（ポリシーは
-`policy` オブジェクトを含む）を返し、存在しない場合は 404 ではなく `exists:false`
-を返します。
-
-## 検証結果（v0.24）
+## 検証結果
 
 - REST API テストで HTTPS／認証、設定 GET（伏せ字／admin の秘密情報）、PUT の
   JSON／生 JSON／set 形式、dry-run 検証、不正 JSON／設定のステータスコード、
@@ -193,14 +195,14 @@ curl -u admin:secret -X PUT https://127.0.0.1:9445/api/v1/config \
   確認しました。
 - Terraform プロバイダーテストで JSON／set の差分抑制、リソースの Create/Read/無効
   Update の安全性、Delete no-op、データソース読み取りを TLS REST テストサーバーで
-  確認しました。v0.39 では個別ゾーン／ポリシーリソースの CRUD、冪等再適用、
+  確認しました。個別ゾーン／ポリシーリソースの CRUD、冪等再適用、
   `expected_hash` 競合拒否も確認します。
 - Ansible モジュールの Python ファイルを `py_compile` で構文確認しました。
 
 ## 制約
 
-- REST API は完全設定の宣言的更新（`PUT /api/v1/config`）に加え、v0.39 でゾーンと
-  ポリシーの個別リソースに対応しました。その他のオブジェクト種別や候補ロック・編集・
+- REST API は完全設定の宣言的更新（`PUT /api/v1/config`）に加え、ゾーンと
+  ポリシーの個別リソースに対応しています。その他のオブジェクト種別や候補ロック・編集・
   確定待ちの操作は CLI／NETCONF／Web UI／gRPC に残ります。
 - REST API は HTTPS 上でローカル／外部 Basic 認証、Bearer API トークン／OIDC、任意の
   mTLS を使用します。対話的 OAuth ログインとサーバーセッションは未実装です。トークン

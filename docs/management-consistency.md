@@ -1,4 +1,4 @@
-# Management consistency (v0.49.4 candidate)
+# Management consistency
 
 English | [日本語](management-consistency.ja.md)
 

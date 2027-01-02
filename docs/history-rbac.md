@@ -1,10 +1,10 @@
-# Configuration history, audit logs, RBAC and gRPC (v0.19, updated v0.31)
+# Configuration history, audit logs, RBAC and gRPC
 
 English | [日本語](history-rbac.ja.md)
 
-v0.19 adds configuration revision history, audit logging with secret
-redaction, role-based access control across management interfaces and a gRPC
-management API. v0.31 adds external authentication (RADIUS, TACACS+, OIDC),
+This guide covers configuration revision history, audit logging with secret
+redaction, role-based access control across management interfaces and the gRPC
+management API, together with external authentication (RADIUS, TACACS+, OIDC),
 scoped API tokens, mTLS client certificates and revocation checks, all mapped
 to RBAC roles.
 
@@ -87,7 +87,7 @@ REST and the Web UI. The Web UI, REST, gRPC and gNMI additionally deny every
 configuration change while RBAC is disabled; over gRPC only `show`, `run show`,
 `help` and `exit` remain available in that state.
 
-## Rescue configuration and secret redaction (v0.43)
+## Rescue configuration and secret redaction
 
 - `request system configuration rescue save` (admin, `configure` token scope)
   writes the committed configuration as a checksummed, mode-0600 rescue bundle
@@ -103,7 +103,7 @@ configuration change while RBAC is disabled; over gRPC only `show`, `run show`,
   Get, gRPC and NETCONF get/get-config. NETCONF `edit-config` still accepts
   secrets for configuration input.
 
-## External authentication, API tokens and mTLS (v0.31)
+## External authentication, API tokens and mTLS
 
 External identities are configured under `system auth` and mapped to RBAC roles
 (`read-only`, `operator`, `admin`). User-specific mappings take precedence over

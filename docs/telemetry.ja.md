@@ -1,11 +1,11 @@
-# IPFIX・Syslog・通信量上位・パケット診断・SNMPv3・キャプチャ・サポートバンドル（v0.17、v0.32 更新）
+# IPFIX・Syslog・通信量上位・パケット診断・SNMPv3・キャプチャ・サポートバンドル
 
 [English](telemetry.md) | 日本語
 
-v0.17 ではフローエクスポート、セッションログ、通信量の可視化、パケット処理の診断、
-機械可読／詳細な CLI 出力を追加しました。v0.32 では読み取り専用 SNMPv3/USM エージェント、
-対象とサイズを限定した PCAP キャプチャ、秘密情報と PCAP を除外したサポートバンドルを
-追加しました。
+このガイドでは、フローエクスポート、セッションログ、通信量の可視化、パケット処理の
+診断、機械可読／詳細な CLI 出力を説明します。読み取り専用 SNMPv3/USM エージェント、
+対象とサイズを限定した PCAP キャプチャ、秘密情報と PCAP を除外したサポートバンドルも
+扱います。
 
 ## IPFIX・Syslog 設定
 
@@ -79,7 +79,7 @@ show configuration | display xml
 アドレス帳、アプリケーション、ゾーン保護、設定に対応します。`| no-more` は CLI が
 ページングを行わないため何もしない指定として受け付けます。
 
-## SNMPv3 エージェント（v0.32）
+## SNMPv3 エージェント
 
 ```
 set system snmp enabled true
@@ -127,7 +127,7 @@ set system snmp v3 user monitor auth-protocol SHA-256 auth-password <認証パ�
   使用するため、SNMP ポーリング結果を CLI 出力と照合できます。人間向け表示・API・
   監査ログでは SNMP パスワードを伏せます。
 
-## パケットキャプチャ（v0.32）
+## パケットキャプチャ
 
 ```
 capture interface host-eth1 protocol tcp source 192.0.2.0/24 destination 198.51.100.0/24 \
@@ -146,7 +146,7 @@ capture interface host-eth1 protocol tcp source 192.0.2.0/24 destination 198.51.
   （`file <name>` は単純ファイル名）。`capture` には admin ロールが必要です。
   `tcpdump` の導入が必要です（Debian パッケージでは `Suggests: tcpdump`）。
 
-## サポートバンドル（v0.32）
+## サポートバンドル
 
 ```
 arcafwctl support-bundle /tmp/arca-support.tar.gz
@@ -171,7 +171,7 @@ arcafwctl support-bundle /tmp/arca-support.tar.gz include-secrets
   ライフサイクル交渉、サンプリングは未実装です。
 - IPFIX のテンプレート／データセットは毎回のエクスポートで送信し、テンプレート更新
   タイマーやオプションテンプレートは未対応です。
-- Syslog はセッションイベントとログを送信します。設定監査／コミットログは v0.19 の
+- Syslog はセッションイベントとログを送信します。設定監査／コミットログは
   監査ログ（`show system audit`、[history-rbac.ja.md](history-rbac.ja.md) 参照）で
   提供します。
 - パケット診断は設定ポリシー／NAT と観測セッションテーブルを使用し、VPP の FIB／隣接

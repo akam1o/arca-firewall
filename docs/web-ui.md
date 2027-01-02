@@ -1,10 +1,10 @@
-# Web UI mockups (v0.23.0, updated v0.40.0)
+# Web UI mockups
 
-[日本語](web-ui.ja.md) · [Roadmap](../ROADMAP.md)
+English | [日本語](web-ui.ja.md)
 
-In v0.49.5, Dashboard → [System capabilities](capabilities.md) shows dependencies for the active configuration. Use `commit check` for the candidate.
+Dashboard → [System capabilities](capabilities.md) shows dependencies for the active configuration. Use `commit check` for the candidate.
 
-v0.23.0 implements this Web UI: traffic investigation, candidate editing, comparison, validation and commits share the same configuration engine as the CLI and NETCONF. v0.40 adds structured configuration editors, candidate impact review and flow tracing with related events. Addresses and measurements in the mockup are illustrative.
+The Web UI implements these mockups: traffic investigation, candidate editing, comparison, validation and commits share the same configuration engine as the CLI and NETCONF. It also has structured configuration editors, candidate impact review and flow tracing with related events. Addresses and measurements in the mockup are illustrative.
 
 ## Running the Web UI
 
@@ -142,7 +142,7 @@ Acquire the shared lock in **Configuration** and apply SRX-style `set` / `delete
 Pending confirmation  04:32 left  ·  Automatic rollback at 14:35 UTC    [Compare] [Commit]
 ```
 
-## Structured editors and impact review (v0.40)
+## Structured editors and impact review
 
 The **Configuration** page provides structured editors in addition to raw
 `set`/`delete` commands; every editor applies generated CLI-equivalent commands
@@ -164,7 +164,7 @@ CSRF token and optional `expected_hash` optimistic check):
   are listed for reference.
 - **Diff and impact**: Compare shows the redacted candidate diff; the
   Configuration page and `GET /api/configuration` include `impact` from the
-  v0.38 policy impact analysis (`config.AnalyzePolicyImpact`) covering policy
+  policy impact analysis (`config.AnalyzePolicyImpact`) covering policy
   changes, representative test-flow decision changes, affected active sessions
   and management-access warnings. Commit/Commit Confirmed still require the
   reviewed candidate hash; stale hashes are rejected with HTTP 409/400.
@@ -173,7 +173,7 @@ CSRF token and optional `expected_hash` optimistic check):
   same fields as the HTML forms (JSON or form encoded) and return the updated
   snapshot.
 
-## Traffic trace and related events (v0.40)
+## Traffic trace and related events
 
 - **Trace** (`/trace` and `POST /api/trace`) accepts from-zone, to-zone,
   protocol, source/destination addresses and optional source/destination ports.

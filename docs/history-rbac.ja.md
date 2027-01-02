@@ -1,11 +1,11 @@
-# 設定履歴・監査ログ・RBAC・gRPC（v0.19、v0.31 更新）
+# 設定履歴・監査ログ・RBAC・gRPC
 
 [English](history-rbac.md) | 日本語
 
-v0.19 では設定リビジョン履歴、シークレットを伏せた監査ログ、管理インターフェース共通の
-ロールベースアクセス制御（RBAC）、gRPC 管理 API を追加しました。v0.31 では外部認証
+このガイドでは、設定リビジョン履歴、シークレットを伏せた監査ログ、管理インターフェース
+共通のロールベースアクセス制御（RBAC）、gRPC 管理 API を説明します。外部認証
 （RADIUS、TACACS+、OIDC）、権限を限定した API トークン、mTLS クライアント証明書と
-失効確認を追加し、RBAC ロールへ対応付けます。
+失効確認も扱い、いずれも RBAC ロールへ対応付けます。
 
 ## 設定履歴
 
@@ -81,7 +81,7 @@ RPC、gRPC／gNMI API、REST、Web UI で検査します。Web UI、REST、gRPC�
 無効時に設定変更をすべて拒否します。その状態で gRPC から実行できるのは `show`、
 `run show`、`help`、`exit` のみです。
 
-## 復旧用設定と秘密情報の伏せ字（v0.43）
+## 復旧用設定と秘密情報の伏せ字
 
 - `request system configuration rescue save`（admin、`configure` トークンスコープ）は
   確定済み設定をチェックサム付き・モード 0600 の復旧用バンドルとして `--rescue`
@@ -96,7 +96,7 @@ RPC、gRPC／gNMI API、REST、Web UI で検査します。Web UI、REST、gRPC�
   get/get-config で確認しています。NETCONF `edit-config` は設定入力として秘密情報を
   引き続き受け付けます。
 
-## 外部認証・API トークン・mTLS（v0.31）
+## 外部認証・API トークン・mTLS
 
 外部認証は `system auth` 配下に設定し、RBAC ロール（`read-only`、`operator`、
 `admin`）へ対応付けます。ユーザー個別の対応付けがグループ対応付けより優先され、

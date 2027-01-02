@@ -1,8 +1,8 @@
-# gNMI management API (v0.39)
+# gNMI management API
 
 English | [日本語](gnmi.ja.md)
 
-Since v0.49.4, Set returns `Aborted` for [configuration conflicts](management-consistency.md) and `PermissionDenied` for RBAC denial. Read the current configuration again before retrying.
+Set returns `Aborted` for [configuration conflicts](management-consistency.md) and `PermissionDenied` for RBAC denial. Read the current configuration again before retrying.
 
 The gNMI server reads and updates the arca-firewall configuration over gRPC
 using OpenConfig-style paths. It is disabled by default: it listens only when
@@ -76,7 +76,7 @@ configuration changes. A plaintext loopback listener exposes the bearer token
 to every local process that can capture loopback traffic; use TLS when other
 users share the host.
 
-## Verification (v0.39)
+## Verification
 
 - Tests start a real gNMI gRPC server and verify Capabilities, Get, Set
   update/replace/delete for zones/policies/interfaces, idempotent reapply,

@@ -1,9 +1,10 @@
-# 管理制御、ESP フィルタ、共有ロック（v0.11、v0.43 更新）
+# 管理制御、ESP フィルタ、共有ロック
 
 [English](management.md) | 日本語
 
-v0.11 では、管理アクセスの送信元制限、通過 ESP へのゾーンポリシー適用、
-`arcafwctl` と NETCONF 間の共有設定ロックを追加しました。
+このガイドでは、管理アクセスの送信元制限、装置宛て通信の host-inbound-traffic 許可、
+通過 ESP へのゾーンポリシー適用、`arcafwctl` と NETCONF 間の共有設定ロック、
+復旧用設定を説明します。
 
 ## 管理アクセスの送信元制限
 
@@ -36,7 +37,7 @@ arca-fw# commit
 （`<management><allowed-source>...</allowed-source></management>`）、CLI で利用
 できます。
 
-## 装置宛て通信の host-inbound-traffic 許可（v0.27.1）
+## 装置宛て通信の host-inbound-traffic 許可
 
 ゾーンの `host-inbound-traffic` 許可は、ゾーンから装置自身への通信を制限し、
 `to-zone local` ポリシーと組み合わせて評価されます:
@@ -65,10 +66,11 @@ set security policies from-zone mgmt to-zone local policy allow-ssh then permit
 
 ## 通過 ESP フィルタとローカル IPsec
 
-ゾーンポリシーで `protocol esp`（IP プロトコル 50）を指定できるようになりました:
+ゾーンポリシーで `protocol esp`（IP プロトコル 50）を指定できます:
 
 ```
-arca-fw# set policy trust untrust allow-esp match protocol esp then permit
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-esp match protocol esp
+arca-fw# set security policies from-zone trust to-zone untrust policy allow-esp then permit
 arca-fw# commit
 ```
 
@@ -101,7 +103,7 @@ arca-fw# commit
   `backup` は admin 限定で、`rollback rescue` は共有ロックが必要です。
 - `arcafwctl show system status` に現在のロック所有者を表示します。
 
-## 検証結果（v0.11）
+## 検証結果
 
 Debian 13 amd64、VPP 26.10、v0.11.0 パッケージで確認しました。
 
@@ -121,7 +123,7 @@ Debian 13 amd64、VPP 26.10、v0.11.0 パッケージで確認しました。
   CLI 切断後に NETCONF がロック取得。NETCONF ロック中は CLI 編集が拒否され、
   NETCONF セッションを unlock せず閉じるとロックが解放され CLI 編集が成功。
 
-## 復旧用設定と管理アクセスの復旧（v0.43）
+## 復旧用設定と管理アクセスの復旧
 
 管理設定を変更する前に正常な設定を保存します:
 
