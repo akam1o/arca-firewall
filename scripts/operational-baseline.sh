@@ -46,7 +46,9 @@ need_cmd() { command -v "$1" >/dev/null 2>&1 || fail "required command not found
 wait_services() {
   local timeout="${1:-30}" i=0
   while [ "$i" -lt "$timeout" ]; do
-    if systemctl is-active --quiet vpp arca-firewall-vpp-ifaces arca-firewalld 2>/dev/null; then
+    if systemctl is-active --quiet vpp &&
+       systemctl is-active --quiet arca-firewall-vpp-ifaces &&
+       systemctl is-active --quiet arca-firewalld; then
       return 0
     fi
     sleep 1
@@ -142,13 +144,13 @@ run_load() {
     traffic_pid=$!
   fi
   say "load: duration=${DURATION}s workers=${WORKERS}"
-  local deadline=$(( $(date +%s) + DURATION ))
+  local deadline=$(( $(date +%s%3N) + DURATION * 1000 ))
   local pids=()
   for w in $(seq 1 "$WORKERS"); do
     (
       ok=0
       bad=0
-      while [ "$(date +%s)" -lt "$deadline" ]; do
+      while [ "$(date +%s%3N)" -lt "$deadline" ]; do
         if "$ARCAFWCTL" show system status >/dev/null 2>&1 && "$ARCAFWCTL" show security flow session >/dev/null 2>&1; then
           ok=$((ok + 1))
         else
@@ -159,12 +161,15 @@ run_load() {
     ) &
     pids+=("$!")
   done
-  for pid in "${pids[@]}"; do wait "$pid" || true; done
+  for pid in "${pids[@]}"; do wait "$pid" || fail "CLI worker failed"; done
   for w in $(seq 1 "$WORKERS"); do
     if [ -f "$tmpdir/worker-$w" ]; then
       read -r ok bad <"$tmpdir/worker-$w"
+      (( ok > 0 )) || fail "worker $w completed no pairs"
       successes=$((successes + ok))
       failures=$((failures + bad))
+    else
+      fail "missing result for worker $w"
     fi
   done
   if [ -n "$traffic_pid" ]; then
@@ -192,16 +197,16 @@ run_load() {
 run_recovery() {
   check_health
   local t0 t1 elapsed
-  t0=$(date +%s)
+  t0=$(date +%s%3N)
   say "recovery: restarting arca-firewalld"
   systemctl restart arca-firewalld
   wait_services 30 || fail "services not active after daemon restart: $(service_state)"
   wait_status 30 || fail "status failed after daemon restart"
-  t1=$(date +%s)
-  elapsed=$(( (t1 - t0) * 1000 ))
+  t1=$(date +%s%3N)
+  elapsed=$((t1 - t0))
   say "recovery: daemon_restart_ms=${elapsed} services=$(service_state)"
   if [ "$SKIP_VPP" != "1" ]; then
-    t0=$(date +%s)
+    t0=$(date +%s%3N)
     say "recovery: restarting vpp"
     systemctl restart vpp
     wait_services 45 || fail "services not active after VPP restart: $(service_state)"
@@ -209,8 +214,8 @@ run_recovery() {
     if command -v vppctl >/dev/null 2>&1; then
       vppctl arca-fw show rules >/dev/null || fail "vppctl arca-fw show rules failed after VPP restart"
     fi
-    t1=$(date +%s)
-    elapsed=$(( (t1 - t0) * 1000 ))
+    t1=$(date +%s%3N)
+    elapsed=$((t1 - t0))
     say "recovery: vpp_restart_ms=${elapsed} services=$(service_state)"
   fi
   say "recovery: PASS"
@@ -231,6 +236,7 @@ run_package_change() {
   wait_services 45 || fail "services not active after ${action}: $(service_state)"
   local after_ver after_cfg
   after_ver=$(dpkg-query -W -f='${Version}' arca-firewall 2>/dev/null || true)
+  [[ "$after_ver" == "$(dpkg-deb -f "$deb" Version)" ]] || fail "unexpected installed version"
   after_cfg=$(sha256sum /etc/arca-firewall/config.json 2>/dev/null | awk '{print $1}')
   wait_status 30 || fail "status failed after ${action}"
   if [ -n "$before_cfg" ] && [ "$before_cfg" != "$after_cfg" ]; then

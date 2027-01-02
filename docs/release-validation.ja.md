@@ -2,13 +2,21 @@
 
 [English](release-validation.md) | 日本語
 
-## v0.49.8 の公開判定
+## v0.50.0 の公開判定
 
 | `PROFILE` | 必須条件 | `release_ready` |
 |---|---|---|
 | `development`（既定） | Go テスト・vet など 11 件。既存のラボ補助試験 5 件は任意 | 常に false |
 | `ci` | 上記 11 件の結果と出所、race、Debian 12/13 のプラグインビルド・DEB 導入・実ソケット試験（計 15 件） | 常に false |
-| `release` | CI に加え、両 OS の実測一覧と各 7 件を再検証（計 30 件） | 全件 PASS 時のみ true |
+| `release` | CI に加え、両 OS の実測一覧と各 8 件を再検証（計 32 件） | 全件 PASS 時のみ true |
+
+### 機能凍結時の検証
+
+名前空間内の試験用インターフェースは `fw500` とします。仮想 NIC の過大なフレームを避けるため送信側で `gso_max_size 1500` を指定し、DUT データポートは GRO を無効にします。v0.48.0 に添付 DEB がないため当時の Go バイナリとプラグインソースを使用し、VPP 26.10 で欠落する `vnet/l2/l2_in_out_feat_arc.h` に現行プラグインと同じ外部関数宣言を補います。各変更後に設定表示を照合します。新版固有の設定は旧版と互換性がない場合があるので、切り戻し用に旧版のバックアップを保管してください。
+
+スナップショット取得済みの検証専用 Debian 12/13 VM（4 vCPU、4 GiB、VPP 26.10、`cpu { main-core 1 }`、各ポート RX 2 キュー）に `v0.48.0` タグの再ビルド版を導入。管理 SSH を別ポートで許可し、trust → untrust の TCP/5201 許可ポリシー `bench` を設定します。`arcafwctl backup /var/tmp/from480` と `arcafwctl show configuration >/var/tmp/orig480` を保存。`/var/tmp` に `old500.deb`、該当 OS の `candidate.deb`、`operational-baseline.sh` を配置し、専用 VM に限り `/var/tmp/allow-freeze500` を作成します。試験はパッケージの入れ替え、VPP 起動設定変更、サービス停止を伴います。
+
+`GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tcp500 scripts/tcp-baseline.go` を実行し、別々の 1 vCPU Debian 端点 2 台の `/var/tmp` に配置。名前空間 `freeze500` の間を DUT 経由でルーティングし、受信側で `ip netns exec freeze500 /var/tmp/tcp500 listen 198.18.51.2:5201` を起動。非対話 sudo 対応の SSH 接続先を指定し `python3 scripts/freeze-lab.py DUT CLIENT SERVER "$SHA" >build/lab/12/freeze.log` を実行。13 も同様に測定後、スナップショットから復元します。別 VM の TRex 回帰も必須です。復旧・TCP・更新・復元・切り戻しの実測を署名対象に含めます。セキュリティと互換性は必須 Go 試験、HA はさらに Witness 切り替えで確認します。
 
 集計時はクリーンな Git 作業ツリー、完全なコミット ID、バージョン、DEB の SHA-256 を照合します。必須項目の欠落・重複・SKIP・失敗・不正な測定値は公開を阻止します。`make release-validation-selftest` は不合格報告書が署名直前にも拒否されることを検査します。
 
@@ -24,7 +32,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o daemon.test ./internal/daemo
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
 ```
 
-各 VM の専用ディレクトリに上記バイナリ、`scripts/release-lab.sh`、`scripts/vpp-*`、実行可能な `./ethtool`、対応する `candidate-*` の DEB と `SHA256SUMS` を配置。チェックサムの `dist/` を取り除き、`bash release-lab.sh "$SHA" 0.49.8` を実行します。異常終了したログを再利用しないでください。
+各 VM の専用ディレクトリに上記バイナリ、`scripts/release-lab.sh`、`scripts/vpp-*`、実行可能な `./ethtool`、対応する `candidate-*` の DEB と `SHA256SUMS` を配置。チェックサムの `dist/` を取り除き、`bash release-lab.sh "$SHA" 0.50.0` を実行します。異常終了したログを再利用しないでください。
 
 - [整合性と警報](dataplane-health.ja.md)の実測を `alarms.log` に記録し、HA 同期と稼働設定の一致も確認します。
 

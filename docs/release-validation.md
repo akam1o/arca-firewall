@@ -2,13 +2,21 @@
 
 English | [日本語](release-validation.ja.md)
 
-## v0.49.8 publication decision
+## v0.50.0 publication decision
 
 | `PROFILE` | Required | `release_ready` |
 |---|---|---|
 | `development` (default) | 11 checks including Go tests and vet. Five legacy lab helpers are optional. | Always false |
 | `ci` | Those 11 results, provenance, race and two Debian plugin build/install/socket receipts (15 total) | Always false |
-| `release` | CI plus lab inventory and seven measurements per OS (30 total) | Only true when all pass |
+| `release` | CI plus lab inventory and eight measurements per OS (32 total) | Only true when all pass |
+
+### Feature freeze rehearsal
+
+Name the test interface `fw500` in each namespace. The client sets `gso_max_size 1500` to avoid oversized virtual frames. Disable GRO on the DUT data ports. The v0.48.0 tag has no attached DEB; use its Go binaries and plugin source. For the missing VPP 26.10 `vnet/l2/l2_in_out_feat_arc.h`, supply the exported function declaration from the current plugin. Compare the rendered configuration after each change. Use the original backup for rollback; new settings may be incompatible with older releases.
+
+Use disposable, snapshotted Debian 12/13 VMs (4 vCPU, 4 GiB, VPP 26.10, `cpu { main-core 1 }`, two RX queues per port). Install a rebuild of tag `v0.48.0` with a `trust` to `untrust` TCP/5201 permit policy named `bench`. Keep SSH access on a separate management interface. Save `arcafwctl backup /var/tmp/from480` and `arcafwctl show configuration >/var/tmp/orig480`. Stage `old500.deb`, the matching `candidate.deb` and `operational-baseline.sh` in `/var/tmp`. Only on this disposable VM, create `/var/tmp/allow-freeze500`. The rehearsal replaces packages, edits VPP startup and stops services.
+
+Build `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tcp500 scripts/tcp-baseline.go`. On two separate 1-vCPU Debian endpoints place it in `/var/tmp`, create namespace `freeze500` and route between subnets via the DUT. Run `ip netns exec freeze500 /var/tmp/tcp500 listen 198.18.51.2:5201` on the server. Run `python3 scripts/freeze-lab.py DUT CLIENT SERVER "$SHA" >build/lab/12/freeze.log` using SSH destinations with passwordless sudo; repeat for 13. Restore the snapshots afterwards. Keep the separate TRex regression. The signed lab evidence includes recovery, TCP, upgrade, restore and downgrade results. Security and compatibility checks are covered by the mandatory Go suites; HA additionally requires live Witness handoff.
 
 Aggregation checks the clean checkout, full commit ID, version and package SHA-256. Missing, duplicate, skipped, failed or invalid required measurements block publication. `make release-validation-selftest` exercises the decision and the pre-signing guard.
 
@@ -24,7 +32,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o daemon.test ./internal/daemo
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
 ```
 
-In a private staging directory per VM place the test binaries, `scripts/release-lab.sh`, `scripts/vpp-*`, executable `./ethtool`, and the matching candidate DEB and `SHA256SUMS`. Strip the `dist/` prefix in the staged checksum file. Run `bash release-lab.sh "$SHA" 0.49.8`. Discard incomplete logs.
+In a private staging directory per VM place the test binaries, `scripts/release-lab.sh`, `scripts/vpp-*`, executable `./ethtool`, and the matching candidate DEB and `SHA256SUMS`. Strip the `dist/` prefix in the staged checksum file. Run `bash release-lab.sh "$SHA" 0.50.0`. Discard incomplete logs.
 
 - Record [consistency and resource alarms](dataplane-health.md) in `alarms.log`; also verify HA synchronization and the running configuration fingerprint.
 

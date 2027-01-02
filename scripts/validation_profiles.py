@@ -11,7 +11,7 @@ DEVELOPMENT = """go-test go-vet gofmt-check git-diff-check shell-syntax
 cross-build-linux-amd64 terraform-provider-tests ansible-py-compile
 license-review sbom-generate cli-consistency""".split()
 SUITES = {"12": "bookworm", "13": "trixie"}
-LAB = ("routed", "bridged", "ips", "dhcp", "ha", "alarms", "trex-128000")
+LAB = ("routed", "bridged", "ips", "dhcp", "ha", "alarms", "freeze", "trex-128000")
 IPS = runpy.run_path(str(Path(__file__).with_name("check-ips-delivery.py")))["check"]
 
 
@@ -56,6 +56,14 @@ def measure(name, text):
             one(text, r".*Configuration generation: [1-9]\d* \(in-sync\)")
         else:
             one(text, r"--- PASS: TestVPPBridgeSetupLive .*")
+    elif name == "freeze":
+        one(text, r"RESTORE v0\.48\.0 config=identical policy=loaded")
+        one(text, r".*load: cli_pairs_ok=[1-9]\d* cli_pairs_failed=0")
+        for service in ("daemon", "vpp"):
+            one(text, rf".*recovery: {service}_restart_ms=[1-9]\d* services=vpp=active arca-firewall-vpp-ifaces=active arca-firewalld=active *")
+        for w in range(3):
+            mbps, cps, latency, active = one(text, rf"TCP workers={w} bytes=[1-9]\d* Mbps=([\d.]+) connections=[1-9]\d* cps=([\d.]+) p99_ms=([\d.]+) verified=200 active=(\d+)")
+            require(int(active) >= 200 and all(math.isfinite(float(x)) and float(x) > 0 for x in (mbps, cps, latency)), "invalid TCP measurement")
     elif name == "ips":
         IPS([json.loads(s, object_pairs_hook=unique)
              for s in re.findall(r"^IPS_RESULT (.+)$", text, re.M)])
@@ -105,6 +113,10 @@ def check_lab(entry, name, sha, version, osid, digest):
     test = entry["tests"][name]
     require(test["status"] == "PASS", "lab status is not PASS")
     measure(name, test["measurements"])
+    if name == "freeze":
+        pkg = re.escape(version + "-1.debian" + osid)
+        for action, transition in (("upgrade", r"0\.48\.0->" + pkg), ("downgrade", pkg + r"->0\.48\.0")):
+            one(test["measurements"], rf".*{action}: version={transition} config_preserved=true services=vpp=active arca-firewall-vpp-ifaces=active arca-firewalld=active *")
 
 
 def package(root, osid, version, sha):
@@ -204,7 +216,8 @@ def collect(directory, sha, version, osid, digest):
         keep = ("--- PASS:", "CLI matches:", "sent=1 received=", "qos=[{", "IPS_RESULT ",
                 "IPS_BUFFER ", "direct=", "Witness a->b ", "target=", "sessions=", "PASS mode=",
                 "HA_SYNC ", "Configuration generation:", "WARNING ", "CRITICAL ", "IPS_ALARM ",
-                "No active resource alarms", "inconsistent errors=",
+                "No active resource alarms", "inconsistent errors=", "TCP workers=", "RESTORE v0.",
+                "load: cli_pairs_ok=", "recovery: daemon_restart_ms=", "recovery: vpp_restart_ms=", "config_preserved=",
                 "commits=", "commit_ns=", "host-edge", "RULE trust|untrust|filler1 ")
         selected = "\n".join(line for line in text.splitlines() if any(k in line for k in keep))
         measure(name, selected)

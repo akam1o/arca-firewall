@@ -11,7 +11,18 @@ import unittest
 from validation_profiles import DEVELOPMENT, LAB, SUITES, evaluate, result
 
 
-def fixture(name):
+def fixture(name, osid="12"):
+    if name == "freeze":
+        services = "services=vpp=active arca-firewall-vpp-ifaces=active arca-firewalld=active"
+        return "\n".join([
+            f"upgrade: version=0.48.0->1.2.3-1.debian{osid} config_preserved=true {services}",
+            "RESTORE v0.48.0 config=identical policy=loaded",
+            "load: cli_pairs_ok=100 cli_pairs_failed=0",
+            f"recovery: daemon_restart_ms=500 {services}",
+            f"recovery: vpp_restart_ms=1000 {services}",
+            *(f"TCP workers={w} bytes=100 Mbps=1 connections=20 cps=4 p99_ms=10 verified=200 active=201" for w in range(3)),
+            f"downgrade: version=1.2.3-1.debian{osid}->0.48.0 config_preserved=true {services}",
+        ])
     if name in ("routed", "bridged"):
         lines = ["--- PASS: TestVPPAPITraffic (1s)", "--- PASS: TestVPPSocketLive (1s)",
                  "CLI matches: {Workers:2 Shards:64 Sessions:2 SessionLimit:100000 NATFailures:0}"]
@@ -81,7 +92,12 @@ class Profiles(unittest.TestCase):
             (d / "SHA256SUMS").write_text(f"{digest}  dist/{filename}")
             (d / "installed.sha").write_text(self.sha)
             self.lab[osid] = dict(commit=self.sha, version="1.2.3", debian=osid, deb_sha256=digest,
-                                   tests={k: dict(status="PASS", measurements=fixture(k)) for k in LAB})
+                                   tests={k: dict(status="PASS", measurements=fixture(k, osid)) for k in LAB})
+
+    def test_freeze(self):
+        for field in ("verified=200", "active=201", "workers=2", "debian12", "config=identical", "cli_pairs_failed=0"):
+            self.lab["12"]["tests"]["freeze"]["measurements"] = fixture("freeze").replace(field, "missing")
+            self.assertFalse(self.passed())
 
     def passed(self, profile="release", dirty=False):
         (self.root / "development-report/validation-report.json").write_text(json.dumps(self.dev))
@@ -106,7 +122,7 @@ class Profiles(unittest.TestCase):
                 row["status"] = "PASS"
                 row["measurements"] = ""
                 self.assertFalse(self.passed())
-                row["measurements"] = fixture(name)
+                row["measurements"] = fixture(name, osid)
         self.lab["12"]["tests"]["trex-128000"]["measurements"] = fixture("trex-128000").replace("rx=640000", "rx=639999")
         self.assertFalse(self.passed())
         self.assertTrue(self.passed("ci"))

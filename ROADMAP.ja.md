@@ -94,8 +94,8 @@ v0.48.24 で新機能の追加を一区切りとし、v0.48.25～26 で既存機
 | v0.49.5 | 装置ごとの機能・依存関係診断（配布候補） | [Debian 12/13 検証](docs/capabilities.ja.md)：`show system capabilities` と Web UI の 9 項目が一致。NAT64 プラグイン、FRR、IPS 判定器の不足時に `commit check` と `commit` が該当設定と理由を表示。実 FRR 正常系は未検証 |
 | v0.49.6 | 設定と稼働状態の差分検知（配布候補） | [Debian 12/13 検証](docs/configuration-drift.ja.md)：`show system configuration-drift` で VPP・FRR・nftables の同件数の変更を検出。`request system reconcile` の確認値、権限拒否、復旧後の再照合と監査記録を確認。HA 切り替え中の操作は未検証 |
 | v0.49.7 | 検証プロファイル（公開済み） | [3 プロファイル](docs/release-validation.ja.md)を実装。必須 28 件合格。 |
-| v0.49.8 | データプレーン整合性とリソース警報（配布候補） | [診断](docs/dataplane-health.ja.md)を実装。`show security dataplane consistency` で設定世代、セッション索引、NAT ポート所有、IPS キュー、HA 同期を確認。両 OS で `show system alarms` の警告・重大・復旧と不整合検出を必須試験に追加。判定は候補別の検証報告書を参照。 |
-| v0.50.0 | 安定版候補の機能凍結と最終検証 | 配布候補で `release` プロファイルを実行し、v0.41 の試験条件で性能と復旧時間を測定する。HA・セキュリティ・互換性の結果も公開し、v0.48.0 からの更新、切り戻し、バックアップ復元を確認する |
+| v0.49.8 | データプレーン整合性とリソース警報（公開済み） | [診断](docs/dataplane-health.ja.md)を実装。`show security dataplane consistency` で設定世代、セッション索引、NAT ポート所有、IPS キュー、HA 同期を確認。両 OS で `show system alarms` の警告・重大・復旧と不整合検出を必須試験に追加。判定は候補別の検証報告書を参照。 |
+| v0.50.0 | 安定版候補（機能凍結） | [配布候補の検証](docs/release-validation.ja.md)に v0.41 条件の TCP 性能と復旧時間、v0.48.0 からの更新、切り戻し、バックアップ復元を追加。HA・セキュリティ・互換性を含む結果は候補ごとの `release` 報告書と実測記録を参照。 |
 | v1.0.0 | 安定版公開 | 下記のリリース基準を満たし、対応範囲、既知の制約、互換性方針とともに検証済みパッケージを公開する |
 
 ### 検証範囲と公開判定

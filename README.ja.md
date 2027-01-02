@@ -154,7 +154,7 @@ Linux に残し、`to-zone local` ポリシーは Linux nftables の管理プレ
   `google.protobuf.Struct`）を提供。
 - 詳細と制約は [docs/history-rbac.ja.md](docs/history-rbac.ja.md) を参照。
 
-### データプレーン診断（v0.49.8 配布候補）
+### データプレーン診断（v0.49.8）
 
 `show security dataplane consistency` で設定世代・索引・NAT 所有・IPS・HA を確認し、`show system alarms` でリソース警報を表示します。[診断方法と制約](docs/dataplane-health.ja.md)
 
@@ -1156,7 +1156,7 @@ Debian 12/13 amd64 と VPP 26.10 では次のように導入できます:
 
 ```sh
 . /etc/os-release
-sudo dpkg -i "dist/arca-firewall_0.49.8-1.debian${VERSION_ID}_amd64.deb"
+sudo dpkg -i "dist/arca-firewall_0.50.0-1.debian${VERSION_ID}_amd64.deb"
 sudo cp /usr/share/doc/arca-firewall/vpp-ifaces.conf.example /etc/arca-firewall/vpp-ifaces.conf
 sudoedit /etc/arca-firewall/vpp-ifaces.conf /etc/arca-firewall/config.json
 sudo systemctl enable --now vpp arca-firewall-vpp-ifaces arca-firewalld
