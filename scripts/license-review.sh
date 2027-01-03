@@ -17,7 +17,7 @@ if ! command -v "$GO" >/dev/null 2>&1; then echo "error: Go not found" >&2; exit
 mkdir -p "$(dirname "$REPORT")"
 collect() {
   local dir="$1"
-  (cd "$dir" && "$GO" list -deps -f '{{if .Module}}{{if .Module.Dir}}{{.Module.Path}}|{{.Module.Version}}|{{.Module.Dir}}{{end}}{{end}}' ./... 2>/dev/null | sort -u)
+  (cd "$dir" && "$GO" list -buildvcs=false -deps -f '{{if .Module}}{{if .Module.Dir}}{{.Module.Path}}|{{.Module.Version}}|{{.Module.Dir}}{{end}}{{end}}' ./... 2>/dev/null | sort -u)
 }
 main_deps="$(collect "$ROOT")"
 provider_deps=""

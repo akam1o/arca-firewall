@@ -28,7 +28,7 @@ echo "arca-firewalld, arcafwctl and arcafw-witness are statically linked Go prog
 echo "They contain the Go runtime and the modules listed below under these licenses."
 echo
 notices "Go standard library and runtime ($("$GO" env GOVERSION))" "$("$GO" env GOROOT)"
-modules="$(GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$GO" list -deps \
+modules="$(GOOS=linux GOARCH=amd64 CGO_ENABLED=0 "$GO" list -buildvcs=false -deps \
   -f '{{with .Module}}{{if not .Main}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}{{end}}' \
   ./cmd/arca-firewalld ./cmd/arcafwctl ./cmd/arcafw-witness | LC_ALL=C sort -u)"
 while IFS='|' read -r path version dir; do

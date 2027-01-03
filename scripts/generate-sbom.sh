@@ -26,7 +26,7 @@ fi
 case "$OUTPUT" in /*) ;; *) OUTPUT="$PWD/$OUTPUT" ;; esac
 mkdir -p "$(dirname "$OUTPUT")"
 cd "$MODULE_DIR"
-deps="$("$GO" list -deps -f '{{if .Module}}{{if .Module.Dir}}{{.Module.Path}}|{{.Module.Version}}|{{.Module.Dir}}{{end}}{{end}}' ./... 2>/dev/null | sort -u)"
+deps="$("$GO" list -buildvcs=false -deps -f '{{if .Module}}{{if .Module.Dir}}{{.Module.Path}}|{{.Module.Version}}|{{.Module.Dir}}{{end}}{{end}}' ./... 2>/dev/null | sort -u)"
 "$PYTHON" - "$OUTPUT" "$VERSION" "$COMPONENT" "$deps" <<'PY'
 import hashlib, json, os, re, sys, uuid
 from datetime import datetime, timezone
