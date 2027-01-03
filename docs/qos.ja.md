@@ -244,7 +244,8 @@ Class of service:
 - HA では、各ノードが自分のバケットとカウンタを保持します。同期はしません。
 - トークンバケットの補充処理は、v0.50.0 より後に変更しました。`police-rate`
   と `rate` で別々の時計を使い、補充量を毎秒 `burst` バイトに制限しません。
-  変更後のプラグインは VPP で実行していません。
+  速度を超える通信を送る試験がないため、変更後の補充処理は実通信で確認して
+  いません。
 
 ### Junos SRX との違い
 
@@ -271,9 +272,9 @@ Class of service:
 
 ## 検証結果
 
-検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。現在の
-ツリーでは、Go の試験より上の区分を実施していません。下記のラボの結果は
-過去の測定です。
+検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。下記の判定試験の
+項目を最後に実行したのは、コミット `1b8b157` でのラボ実行です。パッケージは
+ラボでビルドしました（[証拠の現状](feature-matrix.ja.md#証拠の現状)）。
 
 | 確認内容 | 区分 | 対象 |
 | --- | --- | --- |
@@ -282,8 +283,8 @@ Class of service:
 | `TestRenderVPPConfigQoS`（`internal/dataplane`） | L2 | クラスとクラシファイアのプラグイン設定行 |
 | `TestQoSRejectsPartialCLI`、`TestVPPRPCReaderQoSMatchesCLI`、`TestVPPBinaryMonitorQoSMatchesCLI`（`internal/dataplane`） | L2 | `arca-fw show qos` の解析、不完全な応答の拒否、Binary API のカウンタと CLI 出力の照合。VPP は代役です |
 | `TestQoSOperationalCounters` と、`internal/daemon/qos_test.go` の class-of-service 状態表示の試験 | L2 | VPP を代役にした `show class-of-service` と `show security qos`。設定の行、カウンタ、`unavailable`、`no installed classes`、候補設定の変更を表示しないこと、削除後の `disabled` |
-| `scripts/vpp-api-smoke.sh`（CI のパッケージジョブ） | L3 | パッケージに含まれるプラグインを読み込んだ VPP にクラスを 1 つ設定し、Binary API のカウンタ一覧が `arca-fw show qos` と一致することを確認します。パケットは流しません。現在のツリーでは `NOT_RUN` です |
-| リリース判定試験の `routed`: `scripts/vpp-api-traffic.sh` と `TestQoSConfigLive`、`TestQoSCommandLive` | L4 | マーキングも速度制限もない既定のクラスが、この試験の UDP パケット 16 個（IPv4 と IPv6）を数えます。Binary API で読み取った `packets=16 bytes=736 drops=0` を、両方の表示コマンドが表示します。v0.50.0 で、Debian 12 と 13 で合格しました。現在のツリーでは `NOT_RUN` です |
+| `scripts/vpp-api-smoke.sh`（CI のパッケージジョブ） | L3 | パッケージに含まれるプラグインを読み込んだ VPP にクラスを 1 つ設定し、Binary API のカウンタ一覧が `arca-fw show qos` と一致することを確認します。パケットは流しません。v0.50.0 より後は `NOT_RUN` です |
+| リリース判定試験の `routed`: `scripts/vpp-api-traffic.sh` と `TestQoSConfigLive`、`TestQoSCommandLive` | L4 | マーキングも速度制限もない既定のクラスが、この試験の UDP パケット 16 個（IPv4 と IPv6）を数えます。Binary API で読み取った `packets=16 bytes=736 drops=0` を、両方の表示コマンドが表示します。v0.50.0 と `1b8b157` で、Debian 12 と 13 で合格しました |
 | `scripts/qos-live-validation.sh` | L4 | 判定試験に含まれないラボ用の補助スクリプトです。`vppctl arca-fw show qos` が応答することを確認し、パケット 1 つの取得、ping の送信、`iperf3` の実行ができます。測定値を表示するだけで、DSCP 値や速度を設定と照合しません。実行の記録がないため `NOT_RUN` です |
 
 - 設定した速度を超える通信を送る試験はありません。`rate` と `police-rate` に
@@ -292,5 +293,6 @@ Class of service:
 - 転送したパケットで、書き換えた DSCP 値を確認する試験はありません。
 - クラシファイアに一致する通信を送る試験はありません。判定試験が使うのは
   既定のクラスだけです。
-- v0.50.0 より後に変更したトークンバケットの補充処理は、コンパイルした
-  だけです。この処理の L3 と L4 は `NOT_RUN` です。
+- v0.50.0 より後に変更したトークンバケットの補充処理を含むプラグインは、
+  `1b8b157` のラボ試験が読み込みました。ラボ試験は速度を設定しません。
+  この処理の L4 は `NOT_RUN` です。

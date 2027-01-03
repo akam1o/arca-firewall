@@ -406,11 +406,27 @@ into the tunnel and one cleartext IP-in-IP packet from the address of the
 peer. When the plugin configuration lacks the endpoint pair, both packets are
 forwarded, which shows that the test detects a leak. When it has the endpoint
 pair, neither packet is forwarded and the drop counter rises by two. The entry
-negotiates no IKEv2 SA.
+negotiates no IKEv2 SA. It passed in the lab on commit `1b8b157`, on Debian 12
+and 13 with packages built in the lab
+([state of the evidence](feature-matrix.md#state-of-the-evidence)).
 
-All other checks of IPsec on the current tree are Go tests. They run with
-`go test` and need no VPP. IKEv2 negotiation, traffic through an established
-tunnel and rekeying are not in the release gate.
+IKEv2 negotiation, traffic through an established tunnel and rekeying are not
+in the release gate. One lab check was made with the Debian 13 package of
+`1b8b157` installed on two firewall VMs, the firewall under test as initiator,
+with a pre-shared key and IPv4 endpoints (L4, a single run):
+
+| Check | Expected | Measured |
+| --- | --- | --- |
+| 200 TCP connections from a host behind the firewall to a host behind the peer | 200 connected, ESP only between the firewalls | 200 connected. 800 ESP packets from the firewall on the wire, equal to the transmit counter of its tunnel interface and the receive counter of the peer's; 600 packets in the other direction. No cleartext packet of the two subnets between the firewalls or on a third host in the WAN segment |
+| 20 TCP connections with no SA: profile deleted on the peer, VPP restarted on the firewall, tunnel interface down | None connected, no cleartext | 0 connected. 3 IKE packets from the firewall and nothing else on the wire |
+
+After the VPP of the peer was restarted, the tunnel was up again 60 to 70
+seconds later. Rekeying, the responder role of the firewall under test, IPv6
+endpoints, certificates, NAT-T, remote access and a failover of an HA pair
+have not been run (`NOT_RUN`).
+
+All other checks of IPsec are Go tests. They run with `go test` and need no
+VPP.
 
 L1 tests check one package. L2 tests run the daemon or the VPP driver against
 a fake data plane or a stand-in `vppctl` and compare the commands that would

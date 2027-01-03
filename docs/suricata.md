@@ -384,8 +384,9 @@ as metrics. Read them with `vppctl arca-fw show inline`.
 ## Verification
 
 The tests in the first table run with `go test` and need no VPP. The lab
-scripts need a host with VPP 26.10, and for some modes Suricata. None of the
-lab runs has been repeated on the current tree (`NOT_RUN`).
+scripts need a host with VPP 26.10, and for some modes Suricata. Of the lab
+runs, only the gate entry `ips` has been repeated after v0.50.0; the others
+are `NOT_RUN` since the release named with them.
 
 ### Unit and model tests
 
@@ -423,8 +424,10 @@ missing.
 
 ### Recorded lab runs
 
-The release gate last ran on v0.50.0. Its `ips` entry passed on Debian 12 and
-Debian 13 with a test verdict adapter and no sensor.
+The release gate last ran in full on v0.50.0. Its `ips` entry passed on
+Debian 12 and Debian 13 with a test verdict adapter and no sensor, then and
+again in the lab on commit `1b8b157` with packages built in the lab
+([state of the evidence](feature-matrix.md#state-of-the-evidence)).
 
 The following results were measured during the development of v0.49.2, with
 VPP `26.10.0-58~g939f95e2d`, on Debian 12 with 0, 1, 2 and 4 VPP workers and

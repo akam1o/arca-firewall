@@ -251,7 +251,7 @@ Throughput and scaling measurements are in [performance.md](performance.md).
 - **Queues.** No queueing or scheduling. `police-rate` and `rate` are both
   token buckets that drop excess packets; `rate` does not delay them, and queue
   priority and `queue-limit` have no effect. Each bucket keeps its own
-  microsecond clock; this refill code has not yet been run on VPP.
+  microsecond clock; no test sends traffic above a rate.
   See [qos.md](qos.md).
 - **Screens.** Only the land check and the SYN-flood, UDP-flood and IP-sweep
   thresholds are enforced, and `commit` refuses every other screen option. The
@@ -267,7 +267,7 @@ Throughput and scaling measurements are in [performance.md](performance.md).
   routing, and VPP refuses a route into such a table; the daemon reports the
   refusal (see [routing.md](routing.md)). Policy-based routing sends a matching
   packet to the FIB table with the configured table ID and drops it when that
-  table does not exist; it has not been run on VPP. All of these are
+  table does not exist; no test sends traffic through it. All of these are
   Experimental.
 - **Deep inspection.** The plugin matches zones, addresses, protocol and ports.
   Application-level decisions come from an external IPS.

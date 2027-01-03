@@ -383,9 +383,9 @@ NAT translation failures: 0 (conntrack insert_failed)
 
 ## 検証結果
 
-検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。現在のツリーでは、
-Go の試験より上の区分を実施していません。以下の VPP を使う確認は、すべて過去の
-結果か `NOT_RUN` です。
+検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。以下の判定試験の
+項目を最後に実行したのは、コミット `1b8b157` でのラボ実行です。パッケージは
+ラボでビルドしました（[証拠の現状](feature-matrix.ja.md#証拠の現状)）。
 
 | 確認内容 | 区分 | 対象 |
 | --- | --- | --- |
@@ -394,12 +394,15 @@ Go の試験より上の区分を実施していません。以下の VPP を使
 | `TestSourceNATWithoutPortRangeTranslatesIntoTheDefaultRange`、`TestStaticAndDestinationNATCarryNoSourcePortRange`、`TestDefaultSourcePortRangeIsNotWrittenIntoTheConfiguration`、`TestNATListingShowsTheEffectiveSourcePortRange`（`internal/dataplane`） | L1 | デーモンがプラグイン向けに書き込み、`show security nat` に表示する送信元ポート範囲 |
 | `TestRenderVPPConfigAddressBookAppSetAndNAT`、`TestRenderVPPConfigNATRuleSetsAndScreens`、`TestRenderNATPoolsTwiceHairpin`、`TestTraceFlowPoolTwiceHairpin`（`internal/dataplane`） | L2 | すべての種類のルールについて、プラグイン向けに書き込む NAT の行 |
 | `TestShowSecurityScreenAndNATRuleSets`（`internal/daemon`） | L2 | `show security nat`。データプレーンは代役です |
-| `TestVPPNATRulesLive`（`internal/dataplane`）。リリース判定試験で `scripts/vpp-api-traffic.sh` が実行します | L4 | VPP を通る TCP と UDP。`198.51.100.40:41004` から `192.0.2.2:41005` への宛先 NAT と、変換後の宛先に対するポリシーの一致、`192.0.1.2` から `192.0.1.9` への送信元 NAT を確認します。v0.50.0 の Debian 12 と 13 で合格しました。現在のツリーでは `NOT_RUN` です |
-| リリース判定試験の `ha` と `ips` | L4 | `ha`: スタンバイに同期する UDP セッションの送信元 NAT。`ips`: 宛先 NAT。v0.50.0 で合格しました。現在のツリーでは `NOT_RUN` です |
+| `TestVPPNATRulesLive`（`internal/dataplane`）。リリース判定試験で `scripts/vpp-api-traffic.sh` が実行します | L4 | VPP を通る TCP と UDP。`198.51.100.40:41004` から `192.0.2.2:41005` への宛先 NAT と、変換後の宛先に対するポリシーの一致、`192.0.1.2` から `192.0.1.9` への送信元 NAT を確認します。v0.50.0 と `1b8b157` の Debian 12 と 13 で合格しました |
+| リリース判定試験の `ha` と `ips` | L4 | `ha`: スタンバイに同期する UDP セッションの送信元 NAT。`ips`: 宛先 NAT。v0.50.0 と `1b8b157` で合格しました |
 
 - 既定の送信元ポート範囲（`port-range` を設定していない場合の 1024-65535）は、
-  v0.50.0 での実行より後に導入しました。単体試験だけがあり、VPP 上では
-  実行していません。
+  v0.50.0 での実行より後に導入しました。判定試験の外で、導入済みの `1b8b157`
+  の Debian 13 用パッケージを使い、ラボの確認を 1 回行いました。`port-range` の
+  ないルールに UDP 1,000 フローを通したところ、サーバーは変換後のアドレスから
+  送信元ポート 1024～2023 で受信し、応答 1,000 個が戻り、変換の失敗は
+  ありませんでした。
 - ポートの枯渇は、ポート 2 個の範囲と 4 つの UDP フローで試験しています。
   より大きな範囲、負荷をかけた状態での枯渇、ログのメッセージは、実通信で
   確認していません。

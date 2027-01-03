@@ -40,8 +40,9 @@ target with no port errors.
 Environment: 4-vCPU Debian 12 and Debian 13 VMs, VPP 26.10, AF_PACKET v2 host
 interfaces. The TCP and management results are from commit `1b8b157`, which
 follows 0.50.0 and contains the transmit-path change described under
-[Tuning](#tuning); its packages were built in the lab, not by CI. The UDP and
-HA results are from the 0.50.0 package and have not been repeated since.
+[Tuning](#tuning); its packages were built in the lab, not by CI. The HA
+result is from the `ha` lab entry on the same commit. The UDP result is from
+the 0.50.0 package and has not been repeated since.
 
 ### TCP through the installed package
 
@@ -120,7 +121,7 @@ measurement has not been repeated with `qdisc-bypass-disable`.
 
 Two VPP instances in one VM share a witness. The test kills the HA manager of
 the active node and measures the time until the first packet round trip through
-the other node: 5023 ms on Debian 12 and 5226 ms on Debian 13. One packet sent
+the other node: 4973 ms on Debian 12 and 5024 ms on Debian 13. One packet sent
 during fencing was dropped, 33 round trips followed, and the old node forwarded
 no packets. The test script waits a fixed 3.3 seconds before it probes, so this
 is one handover with that wait included, not the shortest possible

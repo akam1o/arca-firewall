@@ -250,7 +250,8 @@ Class of service:
   synchronised.
 - The refill of the token buckets changed after v0.50.0: `police-rate` and
   `rate` use separate clocks, and the refill is no longer limited to `burst`
-  bytes per second. The changed plugin has not been run on VPP.
+  bytes per second. No test sends traffic above a rate, so the changed
+  refill has not been checked with traffic.
 
 ### Differences from Junos SRX
 
@@ -276,9 +277,9 @@ Class of service:
 
 ## Verification
 
-The levels are defined in the [feature matrix](feature-matrix.md). Nothing
-beyond the Go tests has been run on the current tree; the lab result below is
-a past measurement.
+The levels are defined in the [feature matrix](feature-matrix.md). The gate
+entry below was last run in the lab on commit `1b8b157`, with packages built
+in the lab ([state of the evidence](feature-matrix.md#state-of-the-evidence)).
 
 | Check | Level | Covers |
 | --- | --- | --- |
@@ -287,8 +288,8 @@ a past measurement.
 | `TestRenderVPPConfigQoS` (`internal/dataplane`) | L2 | The plugin configuration lines for classes and classifiers |
 | `TestQoSRejectsPartialCLI`, `TestVPPRPCReaderQoSMatchesCLI`, `TestVPPBinaryMonitorQoSMatchesCLI` (`internal/dataplane`) | L2 | Parsing of `arca-fw show qos`, rejection of an incomplete answer, and the comparison of Binary API counters with the CLI output, against stand-ins |
 | `TestQoSOperationalCounters` and the class-of-service status test in `internal/daemon/qos_test.go` | L2 | `show class-of-service` and `show security qos` with a stand-in for VPP: configuration lines, counters, `unavailable`, `no installed classes`, candidate changes not shown, `disabled` after delete |
-| `scripts/vpp-api-smoke.sh` (CI package job) | L3 | VPP with the packaged plugin and one class: the Binary API counter dump equals `arca-fw show qos`. No packets. `NOT_RUN` on the current tree |
-| Release gate entry `routed`: `scripts/vpp-api-traffic.sh` with `TestQoSConfigLive` and `TestQoSCommandLive` | L4 | A default class without marking and without rate limit counts the 16 UDP packets of the entry, IPv4 and IPv6: `packets=16 bytes=736 drops=0`, read through the Binary API and printed by both show commands. Passed on v0.50.0, Debian 12 and 13. `NOT_RUN` on the current tree |
+| `scripts/vpp-api-smoke.sh` (CI package job) | L3 | VPP with the packaged plugin and one class: the Binary API counter dump equals `arca-fw show qos`. No packets. `NOT_RUN` since v0.50.0 |
+| Release gate entry `routed`: `scripts/vpp-api-traffic.sh` with `TestQoSConfigLive` and `TestQoSCommandLive` | L4 | A default class without marking and without rate limit counts the 16 UDP packets of the entry, IPv4 and IPv6: `packets=16 bytes=736 drops=0`, read through the Binary API and printed by both show commands. Passed on v0.50.0 and on `1b8b157`, Debian 12 and 13 |
 | `scripts/qos-live-validation.sh` | L4 | A lab helper outside the gate. It checks that `vppctl arca-fw show qos` answers and can capture one packet, send pings and run `iperf3`. It prints what it measures and does not compare a DSCP value or a rate with the configuration. No run is recorded: `NOT_RUN` |
 
 - No test sends traffic above a configured rate. The drops of `rate` and
@@ -297,5 +298,6 @@ a past measurement.
 - No test checks a rewritten DSCP value in a forwarded packet.
 - No test sends traffic that matches a classifier. The gate uses the default
   class only.
-- The token-bucket refill that changed after v0.50.0 is compiled only. L3 and
-  L4 are `NOT_RUN` for it.
+- The plugin with the token-bucket refill that changed after v0.50.0 was
+  loaded by the lab entries on `1b8b157`, which configure no rate. L4 is
+  `NOT_RUN` for the refill.

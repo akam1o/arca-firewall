@@ -432,16 +432,16 @@ the daemon every two seconds; `journalctl -u arca-firewalld` shows the reason.
 The release gate runs the following sequence on Debian 12 and Debian 13
 virtual machines for every release, using
 `scripts/operational-baseline.sh` from the source repository. The numbers are
-from the 0.50.0 gate. They are single runs on virtual machines and are not
-guarantees.
+from the lab run on commit `1b8b157`, which used packages built in the lab.
+They are single runs on virtual machines and are not guarantees.
 
 | Step | Debian 12 | Debian 13 |
 | --- | --- | --- |
 | Upgrade from 0.48.0, configuration file unchanged, services active | Pass | Pass |
 | Restore of a backup written by 0.48.0, configuration identical | Pass | Pass |
-| Four parallel CLI clients running `show system status` and `show security flow session` | 3,094 pairs, 0 failed | 2,944 pairs, 0 failed |
-| `systemctl restart arca-firewalld` until `show system status` answers | 1,054 ms | 1,030 ms |
-| `systemctl restart vpp` until services and plugin answer | 1,306 ms | 1,294 ms |
+| Four parallel CLI clients running `show system status` and `show security flow session` | 3,174 pairs, 0 failed | 2,819 pairs, 0 failed |
+| `systemctl restart arca-firewalld` until `show system status` answers | 1,047 ms | 1,030 ms |
+| `systemctl restart vpp` until services and plugin answer | 1,286 ms | 1,285 ms |
 | Downgrade to 0.48.0, configuration file unchanged, services active | Pass | Pass |
 
 The gate fails when the daemon restart takes longer than 2,500 ms or the VPP

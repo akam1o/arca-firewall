@@ -381,8 +381,13 @@ follows it. A negative value or one above 86400 is answered with `400`. Keep
 
 ## Verification
 
-The lab runs in this section were made at the release named in each
-subsection. None of them has been repeated on the current tree (`NOT_RUN`).
+The gate entry `ha` (two VPP instances in one virtual machine) passed in the
+lab on commit `1b8b157`, with packages built in the lab: the first round trip
+through the other node came 4,972.730 ms after the manager was killed on
+Debian 12 and 5,024.110 ms on Debian 13
+([state of the evidence](feature-matrix.md#state-of-the-evidence)). The lab runs in the subsections below
+were made at the release named in each and have not been repeated since
+(`NOT_RUN`).
 The token, TLS and configuration-sequence checks are covered by Go unit tests
 (L1) only.
 

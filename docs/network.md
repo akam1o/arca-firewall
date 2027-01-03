@@ -391,9 +391,10 @@ ge-0/0/0.7           up    up    9000   untrust    198.51.100.1/24    vlan 20
 
 ## Verification
 
-The levels are defined in the [feature matrix](feature-matrix.md). Nothing
-beyond the Go and shell tests has been run on the current tree: every lab
-check below is `NOT_RUN` after v0.50.0.
+The levels are defined in the [feature matrix](feature-matrix.md). The gate
+entries below were last run in the lab on commit `1b8b157`, with packages
+built in the lab ([state of the evidence](feature-matrix.md#state-of-the-evidence)). The VLAN lab has not been
+repeated.
 
 | Check | Level | Covers |
 | --- | --- | --- |
@@ -402,8 +403,8 @@ check below is `NOT_RUN` after v0.50.0.
 | `TestHostInterfacePacketVersion`, `TestReconcileInterfacesCommands`, `TestReconcileLegacyVLANSubinterface`, `TestRecoverInterfacesRestoresAfterVPPRestart`, the `TestBondMode...` tests, `TestRenderVPPConfigVLANBondVRF`, `TestTransparentBridgeVPPProvisioningAndRender`, `TestTransparentBridgeVLANIsolationAndDetach`, `TestTransparentBridgeConfigWrittenByRecover` (`internal/dataplane`) | L2 | The VPP commands the daemon generates, checked against a recorded command runner, not against VPP |
 | `TestParseIfacesConfVLANAndBond`, `TestPromoteCreatesBondsAsTheBootScriptDoes` (`internal/ha`) | L2 | `vpp-ifaces.conf` parsing and the commands of HA promotion |
 | `scripts/test-vpp-ifaces.sh` | L2 | The helper service against a stand-in `vppctl` |
-| Release gate entry `bridged` | L4 | UDP probes and TCP through an untagged bridge domain, IPv4 and IPv6, on Debian 12 and 13. Last run at v0.50.0 |
-| Release gate entry `freeze` | L4 | The installed helper service, including recovery after a VPP restart. Last run at v0.50.0 |
+| Release gate entry `bridged` | L4 | UDP probes and TCP through an untagged bridge domain, IPv4 and IPv6, on Debian 12 and 13. Last run on `1b8b157` |
+| Release gate entry `freeze` | L4 | The installed helper service, including recovery after a VPP restart. Last run on `1b8b157` |
 | `VPP_TEST_VLAN=1` with `scripts/vpp-api-traffic.sh` (`TestVPPVLANLive`) | L4 | Two VLANs in two bridge domains. Not part of the release gate. Last recorded run at v0.49.2 |
 
 The v0.49.2 run of the VLAN lab used VLANs 100 and 200 with different zone

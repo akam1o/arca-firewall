@@ -189,8 +189,8 @@ likely to affect a deployment are:
   advertisements can be configured, but the daemon opens no socket for them.
 - QoS has no queues. `rate` drops packets above the rate instead of delaying
   them, and priority and queue limit have no effect. QoS is not applied to
-  bridged traffic. The token-bucket code changed after the last run on VPP and
-  has not been run on VPP since.
+  bridged traffic. The token-bucket code changed after v0.50.0, and no test
+  sends traffic above a rate.
 - Screens enforce the land check and three rate limits for a whole zone (SYN
   flood, UDP flood, IP sweep) without tracking sources; `commit` refuses every
   other screen option.

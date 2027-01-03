@@ -78,25 +78,73 @@ performance claims for other hardware.
 
 ### State of the evidence
 
-The gate last ran on the v0.50.0 commit, where all 32 checks it then had
-passed. The statuses and evidence in the tables below describe that run.
+The gate last ran in full on the v0.50.0 commit, where all 32 checks it then
+had passed. Unless a row names a later run, the statuses and evidence in the
+tables below describe that run.
 
 The gate now has 36 checks: it adds the `writes` and `ipsec` entries for each
 Debian release, applies the thresholds above and requires the raw lab logs
 (`lab-logs.tar.gz`). The code has also changed since v0.50.0; the
-[changelog](../CHANGELOG.md) lists the changes under Unreleased. The state of
-those changes is:
+[changelog](../CHANGELOG.md) lists the changes under Unreleased.
+
+#### Lab run on commit `1b8b157`
+
+The lab entries except `trex-128000` were run again on commit `1b8b157`, on
+Debian 12 (kernel 6.1.0-59) and Debian 13 (kernel 6.12.121) with VPP
+26.10.0-58. The packages were built in the lab from that commit, not by CI.
+This is not a gate run: the gate needs the CI jobs, the packages that CI
+builds, `trex-128000` and the release commit itself. The commits after
+`1b8b157` change the gate thresholds, the TCP measurement tool and the
+documentation, and leave the daemon, the plugin and the package as they are.
+
+| Lab entry | Debian 12 | Debian 13 |
+| --- | --- | --- |
+| `dhcp`, `ipsec`, `alarms`, `routed`, `bridged`, `writes`, `ips` | `PASS` | `PASS` |
+| `ha` | `PASS`, first round trip after 4,972.730 ms | `PASS`, first round trip after 5,024.110 ms |
+| `freeze` | `PASS`, one run | `PASS`, three runs |
+| `trex-128000` | `NOT_RUN`, the lab has no generator VM | `NOT_RUN` |
+
+Each log was judged by its content with the check that the gate applies
+(`scripts/validation_profiles.py` and `scripts/release-gate.json`), not by the
+exit code. The `freeze` measurements are in
+[performance](performance.md#measured-results).
+
+The Debian 13 package of that commit was also installed on a firewall VM
+between a client VM and a server VM, with no worker. The following checks
+went through the installed services (L4). They are single runs and not part
+of the gate.
+
+| Check | Expected | Measured |
+| --- | --- | --- |
+| 1,000 UDP datagrams that a policy permits | 1,000 received | 1,000 received and 1,000 replies; policy hits +1,000, default drops +0 |
+| 1,000 UDP datagrams that no policy permits | None received | 0 received; default drops +1,000 |
+| TCP stream, AF_PACKET v2 host interfaces | No stall | Two streams, 4,203.31 and 3,976.50 Mbps, confirmed 4.123 and 3.132 ms after the last write. `tx sendto temporary failure` stayed 0, and the queueing discipline of the egress interface counted 3,537,382 packets sent and none dropped |
+| TCP stream with `ARCA_VPP_AF_PACKET=default` (AF_PACKET v3) | No stall | Three streams, 2,319.49 to 2,552.25 Mbps, confirmed 15.3 to 15.5 ms after the last write |
+| `commit confirmed 1` of a policy that permits UDP, left unconfirmed | Permitted until the deadline, removed 60 s after the commit | 20 of 20 datagrams received before the deadline. The daemon rolled back 60 s after the commit; then 0 of 20 received, default drops +20, and the policy was gone from the configuration |
+| `rollback rescue` and `commit`, with a NAT rule-set and two policies that the rescue configuration lacks | The three are removed | Removed. 0 of 20 datagrams of a removed policy received, default drops +20 |
+| Source NAT without `port-range`, 1,000 UDP flows | Translated ports within 1024-65535 | 1,000 received from the translated address, with the 1,000 source ports 1024 to 2023; 1,000 replies returned; no translation failure |
+| IKEv2 tunnel with a pre-shared key and IPv4 endpoints to a second firewall VM with the same package, 200 TCP connections | 200 connected, ESP only on the wire | 200 connected. 800 ESP packets from the firewall on the wire, equal to the tunnel counters of both firewalls. No cleartext between the firewalls or on the server VM |
+| The same tunnel with no SA (profile deleted on the peer, VPP restarted on the firewall), 20 TCP connections | None connected, no cleartext | 0 connected. 3 IKE packets and nothing else on the wire |
+
+In two of these runs the first packet after a VPP restart was lost: 19 of 20
+datagrams and 4 of 5 connections arrived. VPP drops the packet that starts
+ARP resolution of the next hop. The runs in the table were made after the
+address had been resolved.
+
+The state of the changes made after v0.50.0 is:
 
 | Area | Verification of the changes made after v0.50.0 |
 | --- | --- |
-| Release gate, including every lab entry | `NOT_RUN` on any commit after v0.50.0. |
-| VPP plugin: policy-based routing by FIB index, QoS token buckets, dropping of unparsable IPv6 packets, the receive-interface bound in postrouting, prefix parsing | Compiled only. Not loaded into VPP (L3 `NOT_RUN`) and not tested with traffic (L4 `NOT_RUN`). |
-| Authentication and limits of the management interfaces, HA token, TLS and configuration sequence, external authentication, SNMPv3, file modes, `commit confirmed` timer | Go unit tests (L1). Not run on Debian, with real VPP or in the lab. |
-| Daemon control of the data plane: bond modes, commit checks for screens and IPsec, ESP lifetime, source NAT port range, default IPS failure policy, reporting of routes that VPP refuses, masking of keys, checks of command and output paths, capture directory | Go unit tests (L1). Not run against VPP (L3 and L4 `NOT_RUN`). |
-| Package scripts and the interface helper | Shell tests with stand-in commands (L2). Not run on an installed system. |
+| Release gate | `NOT_RUN` as a whole on any commit after v0.50.0: the CI jobs and `trex-128000` have not been run. The other lab entries passed on `1b8b157`, as shown above. |
+| VPP plugin: policy-based routing by FIB index, QoS token buckets, dropping of unparsable IPv6 packets, the receive-interface bound in postrouting, prefix parsing | Built against the VPP 26.10 headers and loaded into VPP by the lab entries on `1b8b157` (L3). No lab entry sends a packet through policy-based routing or a rate limit, an unparsable IPv6 packet, or a packet with a receive interface index of 1024 or higher: L4 is `NOT_RUN` for these changes. |
+| VPP plugin: IP-in-IP between the endpoints of an IPsec profile is dropped | `ipsec` on `1b8b157` (L4), and the tunnel checks above. |
+| Authentication and limits of the management interfaces, HA token, TLS and configuration sequence, external authentication, SNMPv3, file modes, `commit confirmed` timer | Go unit tests (L1). The `commit confirmed` timer was also run once on the installed package, as shown above. The rest has not been run on Debian, with real VPP or in the lab. |
+| Daemon control of the data plane: bond modes, commit checks for screens and IPsec, ESP lifetime, source NAT port range, default IPS failure policy, reporting of routes that VPP refuses, masking of keys, checks of command and output paths, capture directory | Go unit tests (L1). The default source NAT port range was also run with traffic, by `writes` and by the check above. The rest has not been run against VPP (L3 and L4 `NOT_RUN`). |
+| Package scripts, the interface helper and the transmit path of the host interfaces | Shell tests with stand-in commands (L2), and `freeze` on `1b8b157`: upgrade from 0.48.0, restart recovery, TCP and downgrade on Debian 12 and 13. The upgrade from 0.50.0 and `trex-128000` with the changed transmit path have not been run. |
 
-A Stable status is therefore established for v0.50.0 only. It has to be
-re-established by a full gate run before the next release.
+A Stable status is therefore established by a gate run for v0.50.0 only. It
+has to be re-established by a full gate run on the release commit before the
+next release.
 
 ## Feature matrix
 
@@ -116,7 +164,7 @@ re-established by a full gate run before the next release.
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| IPv4 source NAT and destination NAT | Stable | L4 | `ha` (source NAT of a UDP session, synchronised to the standby), `ips` (destination NAT), `writes` (source and destination NAT rules, exhaustion of a two-port source NAT range) | IPv4 only; compiled-in limit of 256 NAT rules. Source NAT without a port range translates the source port from 1024-65535 and no longer preserves it; this changed after v0.50.0 and has unit tests only (L1). |
+| IPv4 source NAT and destination NAT | Stable | L4 | `ha` (source NAT of a UDP session, synchronised to the standby), `ips` (destination NAT), `writes` (source and destination NAT rules, exhaustion of a two-port source NAT range) | IPv4 only; compiled-in limit of 256 NAT rules. Source NAT without a port range translates the source port from 1024-65535 and no longer preserves it; this changed after v0.50.0, and `writes` and one lab check with 1,000 flows confirmed it on `1b8b157` ([state of the evidence](#state-of-the-evidence)). |
 | Static NAT, NAT pools, twice NAT, hairpin NAT | Experimental | L2 | Unit and model tests | No gate traffic. |
 | NAT64, NPTv6, CGNAT | Experimental | L2 | Unit and model tests | Depends on the VPP `nat64` and `npt66` plugins. The `dns64` flag is display-only. No gate traffic. |
 | IPv6 NAT (NAT66, NAPT66) | Not supported | | | |
@@ -137,7 +185,7 @@ re-established by a full gate run before the next release.
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| Active/standby pair with witness lease, fencing and session synchronisation | Stable | L4 | `ha`, and lease fence, renewal and expiry in `routed` and `bridged` | Both nodes run in one virtual machine with 0 workers and an IPv4 UDP session. The first round trip after fencing took about 5 s at v0.50.0; the gate now requires at most 7 s. Not driven through the installed systemd services. The shared token, TLS between the nodes and the witness, and the configuration sequence were added after v0.50.0 and have unit tests only (L1). A clock difference between a node and the witness can open a dual-active window. |
+| Active/standby pair with witness lease, fencing and session synchronisation | Stable | L4 | `ha`, and lease fence, renewal and expiry in `routed` and `bridged` | Both nodes run in one virtual machine with 0 workers and an IPv4 UDP session. The first round trip after fencing took about 5 s at v0.50.0 and on `1b8b157`; the gate now requires at most 7 s. Not driven through the installed systemd services. The shared token, TLS between the nodes and the witness, and the configuration sequence were added after v0.50.0 and have unit tests only (L1). A clock difference between a node and the witness can open a dual-active window. |
 | Virtual MAC, path monitoring, redundant witnesses, maintenance mode, rolling upgrade | Experimental | L2 | Unit and model tests in `internal/ha` | No gate traffic. |
 
 ### VPN
@@ -153,7 +201,7 @@ re-established by a full gate run before the next release.
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
 | DHCPv4 server, relay and client, DHCPv6 prefix delegation, router advertisements | Experimental | L2 | `dhcp` exercises the Go model against sockets opened by the test | The daemon opens no DHCP or router-advertisement socket, so configuring these does not serve clients. |
-| QoS classification and class counters | Experimental | L4 | `routed` (class packet and byte counters) | Policing drops and DSCP rewriting are not checked in the gate. There are no queues: `rate` drops packets above the rate instead of delaying them, and priority and queue limit are accepted and displayed but have no effect. The token-bucket refill was changed after v0.50.0 (separate clocks for `police-rate` and `rate`, refill no longer limited to `burst` bytes per second) and has not been run on VPP since (L3 and L4 `NOT_RUN`). Not applied on bridged paths. |
+| QoS classification and class counters | Experimental | L4 | `routed` (class packet and byte counters) | Policing drops and DSCP rewriting are not checked in the gate. There are no queues: `rate` drops packets above the rate instead of delaying them, and priority and queue limit are accepted and displayed but have no effect. The token-bucket refill was changed after v0.50.0 (separate clocks for `police-rate` and `rate`, refill no longer limited to `burst` bytes per second) and no test sends traffic above a rate (L4 `NOT_RUN`). Not applied on bridged paths. |
 | PKI and certificate management | Experimental | L2 | Unit tests in `internal/pki` | No TLS reload or VPN renewal with real peers. |
 
 ### Threat prevention

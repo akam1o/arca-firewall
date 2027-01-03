@@ -385,9 +385,10 @@ ge-0/0/0.7           up    up    9000   untrust    198.51.100.1/24    vlan 20
 
 ## 検証結果
 
-検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。現在のツリーでは、
-Go とシェルの試験より上の区分を実施していません。以下のラボ試験は、v0.50.0 より
-後はすべて `NOT_RUN` です。
+検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。以下の判定試験の
+項目を最後に実行したのは、コミット `1b8b157` でのラボ実行です。パッケージは
+ラボでビルドしました（[証拠の現状](feature-matrix.ja.md#証拠の現状)）。VLAN のラボ試験は再実行して
+いません。
 
 | 確認内容 | 区分 | 対象 |
 | --- | --- | --- |
@@ -396,8 +397,8 @@ Go とシェルの試験より上の区分を実施していません。以下�
 | `TestHostInterfacePacketVersion`、`TestReconcileInterfacesCommands`、`TestReconcileLegacyVLANSubinterface`、`TestRecoverInterfacesRestoresAfterVPPRestart`、`TestBondMode...` の各試験、`TestRenderVPPConfigVLANBondVRF`、`TestTransparentBridgeVPPProvisioningAndRender`、`TestTransparentBridgeVLANIsolationAndDetach`、`TestTransparentBridgeConfigWrittenByRecover`（`internal/dataplane`） | L2 | デーモンが生成する VPP コマンド。VPP ではなく、コマンドを記録する実行系で確認します |
 | `TestParseIfacesConfVLANAndBond`、`TestPromoteCreatesBondsAsTheBootScriptDoes`（`internal/ha`） | L2 | `vpp-ifaces.conf` の構文解析と、HA 昇格時のコマンド |
 | `scripts/test-vpp-ifaces.sh` | L2 | 代役の `vppctl` を使ったヘルパーサービス |
-| リリース判定試験 `bridged` | L4 | タグなしのブリッジドメインを通る UDP の疎通確認と TCP。IPv4・IPv6、Debian 12・13。最後の実施は v0.50.0 です |
-| リリース判定試験 `freeze` | L4 | 導入済みのヘルパーサービス。VPP 再起動後の復旧を含みます。最後の実施は v0.50.0 です |
+| リリース判定試験 `bridged` | L4 | タグなしのブリッジドメインを通る UDP の疎通確認と TCP。IPv4・IPv6、Debian 12・13。最後の実施は `1b8b157` です |
+| リリース判定試験 `freeze` | L4 | 導入済みのヘルパーサービス。VPP 再起動後の復旧を含みます。最後の実施は `1b8b157` です |
 | `VPP_TEST_VLAN=1` を指定した `scripts/vpp-api-traffic.sh`（`TestVPPVLANLive`） | L4 | 2 つのブリッジドメインに分けた 2 つの VLAN。リリース判定試験には含まれません。記録が残る最後の実施は v0.49.2 です |
 
 v0.49.2 の VLAN ラボ試験では、Debian 12 と 13 で、VLAN 100 と 200 に別々の
