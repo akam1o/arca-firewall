@@ -29,8 +29,9 @@ function flush() {
     undated = 1
   } else if (found && (date != "" || ver == want)) {
     if (date == "") date = today
-    out = out sprintf("arca-firewall (%s) unstable; urgency=medium\n%s\n -- %s  %s\n\n",
-      (ver == want ? debver : ver), body, maint, rfc_date(date))
+    # Concatenation, not sprintf: mawk limits a sprintf result to 8192 bytes.
+    out = out "arca-firewall (" (ver == want ? debver : ver) ") unstable; urgency=medium\n" body \
+      "\n -- " maint "  " rfc_date(date) "\n\n"
   }
   ver = ""
 }
@@ -82,5 +83,6 @@ END {
     printf "error: the %s entry for version %s lists no changes\n", file, want > "/dev/stderr"
     exit 1
   }
-  printf "%s", out
+  ORS = ""
+  print out
 }' "$1"

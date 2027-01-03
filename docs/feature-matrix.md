@@ -134,10 +134,13 @@ the same SHA-256, evaluates the `release` profile and publishes only when all
 and the raw logs (`lab-logs.tar.gz`) of that run are attached to release
 1.0.0. The results in this document are those of `5978775`.
 
-After `5978775` the version number, the release that `freeze` upgrades from
-and documents changed. `upgrade_from` is 0.50.0 instead of 0.48.0, and
-`freeze` accepts only the published package of that release. The plugin, the
-daemon and the package scripts did not change.
+After `5978775` the version number, the release that `freeze` upgrades from,
+the build script for the Debian changelog of the package and documents
+changed. `upgrade_from` is 0.50.0 instead of 0.48.0, and `freeze` accepts
+only the published package of that release. `scripts/deb-changelog.sh` failed
+under mawk, the awk of Debian, on an entry longer than 8192 bytes, which the
+1.0.0 entry is; it now joins the text without `sprintf`. The plugin, the
+daemon and the maintainer scripts of the package did not change.
 
 #### Lab run on commit `1b8b157`
 

@@ -253,6 +253,20 @@ if bash "$ROOT/scripts/deb-changelog.sh" "$TMP/undated.md" 3.0.0 3.0.0-1 "$maint
 elif [ -s "$TMP/got" ] || ! grep -Fq "has no date" "$FAKE_HOST/stderr"; then
   bad "undated entry without a build date: no clear error"
 fi
+# An entry longer than the 8192-byte sprintf buffer of mawk is printed whole.
+{
+  printf '## [4.0.0]\n\n'
+  i=0
+  while [ "$i" -lt 200 ]; do
+    printf -- '- Change %03d with a description that fills the line up to the end.\n' "$i"
+    i=$((i + 1))
+  done
+} >"$TMP/long.md"
+checks=$((checks + 1))
+got=$(bash "$ROOT/scripts/deb-changelog.sh" "$TMP/long.md" 4.0.0 4.0.0-1 "$maintainer" 2028-03-01 2>"$FAKE_HOST/stderr") || got=
+[ "$(printf '%s\n' "$got" | grep -c '^  \* Change [0-9]* with a description that fills the line up to the end\.$')" = 200 ] &&
+  [ "$(printf '%s\n' "$got" | tail -n 1)" = " -- $maintainer  Wed, 01 Mar 2028 00:00:00 +0000" ] ||
+  bad "long changelog entry was not printed whole"
 checks=$((checks + 1))
 bash "$ROOT/scripts/deb-changelog.sh" "$ROOT/CHANGELOG.md" "$(cat "$ROOT/VERSION")" 0-1 "$maintainer" 2028-03-01 |
   grep -q '^  \* ' || bad "CHANGELOG.md has no usable entry for the version in VERSION"
