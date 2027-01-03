@@ -356,7 +356,7 @@ Witness のエンドポイント:
 ## 検証結果
 
 判定試験の `ha`（1 台の仮想マシン内の VPP 2 インスタンス）は、リリース 1.0.0 の
-判定試験（コミット `45cf91b`）で合格しました。パッケージは公開したものです。Manager の
+判定試験（コミット `d8abdc3`）で合格しました。パッケージは公開したものです。Manager の
 強制終了から、もう一方のノードを通る最初の往復までは、Debian 12 で 4,972.908
 ミリ秒、Debian 13 で 4,973.196 ミリ秒でした（[証拠の現状](feature-matrix.ja.md#証拠の現状)）。
 以下の各項のラボ試験は、各項に示すリリースで実施したもので、その後は再実施
@@ -402,7 +402,7 @@ v0.7 で、Debian 13 amd64・VPP 26.10 上で、ファイアウォール VM 2 �
 
 v0.49.2 で実施しました。
 
-**第三 VM の Witness と同一端末での再試験（L3/L4）**：`0fc36aa`＋作業差分、VPP `26.10.0-58~g939f95e2d`、プラグイン `d0ac4079`。Debian 12.15 / 13.8 に各 1 組の Manager・VPP（0 ワーカー、インターフェース操作はモック、ポリシー事前投入）。同一 Proxmox の別の Debian 13 VM に単一 Witness と送受信端末を置いた。隔離名前空間から SSH 経由で IPv4 Ethernet フレームを両系に複製し、転送の可否は VPP のリースで制御。既存の TCP 接続と UDP ソケットを両端で維持した。
+**第三 VM の Witness と同一端末での再試験（L3/L4）**：`132d536`＋作業差分、VPP `26.10.0-58~g939f95e2d`、プラグイン `d0ac4079`。Debian 12.15 / 13.8 に各 1 組の Manager・VPP（0 ワーカー、インターフェース操作はモック、ポリシー事前投入）。同一 Proxmox の別の Debian 13 VM に単一 Witness と送受信端末を置いた。隔離名前空間から SSH 経由で IPv4 Ethernet フレームを両系に複製し、転送の可否は VPP のリースで制御。既存の TCP 接続と UDP ソケットを両端で維持した。
 
 | 現用 → 待機 | Manager 停止指示から最初の UDP 戻り受信 | 旧系 UDP/TCP 増分 | 新系 UDP/TCP 増分 |
 |---|---:|---:|---:|
@@ -425,7 +425,7 @@ python3 scripts/vpp-shared-run.py user@active /tmp/lab-a user@standby /tmp/lab-b
 python3 scripts/vpp-remote-pair.py user@active /tmp/lab-a user@standby /tmp/lab-b
 ```
 
-`0fc36aa`＋作業差分、VPP 26.10 `d0ac4079`（プラグイン）、各 VM 内で 0 ワーカーの VPP 2 個、HA Manager 2 プロセス、実 Witness 1 個。リースの秒切り上げで 3.3 秒後も転送したため、64 bit 単調時計のミリ秒期限に修正。セッション同期後に現用 Manager を強制終了。3.3 秒後の UDP は未配送、Witness（TTL 5 秒）による昇格後、同じ SNAT ポート 45000 で 33 往復、旧系増分 0。終了から初回往復まで Debian 12 で 5.035 秒、13 で 4.783 秒（各 1 回、L3/L4）。インターフェース制御はモック、設定は事前投入。別ホスト・複数 Witness の分断・TCP 継続はこの試験の対象外。
+`132d536`＋作業差分、VPP 26.10 `d0ac4079`（プラグイン）、各 VM 内で 0 ワーカーの VPP 2 個、HA Manager 2 プロセス、実 Witness 1 個。リースの秒切り上げで 3.3 秒後も転送したため、64 bit 単調時計のミリ秒期限に修正。セッション同期後に現用 Manager を強制終了。3.3 秒後の UDP は未配送、Witness（TTL 5 秒）による昇格後、同じ SNAT ポート 45000 で 33 往復、旧系増分 0。終了から初回往復まで Debian 12 で 5.035 秒、13 で 4.783 秒（各 1 回、L3/L4）。インターフェース制御はモック、設定は事前投入。別ホスト・複数 Witness の分断・TCP 継続はこの試験の対象外。
 
 ```sh
 go test -c -o ha.test ./internal/ha

@@ -407,12 +407,12 @@ peer. When the plugin configuration lacks the endpoint pair, both packets are
 forwarded, which shows that the test detects a leak. When it has the endpoint
 pair, neither packet is forwarded and the drop counter rises by two. The entry
 negotiates no IKEv2 SA. It passed in the gate of release 1.0.0 (commit
-`45cf91b`), on Debian 12 and 13 with the published packages
+`d8abdc3`), on Debian 12 and 13 with the published packages
 ([state of the evidence](feature-matrix.md#state-of-the-evidence)).
 
 IKEv2 negotiation, traffic through an established tunnel and rekeying are not
 in the release gate. One lab check was made with the Debian 13 package of
-`1b8b157` installed on two firewall VMs, the firewall under test as initiator,
+`03b90c1` installed on two firewall VMs, the firewall under test as initiator,
 with a pre-shared key and IPv4 endpoints (L4, a single run):
 
 | Check | Expected | Measured |

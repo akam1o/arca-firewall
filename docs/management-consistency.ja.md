@@ -23,7 +23,7 @@ exit
 
 ## 検証記録
 
-対象は [1d55472 の CI](https://github.com/akam1o/arca-firewall/actions/runs/52863223421)。Debian 12/13 amd64、各 4 vCPU・8 GiB、VPP 26.10.0-58~g939f95e2d、2 ワーカー、AF_PACKET V2。CI の SHA-256 と一致する各 DEB からデーモン・プラグインを展開し、隔離した名前空間で実行しました。
+対象は [a7dedc6 の CI](https://github.com/akam1o/arca-firewall/actions/runs/52863223421)。Debian 12/13 amd64、各 4 vCPU・8 GiB、VPP 26.10.0-58~g939f95e2d、2 ワーカー、AF_PACKET V2。CI の SHA-256 と一致する各 DEB からデーモン・プラグインを展開し、隔離した名前空間で実行しました。
 
 | 区分 | 期待値と結果（両 OS 共通） |
 |---|---|

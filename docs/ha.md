@@ -382,7 +382,7 @@ follows it. A negative value or one above 86400 is answered with `400`. Keep
 ## Verification
 
 The gate entry `ha` (two VPP instances in one virtual machine) passed in the
-gate of release 1.0.0 (commit `45cf91b`), with the published packages: the
+gate of release 1.0.0 (commit `d8abdc3`), with the published packages: the
 first round trip through the other node came 4,972.908 ms after the manager
 was killed on Debian 12 and 4,973.196 ms on Debian 13
 ([state of the evidence](feature-matrix.md#state-of-the-evidence)). The lab runs in the subsections below
@@ -438,7 +438,7 @@ the automated state-machine tests do not replace that lab measurement.
 
 Run at v0.49.2.
 
-**Third-VM witness and shared endpoints (L3/L4)**: `0fc36aa` plus working changes, VPP `26.10.0-58~g939f95e2d`, plugin `d0ac4079`. One Manager and VPP each on Debian 12.15 and 13.8 (zero workers, mock interface operations, preloaded policy). A third Debian 13 VM on the same Proxmox host ran one witness and both endpoints. Isolated namespaces distributed IPv4 Ethernet frames to both firewalls over SSH. VPP leases gated forwarding. Both endpoints kept the original TCP connection and UDP sockets.
+**Third-VM witness and shared endpoints (L3/L4)**: `132d536` plus working changes, VPP `26.10.0-58~g939f95e2d`, plugin `d0ac4079`. One Manager and VPP each on Debian 12.15 and 13.8 (zero workers, mock interface operations, preloaded policy). A third Debian 13 VM on the same Proxmox host ran one witness and both endpoints. Isolated namespaces distributed IPv4 Ethernet frames to both firewalls over SSH. VPP leases gated forwarding. Both endpoints kept the original TCP connection and UDP sockets.
 
 | Active → standby | Manager kill request to first reverse UDP receipt | Old UDP/TCP delta | New UDP/TCP delta |
 |---|---:|---:|---:|
@@ -461,7 +461,7 @@ Install `socat` and provide noninteractive lab sudo on both VMs. For each run st
 python3 scripts/vpp-remote-pair.py user@active /tmp/lab-a user@standby /tmp/lab-b
 ```
 
-`0fc36aa` plus working changes, VPP 26.10 plugin `d0ac4079`, two zero-worker VPP instances, two HA Manager processes and one real witness per VM. Rounding lease expiry up to seconds allowed forwarding at 3.3 s. The fix uses a 64-bit monotonic millisecond deadline. After session sync the active manager was killed. A UDP probe at 3.3 s was dropped. After election (5 s witness TTL), 33 round trips used SNAT port 45000 with zero old-session increment. Kill to first successful round trip: Debian 12 5.035 s, Debian 13 4.783 s (one each, L3/L4). Mock interface controller and preloaded policy. Separate hosts, multi-witness partitions and TCP continuity remain outside this test.
+`132d536` plus working changes, VPP 26.10 plugin `d0ac4079`, two zero-worker VPP instances, two HA Manager processes and one real witness per VM. Rounding lease expiry up to seconds allowed forwarding at 3.3 s. The fix uses a 64-bit monotonic millisecond deadline. After session sync the active manager was killed. A UDP probe at 3.3 s was dropped. After election (5 s witness TTL), 33 round trips used SNAT port 45000 with zero old-session increment. Kill to first successful round trip: Debian 12 5.035 s, Debian 13 4.783 s (one each, L3/L4). Mock interface controller and preloaded policy. Separate hosts, multi-witness partitions and TCP continuity remain outside this test.
 
 ```sh
 go test -c -o ha.test ./internal/ha

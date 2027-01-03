@@ -385,7 +385,7 @@ has grown. The Prometheus series is
 ## Verification
 
 The levels are defined in the [feature matrix](feature-matrix.md). The gate
-entries below were last run in the gate of release 1.0.0 (commit `45cf91b`),
+entries below were last run in the gate of release 1.0.0 (commit `d8abdc3`),
 with the published packages ([state of the evidence](feature-matrix.md#state-of-the-evidence)).
 
 | Check | Level | Covers |
@@ -395,12 +395,12 @@ with the published packages ([state of the evidence](feature-matrix.md#state-of-
 | `TestSourceNATWithoutPortRangeTranslatesIntoTheDefaultRange`, `TestStaticAndDestinationNATCarryNoSourcePortRange`, `TestDefaultSourcePortRangeIsNotWrittenIntoTheConfiguration`, `TestNATListingShowsTheEffectiveSourcePortRange` (`internal/dataplane`) | L1 | The source port range that the daemon writes for the plugin and shows in `show security nat` |
 | `TestRenderVPPConfigAddressBookAppSetAndNAT`, `TestRenderVPPConfigNATRuleSetsAndScreens`, `TestRenderNATPoolsTwiceHairpin`, `TestTraceFlowPoolTwiceHairpin` (`internal/dataplane`) | L2 | The NAT lines written for the plugin, for every rule kind |
 | `TestShowSecurityScreenAndNATRuleSets` (`internal/daemon`) | L2 | `show security nat` with a stand-in data plane |
-| `TestVPPNATRulesLive` (`internal/dataplane`), run by `scripts/vpp-api-traffic.sh` in the release gate | L4 | TCP and UDP through VPP: destination NAT from `198.51.100.40:41004` to `192.0.2.2:41005`, with the policy matching the translated destination, and source NAT from `192.0.1.2` to `192.0.1.9`. Passed on v0.50.0, on `5978775` and on `45cf91b`, Debian 12 and 13 |
-| Release gate entries `ha` and `ips` | L4 | `ha`: source NAT of a UDP session that is synchronised to the standby. `ips`: destination NAT. Passed on v0.50.0, on `5978775` and on `45cf91b` |
+| `TestVPPNATRulesLive` (`internal/dataplane`), run by `scripts/vpp-api-traffic.sh` in the release gate | L4 | TCP and UDP through VPP: destination NAT from `198.51.100.40:41004` to `192.0.2.2:41005`, with the policy matching the translated destination, and source NAT from `192.0.1.2` to `192.0.1.9`. Passed on v0.50.0, on `ffcb7d1` and on `d8abdc3`, Debian 12 and 13 |
+| Release gate entries `ha` and `ips` | L4 | `ha`: source NAT of a UDP session that is synchronised to the standby. `ips`: destination NAT. Passed on v0.50.0, on `ffcb7d1` and on `d8abdc3` |
 
 - The default source port range (1024-65535 when no `port-range` is
   configured) was introduced after the v0.50.0 run. One lab check outside the
-  gate, on the installed Debian 13 package of `1b8b157`, sent 1,000 UDP flows
+  gate, on the installed Debian 13 package of `03b90c1`, sent 1,000 UDP flows
   through a rule without `port-range`: the server received them from the
   translated address with the source ports 1024 to 2023, 1,000 replies
   returned, and no translation failed.

@@ -39,7 +39,7 @@ target with no port errors.
 Environment: Debian 12 and Debian 13 VMs, VPP 26.10, AF_PACKET v2 host
 interfaces. The firewall VM has 4 vCPUs, and 6 for the UDP measurement. All
 results are from the gate of release 1.0.0, run on the release commit
-`45cf91b` with the published packages
+`d8abdc3` with the published packages
 ([state of the evidence](feature-matrix.md#state-of-the-evidence)). They
 include the transmit-path change described under [Tuning](#tuning). Each value
 is a single run, and the same values are in the `lab-evidence.json` attached
@@ -71,10 +71,10 @@ row is one run of `scripts/tcp-baseline.go`, 5 seconds per measurement:
 | 13 | 1 | 3947.71 | 2.932 | 13064.75 | 10.949 |
 | 13 | 2 | 3977.88 | 1.140 | 11818.00 | 10.911 |
 
-The gate run on commit `5978775`, which has the same plugin and daemon
+The gate run on commit `ffcb7d1`, which has the same plugin and daemon
 source, measured 4025.40 to 4129.64 Mbps on Debian 12, and 3890.93, 3043.01 and
 3938.83 Mbps with 0, 1 and 2 workers on Debian 13. An earlier lab run on
-commit `1b8b157`, with packages built in the lab, measured 4083.81 to
+commit `03b90c1`, with packages built in the lab, measured 4083.81 to
 4190.57 Mbps on Debian 12. On Debian 13 it was made three times: 4021.71 to
 4117.90 Mbps with no worker, 2975.33 to 3133.78 Mbps with one worker and
 3264.17 to 3997.20 Mbps with two. On Debian 13 the lowest throughput was
@@ -83,7 +83,7 @@ release 1.0.0. These measurements do not demonstrate that throughput scales
 with the number of workers.
 
 Before the transmit-path change, the same run failed on Debian 12 (commit
-`8290747`): the stream with two workers stalled and measured 41.16 Mbps,
+`9874183`): the stream with two workers stalled and measured 41.16 Mbps,
 against 2542.61 Mbps with no worker and 2706.37 Mbps with one. The 0.50.0
 package measured 1305.17 to 2581.81 Mbps in this run; the drain time was not
 recorded then.
@@ -121,7 +121,7 @@ times, each changing the action of one policy that the traffic does not match.
 Both runs delivered every packet. `vppctl show errors` listed no counter
 after the Debian 12 run, and after the Debian 13 run it listed 21
 `tx sendto temporary failure` on the egress host interface and nothing else.
-In the gate run on `5978775` it listed no counter on either release, at
+In the gate run on `ffcb7d1` it listed no counter on either release, at
 127834.6 and 127778.0 pps. The firewall VM had 6 vCPUs: with 4, VPP does not
 start with four workers. The host interfaces of the 0.50.0 package bypassed
 the Linux

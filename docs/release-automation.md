@@ -140,6 +140,37 @@ The `publish` job signs with Sigstore keyless signing: `cosign sign-blob --yes -
 
 A signature therefore states that the file was produced by `release.yml` of this repository for that tag. The `cosign verify-blob` commands are in [Installation](install.md).
 
+## Commit IDs recorded before the history was rewritten
+
+After 1.0.0 was published, the author and committer fields of six commits were changed. One of them is the first commit of the repository, so every commit and every tag received a new ID. No file in any commit changed, and neither did the commit dates, the tag names or the release assets. Two commit messages that cite a commit ID now cite the current one.
+
+What was produced before that still records the earlier ID:
+
+- the `git_commit` field of `validation-report.json` in the releases up to 1.0.0
+- the Sigstore certificates of those releases, which name the commit of the workflow run
+- the GitHub Actions runs of that time
+- the documentation and the changelog as they are at the tags up to 1.0.0, and the changelog packaged with those releases
+
+The earlier IDs no longer exist in the repository. The `cosign verify-blob` commands in [Installation](install.md) check the certificate identity and the issuer, not the commit, and are not affected. The table maps the earlier IDs to the current ones, abbreviated to seven characters.
+
+| Earlier ID | Current ID | Commit |
+|---|---|---|
+| `fc9f8eb` | `140773d` | Tag `v0.49.0` |
+| `1269740` | `9dc3c50` | Tag `v0.49.3` |
+| `a860f84` | `fe32f68` | Tag `v0.49.4` |
+| `22ff1c9` | `6126423` | Tag `v0.49.5` |
+| `8bc201d` | `b3d12ce` | Tag `v0.49.6` |
+| `b459306` | `dd51c27` | Tag `v0.49.7` |
+| `968a2a6` | `179421e` | Tag `v0.49.8` |
+| `ec87d52` | `28198bd` | Tag `v0.50.0` |
+| `45cf91b` | `d8abdc3` | Tag `v1.0.0` |
+| `0fc36aa` | `132d536` | Cited in the documentation |
+| `1d55472` | `a7dedc6` | Cited in the documentation |
+| `8290747` | `9874183` | Cited in the documentation |
+| `1b8b157` | `03b90c1` | Cited in the documentation |
+| `0547825` | `6044592` | Cited in the documentation |
+| `5978775` | `ffcb7d1` | Cited in the documentation |
+
 ## Producing a release
 
 1. Set the release version in the top-level `VERSION` file and in `integrations/ansible/galaxy.yml`, give the changelog a `## [<version>]` section with at least one entry, and push the commit. Wait for the `Validation` workflow of that commit to succeed. A tag build also needs the top-level `LICENSE` file.

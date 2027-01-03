@@ -23,7 +23,7 @@ exit
 
 ## Evidence
 
-[CI for 1d55472](https://github.com/akam1o/arca-firewall/actions/runs/52863223421): Debian 12/13 amd64, four vCPUs and 8 GiB each, VPP 26.10.0-58~g939f95e2d, two workers, AF_PACKET V2. The lab verified each DEB against its CI checksum and ran the extracted daemon and plugin in isolated namespaces.
+[CI for a7dedc6](https://github.com/akam1o/arca-firewall/actions/runs/52863223421): Debian 12/13 amd64, four vCPUs and 8 GiB each, VPP 26.10.0-58~g939f95e2d, two workers, AF_PACKET V2. The lab verified each DEB against its CI checksum and ran the extracted daemon and plugin in isolated namespaces.
 
 | Level | Expected and observed results |
 |---|---|

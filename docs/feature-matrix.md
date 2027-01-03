@@ -80,18 +80,18 @@ performance claims for other hardware.
 ### State of the evidence
 
 The gate has run in full three times: on the v0.50.0 commit, where all 32
-checks it then had passed, and on commit `5978775` and on the release commit
-of 1.0.0, `45cf91b`, where all 36 checks it has now passed. Where a row in the
-tables below cites a gate entry, that entry passed on `45cf91b`.
+checks it then had passed, and on commit `ffcb7d1` and on the release commit
+of 1.0.0, `d8abdc3`, where all 36 checks it has now passed. Where a row in the
+tables below cites a gate entry, that entry passed on `d8abdc3`.
 
 The gate now has 36 checks: it adds the `writes` and `ipsec` entries for each
 Debian release, applies the thresholds above and requires the raw lab logs
 (`lab-logs.tar.gz`). The code has also changed since v0.50.0; the
 [changelog](../CHANGELOG.md) lists the changes under 1.0.0.
 
-#### Gate run on commit `5978775`
+#### Gate run on commit `ffcb7d1`
 
-The `release` profile was run on commit `5978775`, which carries version
+The `release` profile was run on commit `ffcb7d1`, which carries version
 0.50.0 and contains every change listed under 1.0.0 except the release that
 `freeze` upgrades from. All 36 checks
 passed: the 15 checks of the `ci` profile, the check of the lab evidence files
@@ -126,8 +126,8 @@ The run differed from the lab profile and from a release in these points:
 
 #### Gate of release 1.0.0
 
-The gate is bound to a commit, so the run on `5978775` did not count for the
-release. The `release` profile was run again on the release commit `45cf91b`,
+The gate is bound to a commit, so the run on `ffcb7d1` did not count for the
+release. The `release` profile was run again on the release commit `d8abdc3`,
 and all 36 checks passed. The packages were the ones that the CI run of that
 commit built. The tag workflow built them again with the same SHA-256,
 evaluated the profile with the lab evidence, signed the files and published
@@ -146,7 +146,7 @@ The Debian 12 VM ran kernel 6.1.0-59 and the Debian 13 VM kernel 6.12.122;
 all entries of a Debian release ran on one VM. VPP was 26.10.0-58. The
 measurements are in [performance](performance.md#measured-results).
 
-- `trex-128000` ran with 6 vCPUs on the firewall VM, as on `5978775`. The
+- `trex-128000` ran with 6 vCPUs on the firewall VM, as on `ffcb7d1`. The
   other entries ran with 4 vCPUs.
 - After `trex-128000` on Debian 13, `vppctl show errors` listed 21
   `tx sendto temporary failure` on the egress host interface. Every packet
@@ -158,7 +158,7 @@ measurements are in [performance](performance.md#measured-results).
   every file matched `SHA256SUMS`. The check ran on macOS, not on a Debian
   host.
 
-After `5978775` the version number, the release that `freeze` upgrades from,
+After `ffcb7d1` the version number, the release that `freeze` upgrades from,
 the build script for the Debian changelog of the package and documents
 changed. `upgrade_from` is 0.50.0 instead of 0.48.0, and `freeze` accepts
 only the published package of that release. `scripts/deb-changelog.sh` failed
@@ -166,13 +166,13 @@ under mawk, the awk of Debian, on an entry longer than 8192 bytes, which the
 1.0.0 entry is; it now joins the text without `sprintf`. The plugin, the
 daemon and the maintainer scripts of the package did not change.
 
-#### Lab run on commit `1b8b157`
+#### Lab run on commit `03b90c1`
 
 Before the gate run above, the lab entries except `trex-128000` were run on
-commit `1b8b157`, on Debian 12 (kernel 6.1.0-59) and Debian 13 (kernel
+commit `03b90c1`, on Debian 12 (kernel 6.1.0-59) and Debian 13 (kernel
 6.12.121) with VPP 26.10.0-58. The packages were built in the lab from that
-commit, not by CI, so this was not a gate run. Between `1b8b157` and
-`5978775` the plugin source did not change; the daemon, the package contents,
+commit, not by CI, so this was not a gate run. Between `03b90c1` and
+`ffcb7d1` the plugin source did not change; the daemon, the package contents,
 the gate thresholds and the TCP measurement tool did.
 
 | Lab entry | Debian 12 | Debian 13 |
@@ -219,16 +219,16 @@ The state of the changes made after v0.50.0 is:
 
 | Area | Verification of the changes made after v0.50.0 |
 | --- | --- |
-| Release gate | `PASS` on `5978775` and on the release commit `45cf91b`, as shown above: all 36 checks, with the packages that CI built. |
-| VPP plugin: policy-based routing by FIB index, QoS token buckets, dropping of unparsable IPv6 packets, the receive-interface bound in postrouting, prefix parsing | Built against the VPP 26.10 headers and loaded into VPP by the lab entries on `1b8b157`, on `5978775` and on `45cf91b` (L3). Policy-based routing was run with traffic once, outside the gate, on `0547825`: IPv4 UDP steered into the table of a WAN link ([lab run](routing.md#lab-run-of-routing-instances-and-policy-based-routing)). No lab entry sends a packet through a rate limit, an unparsable IPv6 packet, or a packet with a receive interface index of 1024 or higher: L4 is `NOT_RUN` for these changes. |
-| Routing tables of routing instances and WAN links, binding of interfaces to them, static routes of an instance, routes between tables (`next-table`) | Go unit and model tests (L1, L2), and one [lab run](routing.md#lab-run-of-routing-instances-and-policy-based-routing) on `0547825` outside the gate (L3, L4): 69 checks passed on Debian 13 with VPP without worker threads. The gate has no entry for them, and the run lists what is `NOT_RUN`. |
-| VPP plugin: IP-in-IP between the endpoints of an IPsec profile is dropped | `ipsec` on `1b8b157`, on `5978775` and on `45cf91b` (L4), and the tunnel checks above. |
+| Release gate | `PASS` on `ffcb7d1` and on the release commit `d8abdc3`, as shown above: all 36 checks, with the packages that CI built. |
+| VPP plugin: policy-based routing by FIB index, QoS token buckets, dropping of unparsable IPv6 packets, the receive-interface bound in postrouting, prefix parsing | Built against the VPP 26.10 headers and loaded into VPP by the lab entries on `03b90c1`, on `ffcb7d1` and on `d8abdc3` (L3). Policy-based routing was run with traffic once, outside the gate, on `6044592`: IPv4 UDP steered into the table of a WAN link ([lab run](routing.md#lab-run-of-routing-instances-and-policy-based-routing)). No lab entry sends a packet through a rate limit, an unparsable IPv6 packet, or a packet with a receive interface index of 1024 or higher: L4 is `NOT_RUN` for these changes. |
+| Routing tables of routing instances and WAN links, binding of interfaces to them, static routes of an instance, routes between tables (`next-table`) | Go unit and model tests (L1, L2), and one [lab run](routing.md#lab-run-of-routing-instances-and-policy-based-routing) on `6044592` outside the gate (L3, L4): 69 checks passed on Debian 13 with VPP without worker threads. The gate has no entry for them, and the run lists what is `NOT_RUN`. |
+| VPP plugin: IP-in-IP between the endpoints of an IPsec profile is dropped | `ipsec` on `03b90c1`, on `ffcb7d1` and on `d8abdc3` (L4), and the tunnel checks above. |
 | Authentication and limits of the management interfaces, HA token, TLS and configuration sequence, external authentication, SNMPv3, file modes, `commit confirmed` timer | Go unit tests (L1). The `commit confirmed` timer was also run once on the installed package, as shown above. The rest has not been run on Debian, with real VPP or in the lab. |
 | Daemon control of the data plane: bond modes, commit checks for screens and IPsec, ESP lifetime, source NAT port range, default IPS failure policy, reporting of routes that VPP refuses, masking of keys, checks of command and output paths, capture directory | Go unit tests (L1). The default source NAT port range was also run with traffic, by `writes` and by the check above. The rest has not been run against VPP (L3 and L4 `NOT_RUN`). |
-| Package scripts, the interface helper and the transmit path of the host interfaces | Shell tests with stand-in commands (L2), and `freeze` on `1b8b157`, on `5978775` and on `45cf91b`: upgrade, restart recovery, TCP and downgrade on Debian 12 and 13. The upgrade was from 0.48.0 in the first two runs and from the published 0.50.0 package on `45cf91b`; the configuration file stayed unchanged. `trex-128000` passed on `5978775` and on `45cf91b` with the changed transmit path. Afterwards `vppctl show errors` listed no `tx sendto temporary failure` on `5978775` and on Debian 12 on `45cf91b`, and 21 on Debian 13 on `45cf91b`, where every packet was delivered. |
+| Package scripts, the interface helper and the transmit path of the host interfaces | Shell tests with stand-in commands (L2), and `freeze` on `03b90c1`, on `ffcb7d1` and on `d8abdc3`: upgrade, restart recovery, TCP and downgrade on Debian 12 and 13. The upgrade was from 0.48.0 in the first two runs and from the published 0.50.0 package on `d8abdc3`; the configuration file stayed unchanged. `trex-128000` passed on `ffcb7d1` and on `d8abdc3` with the changed transmit path. Afterwards `vppctl show errors` listed no `tx sendto temporary failure` on `ffcb7d1` and on Debian 12 on `d8abdc3`, and 21 on Debian 13 on `d8abdc3`, where every packet was delivered. |
 
-A Stable status therefore rests on the gate runs on v0.50.0, on `5978775` and
-on the release commit of 1.0.0, `45cf91b`.
+A Stable status therefore rests on the gate runs on v0.50.0, on `ffcb7d1` and
+on the release commit of 1.0.0, `d8abdc3`.
 
 ## Feature matrix
 
@@ -248,7 +248,7 @@ on the release commit of 1.0.0, `45cf91b`.
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| IPv4 source NAT and destination NAT | Stable | L4 | `ha` (source NAT of a UDP session, synchronised to the standby), `ips` (destination NAT), `writes` (source and destination NAT rules, exhaustion of a two-port source NAT range) | IPv4 only; compiled-in limit of 256 NAT rules. Source NAT without a port range translates the source port from 1024-65535 and no longer preserves it; this changed after v0.50.0, and `writes` and one lab check with 1,000 flows confirmed it on `1b8b157` ([state of the evidence](#state-of-the-evidence)). |
+| IPv4 source NAT and destination NAT | Stable | L4 | `ha` (source NAT of a UDP session, synchronised to the standby), `ips` (destination NAT), `writes` (source and destination NAT rules, exhaustion of a two-port source NAT range) | IPv4 only; compiled-in limit of 256 NAT rules. Source NAT without a port range translates the source port from 1024-65535 and no longer preserves it; this changed after v0.50.0, and `writes` and one lab check with 1,000 flows confirmed it on `03b90c1` ([state of the evidence](#state-of-the-evidence)). |
 | Static NAT, NAT pools, twice NAT, hairpin NAT | Experimental | L2 | Unit and model tests | No gate traffic. |
 | NAT64, NPTv6, CGNAT | Experimental | L2 | Unit and model tests | Depends on the VPP `nat64` and `npt66` plugins. The `dns64` flag is display-only. No gate traffic. |
 | IPv6 NAT (NAT66, NAPT66) | Not supported | | | |
@@ -261,15 +261,15 @@ on the release commit of 1.0.0, `45cf91b`.
 | Interfaces, VLAN subinterfaces and IPIP tunnels managed from the CLI | Experimental | L2 | Unit and model tests; an optional VLAN lab mode exists outside the gate | Not in the gate. Routed VLAN units created from the CLI were run on VPP in the lab run of routing instances only. |
 | Bond interfaces | Experimental | L2 | Unit and model tests | LACP mode `active` or `passive` creates an LACP bond; `on` creates a static bond (VPP mode `xor`). Changing between `on` and an LACP mode recreates the bond and interrupts its traffic. Not run on VPP. |
 | Static routes and ECMP | Experimental | L2 | Unit and model tests | Not in the gate. |
-| Routing instances (VRF) | Experimental | L4 | Unit and model tests; one [lab run](routing.md#lab-run-of-routing-instances-and-policy-based-routing) on `0547825`, outside the gate | Not in the gate. An instance has static routes only: FRR does not run per instance. Not run: VPP worker threads, physical NICs, Debian 12, tunnel interfaces in an instance, NAT for traffic of an instance, HA pairs. See the [limitations](routing.md#routing-instance-limitations). |
+| Routing instances (VRF) | Experimental | L4 | Unit and model tests; one [lab run](routing.md#lab-run-of-routing-instances-and-policy-based-routing) on `6044592`, outside the gate | Not in the gate. An instance has static routes only: FRR does not run per instance. Not run: VPP worker threads, physical NICs, Debian 12, tunnel interfaces in an instance, NAT for traffic of an instance, HA pairs. See the [limitations](routing.md#routing-instance-limitations). |
 | BGP, OSPF and BFD through FRR | Experimental | L3 | An optional management lab mode starts FRR; not in the gate | FRR is an external package. Route state is not synchronised between HA nodes. The FRR configuration file has to be directly in `/etc/frr`, and `reload-command` has to be a root-owned file that group and others cannot write and that is not a symbolic link. |
-| Multi-WAN and policy-based routing | Experimental | L4 | Unit and model tests; the same lab run on `0547825`, outside the gate | Not in the gate. The lab run steered IPv4 UDP of one policy-based route into the table of a WAN link while other traffic followed the main default route. Not run: failover with traffic, session pinning after a failover, IPv6 policy-based routes, VPP worker threads, HA pairs. The plugin drops a matching packet when the table does not exist in VPP; that drop has not been run with traffic. |
+| Multi-WAN and policy-based routing | Experimental | L4 | Unit and model tests; the same lab run on `6044592`, outside the gate | Not in the gate. The lab run steered IPv4 UDP of one policy-based route into the table of a WAN link while other traffic followed the main default route. Not run: failover with traffic, session pinning after a failover, IPv6 policy-based routes, VPP worker threads, HA pairs. The plugin drops a matching packet when the table does not exist in VPP; that drop has not been run with traffic. |
 
 ### High availability
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| Active/standby pair with witness lease, fencing and session synchronisation | Stable | L4 | `ha`, and lease fence, renewal and expiry in `routed` and `bridged` | Both nodes run in one virtual machine with 0 workers and an IPv4 UDP session. The first round trip after fencing took about 5 s at v0.50.0, on `1b8b157`, on `5978775` and on `45cf91b`; the gate now requires at most 7 s. Not driven through the installed systemd services. The shared token, TLS between the nodes and the witness, and the configuration sequence were added after v0.50.0 and have unit tests only (L1). A clock difference between a node and the witness can open a dual-active window. |
+| Active/standby pair with witness lease, fencing and session synchronisation | Stable | L4 | `ha`, and lease fence, renewal and expiry in `routed` and `bridged` | Both nodes run in one virtual machine with 0 workers and an IPv4 UDP session. The first round trip after fencing took about 5 s at v0.50.0, on `03b90c1`, on `ffcb7d1` and on `d8abdc3`; the gate now requires at most 7 s. Not driven through the installed systemd services. The shared token, TLS between the nodes and the witness, and the configuration sequence were added after v0.50.0 and have unit tests only (L1). A clock difference between a node and the witness can open a dual-active window. |
 | Virtual MAC, path monitoring, redundant witnesses, maintenance mode, rolling upgrade | Experimental | L2 | Unit and model tests in `internal/ha` | No gate traffic. |
 
 ### VPN
@@ -302,7 +302,7 @@ on the release commit of 1.0.0, `45cf91b`.
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
 | `arcafwctl` CLI: candidate editing, `commit`, `rollback`, `load`, `show` | Stable | L3 | `cli-consistency`, `freeze` (CLI query load with no failures), `trex-128000` | Expiry of `commit confirmed` and `rollback rescue` are unit-tested only (L1/L2); the expiry test runs the real timer against a test data plane. |
-| Backup and restore, package upgrade and downgrade, restart recovery | Stable | L4 | `freeze` | Upgrade is verified from one release per gate run: 0.48.0 on `5978775`, the published 0.50.0 package in the gate of release 1.0.0. |
+| Backup and restore, package upgrade and downgrade, restart recovery | Stable | L4 | `freeze` | Upgrade is verified from one release per gate run: 0.48.0 on `ffcb7d1`, the published 0.50.0 package in the gate of release 1.0.0. |
 | Data plane health alarms and consistency check | Stable | L4 | `alarms`, `routed`, `freeze` | |
 | VPP Binary API of the plugin | Stable | L4 | `plugin-deb-install-api`, `routed`, `bridged`, `ha` | The socket has no authentication; access is controlled by the VPP API socket permissions. |
 | Prometheus metrics endpoint | Stable | L3 | `freeze` (endpoint reachable) | Individual metric values are not compared with traffic in the gate. No authentication. |

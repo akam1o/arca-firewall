@@ -604,7 +604,7 @@ routing error from `show security routing`.
 
 The levels are defined in the [feature matrix](feature-matrix.md). Routing
 instances, `next-table` routes and one policy-based route were run with
-traffic in the lab on commit `0547825`; see
+traffic in the lab on commit `6044592`; see
 [Lab run](#lab-run-of-routing-instances-and-policy-based-routing). BGP and
 OSPF adjacencies, the installation of learned routes in VPP and WAN failover
 with traffic are `NOT_RUN`.
@@ -628,13 +628,13 @@ with traffic are `NOT_RUN`.
 
 ### Lab run of routing instances and policy-based routing
 
-Commit `0547825`, run on 2026-12-31, levels L3 and L4. The run is not part
+Commit `6044592`, run on 2026-12-31, levels L3 and L4. The run is not part
 of the release gate, and the probe script is not in the repository.
 
 | Item | Value |
 | --- | --- |
 | Firewall | One VM, Debian 13 (trixie), kernel 6.12.121+deb13-amd64, VPP v26.10.0-58~g939f95e2d with the main thread only |
-| Package | Built on the firewall from `git archive 0547825` with `scripts/build-deb.sh 0.50.0`. The plugin binary was built from `1b8b157`; the plugin source has not changed since |
+| Package | Built on the firewall from `git archive 6044592` with `scripts/build-deb.sh 0.50.0`. The plugin binary was built from `03b90c1`; the plugin source has not changed since |
 | Interfaces | AF_PACKET host interfaces `host-ens19` (zone `trust`) and `host-ens20` (zone `untrust`), each with the VLAN units 100 and 200, and `host-ens20.300` |
 | Instances | `blue` (table 100) with the units 100, `red` (table 200) with the units 200. Both use 10.0.0.0/24 and 2001:db8:10::/64 on the `trust` side and 10.0.1.0/24 and 2001:db8:11::/64 on the `untrust` side |
 | WAN links | `wan1` on `host-ens20` (table 1001, priority 10) and `wan2` on `host-ens20.300` (table 1002, priority 20), both without a probe |

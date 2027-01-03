@@ -419,7 +419,7 @@ ge-0/0/0.7           up    up    9000   untrust    198.51.100.1/24    vlan 20
 ## Verification
 
 The levels are defined in the [feature matrix](feature-matrix.md). The gate
-entries below were last run in the gate of release 1.0.0 (commit `45cf91b`),
+entries below were last run in the gate of release 1.0.0 (commit `d8abdc3`),
 with the published packages ([state of the evidence](feature-matrix.md#state-of-the-evidence)). The VLAN lab has not been
 repeated.
 
@@ -432,10 +432,10 @@ repeated.
 | `TestVRFInterfacesAreBoundBeforeTheirAddresses`, `TestVRFNotConfiguredAsksVPPNothing`, `TestVRFInterfaceMovesBetweenTables`, `TestVRFBindsInterfaceVPPStartedWithAnAddress`, `TestVRFDeletedUnitStaysInItsTable`, `TestVRFBindFailureRestoresAddresses`, `TestVRFLateInterfacesAreBound`, `TestVRFTablesAreRestoredAfterVPPRestart`, `TestInterfaceAddressesAreKeptOnTheNextCommit`, `TestAddressAlreadySet`, `TestParseInterfaceAddresses` (`internal/dataplane`) | L2 | Creation and deletion of the VRF tables, the order of binding and addresses, moves between tables, the restore after a refused move, interfaces created late, a VPP restart, and an address that VPP already has; recorded command runner |
 | `TestParseIfacesConfVLANAndBond`, `TestPromoteCreatesBondsAsTheBootScriptDoes` (`internal/ha`) | L2 | `vpp-ifaces.conf` parsing and the commands of HA promotion |
 | `scripts/test-vpp-ifaces.sh` | L2 | The helper service against a stand-in `vppctl` |
-| Release gate entry `bridged` | L4 | UDP probes and TCP through an untagged bridge domain, IPv4 and IPv6, on Debian 12 and 13. Last run on `45cf91b` |
-| Release gate entry `freeze` | L4 | The installed helper service, including recovery after a VPP restart. Last run on `45cf91b` |
+| Release gate entry `bridged` | L4 | UDP probes and TCP through an untagged bridge domain, IPv4 and IPv6, on Debian 12 and 13. Last run on `d8abdc3` |
+| Release gate entry `freeze` | L4 | The installed helper service, including recovery after a VPP restart. Last run on `d8abdc3` |
 | `VPP_TEST_VLAN=1` with `scripts/vpp-api-traffic.sh` (`TestVPPVLANLive`) | L4 | Two VLANs in two bridge domains. Not part of the release gate. Last recorded run at v0.49.2 |
-| [Lab run of routing instances](routing.md#lab-run-of-routing-instances-and-policy-based-routing) | L3, L4 | Two VRFs with the same prefixes on routed VLAN units created from the CLI: isolation, a change of the table ID, deletion and rollback of a VRF, and a VPP restart, with IPv4 and IPv6 UDP and TCP. Not part of the release gate. Run on `0547825`, Debian 13, VPP without worker threads |
+| [Lab run of routing instances](routing.md#lab-run-of-routing-instances-and-policy-based-routing) | L3, L4 | Two VRFs with the same prefixes on routed VLAN units created from the CLI: isolation, a change of the table ID, deletion and rollback of a VRF, and a VPP restart, with IPv4 and IPv6 UDP and TCP. Not part of the release gate. Run on `6044592`, Debian 13, VPP without worker threads |
 
 The v0.49.2 run of the VLAN lab used VLANs 100 and 200 with different zone
 pairs and non-overlapping subnets on Debian 12 and 13. It checked IPv4 and

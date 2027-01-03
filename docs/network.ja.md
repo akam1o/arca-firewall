@@ -413,7 +413,7 @@ ge-0/0/0.7           up    up    9000   untrust    198.51.100.1/24    vlan 20
 ## 検証結果
 
 検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。以下の判定試験の
-項目を最後に実行したのは、リリース 1.0.0 の判定試験（コミット `45cf91b`）です。
+項目を最後に実行したのは、リリース 1.0.0 の判定試験（コミット `d8abdc3`）です。
 パッケージは公開したものです（[証拠の現状](feature-matrix.ja.md#証拠の現状)）。VLAN のラボ試験は再実行して
 いません。
 
@@ -426,10 +426,10 @@ ge-0/0/0.7           up    up    9000   untrust    198.51.100.1/24    vlan 20
 | `TestVRFInterfacesAreBoundBeforeTheirAddresses`、`TestVRFNotConfiguredAsksVPPNothing`、`TestVRFInterfaceMovesBetweenTables`、`TestVRFBindsInterfaceVPPStartedWithAnAddress`、`TestVRFDeletedUnitStaysInItsTable`、`TestVRFBindFailureRestoresAddresses`、`TestVRFLateInterfacesAreBound`、`TestVRFTablesAreRestoredAfterVPPRestart`、`TestInterfaceAddressesAreKeptOnTheNextCommit`、`TestAddressAlreadySet`、`TestParseInterfaceAddresses`（`internal/dataplane`） | L2 | VRF のテーブルの作成と削除、テーブルへの割り当てとアドレス追加の順序、テーブル間の移動、移動が拒否された場合の復元、後から作成されるインターフェース、VPP の再起動、VPP に既にあるアドレス。コマンドを記録する実行系で確認します |
 | `TestParseIfacesConfVLANAndBond`、`TestPromoteCreatesBondsAsTheBootScriptDoes`（`internal/ha`） | L2 | `vpp-ifaces.conf` の構文解析と、HA 昇格時のコマンド |
 | `scripts/test-vpp-ifaces.sh` | L2 | 代役の `vppctl` を使ったヘルパーサービス |
-| リリース判定試験 `bridged` | L4 | タグなしのブリッジドメインを通る UDP の疎通確認と TCP。IPv4・IPv6、Debian 12・13。最後の実施は `45cf91b` です |
-| リリース判定試験 `freeze` | L4 | 導入済みのヘルパーサービス。VPP 再起動後の復旧を含みます。最後の実施は `45cf91b` です |
+| リリース判定試験 `bridged` | L4 | タグなしのブリッジドメインを通る UDP の疎通確認と TCP。IPv4・IPv6、Debian 12・13。最後の実施は `d8abdc3` です |
+| リリース判定試験 `freeze` | L4 | 導入済みのヘルパーサービス。VPP 再起動後の復旧を含みます。最後の実施は `d8abdc3` です |
 | `VPP_TEST_VLAN=1` を指定した `scripts/vpp-api-traffic.sh`（`TestVPPVLANLive`） | L4 | 2 つのブリッジドメインに分けた 2 つの VLAN。リリース判定試験には含まれません。記録が残る最後の実施は v0.49.2 です |
-| [ルーティングインスタンスのラボでの実行結果](routing.ja.md#ルーティングインスタンスとポリシーベースルーティングのラボでの実行結果) | L3、L4 | CLI から作成したルーティング用の VLAN ユニットで、同じプレフィックスを使う 2 つの VRF。分離、テーブル ID の変更、VRF の削除とロールバック、VPP の再起動を、IPv4 と IPv6 の UDP と TCP で確認しました。リリース判定試験には含まれません。実施は `0547825`、Debian 13、ワーカースレッドのない VPP です |
+| [ルーティングインスタンスのラボでの実行結果](routing.ja.md#ルーティングインスタンスとポリシーベースルーティングのラボでの実行結果) | L3、L4 | CLI から作成したルーティング用の VLAN ユニットで、同じプレフィックスを使う 2 つの VRF。分離、テーブル ID の変更、VRF の削除とロールバック、VPP の再起動を、IPv4 と IPv6 の UDP と TCP で確認しました。リリース判定試験には含まれません。実施は `6044592`、Debian 13、ワーカースレッドのない VPP です |
 
 v0.49.2 の VLAN ラボ試験では、Debian 12 と 13 で、VLAN 100 と 200 に別々の
 ゾーンペアと重複しないサブネットを使いました。IPv4 と IPv6 の UDP と TCP に

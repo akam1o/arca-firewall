@@ -447,7 +447,7 @@ the daemon every two seconds; `journalctl -u arca-firewalld` shows the reason.
 The release gate runs the following sequence on Debian 12 and Debian 13
 virtual machines for every release, using
 `scripts/operational-baseline.sh` from the source repository. The numbers are
-from the gate of release 1.0.0, run on the release commit `45cf91b` with the
+from the gate of release 1.0.0, run on the release commit `d8abdc3` with the
 published packages. They are single runs on virtual machines and are not
 guarantees. The earlier release was 0.50.0, installed from its published
 packages. The same numbers are in the `lab-evidence.json` attached to the
