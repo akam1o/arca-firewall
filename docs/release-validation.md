@@ -143,6 +143,11 @@ In a private staging directory on each VM place the three test binaries,
 Run `bash release-lab.sh "$SHA" "$(cat VERSION)"` and copy `logs/*.log` to
 `build/lab/12/` or `build/lab/13/`. Discard the logs of an interrupted run.
 
+Every entry starts its own VPP instances. If the package is installed on the
+VM, stop `arca-firewalld`, `arca-firewall-vpp-ifaces` and `vpp` first. With
+them running, a VM with 4 GiB of memory and 2 GiB of hugepages ran out of
+memory in `ha`.
+
 | Log | Content |
 |---|---|
 | `routed`, `bridged` | IPv4 and IPv6 permit, block, fence, renew, expire and default deny with one packet each; binary API and CLI agreement with two workers; routed QoS counters (16 packets, 736 bytes, no drops); bridge setup |
@@ -155,8 +160,11 @@ Run `bash release-lab.sh "$SHA" "$(cat VERSION)"` and copy `logs/*.log` to
 
 ### TRex
 
-Follow the [separate-VM TRex procedure](vpp-binary-api.md) with each Debian
-release as DUT, using the staging directory left by `release-lab.sh`. Run
+Prepare the generator VM and the two isolated bridges as described under
+[performance](performance.md#reproducing-the-measurements), with each Debian
+release as DUT, and use the staging directory left by `release-lab.sh`. Give
+the DUT more than 4 vCPUs for this entry: VPP runs four workers and does not
+start with them on 4 vCPUs. Run
 `vpp-trex-run.py` with `v2 --commit --release-lab --pps 128000` and save its
 output as `build/lab/<12|13>/trex-128000.log`. The gate requires five seconds at
 128,000 pps with at least 95% of the offered rate, no missing packet, and 20
@@ -171,7 +179,7 @@ management interface).
 
 1. Install the `upgrade_from` release on the DUT with a `trust` to `untrust` TCP/5201 permit policy named `bench`. If that release has no published package, build one from its tag; its package version must be exactly the `upgrade_from` value. Building the 0.48.0 plugin against VPP 26.10 needs the declaration that `vnet/l2/l2_in_out_feat_arc.h` no longer provides, taken from the current plugin.
 2. In `/var/tmp` on the DUT save `arcafwctl backup previous.backup` and `arcafwctl show configuration >previous.conf`, and place `previous.deb`, the matching `candidate.deb` and `scripts/operational-baseline.sh`. Create `/var/tmp/allow-freeze`; the script refuses to run without it.
-3. Build `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tcp-baseline scripts/tcp-baseline.go` and place it in `/var/tmp` on two separate 1-vCPU endpoints. On each, create the namespace `freeze` with the test interface `fw0` and route between the subnets through the DUT. On the server run `ip netns exec freeze /var/tmp/tcp-baseline listen 198.18.51.2:5201`.
+3. Build `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tcp-baseline scripts/tcp-baseline.go` and place it in `/var/tmp` on two separate 1-vCPU endpoints. On each, create the namespace `freeze` with the test interface `fw0` and route between the subnets through the DUT. A macvlan interface in bridge mode on the data port of the endpoint can serve as `fw0`. On the server run `ip netns exec freeze /var/tmp/tcp-baseline listen 198.18.51.2:5201`.
 4. From the checkout run `python3 scripts/freeze-lab.py DUT CLIENT SERVER "$SHA" >build/lab/12/freeze.log` with SSH destinations, then the same for 13. Restore the snapshots afterwards.
 
 The script upgrades to the candidate, restores the earlier backup, measures

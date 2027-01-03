@@ -143,6 +143,11 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
 `bash release-lab.sh "$SHA" "$(cat VERSION)"` を実行し、`logs/*.log` を
 `build/lab/12/` または `build/lab/13/` に回収します。中断した実行のログは破棄します。
 
+どの試験も、専用の VPP を自分で起動します。VM にパッケージを導入している場合は、
+先に `arca-firewalld`、`arca-firewall-vpp-ifaces`、`vpp` を停止します。これらを
+動かしたままでは、メモリ 4 GiB、hugepages 2 GiB の VM で `ha` の実行中にメモリが
+不足しました。
+
 | ログ | 内容 |
 |---|---|
 | `routed`、`bridged` | IPv4/IPv6 の許可、遮断、フェンス、更新、失効、既定拒否を各 1 パケットで確認。ワーカー 2 での Binary API と CLI の一致。ルーティング時の QoS カウンタ（16 パケット、736 バイト、破棄 0）。ブリッジ設定 |
@@ -155,8 +160,10 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
 
 ### TRex
 
-[別 VM の TRex 手順](vpp-binary-api.ja.md)に従い、各 Debian 版を DUT とし、
-`release-lab.sh` が残した配置ディレクトリを使います。`vpp-trex-run.py` に
+[性能](performance.ja.md#測定の再現)の説明に従って生成器の VM と独立したブリッジ
+2 個を用意し、各 Debian 版を DUT として、`release-lab.sh` が残した配置
+ディレクトリを使います。この試験では、DUT に 4 より多い vCPU を割り当てます。
+VPP はワーカー 4 個で動作し、4 vCPU では起動しません。`vpp-trex-run.py` に
 `v2 --commit --release-lab --pps 128000` を指定し、出力を
 `build/lab/<12|13>/trex-128000.log` に保存します。判定には、128,000 pps で 5 秒間、
 指定負荷の 95% 以上、未着 0、通信と重なる 20 回の commit が必要です。
@@ -169,7 +176,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
 
 1. DUT に `upgrade_from` のリリースを導入し、`trust` から `untrust` への TCP/5201 許可ポリシー `bench` を設定します。そのリリースに公開パッケージがない場合はタグからビルドします。パッケージのバージョンは `upgrade_from` の値と完全に一致させます。0.48.0 のプラグインを VPP 26.10 でビルドするには、`vnet/l2/l2_in_out_feat_arc.h` が提供しなくなった宣言を現行プラグインから補います。
 2. DUT の `/var/tmp` に `arcafwctl backup previous.backup` と `arcafwctl show configuration >previous.conf` を保存し、`previous.deb`、対応する `candidate.deb`、`scripts/operational-baseline.sh` を配置します。`/var/tmp/allow-freeze` を作成します。このファイルがなければスクリプトは実行を拒否します。
-3. `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tcp-baseline scripts/tcp-baseline.go` を実行し、別々の 1 vCPU 端点 2 台の `/var/tmp` に配置します。各端点に名前空間 `freeze` と試験用インターフェース `fw0` を作成し、サブネット間を DUT 経由でルーティングします。サーバー側で `ip netns exec freeze /var/tmp/tcp-baseline listen 198.18.51.2:5201` を起動します。
+3. `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tcp-baseline scripts/tcp-baseline.go` を実行し、別々の 1 vCPU 端点 2 台の `/var/tmp` に配置します。各端点に名前空間 `freeze` と試験用インターフェース `fw0` を作成し、サブネット間を DUT 経由でルーティングします。`fw0` には、端点のデータポート上に作った bridge モードの macvlan インターフェースを使えます。サーバー側で `ip netns exec freeze /var/tmp/tcp-baseline listen 198.18.51.2:5201` を起動します。
 4. チェックアウトから、SSH 接続先を指定して `python3 scripts/freeze-lab.py DUT CLIENT SERVER "$SHA" >build/lab/12/freeze.log` を実行し、13 も同様に実行します。終了後にスナップショットから復元します。
 
 スクリプトは候補版へ更新し、旧版のバックアップを復元し、サービスの復旧時間と
