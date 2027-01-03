@@ -11,8 +11,9 @@ Each tunnel has its own interface, which belongs to a zone. Traffic that
 enters or leaves the tunnel is checked by the normal zone policies and
 sessions, so you still need policies that permit the protected subnets.
 
-IPsec is Experimental. The release tests send no traffic through an IPsec
-tunnel. The support status is listed in the
+IPsec is Experimental. The release tests establish no IPsec tunnel; they check
+only that the payload of a tunnel does not cross the firewall without ESP. The
+support status is listed in the
 [feature matrix](feature-matrix.md). For clients whose address changes, see
 [WireGuard](wireguard.md).
 
@@ -301,6 +302,16 @@ The plugin does not apply zone policy to the following packets:
   already been checked by zone policy. The plugin accepts up to 64 endpoint
   pairs.
 
+The plugin drops IP-in-IP (IP protocols 4 and 41) between the endpoint pair of
+a configured profile, in either direction, before it evaluates zone policy.
+Inside VPP a tunnel is an IP-in-IP interface that IKEv2 protects with ESP, so
+such a packet is the payload of the tunnel without ESP. Either the tunnel has
+no SA and VPP is about to send in cleartext, or a host is sending unprotected
+packets with the address of the peer. No zone policy can permit these packets.
+They are counted under `Default transit drops` in `show security policies`.
+As a consequence, a plain IP-in-IP tunnel cannot run between the two addresses
+of an IPsec endpoint pair.
+
 ESP that passes through the firewall between other hosts is ordinary transit
 traffic. Filter it with a zone policy that matches `protocol esp`; see
 [management](management.md).
@@ -387,10 +398,19 @@ re-established on a timer.
 
 ## Verification
 
-All checks of IPsec on the current tree are Go tests. They run with `go test`
-and need no VPP. Nothing has been run against VPP on the current tree: IKEv2
-negotiation, traffic through a tunnel, rekeying and behaviour when a tunnel is
-down are `NOT_RUN` at L3 and L4. The release gate contains no IPsec entry.
+The release gate has one IPsec entry, `ipsec` (L4). It runs
+`scripts/vpp-ipsec-plaintext.py` against a private VPP instance that has the
+packaged plugin and two IP-in-IP tunnels without an SA, one with IPv4 and one
+with IPv6 endpoints. For each tunnel it sends one UDP datagram that is routed
+into the tunnel and one cleartext IP-in-IP packet from the address of the
+peer. When the plugin configuration lacks the endpoint pair, both packets are
+forwarded, which shows that the test detects a leak. When it has the endpoint
+pair, neither packet is forwarded and the drop counter rises by two. The entry
+negotiates no IKEv2 SA.
+
+All other checks of IPsec on the current tree are Go tests. They run with
+`go test` and need no VPP. IKEv2 negotiation, traffic through an established
+tunnel and rekeying are not in the release gate.
 
 L1 tests check one package. L2 tests run the daemon or the VPP driver against
 a fake data plane or a stand-in `vppctl` and compare the commands that would
@@ -407,7 +427,7 @@ be sent.
 | Masking of keys | L1, L2 | `TestRedactedCloneClearsSecretsAndPreservesStructure` in `internal/config`; `TestRedactSecretsCoversEverySecretStatement`, `TestSecretStatementsAreMaskedInAuditAndDisplaySet` in `internal/daemon`; `TestFailedIKEv2AuthCommandDoesNotReportPreSharedKey`, `TestSecretArgumentsReachVppctlUnchanged`, `TestVPPRefusalEchoingSecretIsScrubbed` in `internal/dataplane` |
 
 The plugin code that exempts IKE and ESP of local endpoints from zone policy
-has no test.
+has no test in the gate.
 
 One lab run on an earlier release is recorded in
 [management](management.md). On the v0.11.0 package, a tunnel between two

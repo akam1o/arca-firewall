@@ -12,8 +12,9 @@ arca-firewall は VPP の IKEv2 プラグインと IPsec プラグインを使�
 属します。トンネルを出入りする通信は通常のゾーンポリシーとセッションで検査される
 ため、保護対象のサブネットを許可するポリシーが必要です。
 
-IPsec は Experimental です。リリース時の試験では IPsec トンネルに通信を流して
-いません。対応状況は[機能対応表](feature-matrix.ja.md)を参照してください。
+IPsec は Experimental です。リリース時の試験では IPsec トンネルを確立して
+いません。確かめているのは、トンネルの中身が ESP なしでファイアウォールを通過
+しないことだけです。対応状況は[機能対応表](feature-matrix.ja.md)を参照してください。
 アドレスが変わるクライアントには [WireGuard](wireguard.ja.md) を使ってください。
 
 ## 設定
@@ -305,6 +306,16 @@ VPN を削除しても、その `st<N>` インターフェースは残ります�
   方向は問わず、IPv4 と IPv6 の両方が対象です。内側のパケットはすでにゾーン
   ポリシーで検査されています。プラグインが扱える端点の組は 64 までです。
 
+プラグインは、設定済みプロファイルの端点の組の間を流れる IP-in-IP（IP
+プロトコル 4 と 41）を、方向を問わず、ゾーンポリシーを評価する前に破棄します。
+VPP の内部では、トンネルは IKEv2 が ESP で保護する IP-in-IP インターフェース
+です。そのため、こうしたパケットは ESP のないトンネルの中身です。トンネルに SA
+がなく VPP が平文で送ろうとしているか、対向のアドレスを名乗るホストが保護
+されていないパケットを送っているかのどちらかです。ゾーンポリシーでこれらの
+パケットを許可することはできません。破棄は `show security policies` の
+`Default transit drops` に計上されます。このため、IPsec の端点の組になっている
+2 つのアドレスの間では、素の IP-in-IP トンネルを使えません。
+
 ほかのホスト間でファイアウォールを通過する ESP は、通常の通過通信です。
 `protocol esp` に一致するゾーンポリシーで制御してください。
 [管理プレーン](management.ja.md)を参照してください。
@@ -389,10 +400,18 @@ VPP がリキーを開始するのは、SA の接続を開始した側（`initia
 
 ## 検証
 
-現在のツリーにある IPsec の確認は、すべて Go の試験です。`go test` で実行でき、
-VPP は不要です。現在のツリーでは VPP を相手にした試験を何も実行していません。
-IKEv2 のネゴシエーション、トンネルを通る通信、リキー、トンネル断時の動作は、
-L3 と L4 で `NOT_RUN` です。判定試験に IPsec の項目はありません。
+判定試験にある IPsec の項目は `ipsec`（L4）の 1 つです。
+`scripts/vpp-ipsec-plaintext.py` を、パッケージのプラグインを読み込んだ専用の
+VPP に対して実行します。VPP には SA のない IP-in-IP トンネルを 2 つ作ります。
+端点が IPv4 のものと IPv6 のものです。トンネルごとに、トンネルへ経路で向けた
+UDP パケットを 1 つと、対向のアドレスからの平文の IP-in-IP を 1 つ送ります。
+プラグインの設定に端点の組がないときは両方が転送されるため、この試験が流出を
+検出できることが分かります。端点の組があるときはどちらも転送されず、破棄の
+カウンタが 2 増えます。この項目は IKEv2 の SA をネゴシエーションしません。
+
+現在のツリーにあるそのほかの IPsec の確認は、すべて Go の試験です。`go test`
+で実行でき、VPP は不要です。IKEv2 のネゴシエーション、確立したトンネルを通る
+通信、リキーは、判定試験の対象ではありません。
 
 L1 の試験は 1 つのパッケージを対象にします。L2 の試験は、模擬データプレーンまたは
 代用の `vppctl` を相手にデーモンや VPP ドライバーを動かし、送信されるはずの
@@ -409,7 +428,7 @@ L1 の試験は 1 つのパッケージを対象にします。L2 の試験は�
 | 鍵のマスク | L1、L2 | `internal/config` の `TestRedactedCloneClearsSecretsAndPreservesStructure`。`internal/daemon` の `TestRedactSecretsCoversEverySecretStatement`、`TestSecretStatementsAreMaskedInAuditAndDisplaySet`。`internal/dataplane` の `TestFailedIKEv2AuthCommandDoesNotReportPreSharedKey`、`TestSecretArgumentsReachVppctlUnchanged`、`TestVPPRefusalEchoingSecretIsScrubbed` |
 
 ローカル端点の IKE と ESP をゾーンポリシーの対象外にするプラグインのコードには、
-試験がありません。
+判定試験の項目がありません。
 
 過去のリリースでのラボ試験が 1 件、[管理プレーン](management.ja.md)に記録されて
 います。v0.11.0 のパッケージで、2 台のファイアウォール間のトンネルが HTTPS を

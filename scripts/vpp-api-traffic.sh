@@ -18,6 +18,7 @@ else
   af_packet=$(dpkg-query -L vpp-plugin-core | grep '/af_packet_plugin\.so$')
 fi
 cp "$af_packet" "$dir/plugins/"
+if [[ ${VPP_TEST_IPSEC:-0} == 1 ]]; then cp "$(dirname "$af_packet")/ipip_plugin.so" "$dir/plugins/"; fi
 cat >"$dir/startup" <<EOF
 unix { nodaemon runtime-dir $dir cli-listen $dir/cli.sock }
 api-segment { prefix arca-traffic }
@@ -171,6 +172,11 @@ RULE trust untrust trust|untrust|relay permit udp 5067 any any
 EOF
   ctl arca-fw load "$dir/fw.conf" | grep -q '^OK'
   python3 "$(dirname "$(realpath "$0")")/vpp-dhcp.py"
+  exit
+fi
+if [[ ${VPP_TEST_IPSEC:-0} == 1 ]]; then
+  [[ $VPP_TEST_BRIDGE == 0 && $VPP_TEST_VLAN == 0 ]] || exit 2
+  python3 "$(dirname "$(realpath "$0")")/vpp-ipsec-plaintext.py"
   exit
 fi
 if [[ ${VPP_TEST_MANAGEMENT:-0} == 1 ]]; then

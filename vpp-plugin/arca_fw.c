@@ -651,6 +651,14 @@ is_local_ipsec (u8 family, const u8 *src, const u8 *dst)
   return 0;
 }
 
+/* IP-in-IP between the two ends of an IPsec tunnel is the payload of the
+   tunnel without ESP: the tunnel has no SA, or the sender is not the peer. */
+static int
+is_bare_ipsec_tunnel (u8 family, u8 proto, const u8 *src, const u8 *dst)
+{
+  return (proto == 4 || proto == 41) && is_local_ipsec (family, src, dst);
+}
+
 static int
 prefix_match (const u8 *a, const u8 *b, u8 prefix)
 {
@@ -2134,6 +2142,16 @@ fw_shard_lock_timed (vlib_main_t *vm, arca_shard_t *sh)
     if (us > 0)
       ws->lock_wait_us += us;
   }
+}
+
+/* A drop that is decided before the packet has an owner shard. */
+static void
+count_default_drop (vlib_main_t *vm)
+{
+  arca_shard_t *sh = &fw_main.shards[0];
+  fw_shard_lock_timed (vm, sh);
+  sh->default_drops++;
+  clib_spinlock_unlock (&sh->lock);
 }
 
 static void
@@ -3674,6 +3692,12 @@ arca_fw_prerouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
+    if (is_bare_ipsec_tunnel (6, proto, src, dst)) {
+      sh->default_drops++;
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
     if (block_lookup (6, src) || flow_block_lookup (sh, 6, proto, src, dst, sport, dport)) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
@@ -3772,12 +3796,6 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
-    if ((b->flags & VNET_BUFFER_F_LOCALLY_ORIGINATED) || rx == ~0u || rx == 0)
-      continue;
-    if (rx >= ARCA_MAX_IFACES) {
-      nexts[i] = 0;
-      continue;
-    }
     ip6_header_t *ip6;
     u8 proto, src[16], dst[16];
     u16 sport, dport;
@@ -3785,7 +3803,17 @@ arca_fw_postrouting_v6_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_fram
     u8 icmp_type, tcp_flags;
     int l3_off = vnet_buffer (b)->ip.save_rewrite_length;
     arca_tcp_seq_t seq = {0};
-    if (parse_packet6 (b, l3_off, &ip6, &proto, src, dst, &sport, &dport, &has_ports, &icmp_type, &tcp_flags, &seq) != 0) {
+    int parsed = parse_packet6 (b, l3_off, &ip6, &proto, src, dst, &sport, &dport, &has_ports, &icmp_type, &tcp_flags, &seq) == 0;
+    /* VPP marks what an IPv6 tunnel sends as locally originated, so this
+       comes before the exemption for the firewall's own packets. */
+    if (parsed && is_bare_ipsec_tunnel (6, proto, src, dst)) {
+      count_default_drop (vm);
+      nexts[i] = 0;
+      continue;
+    }
+    if ((b->flags & VNET_BUFFER_F_LOCALLY_ORIGINATED) || rx == ~0u || rx == 0)
+      continue;
+    if (rx >= ARCA_MAX_IFACES || !parsed) {
       nexts[i] = 0;
       continue;
     }
@@ -4435,6 +4463,12 @@ arca_fw_prerouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
       clib_spinlock_unlock (&sh->lock);
       continue;
     }
+    if (is_bare_ipsec_tunnel (4, proto, src_b, dst_b)) {
+      sh->default_drops++;
+      nexts[i] = 0;
+      clib_spinlock_unlock (&sh->lock);
+      continue;
+    }
     if (block_lookup (4, src_b) || flow_block_lookup (sh, 4, proto, src_b, dst_b, sport, dport)) {
       nexts[i] = 0;
       clib_spinlock_unlock (&sh->lock);
@@ -4597,12 +4631,6 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
     vnet_feature_next_u16 (&nexts[i], b);
     u32 rx = vnet_buffer (b)->sw_if_index[VLIB_RX];
     u32 tx = vnet_buffer (b)->sw_if_index[VLIB_TX];
-    if ((b->flags & VNET_BUFFER_F_LOCALLY_ORIGINATED) || rx == ~0u || rx == 0)
-      continue;
-    if (rx >= ARCA_MAX_IFACES) {
-      nexts[i] = 0;
-      continue;
-    }
     ip4_header_t *ip4;
     u8 proto;
     u32 cur_src, cur_dst;
@@ -4611,16 +4639,25 @@ arca_fw_postrouting_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
     u8 tcp_flags;
     int l3_off = vnet_buffer (b)->ip.save_rewrite_length;
     arca_tcp_seq_t seq = {0};
-    if (parse_packet (b, l3_off, &ip4, &proto, &cur_src, &cur_dst, &cur_sport, &cur_dport, &has_ports, &tcp_flags, &seq) != 0) {
+    int parsed = parse_packet (b, l3_off, &ip4, &proto, &cur_src, &cur_dst, &cur_sport, &cur_dport, &has_ports, &tcp_flags, &seq) == 0;
+    u8 ipsec_src_b[4], ipsec_dst_b[4];
+    u32_to_bytes (cur_src, ipsec_src_b);
+    u32_to_bytes (cur_dst, ipsec_dst_b);
+    /* Before the exemption for the firewall's own packets, as for IPv6. */
+    if (parsed && is_bare_ipsec_tunnel (4, proto, ipsec_src_b, ipsec_dst_b)) {
+      count_default_drop (vm);
+      nexts[i] = 0;
+      continue;
+    }
+    if ((b->flags & VNET_BUFFER_F_LOCALLY_ORIGINATED) || rx == ~0u || rx == 0)
+      continue;
+    if (rx >= ARCA_MAX_IFACES || !parsed) {
       nexts[i] = 0;
       continue;
     }
     if (proto == 17 && rx == tx &&
         (cur_sport == 500 || cur_dport == 500 || cur_sport == 4500 || cur_dport == 4500))
       continue;
-    u8 ipsec_src_b[4], ipsec_dst_b[4];
-    u32_to_bytes (cur_src, ipsec_src_b);
-    u32_to_bytes (cur_dst, ipsec_dst_b);
     if ((proto == 50 || (proto == 17 && (cur_sport == 4500 || cur_dport == 4500))) &&
         is_local_ipsec (4, ipsec_src_b, ipsec_dst_b))
       continue;

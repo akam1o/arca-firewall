@@ -32,7 +32,7 @@ The gate last ran on the v0.50.0 commit. Where a row cites a gate entry, its sta
 
 | Criterion | Status | Evidence, or what is missing |
 | --- | --- | --- |
-| Every mandatory test is `PASS` | Met for v0.50.0; `NOT_RUN` since | The 32 mandatory checks that the gate had at v0.50.0 passed on that commit. The gate now has 34 checks (it adds the `writes` lab entry for each Debian release) and also requires the raw lab logs and the thresholds in `scripts/release-gate.json`. It has not been run on any later commit and has to pass on the v1.0.0 commit. |
+| Every mandatory test is `PASS` | Met for v0.50.0; `NOT_RUN` since | The 32 mandatory checks that the gate had at v0.50.0 passed on that commit. The gate now has 36 checks (it adds the `writes` and `ipsec` lab entries for each Debian release) and also requires the raw lab logs and the thresholds in `scripts/release-gate.json`. It has not been run on any later commit and has to pass on the v1.0.0 commit. |
 | Plugin build and startup, clean DEB installation on Debian 12/13 | Met for v0.50.0 | Gate entries `plugin-deb-install-api` and `freeze`. The plugin and the package scripts changed after v0.50.0; the changed plugin has not been loaded into VPP and the changed package has not been installed. |
 | IPv4/IPv6 forwarding with live traffic | Met for v0.50.0 | Gate entries `routed`, `bridged` and `trex-128000`. The forwarding path of the plugin changed after v0.50.0 and has not been tested with traffic since. |
 | NAT translation and exhaustion with live traffic | Partly met | Translation is covered by `ha` and `ips`. Port exhaustion is not in the gate; the last live test of it was made for v0.6. |

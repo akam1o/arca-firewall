@@ -61,6 +61,7 @@ gate is run and reported.
 | `writes` | Write requests over the VPP Binary API socket to a private VPP instance: HA lease, address and flow blocks, session deltas and NAT rules, and all nine `arca-fw show` commands. |
 | `ips` | First-packet hold and release through a test verdict adapter: routed and bridged, IPv4 and IPv6, a single UDP datagram and a first TCP SYN, delivered once when allowed and never when denied. IPv4 destination NAT before inspection. |
 | `dhcp` | The Go DHCPv4 server and relay model against UDP sockets opened by the test; VPP only forwards the UDP packets. |
+| `ipsec` | A private VPP instance with an IPv4 and an IPv6 IP-in-IP tunnel that have no SA. A datagram routed into the tunnel and a cleartext IP-in-IP packet from the address of the peer are forwarded when the plugin configuration lacks the tunnel endpoints and dropped when it has them. No IKEv2 negotiation. |
 | `ha` | Two VPP instances in one virtual machine with a witness: session synchronisation and a witness-driven handover of an IPv4 UDP source-NAT session, 0 workers. The handover has to complete within `ha.max_failover_ms`. |
 | `alarms` | Session, NAT-port and IPS-buffer usage alarms at warning and critical thresholds, and detection of a data plane that no longer matches the committed configuration. |
 | `freeze` | The installed package and its systemd services: upgrade from 0.48.0, `arcafwctl restore`, CLI query load, daemon and VPP restart recovery, TCP runs with 0, 1 and 2 workers holding 200 connections, and downgrade. Restart recovery and the TCP runs have to meet the thresholds below. |
@@ -79,8 +80,8 @@ performance claims for other hardware.
 The gate last ran on the v0.50.0 commit, where all 32 checks it then had
 passed. The statuses and evidence in the tables below describe that run.
 
-The gate now has 34 checks: it adds the `writes` entry for each Debian
-release, applies the thresholds above and requires the raw lab logs
+The gate now has 36 checks: it adds the `writes` and `ipsec` entries for each
+Debian release, applies the thresholds above and requires the raw lab logs
 (`lab-logs.tar.gz`). The code has also changed since v0.50.0; the
 [changelog](../CHANGELOG.md) lists the changes under Unreleased. The state of
 those changes is:
@@ -142,7 +143,7 @@ re-established by a full gate run before the next release.
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| Site-to-site IPsec (IKEv2) | Experimental | L2 | Unit and model tests | No tunnel traffic, rekey or cleartext-leak test in the gate. The ESP lifetime is applied and the initiating side starts the rekey. `commit` refuses PFS, more than one proposal per policy and an IKE lifetime other than 28800 seconds. Pre-shared keys are masked in configuration output, the audit log and the support bundle, but are visible in the arguments of the `vppctl` process while it runs and in VPP's CLI log when `unix { log }` is set. |
+| Site-to-site IPsec (IKEv2) | Experimental | L2 | Unit and model tests | The gate checks only that the payload of a tunnel without an SA and cleartext IP-in-IP from the address of the peer are dropped; it establishes no tunnel and tests no rekey. The ESP lifetime is applied and the initiating side starts the rekey. `commit` refuses PFS, more than one proposal per policy and an IKE lifetime other than 28800 seconds. Pre-shared keys are masked in configuration output, the audit log and the support bundle, but are visible in the arguments of the `vppctl` process while it runs and in VPP's CLI log when `unix { log }` is set. |
 | IKEv2 remote access | Experimental | L2 | Unit and model tests | No EAP and no address pool. |
 | WireGuard | Experimental | L2 | Unit and model tests | IPv4 endpoints and IPv4 inner prefixes only. No gate traffic. Keys are masked in configuration output, the audit log and the support bundle, but are visible in the arguments of the `vppctl` process while it runs and in VPP's CLI log when `unix { log }` is set. |
 

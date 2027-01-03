@@ -45,7 +45,7 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 - The witness grants a lease of at most six times `--ttl`.
 - The package ships `THIRD-PARTY-NOTICES`, `changelog.Debian.gz` and, when the source tree has a `LICENSE` file, `copyright`; a tag build fails without `LICENSE`. `/etc/arca-firewall` has mode 0750.
 - `arca-firewall-vpp-ifaces` creates each interface and bond under its configured name and reads `ha.env` without executing it.
-- The `release` validation profile has 34 required checks (`development` 11, `ci` 15), with nine lab entries per Debian release including the new `writes` entry.
+- The `release` validation profile has 36 required checks (`development` 11, `ci` 15), with ten lab entries per Debian release including the new `writes` and `ipsec` entries.
 - The release gate reads its thresholds from `scripts/release-gate.json`: TCP throughput of at least 650 Mbps with 0, 1 and 2 workers, at least 8,000 connections per second, connect p99 of at most 25 ms, daemon restart within 2,500 ms, VPP restart within 3,000 ms, HA failover within 7,000 ms, and 0.48.0 as the upgrade origin. They are regression bounds for the 4-vCPU lab VM, not performance claims for other hardware.
 - The Go test checks are judged per test by `scripts/go-test-report.py`; a skipped test passes only when `scripts/expected-skips.json` lists it.
 - CI installs VPP with `scripts/ci-install-vpp.sh`, which verifies the packages against `scripts/vpp-packages.sha256`, builds the plugin with `scripts/build-plugin.sh`, pins actions and container images to digests, and installs net-snmp for the SNMPv3 interoperability test.
@@ -54,7 +54,7 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 ### Added
 
 - `VERSION`, the single source of the version number, and `scripts/check-version.sh`.
-- `scripts/release-gate.json`, `scripts/go-test-report.py`, `scripts/expected-skips.json`, `scripts/ci-install-vpp.sh`, `scripts/vpp-packages.sha256`, `scripts/build-plugin.sh`, `scripts/test-packaging.sh` and `scripts/test-vpp-ifaces.sh`.
+- `scripts/release-gate.json`, `scripts/go-test-report.py`, `scripts/expected-skips.json`, `scripts/ci-install-vpp.sh`, `scripts/vpp-packages.sha256`, `scripts/build-plugin.sh`, `scripts/test-packaging.sh`, `scripts/test-vpp-ifaces.sh` and `scripts/vpp-ipsec-plaintext.py`.
 - `lab-logs.tar.gz`, the raw lab logs behind `lab-evidence.json`, as a release asset.
 - Environment variables `ARCA_HA_TLS_CERT`, `ARCA_HA_TLS_KEY`, `ARCA_HA_TLS_CA`, `ARCA_HA_INSECURE_PLAINTEXT`, `ARCA_WITNESS_LISTEN`, `ARCA_WITNESS_TLS_CERT`, `ARCA_WITNESS_TLS_KEY` and `ARCA_WITNESS_INSECURE_PLAINTEXT`.
 - `principals="..."` in `netconf_authorized_keys`.
@@ -92,6 +92,7 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 - NETCONF allows 3 authentication attempts and 20 seconds for the handshake, closes a connection after 30 minutes without a request, and accepts at most 64 connections (8 per source), 32 sessions, 4 channels per connection and 16 MiB per message.
 - The HA and witness tokens are compared in constant time.
 - The metrics server has read, write and idle timeouts.
+- VPP plugin: IP-in-IP between the endpoint pair of an IPsec profile is dropped in both directions and counted under `Default transit drops`. Up to v0.50.0, a tunnel without an SA sent the packets that were routed into it in cleartext when a zone policy permitted traffic from their zone to the zone of the WAN interface, and with IPv6 endpoints whatever the policy. A host that sent cleartext IP-in-IP with the address of the peer reached the zones behind the tunnel as if it had come through the tunnel, also while an SA was established. See [IPsec](docs/ipsec.md#how-a-profile-is-applied).
 - IKE pre-shared keys and WireGuard keys are masked in `show configuration | display set`, the audit log, the Web UI, REST and the support bundle. They remain visible in the arguments of the `vppctl` process while it runs, and in VPP's CLI log when `unix { log }` is set.
 - Packet capture writes into a private temporary directory with mode 0700.
 - Known and not fixed: a node compares the lease deadline of a witness with its own clock, so clock skew can open a window with two active nodes; session sync has no sequence number; the HA token has no minimum length and failed attempts are not limited; the default `ARCA_HA_LISTEN` is `:9443`, which is every address.

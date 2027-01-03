@@ -51,6 +51,9 @@ def fixture(name, osid="12"):
         return "\n".join(["PASS: all nine arca-fw show commands"] + [f"--- PASS: TestVPP{t}Live (1s)" for t in ("Lease", "Blocks", "SessionDelta", "NATRules")])
     if name == "dhcp":
         return "--- PASS: TestDHCPv4EndToEndUDPDirectRelayRenewal (1s)\ndirect=192.0.2.100 relay=192.0.2.101 renewals=1 persisted=2\nDHCP VPP direct=6 relay=4 forwarded=4"
+    if name == "ipsec":
+        return "\n".join(f"IPSEC_PLAIN {phase} {family} sent=1 leaked={n} injected={n}{tail}"
+                         for phase, n, tail in (("control", 1, ""), ("guarded", 0, " drops=2")) for family in ("ipv4", "ipv6"))
     if name == "ha":
         return "HA_SYNC active=current standby=current\nWitness a->b fenced=1 roundtrips=33 old_delta=0 elapsed_ms=4321"
     if name == "alarms":
@@ -203,6 +206,8 @@ class Profiles(unittest.TestCase):
         self.assertTrue(self.passed())
         self.rejected("rx=640000", "rx=639999", only="trex-128000")
         self.rejected("--- PASS: TestVPPNATRulesLive", "--- SKIP: TestVPPNATRulesLive", only="writes")
+        self.rejected("guarded ipv6 sent=1 leaked=0", "guarded ipv6 sent=1 leaked=1", only="ipsec")
+        self.rejected("control ipv4 sent=1 leaked=1", "control ipv4 sent=1 leaked=0", only="ipsec")
         self.assertTrue(self.passed("ci"))
 
     def test_identity(self):

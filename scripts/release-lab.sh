@@ -39,6 +39,7 @@ ips() {
   traffic VPP_TEST_IPS=1 && traffic VPP_TEST_IPS=1 VPP_TEST_BRIDGE=1
 }
 run dhcp traffic VPP_TEST_DHCP=1
+run ipsec traffic VPP_TEST_IPSEC=1
 alarms() {
   traffic VPP_TEST_ALARMS=1 && traffic VPP_TEST_IPS=1 VPP_TEST_IPS_ALARMS=1
 }

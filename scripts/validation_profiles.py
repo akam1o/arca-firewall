@@ -15,7 +15,7 @@ DEVELOPMENT = """go-test go-vet gofmt-check git-diff-check shell-syntax
 cross-build-linux-amd64 terraform-provider-tests ansible-py-compile
 license-review sbom-generate cli-consistency""".split()
 SUITES = {"12": "bookworm", "13": "trixie"}
-LAB = ("routed", "bridged", "writes", "ips", "dhcp", "ha", "alarms", "freeze", "trex-128000")
+LAB = ("routed", "bridged", "writes", "ips", "dhcp", "ipsec", "ha", "alarms", "freeze", "trex-128000")
 IPS = runpy.run_path(str(Path(__file__).with_name("check-ips-delivery.py")))["check"]
 SERVICES = "services=vpp=active arca-firewall-vpp-ifaces=active arca-firewalld=active *"
 STAMP = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
@@ -25,7 +25,7 @@ KEEP = ("--- PASS:", "CLI matches:", "sent=1 received=", "qos=[{", "IPS_RESULT "
         "No active resource alarms", "inconsistent errors=", "TCP workers=", "RESTORE v",
         "load: cli_pairs_ok=", "recovery: daemon_restart_ms=", "recovery: vpp_restart_ms=", "config_preserved=",
         "commits=", "commit_ns=", "host-edge", "RULE trust|untrust|filler1 ",
-        "PASS: all nine arca-fw show commands")
+        "PASS: all nine arca-fw show commands", "IPSEC_PLAIN ")
 
 
 def require(condition, message):
@@ -133,6 +133,10 @@ def measure(name, text, gate, package):
         one(text, "DHCP VPP direct=6 relay=4 forwarded=4")
         one(text, r"--- PASS: TestDHCPv4EndToEndUDPDirectRelayRenewal .*")
         one(text, r".*direct=192\.0\.2\.100 relay=192\.0\.2\.101 renewals=1 persisted=2")
+    elif name == "ipsec":
+        for family in ("ipv4", "ipv6"):
+            one(text, f"IPSEC_PLAIN control {family} sent=1 leaked=1 injected=1")
+            one(text, f"IPSEC_PLAIN guarded {family} sent=1 leaked=0 injected=0 drops=2")
     elif name == "ha":
         one(text, "HA_SYNC active=current standby=current")
         at_most("HA failover elapsed_ms", one(text, r"Witness a->b fenced=1 roundtrips=33 old_delta=0 elapsed_ms=([0-9.]+)"),

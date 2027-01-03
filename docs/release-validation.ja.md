@@ -13,7 +13,7 @@
 |---|---|---|
 | `development`（既定） | ローカルの 11 件 | 常に false |
 | `ci` | 同一コミットの開発用 11 件の結果、race 実行、Debian 各版のパッケージ受領記録（計 15 件） | 常に false |
-| `release` | `ci` の全件、ラボ一覧、Debian 各版のラボ試験 9 件（計 34 件） | 34 件すべて PASS の場合のみ true |
+| `release` | `ci` の全件、ラボ一覧、Debian 各版のラボ試験 10 件（計 36 件） | 36 件すべて PASS の場合のみ true |
 
 必須チェックはすべて `PASS` が必要です。`FAIL`、`SKIP`、`NOT RUN`、結果の欠落、
 重複、任意扱いに変えられた結果はいずれも公開を阻止します。選択したプロファイルの
@@ -148,6 +148,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o ha.test ./internal/ha
 | `writes` | Binary API によるリース、遮断、セッション差分、NAT ルールの書き込みと、`arca-fw show` の 9 コマンド |
 | `ips` | 初回パケット 16 通り（UDP と初回 SYN、許可と拒否、IPv4 と IPv6、ルーティングとブリッジ）。許可は一度だけ配送、拒否は未配送 |
 | `dhcp` | VPP 経由の DHCPv4: 直接 6、リレー 4、転送 4 パケット、更新と永続化 |
+| `ipsec` | SA のない IPv4 と IPv6 のトンネルに、各方向 1 パケット。プラグインがトンネルの端点を知らないときは両方が平文で転送され、知っているときはどちらも転送されず、破棄が 2 件計上されること |
 | `ha` | 2 つの VPP と Witness: 旧系の遮断、切り替え後の SNAT 33 往復、切り替え時間、同期 |
 | `alarms` | [リソースと整合性の警報](dataplane-health.ja.md)が閾値で発生・解除されること |
 

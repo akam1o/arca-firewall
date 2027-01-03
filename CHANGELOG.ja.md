@@ -45,7 +45,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 - ウィットネスが与えるリースを、`--ttl` の 6 倍までにしました。
 - パッケージに `THIRD-PARTY-NOTICES` と `changelog.Debian.gz` を含め、ソースツリーに `LICENSE` がある場合は `copyright` も含めるようにしました。タグからのビルドは、`LICENSE` がないと失敗します。`/etc/arca-firewall` のモードは 0750 です。
 - `arca-firewall-vpp-ifaces` は、各インターフェースと bond を設定どおりの名前で作成し、`ha.env` を実行せずに読み取るようにしました。
-- `release` 検証プロファイルの必須項目は 34 件（`development` は 11 件、`ci` は 15 件）になりました。Debian のリリースごとの実機項目は、新しい `writes` を含めて 9 件です。
+- `release` 検証プロファイルの必須項目は 36 件（`development` は 11 件、`ci` は 15 件）になりました。Debian のリリースごとの実機項目は、新しい `writes` と `ipsec` を含めて 10 件です。
 - リリースゲートは、しきい値を `scripts/release-gate.json` から読むようにしました。ワーカー数 0・1・2 のいずれでも TCP スループット 650 Mbps 以上、毎秒 8,000 接続以上、接続時間の p99 が 25 ms 以下、デーモンの再起動が 2,500 ms 以内、VPP の再起動が 3,000 ms 以内、HA のフェイルオーバーが 7,000 ms 以内、更新元の版は 0.48.0 です。これらは 4 vCPU のラボ仮想マシンでの性能低下を検出するための値で、ほかのハードウェアでの性能を示すものではありません。
 - Go の試験の項目は、`scripts/go-test-report.py` が試験ごとに判定するようにしました。スキップされた試験は、`scripts/expected-skips.json` に挙げたものだけを合格とします。
 - CI は、`scripts/ci-install-vpp.sh` で VPP を導入してパッケージを `scripts/vpp-packages.sha256` と照合し、`scripts/build-plugin.sh` でプラグインをビルドし、アクションとコンテナイメージをダイジェストで固定し、SNMPv3 の相互接続試験のために net-snmp を導入するようにしました。
@@ -54,7 +54,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 ### 追加
 
 - 版番号の唯一の出どころである `VERSION` と、`scripts/check-version.sh` を追加しました。
-- `scripts/release-gate.json`、`scripts/go-test-report.py`、`scripts/expected-skips.json`、`scripts/ci-install-vpp.sh`、`scripts/vpp-packages.sha256`、`scripts/build-plugin.sh`、`scripts/test-packaging.sh`、`scripts/test-vpp-ifaces.sh` を追加しました。
+- `scripts/release-gate.json`、`scripts/go-test-report.py`、`scripts/expected-skips.json`、`scripts/ci-install-vpp.sh`、`scripts/vpp-packages.sha256`、`scripts/build-plugin.sh`、`scripts/test-packaging.sh`、`scripts/test-vpp-ifaces.sh`、`scripts/vpp-ipsec-plaintext.py` を追加しました。
 - `lab-evidence.json` の裏付けとなるラボの生ログ `lab-logs.tar.gz` を、リリースの成果物に追加しました。
 - 環境変数 `ARCA_HA_TLS_CERT`、`ARCA_HA_TLS_KEY`、`ARCA_HA_TLS_CA`、`ARCA_HA_INSECURE_PLAINTEXT`、`ARCA_WITNESS_LISTEN`、`ARCA_WITNESS_TLS_CERT`、`ARCA_WITNESS_TLS_KEY`、`ARCA_WITNESS_INSECURE_PLAINTEXT` を追加しました。
 - `netconf_authorized_keys` に `principals="..."` を追加しました。
@@ -92,6 +92,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 - NETCONF は、認証の試行を 3 回、ハンドシェイクを 20 秒までにし、要求がないまま 30 分たった接続を閉じるようにしました。接続は 64 件（送信元ごとに 8 件）、セッションは 32 件、接続ごとのチャネルは 4 件、メッセージは 16 MiB までです。
 - HA とウィットネスのトークンを、定数時間で比較するようにしました。
 - メトリクスサーバーに、読み取り、書き込み、アイドルのタイムアウトを設定しました。
+- VPP プラグイン: IPsec プロファイルの端点の組の間を流れる IP-in-IP を、どちらの方向でも破棄し、`Default transit drops` に計上するようにしました。v0.50.0 までは、SA のないトンネルに経路で向けられたパケットが、送信元のゾーンから WAN インターフェースのゾーンへの通信を許可するポリシーがあると平文で送信されていました。端点が IPv6 の場合は、ポリシーにかかわらず送信されていました。また、対向のアドレスを名乗って平文の IP-in-IP を送るホストが、SA の確立中であっても、トンネルを通ってきた通信としてトンネルの先のゾーンに到達できました。[IPsec](docs/ipsec.ja.md#プロファイルの反映)を参照してください。
 - IKE の事前共有鍵と WireGuard の鍵を、`show configuration | display set`、監査ログ、Web UI、REST、サポートバンドルでマスクするようにしました。`vppctl` プロセスの実行中はその引数に、`unix { log }` を設定している場合は VPP の CLI ログに、引き続き表示されます。
 - パケットキャプチャは、モード 0700 の専用の一時ディレクトリに書き込むようにしました。
 - 既知で未修正の問題: ノードは、ウィットネスのリースの期限を自身の時計と比較します。そのため、時計のずれがあると、両方のノードがアクティブになる時間が生じることがあります。セッションの同期にはシーケンス番号がありません。HA のトークンには最小の長さがなく、失敗した試行の回数も制限しません。`ARCA_HA_LISTEN` の既定値は `:9443` で、すべてのアドレスで待ち受けます。

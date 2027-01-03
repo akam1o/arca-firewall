@@ -13,7 +13,7 @@ whole decision before it signs anything.
 |---|---|---|
 | `development` (default) | 11 local checks | Always false |
 | `ci` | The 11 development results from the same commit, the race run and one package receipt per Debian release (15) | Always false |
-| `release` | The `ci` checks, the lab inventory and nine lab tests per Debian release (34) | True only when all 34 pass |
+| `release` | The `ci` checks, the lab inventory and ten lab tests per Debian release (36) | True only when all 36 pass |
 
 Every required check must be `PASS`. `FAIL`, `SKIP`, `NOT RUN`, a missing
 result, a duplicate result and a result recorded as optional all block. The exit
@@ -148,6 +148,7 @@ Run `bash release-lab.sh "$SHA" "$(cat VERSION)"` and copy `logs/*.log` to
 | `writes` | Lease, block, session delta and NAT rule writes over the binary API and the nine `arca-fw show` commands |
 | `ips` | 16 first-packet cases (UDP and initial SYN, allow and deny, IPv4 and IPv6, routed and bridged), each delivered once or not at all |
 | `dhcp` | DHCPv4 through VPP: 6 direct, 4 relayed and 4 forwarded packets, renewal and persistence |
+| `ipsec` | An IPv4 and an IPv6 tunnel without an SA, one packet in each direction: both forwarded in cleartext when the plugin does not know the tunnel endpoints, none forwarded and two drops counted when it does |
 | `ha` | Two VPP instances and a witness: fencing, 33 SNAT round trips after failover, failover time, synchronisation |
 | `alarms` | [Resource and consistency alarms](dataplane-health.md) raised and cleared at their thresholds |
 
