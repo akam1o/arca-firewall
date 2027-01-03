@@ -2,7 +2,9 @@ package dataplane
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -325,6 +327,42 @@ func benignVPPError(err error) bool {
 	return strings.Contains(msg, "already exists") || strings.Contains(msg, "already present") || strings.Contains(msg, "already has") || strings.Contains(msg, "exists")
 }
 
+var addressConflict = regexp.MustCompile(`failed to add (\S+) (?:on \S+ )?which conflicts with (\S+) for interface (\S+)$`)
+
+// addressAlreadySet reports whether VPP refused an address because the
+// interface already has it. VPP words that as a conflict between the prefix
+// and itself on the same interface.
+func addressAlreadySet(out, name, addr string) bool {
+	m := addressConflict.FindStringSubmatch(strings.TrimSpace(out))
+	if m == nil || m[3] != name {
+		return false
+	}
+	want, err := netip.ParsePrefix(addr)
+	if err != nil {
+		return false
+	}
+	for _, reported := range m[1:3] {
+		if got, err := netip.ParsePrefix(reported); err != nil || got != want {
+			return false
+		}
+	}
+	return true
+}
+
+// addInterfaceAddress gives an interface an address. An address the interface
+// already has is left alone; a conflict with another prefix or another
+// interface of the same table is an error.
+func (d *VPPDataPlane) addInterfaceAddress(name, addr string) error {
+	out, err := d.vppctl("set", "interface", "ip", "address", name, addr)
+	if err == nil && addressAlreadySet(out, name, addr) {
+		return nil
+	}
+	if err := commandError(out, err); err != nil && !benignVPPError(err) {
+		return err
+	}
+	return nil
+}
+
 func (d *VPPDataPlane) vppCommand(args ...string) error {
 	out, err := d.vppctl(args...)
 	if err := commandError(out, err); err != nil && !benignVPPError(err) {
@@ -522,7 +560,7 @@ func (d *VPPDataPlane) reconcileInterfacesWithPrevious(cfg, previous config.Conf
 		addrs := append([]string(nil), p.Addrs...)
 		sort.Strings(addrs)
 		for _, addr := range addrs {
-			if err := d.vppCommand("set", "interface", "ip", "address", p.Name, addr); err != nil && !benignVPPError(err) {
+			if err := d.addInterfaceAddress(p.Name, addr); err != nil {
 				return fmt.Errorf("set address %s %s: %w", p.Name, addr, err)
 			}
 		}
@@ -554,7 +592,7 @@ func (d *VPPDataPlane) reconcileInterfacesWithPrevious(cfg, previous config.Conf
 			addrs := append([]string(nil), s.Addrs...)
 			sort.Strings(addrs)
 			for _, addr := range addrs {
-				if err := d.vppCommand("set", "interface", "ip", "address", s.Name, addr); err != nil && !benignVPPError(err) {
+				if err := d.addInterfaceAddress(s.Name, addr); err != nil {
 					return fmt.Errorf("set address %s %s: %w", s.Name, addr, err)
 				}
 			}

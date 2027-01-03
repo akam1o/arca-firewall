@@ -233,3 +233,21 @@ func TestReconcileLegacyVLANSubinterface(t *testing.T) {
 		}
 	}
 }
+
+func TestAddressAlreadySet(t *testing.T) {
+	for _, tc := range []struct {
+		out, name, addr string
+		want            bool
+	}{
+		{"set interface ip address: failed to add 10.0.0.1/24 on host-eth1.100 which conflicts with 10.0.0.1/24 for interface host-eth1.100", "host-eth1.100", "10.0.0.1/24", true},
+		{"set interface ip address: failed to add 2001:db8:10::1/64 which conflicts with 2001:db8:10::1/64 for interface host-eth1\n", "host-eth1", "2001:db8:10:0::1/64", true},
+		{"set interface ip address: failed to add 10.0.0.2/24 on host-eth1 which conflicts with 10.0.0.1/24 for interface host-eth1", "host-eth1", "10.0.0.2/24", false},
+		{"set interface ip address: failed to add 10.0.0.1/24 on host-eth2 which conflicts with 10.0.0.1/24 for interface host-eth1", "host-eth2", "10.0.0.1/24", false},
+		{"set interface ip address: failed to add 10.0.0.1/24 on host-eth1 which conflicts with 10.0.0.1/16 for interface host-eth1", "host-eth1", "10.0.0.1/24", false},
+		{"", "host-eth1", "10.0.0.1/24", false},
+	} {
+		if got := addressAlreadySet(tc.out, tc.name, tc.addr); got != tc.want {
+			t.Errorf("addressAlreadySet(%q, %s, %s) = %v, want %v", tc.out, tc.name, tc.addr, got, tc.want)
+		}
+	}
+}
