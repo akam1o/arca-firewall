@@ -34,7 +34,7 @@ func TestValidateAndRender(t *testing.T) {
 		t.Fatalf("validate: %v", err)
 	}
 	text := c.Render()
-	for _, want := range []string{"hostname fw;", "from-zone trust to-zone untrust", "policy allow-https", "destination-port 443;", "then permit;"} {
+	for _, want := range []string{"hostname fw;", "from-zone trust to-zone untrust {", "policy allow-https {", "protocol tcp destination-port 443;", "then {\n", "permit;"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("render missing %q:\n%s", want, text)
 		}
@@ -124,12 +124,10 @@ func TestAddressBookApplicationSetRenderAndValidate(t *testing.T) {
 		"address-book {",
 		"address 192.0.2.0/24;",
 		"applications {",
-		"destination-port 443;",
-		"application-sets {",
+		"protocol tcp destination-port 443;",
+		"application-set web {",
 		"application https;",
-		"application-set web;",
-		"source-address-book corp-nets;",
-		"destination-address-book server-net;",
+		"application-set web source-address-book corp-nets destination-address-book server-net;",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("render missing %q:\n%s", want, text)
@@ -302,7 +300,7 @@ func TestIPsecProfileConfig(t *testing.T) {
 		t.Fatalf("unexpected profile: %+v", p)
 	}
 	render := c.Render()
-	if !strings.Contains(render, "profile site_b") || !strings.Contains(render, "pre-shared-key ********;") {
+	if !strings.Contains(render, "profile site_b {") || !strings.Contains(render, "pre-shared-key ******** initiator;") {
 		t.Fatalf("render missing profile or leaked PSK:\n%s", render)
 	}
 	if strings.Contains(render, "test-psk-12345") {
@@ -763,11 +761,11 @@ func TestRenderSubtreeScopesShow(t *testing.T) {
 		t.Fatalf("unexpected zones subtree:\n%s", zones)
 	}
 	zone := c.RenderSubtree([]string{"security", "zones", "security-zone", "trust"})
-	if !strings.Contains(zone, "security-zone trust") || !strings.Contains(zone, "interfaces eth1") || strings.Contains(zone, "untrust") {
+	if zone != "interfaces eth1;\n" {
 		t.Fatalf("unexpected zone subtree:\n%s", zone)
 	}
 	pol := c.RenderSubtree([]string{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "allow-web"})
-	if !strings.Contains(pol, "policy allow-web") || strings.Contains(pol, "deny-http") || strings.Contains(pol, "address-book") {
+	if !strings.Contains(pol, "protocol tcp destination-port 443;") || !strings.Contains(pol, "permit;") || strings.Contains(pol, "deny") || strings.Contains(pol, "address-book") {
 		t.Fatalf("unexpected policy subtree:\n%s", pol)
 	}
 }
@@ -1436,7 +1434,7 @@ func TestIPsecIPv6CertificateNATAndMultipleSelectors(t *testing.T) {
 		t.Fatalf("unexpected certificate profile: %+v", pc)
 	}
 	render := c.Render()
-	if !strings.Contains(render, "auth-method rsa-sig;") || !strings.Contains(render, "certificate /etc/arca/peer.pem;") || strings.Contains(render, "test-psk-12345") {
+	if !strings.Contains(render, "auth-method rsa-sig certificate /etc/arca/peer.pem;") || strings.Contains(render, "test-psk-12345") {
 		t.Fatalf("unexpected render:\n%s", render)
 	}
 	text := c.RenderSet()
@@ -1511,7 +1509,7 @@ func TestSuricataIPSAndThreatFeedConfig(t *testing.T) {
 		t.Fatalf("unexpected threat feeds: %+v", c.ThreatFeeds)
 	}
 	render := c.Render()
-	for _, want := range []string{"mode ips;", "failure-policy drop;", "feed badhosts {", "url https://192.0.2.10/feed.txt;", "interval 60;", "feed localfeed {"} {
+	for _, want := range []string{"mode ips;", "failure-policy drop;", "threat-feed badhosts {", "url https://192.0.2.10/feed.txt interval 60;", "threat-feed localfeed {"} {
 		if !strings.Contains(render, want) {
 			t.Fatalf("render missing %q:\n%s", want, render)
 		}
@@ -1610,7 +1608,7 @@ func TestRoutingConfigFRRBGPOSPFBFD(t *testing.T) {
 		t.Fatalf("unexpected ospf: %+v", c.Routing.OSPF)
 	}
 	render := c.Render()
-	for _, want := range []string{"routing {", "frr {", "enabled true;", "config-file /etc/frr/frr.conf;", "neighbor 203.0.113.2 {", "password ********;", "network 10.10.1.0/24 route-map RM-NET;", "interface eth2 {", "area 0.0.0.0;", "min-rx 200;", "multiplier 4;"} {
+	for _, want := range []string{"routing {", "frr {", "enabled true;", "config-file /etc/frr/frr.conf;", "neighbor 203.0.113.2 {", "password ******** update-source eth2", "network 10.10.1.0/24 {", "route-map RM-NET;", "interface eth2 {", "area 0.0.0.0 passive bfd cost 10;", "min-rx 200;", "multiplier 4;"} {
 		if !strings.Contains(render, want) {
 			t.Fatalf("Render missing %q:\n%s", want, render)
 		}

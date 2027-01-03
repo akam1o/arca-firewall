@@ -49,7 +49,7 @@ func TestPolicyTestsConfigAndEvaluation(t *testing.T) {
 		t.Fatalf("RenderSet missing policy test:\n%s", set)
 	}
 	human := c.Render()
-	if !strings.Contains(human, "regression-tests {") || !strings.Contains(human, "web-ok {") {
+	if !strings.Contains(human, "regression-test web-ok {") || !strings.Contains(human, "expect permit description allow web;") {
 		t.Fatalf("RenderHuman missing policy tests:\n%s", human)
 	}
 	// Round-trip the rendered set commands into a fresh config.

@@ -45,43 +45,6 @@ func (c Config) RenderSNMPSet() string {
 	return b.String()
 }
 
-func (c Config) renderSNMPHuman(b *strings.Builder) {
-	if c.SNMP == nil {
-		return
-	}
-	fmt.Fprintf(b, "    snmp {\n        enabled %v;\n", c.SNMP.Enabled)
-	if c.SNMP.Listen != "" {
-		fmt.Fprintf(b, "        listen %s;\n", c.SNMP.Listen)
-	}
-	if c.SNMP.EngineID != "" {
-		fmt.Fprintf(b, "        engine-id %s;\n", c.SNMP.EngineID)
-	}
-	names := make([]string, 0, len(c.SNMP.Users))
-	for name := range c.SNMP.Users {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		u := c.SNMP.Users[name]
-		if u == nil {
-			continue
-		}
-		fmt.Fprintf(b, "        v3 user %s {\n            auth-protocol %s;\n", name, u.AuthProtocol)
-		if u.AuthPassword != "" {
-			b.WriteString("            auth-password ********;\n")
-		}
-		fmt.Fprintf(b, "            priv-protocol %s;\n", u.PrivProtocol)
-		if u.PrivPassword != "" {
-			b.WriteString("            priv-password ********;\n")
-		}
-		if u.SecurityLevel != "" {
-			fmt.Fprintf(b, "            security-level %s;\n", u.SecurityLevel)
-		}
-		b.WriteString("        }\n")
-	}
-	b.WriteString("    }\n")
-}
-
 func (c Config) cloneSNMP() *SNMPConfig {
 	if c.SNMP == nil {
 		return nil

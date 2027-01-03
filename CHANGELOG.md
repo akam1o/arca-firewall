@@ -6,6 +6,16 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 
 ## [Unreleased]
 
+### Changed
+
+- `show configuration`, `show` in configuration mode and `show | compare` print the curly-brace format with the hierarchy of the `set` statements: every statement is one line of `| display set`, the statements of a level are in the order of the configuration schema, and a deactivated statement carries `inactive:`. The earlier text grouped statements under names that the `set` hierarchy does not have, such as `application-sets` and `router-advertisements`, and could not be entered again. Scripts that read this text need `| display set` or `| display json`, whose content is unchanged.
+- `show` inside `[edit ...]` shows only what is below that level; it used to repeat the enclosing level.
+- Release validation: `scripts/freeze-lab.py` compares `show configuration | display json` across the upgrade and the downgrade instead of the text of `show configuration`. Save `previous.conf` in that format.
+
+### Fixed
+
+- `show | display set` and `show configuration | display set` show the file name after `private-key` in `set security pki local` instead of `********`. The value is a path, and the masked line could not be loaded again.
+
 ### Security
 
 - `arca-firewalld` is built with gRPC-Go 1.83.2 instead of 1.79.3. `govulncheck` reported GO-2026-6443, GO-2026-6348 and GO-2026-6061 in 1.79.3 as reachable through the gRPC and gNMI servers, which are disabled by default, and reports no vulnerability after the update. The 1.0.0 packages contain gRPC-Go 1.79.3.

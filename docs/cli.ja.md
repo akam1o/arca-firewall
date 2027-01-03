@@ -327,6 +327,44 @@ arca-fw# run show security policies
   source <ip> destination <ip> destination-port <port>` は、指定したフローが
   どのポリシーに一致するかと、その理由を表示します。
 
+`show configuration` と設定モードの `show` は、`set` の階層をそのまま入れ子に
+した波括弧形式で表示します。
+
+```
+arca-fw# edit security policies
+[edit security policies]
+arca-fw# show
+from-zone trust to-zone untrust {
+    policy allow-web {
+        match {
+            protocol tcp destination-port 443;
+        }
+        then {
+            permit;
+        }
+    }
+    inactive: policy old-rule {
+        match {
+            protocol udp destination-port 53;
+        }
+        then {
+            deny;
+        }
+    }
+}
+```
+
+- 各ステートメントは `| display set` の 1 行に対応します。ステートメントを
+  囲む階層の名前を前に付けると、その `set` 行になります。1 つの `set` で指定
+  する複数の項目は、1 つのステートメントにまとめて表示します。
+- `[edit ...]` の中の `show` は、その階層より下だけを表示し、階層自身の名前は
+  繰り返しません。
+- 無効化したステートメントには `inactive:` が付きます。
+- `;`、`{`、`}`、`#`、`"`、`\` を含む値は二重引用符で囲み、その中の `"` と
+  `\` には `\` を付けます。
+- 同じ階層のステートメントは設定スキーマの順に並びます。ポリシーのように順序に
+  意味のあるものは、設定の順序を保ちます。
+
 `show` と `run show` の出力は、パイプで絞り込めます。
 
 ```

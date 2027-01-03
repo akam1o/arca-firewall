@@ -60,7 +60,7 @@ func TestRoutingInstanceStaticRoutesRenderAndRoundTrip(t *testing.T) {
 		}
 	}
 	human := c.Render()
-	for _, want := range []string{"next-table inet.0;", "next-table BLUE.inet.0;", "route 172.16.0.0/16 {", "next-hop 10.0.0.3;"} {
+	for _, want := range []string{"next-table inet.0;", "next-table BLUE.inet.0;", "route 172.16.0.0/16 {", "next-hop 10.0.0.3 distance 20;"} {
 		if !strings.Contains(human, want) {
 			t.Errorf("Render missing %q:\n%s", want, human)
 		}

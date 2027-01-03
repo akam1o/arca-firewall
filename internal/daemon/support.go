@@ -56,7 +56,7 @@ func (e *Engine) supportBundleLocked(opts SupportBundleOptions) ([]byte, error) 
 		setText = cfg.RenderSet()
 	}
 	files["config.set"] = []byte(setText)
-	files["config.render"] = []byte(redactSecrets(cfg.Render()))
+	files["config.render"] = []byte(cfg.Render())
 	status, _ := e.showStatusLocked()
 	files["status.txt"] = []byte(redactSecrets(status))
 	audit, _ := json.MarshalIndent(e.AuditLog, "", "  ")

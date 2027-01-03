@@ -189,35 +189,6 @@ func (c Config) RenderPolicyTestsSet() string {
 	return b.String()
 }
 
-func (c Config) renderPolicyTestsHuman(b *strings.Builder) {
-	if len(c.PolicyTests) == 0 {
-		return
-	}
-	b.WriteString("    regression-tests {\n")
-	names := make([]string, 0, len(c.PolicyTests))
-	for name := range c.PolicyTests {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		t := c.PolicyTests[name]
-		proto := t.Protocol
-		if proto == "" {
-			proto = "any"
-		}
-		fmt.Fprintf(b, "        %s {\n            from-zone %s;\n            to-zone %s;\n            protocol %s;\n            source %s;\n            destination %s;\n", name, t.FromZone, t.ToZone, proto, t.Source, t.Destination)
-		if t.DestinationPort != 0 {
-			fmt.Fprintf(b, "            destination-port %d;\n", t.DestinationPort)
-		}
-		fmt.Fprintf(b, "            expect %s;\n", t.Expect)
-		if t.Description != "" {
-			fmt.Fprintf(b, "            description \"%s\";\n", t.Description)
-		}
-		b.WriteString("        }\n")
-	}
-	b.WriteString("    }\n")
-}
-
 // PolicyTestResult is the evaluation outcome for one configured policy test.
 type PolicyTestResult struct {
 	Name     string

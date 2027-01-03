@@ -175,13 +175,13 @@ VPP はワーカー 4 個で動作し、4 vCPU では起動しません。`vpp-t
 データポートの GRO 無効、SSH は別の管理インターフェース）でのみ実行します。
 
 1. DUT に、その Debian のリリース向けの `upgrade_from` のリリースの公開パッケージを導入し、`trust` から `untrust` への TCP/5201 許可ポリシー `bench` を設定します。パッケージのバージョンは `<upgrade_from>-1.debian<リリース番号>` です。タグからビルドし直したものなど、バージョンが異なるパッケージをスクリプトは拒否します。
-2. DUT の `/var/tmp` に `arcafwctl backup previous.backup` と `arcafwctl show configuration >previous.conf` を保存し、導入したパッケージを `previous.deb`、同じ Debian のリリース向けの候補を `candidate.deb` として、`scripts/operational-baseline.sh` とともに配置します。`/var/tmp/allow-freeze` を作成します。このファイルがなければスクリプトは実行を拒否します。
+2. DUT の `/var/tmp` に `arcafwctl backup previous.backup` と `arcafwctl show configuration '|' display json >previous.conf` を保存し、導入したパッケージを `previous.deb`、同じ Debian のリリース向けの候補を `candidate.deb` として、`scripts/operational-baseline.sh` とともに配置します。`/var/tmp/allow-freeze` を作成します。このファイルがなければスクリプトは実行を拒否します。
 3. `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tcp-baseline scripts/tcp-baseline.go` を実行し、別々の 1 vCPU 端点 2 台の `/var/tmp` に配置します。各端点に名前空間 `freeze` と試験用インターフェース `fw0` を作成し、サブネット間を DUT 経由でルーティングします。`fw0` には、端点のデータポート上に作った bridge モードの macvlan インターフェースを使えます。サーバー側で `ip netns exec freeze /var/tmp/tcp-baseline listen 198.18.51.2:5201` を起動します。
 4. チェックアウトから、SSH 接続先を指定して `python3 scripts/freeze-lab.py DUT CLIENT SERVER "$SHA" >build/lab/12/freeze.log` を実行し、13 も同様に実行します。終了後にスナップショットから復元します。
 
 スクリプトは候補版へ更新し、旧版のバックアップを復元し、サービスの復旧時間と
-ワーカー 0、1、2 での TCP を測定し、旧版へ切り戻します。各段階の後に設定表示を
-照合します。実運用の切り戻しに備えて旧版のバックアップを保管してください。
+ワーカー 0、1、2 での TCP を測定し、旧版へ切り戻します。各段階の後に、JSON 形式で
+表示した設定を照合します。実運用の切り戻しに備えて旧版のバックアップを保管してください。
 新版固有の設定を含む構成は旧版で読み込めない場合があります。
 
 ### 証跡の収集

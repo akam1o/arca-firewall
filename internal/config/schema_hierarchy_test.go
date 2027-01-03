@@ -154,12 +154,19 @@ func TestSharedSchemaAllHierarchyContexts(t *testing.T) {
 		if got := cli.ParentContext(ctx); len(ctx) > 1 && len(got) >= len(ctx) {
 			t.Errorf("ParentContext(%v) = %v", ctx, got)
 		}
-		if out := c.RenderSubtree(ctx); strings.TrimSpace(out) == "" {
-			t.Errorf("RenderSubtree(%v) empty", ctx)
-		}
 		rel := c.RenderSetSubtree(ctx)
 		if strings.TrimSpace(rel) == "" {
 			t.Errorf("RenderSetSubtree(%v) empty", ctx)
+		}
+		// A level that exists with nothing below it is the bare "set".
+		holdsStatements := false
+		for _, line := range strings.Split(strings.TrimSpace(rel), "\n") {
+			if line != "set" {
+				holdsStatements = true
+			}
+		}
+		if out := c.RenderSubtree(ctx); (strings.TrimSpace(out) != "") != holdsStatements {
+			t.Errorf("RenderSubtree(%v) = %q, statements below the level: %v", ctx, out, holdsStatements)
 		}
 		original := c.RenderSet()
 		next := c.Clone()
@@ -257,14 +264,14 @@ func TestScopedShowHierarchies(t *testing.T) {
 		want    string
 		exclude string
 	}{
-		{[]string{"system", "rbac"}, "rbac", "hostname"},
+		{[]string{"system", "rbac"}, "default-role read-only;", "hostname"},
 		{[]string{"telemetry", "ipfix"}, "collector 192.0.2.50", "syslog"},
-		{[]string{"routing", "bgp", "neighbor", "192.0.2.2"}, "neighbor 192.0.2.2", "ospf"},
-		{[]string{"security", "nat", "pool", "p1"}, "pool p1", "rule snat1"},
-		{[]string{"security", "nat", "snat", "snat1"}, "rule snat1", "rule dnat1"},
-		{[]string{"security", "ipsec", "profile", "site_b"}, "profile site_b", "suricata"},
+		{[]string{"routing", "bgp", "neighbor", "192.0.2.2"}, "remote-as 65002 description peer bfd;", "ospf"},
+		{[]string{"security", "nat", "pool", "p1"}, "address 198.51.100.10;", "snat1"},
+		{[]string{"security", "nat", "snat", "snat1"}, "translate source-pool p1;", "dnat1"},
+		{[]string{"security", "ipsec", "profile", "site_b"}, "local-address 198.51.100.1", "suricata"},
 		{[]string{"security", "flow", "timeout"}, "tcp-established", "session-limit"},
-		{[]string{"security", "threat-feed", "bad"}, "feed bad", "schedules"},
+		{[]string{"security", "threat-feed", "bad"}, "url https://example.com/bad.txt interval 600;", "schedules"},
 		{[]string{"applications", "application", "https"}, "destination-port 443", "application-set"},
 		{[]string{"interfaces", "host-eth1"}, "host-eth1", "bond0"},
 		{[]string{"vrf", "blue"}, "table 10", "zone"},

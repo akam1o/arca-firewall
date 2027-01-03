@@ -2272,12 +2272,9 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 	}
 	if len(tokens) == 1 || (len(tokens) == 2 && tokens[1] == "configuration") {
 		if mode == "configure" {
-			if len(ctx) > 0 {
-				return redactSecrets(e.Candidate.RenderSubtree(ctx)), nil
-			}
-			return redactSecrets(e.Candidate.Render()), nil
+			return e.Candidate.RenderSubtree(ctx), nil
 		}
-		return redactSecrets(e.activeConfigLocked().Render()), nil
+		return e.activeConfigLocked().Render(), nil
 	}
 	if len(tokens) >= 5 && tokens[1] == "|" && tokens[2] == "compare" && tokens[3] == "rollback" {
 		n, err := strconv.Atoi(tokens[4])
@@ -2292,7 +2289,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		if diff == "" {
 			return "No changes.", nil
 		}
-		return redactSecrets(diff), nil
+		return diff, nil
 	}
 	if len(tokens) >= 4 && tokens[1] == "compare" && tokens[2] == "rollback" {
 		n, err := strconv.Atoi(tokens[3])
@@ -2307,39 +2304,33 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		if diff == "" {
 			return "No changes.", nil
 		}
-		return redactSecrets(diff), nil
+		return diff, nil
 	}
 	if len(tokens) >= 2 && tokens[1] == "|" && len(tokens) == 3 && tokens[2] == "compare" {
 		diff := config.Diff(e.Committed, e.Candidate)
 		if diff == "" {
 			return "No changes.", nil
 		}
-		return redactSecrets(diff), nil
+		return diff, nil
 	}
 	if len(tokens) == 2 && tokens[1] == "compare" {
 		diff := config.Diff(e.Committed, e.Candidate)
 		if diff == "" {
 			return "No changes.", nil
 		}
-		return redactSecrets(diff), nil
+		return diff, nil
 	}
 	if len(tokens) >= 4 && tokens[1] == "|" && tokens[2] == "display" && tokens[3] == "set" {
 		if mode == "configure" {
-			if len(ctx) > 0 {
-				return redactSecrets(e.Candidate.RenderSetSubtree(ctx)), nil
-			}
-			return redactSecrets(e.Candidate.RenderSet()), nil
+			return e.Candidate.RenderSetMasked(ctx), nil
 		}
-		return redactSecrets(e.activeConfigLocked().RenderSet()), nil
+		return e.activeConfigLocked().RenderSetMasked(nil), nil
 	}
 	if len(tokens) >= 5 && tokens[1] == "configuration" && tokens[2] == "|" && tokens[3] == "display" && tokens[4] == "set" {
 		if mode == "configure" {
-			if len(ctx) > 0 {
-				return redactSecrets(e.Candidate.RenderSetSubtree(ctx)), nil
-			}
-			return redactSecrets(e.Candidate.RenderSet()), nil
+			return e.Candidate.RenderSetMasked(ctx), nil
 		}
-		return redactSecrets(e.activeConfigLocked().RenderSet()), nil
+		return e.activeConfigLocked().RenderSetMasked(nil), nil
 	}
 	if len(tokens) >= 2 && tokens[1] == "interfaces" {
 		return e.showInterfacesLocked(mode, tokens[2:])

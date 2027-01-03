@@ -478,58 +478,6 @@ func (c Config) RenderWireGuardSet() string {
 	return b.String()
 }
 
-func (c Config) renderWireGuardHuman(b *strings.Builder) {
-	if len(c.WireGuardInterfaces) == 0 {
-		return
-	}
-	b.WriteString("wireguard {\n")
-	names := make([]string, 0, len(c.WireGuardInterfaces))
-	for name := range c.WireGuardInterfaces {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		wg := c.WireGuardInterfaces[name]
-		if wg == nil {
-			continue
-		}
-		fmt.Fprintf(b, "    interface %s {\n        listen-port %d;\n        source-address %s;\n        address %s;\n        zone %s;\n", name, wg.ListenPort, wg.SourceAddress, wg.Address, wg.Zone)
-		if wg.MTU > 0 {
-			fmt.Fprintf(b, "        mtu %d;\n", wg.MTU)
-		}
-		if wg.Disabled {
-			b.WriteString("        disabled;\n")
-		}
-		pnames := make([]string, 0, len(wg.Peers))
-		for pname := range wg.Peers {
-			pnames = append(pnames, pname)
-		}
-		sort.Strings(pnames)
-		for _, pname := range pnames {
-			peer := wg.Peers[pname]
-			if peer == nil {
-				continue
-			}
-			fmt.Fprintf(b, "        peer %s {\n            public-key %s;\n            endpoint %s;\n            port %d;\n", pname, peer.PublicKey, peer.Endpoint, peer.EndpointPort)
-			for _, cidr := range peer.AllowedIPs {
-				fmt.Fprintf(b, "            allowed-ip %s;\n", cidr)
-			}
-			if peer.Keepalive > 0 {
-				fmt.Fprintf(b, "            keepalive %d;\n", peer.Keepalive)
-			}
-			if peer.Revoked {
-				b.WriteString("            revoked;\n")
-			}
-			if peer.Disabled {
-				b.WriteString("            disabled;\n")
-			}
-			b.WriteString("        }\n")
-		}
-		b.WriteString("    }\n")
-	}
-	b.WriteString("}\n")
-}
-
 func (c *Config) setIKERemoteAccess(args []string) error {
 	if len(args) < 2 {
 		return fmt.Errorf("usage: set security ike remote-access <name> gateway <gw> ipsec-policy <policy> client-address <cidr> local-subnet <cidr> zone <zone> ...")
@@ -787,38 +735,4 @@ func (c Config) RenderIKERemoteAccessSet() string {
 		b.WriteString("\n")
 	}
 	return b.String()
-}
-
-func (c Config) renderIKERemoteAccessHuman(b *strings.Builder) {
-	if len(c.IKERemoteAccesses) == 0 {
-		return
-	}
-	b.WriteString("remote-access {\n")
-	names := make([]string, 0, len(c.IKERemoteAccesses))
-	for name := range c.IKERemoteAccesses {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		ra := c.IKERemoteAccesses[name]
-		if ra == nil {
-			continue
-		}
-		fmt.Fprintf(b, "    %s {\n        gateway %s;\n        ipsec-policy %s;\n", name, ra.Gateway, ra.IPsecPolicy)
-		if ra.RemoteAddress != "" {
-			fmt.Fprintf(b, "        remote-address %s;\n", ra.RemoteAddress)
-		}
-		if ra.ClientID != "" {
-			fmt.Fprintf(b, "        client-id %s;\n", ra.ClientID)
-		}
-		fmt.Fprintf(b, "        client-address %s;\n        local-subnet %s;\n        zone %s;\n", ra.ClientAddress, ra.LocalSubnet, ra.Zone)
-		if ra.Revoked {
-			b.WriteString("        revoked;\n")
-		}
-		if ra.Disabled {
-			b.WriteString("        disabled;\n")
-		}
-		b.WriteString("    }\n")
-	}
-	b.WriteString("}\n")
 }

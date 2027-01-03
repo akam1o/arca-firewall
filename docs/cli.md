@@ -322,6 +322,45 @@ arca-fw# run show security policies
   source <ip> destination <ip> destination-port <port>` shows which policy a
   flow would match and why.
 
+`show configuration` and `show` in configuration mode print the curly-brace
+format, which nests the levels of the `set` hierarchy as they are.
+
+```
+arca-fw# edit security policies
+[edit security policies]
+arca-fw# show
+from-zone trust to-zone untrust {
+    policy allow-web {
+        match {
+            protocol tcp destination-port 443;
+        }
+        then {
+            permit;
+        }
+    }
+    inactive: policy old-rule {
+        match {
+            protocol udp destination-port 53;
+        }
+        then {
+            deny;
+        }
+    }
+}
+```
+
+- Every statement is one line of `| display set`: the names of the levels
+  that enclose a statement, followed by the statement, are that `set` line.
+  Items that one `set` takes together are shown as one statement.
+- `show` inside `[edit ...]` shows only what is below that level and does not
+  repeat the name of the level.
+- A deactivated statement carries `inactive:`.
+- A value that contains `;`, `{`, `}`, `#`, `"` or `\` is enclosed in double
+  quotes, with `\` in front of each `"` and `\` in it.
+- The statements of a level are in the order of the configuration schema.
+  Statements whose order has a meaning, such as policies, keep the configured
+  order.
+
 Output of `show` and `run show` can be filtered with pipes:
 
 ```

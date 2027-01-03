@@ -558,51 +558,6 @@ func (c Config) RenderWANSet() string {
 	return b.String()
 }
 
-// renderWANHuman writes the WAN links and policy-based routes inside the
-// routing-options block the caller has opened.
-func (c Config) renderWANHuman(b *strings.Builder) {
-	r := c.Routing
-	if r == nil || (len(r.WANLinks) == 0 && len(r.PolicyBasedRoutes) == 0) {
-		return
-	}
-	links := append([]WANLink(nil), r.WANLinks...)
-	sort.Slice(links, func(i, j int) bool { return links[i].Name < links[j].Name })
-	for _, link := range links {
-		fmt.Fprintf(b, "    wan-link %s {\n        interface %s;\n        gateway %s;\n", link.Name, link.Interface, link.Gateway)
-		if link.Probe != "" {
-			fmt.Fprintf(b, "        probe %s;\n", link.Probe)
-		}
-		fmt.Fprintf(b, "        interval %d;\n        timeout %d;\n        failure-threshold %d;\n        success-threshold %d;\n        priority %d;\n        table %d;\n", link.Interval, link.Timeout, link.FailureThreshold, link.SuccessThreshold, link.Priority, link.Table)
-		if link.Disabled {
-			b.WriteString("        disabled;\n")
-		}
-		b.WriteString("    }\n")
-	}
-	for _, rule := range r.PolicyBasedRoutes {
-		fmt.Fprintf(b, "    policy-based-route %s {\n", rule.Name)
-		if rule.FromZone != "" {
-			fmt.Fprintf(b, "        from-zone %s;\n", rule.FromZone)
-		}
-		if rule.SourceAddress != "" {
-			fmt.Fprintf(b, "        source-address %s;\n", rule.SourceAddress)
-		}
-		if rule.DestinationAddress != "" {
-			fmt.Fprintf(b, "        destination-address %s;\n", rule.DestinationAddress)
-		}
-		if rule.Protocol != "" {
-			fmt.Fprintf(b, "        protocol %s;\n", rule.Protocol)
-		}
-		if rule.DestinationPort != 0 {
-			fmt.Fprintf(b, "        destination-port %d;\n", rule.DestinationPort)
-		}
-		fmt.Fprintf(b, "        then wan-link %s;\n", rule.WANLink)
-		if rule.Disabled {
-			b.WriteString("        disabled;\n")
-		}
-		b.WriteString("    }\n")
-	}
-}
-
 // WANLinkByName returns a configured WAN link.
 func (c Config) WANLinkByName(name string) (WANLink, bool) {
 	if c.Routing == nil {

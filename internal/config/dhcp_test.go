@@ -53,10 +53,10 @@ func TestServicesDHCPConfigParseRenderAndValidate(t *testing.T) {
 	for _, want := range []string{
 		"services {",
 		"server lan {",
-		"pool 192.0.2.100-192.0.2.200;",
+		"interface eth1 pool 192.0.2.100-192.0.2.200 gateway 192.0.2.1",
 		"dhcpv6-pd {",
-		"router-advertisements {",
-		"pd-client wan-pd;",
+		"router-advertisement eth1 {",
+		"pd-client wan-pd valid-lifetime 3600",
 	} {
 		if !strings.Contains(human, want) {
 			t.Errorf("Render missing %q:\n%s", want, human)

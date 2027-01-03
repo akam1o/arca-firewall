@@ -81,7 +81,7 @@ func (e *Engine) RESTValidate(author string, cfg config.Config) (restapi.Validat
 	changed := !sameConfig(e.Committed, cfg)
 	res := restapi.ValidateResult{Changed: changed}
 	if changed {
-		res.Diff = redactSecrets(config.Diff(e.Committed, cfg))
+		res.Diff = config.Diff(e.Committed, cfg)
 	}
 	if err := e.validateCommitLocked(cfg); err != nil {
 		res.Valid = false
@@ -149,7 +149,7 @@ func (e *Engine) RESTApply(author string, cfg config.Config, comment string) (re
 			Message: "no changes",
 		}, nil
 	}
-	diff := redactSecrets(config.Diff(e.Committed, cfg))
+	diff := config.Diff(e.Committed, cfg)
 	previousActive := e.activeConfigLocked()
 	e.resolveConfigDNS(&cfg, previousActive.DNSResolved)
 	if err := e.applyWithRestore(cfg, previousActive); err != nil {
@@ -253,7 +253,7 @@ func (e *Engine) RESTPartialApply(author, expectedHash string, mutate func(*conf
 			Message: "no changes",
 		}, nil
 	}
-	diff := redactSecrets(config.Diff(e.Committed, next))
+	diff := config.Diff(e.Committed, next)
 	previousActive := e.activeConfigLocked()
 	e.resolveConfigDNS(&next, previousActive.DNSResolved)
 	if err := e.applyWithRestore(next, previousActive); err != nil {

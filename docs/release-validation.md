@@ -178,13 +178,13 @@ two RX queues per data port, GRO off on the data ports, SSH on a separate
 management interface).
 
 1. Install the published package of the `upgrade_from` release for the Debian release of the DUT, and configure a `trust` to `untrust` TCP/5201 permit policy named `bench`. The package version is `<upgrade_from>-1.debian<release>`; the script refuses a package with another version, such as one rebuilt from the tag.
-2. In `/var/tmp` on the DUT save `arcafwctl backup previous.backup` and `arcafwctl show configuration >previous.conf`, and place the installed package as `previous.deb`, the candidate for the same Debian release as `candidate.deb`, and `scripts/operational-baseline.sh`. Create `/var/tmp/allow-freeze`; the script refuses to run without it.
+2. In `/var/tmp` on the DUT save `arcafwctl backup previous.backup` and `arcafwctl show configuration '|' display json >previous.conf`, and place the installed package as `previous.deb`, the candidate for the same Debian release as `candidate.deb`, and `scripts/operational-baseline.sh`. Create `/var/tmp/allow-freeze`; the script refuses to run without it.
 3. Build `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tcp-baseline scripts/tcp-baseline.go` and place it in `/var/tmp` on two separate 1-vCPU endpoints. On each, create the namespace `freeze` with the test interface `fw0` and route between the subnets through the DUT. A macvlan interface in bridge mode on the data port of the endpoint can serve as `fw0`. On the server run `ip netns exec freeze /var/tmp/tcp-baseline listen 198.18.51.2:5201`.
 4. From the checkout run `python3 scripts/freeze-lab.py DUT CLIENT SERVER "$SHA" >build/lab/12/freeze.log` with SSH destinations, then the same for 13. Restore the snapshots afterwards.
 
 The script upgrades to the candidate, restores the earlier backup, measures
 service recovery and TCP with 0, 1 and 2 workers, downgrades again and compares
-the rendered configuration after every step. Keep the earlier backup for a real
+the configuration in JSON format after every step. Keep the earlier backup for a real
 rollback: a configuration that uses settings of the newer release may not load
 in the older one.
 

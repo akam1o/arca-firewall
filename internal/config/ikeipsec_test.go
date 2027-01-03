@@ -72,7 +72,7 @@ func TestIKEIPsecHierarchyReuseBindingAndRoundTrip(t *testing.T) {
 	}
 	// Human rendering masks the PSK and exposes the hierarchy.
 	human := c.Render()
-	for _, want := range []string{"ike {", "proposals {", "policies {", "gateways {", "site_b_gw", "site_b {", "bind-interface st0.0;", "ike gateway site_b_gw;", "ike ipsec-policy ipsec_pol;", "traffic-selector local 192.0.2.0/24 remote 198.51.100.0/24;"} {
+	for _, want := range []string{"ike {", "proposal ike_prop {", "policy ike_pol {", "gateway site_b_gw {", "vpn site_b {", "bind-interface st0.0 ike gateway site_b_gw ike ipsec-policy ipsec_pol traffic-selector local 192.0.2.0/24 remote 198.51.100.0/24 initiate;"} {
 		if !strings.Contains(human, want) {
 			t.Errorf("human render missing %q:\n%s", want, human)
 		}

@@ -51,7 +51,7 @@ func TestSynchronousInlineIPSSuricataAndPolicyConfig(t *testing.T) {
 			t.Errorf("RenderSet missing %q:\n%s", want, c.RenderSet())
 		}
 	}
-	if !strings.Contains(c.Render(), "mode inline;") || !strings.Contains(c.Render(), "inspection-timeout 750;") || !strings.Contains(c.Render(), "verdict-command /usr/local/bin/arca-verdict;") || !strings.Contains(c.Render(), "then inspect;") {
+	if !strings.Contains(c.Render(), "mode inline;") || !strings.Contains(c.Render(), "inspection-timeout 750;") || !strings.Contains(c.Render(), "verdict-command /usr/local/bin/arca-verdict;") || !strings.Contains(c.Render(), "then {\n                    permit;\n                    inspect;\n") {
 		t.Fatalf("human render missing inline settings:\n%s", c.Render())
 	}
 	loaded := NewDefault()

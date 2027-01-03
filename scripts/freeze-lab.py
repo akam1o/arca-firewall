@@ -39,7 +39,7 @@ def baseline(*args):
 
 def verify():
     dut("timeout 20 bash -c 'until arcafwctl show system status >/dev/null 2>&1; do sleep .1; done'; "
-        "arcafwctl show configuration | cmp previous.conf -; vppctl arca-fw show rules | grep '^RULE trust|untrust|bench '")
+        "arcafwctl show configuration '|' display json | cmp previous.conf -; vppctl arca-fw show rules | grep '^RULE trust|untrust|bench '")
 
 
 def tcp(workers):

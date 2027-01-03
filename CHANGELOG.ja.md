@@ -6,6 +6,16 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 
 ## [Unreleased]
 
+### 変更
+
+- `show configuration`、設定モードの `show`、`show | compare` は、`set` 文と同じ階層の波括弧形式で表示します。各ステートメントは `| display set` の 1 行に対応し、同じ階層のステートメントは設定スキーマの順に並び、無効化したステートメントには `inactive:` が付きます。これまでの表示は、`application-sets` や `router-advertisements` のように `set` の階層にない名前でステートメントをまとめており、そのまま入力し直せませんでした。この表示を読み取るスクリプトは、`| display set` か `| display json` を使ってください。どちらも内容は変わっていません。
+- `[edit ...]` の中の `show` は、その階層より下だけを表示します。これまでは、囲んでいる階層も繰り返して表示していました。
+- リリース検証: `scripts/freeze-lab.py` は、更新と切り戻しの前後で、`show configuration` の表示ではなく `show configuration | display json` を照合します。`previous.conf` はこの形式で保存してください。
+
+### 修正
+
+- `show | display set` と `show configuration | display set` は、`set security pki local` の `private-key` に続くファイル名を `********` にせず、そのまま表示します。この値はパスで、マスクした行は読み込み直せませんでした。
+
 ### セキュリティ
 
 - `arca-firewalld` のビルドに使う gRPC-Go を 1.79.3 から 1.83.2 に更新しました。`govulncheck` は、1.79.3 の GO-2026-6443、GO-2026-6348、GO-2026-6061 に gRPC と gNMI のサーバーから到達できると報告していました。どちらのサーバーも既定では無効です。更新後は脆弱性を報告しません。1.0.0 のパッケージには gRPC-Go 1.79.3 が入っています。

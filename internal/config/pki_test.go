@@ -44,7 +44,7 @@ func TestSecurityPKIConfigParseRenderValidate(t *testing.T) {
 		}
 	}
 	human := c.Render()
-	for _, want := range []string{"pki {", "ca root {", "local web {", "private-key /etc/arca/web.key;", "service rest;", "service web;"} {
+	for _, want := range []string{"pki {", "ca root {", "local web {", "private-key /etc/arca/web.key ca root", "service rest service web;"} {
 		if !strings.Contains(human, want) {
 			t.Errorf("Render missing %q:\n%s", want, human)
 		}

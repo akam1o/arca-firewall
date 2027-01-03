@@ -152,7 +152,7 @@ func TestWANLinkDefaultsCommitFromTheCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"interval 5;", "timeout 2;", "failure-threshold 3;", "success-threshold 2;", "priority 100;", "table 1000;"} {
+	for _, want := range []string{"gateway 198.51.100.1 interval 5 ", " timeout 2 ", " failure-threshold 3 ", " success-threshold 2 ", " priority 100 ", " table 1000;"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("candidate does not show the default %q:\n%s", want, out)
 		}

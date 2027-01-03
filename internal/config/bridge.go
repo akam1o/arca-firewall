@@ -177,33 +177,6 @@ func (c Config) RenderBridgeDomainSet() string {
 	return b.String()
 }
 
-func (c Config) renderBridgeDomainsHuman(b *strings.Builder) {
-	if len(c.BridgeDomains) == 0 {
-		return
-	}
-	names := make([]string, 0, len(c.BridgeDomains))
-	for name := range c.BridgeDomains {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		bd := c.BridgeDomains[name]
-		if bd == nil {
-			continue
-		}
-		fmt.Fprintf(b, "bridge-domain %s {\n", name)
-		if bd.DomainID != 0 {
-			fmt.Fprintf(b, "    domain-id %d;\n", bd.DomainID)
-		}
-		members := append([]string(nil), bd.Members...)
-		sort.Strings(members)
-		for _, m := range members {
-			fmt.Fprintf(b, "    interface %s;\n", m)
-		}
-		b.WriteString("}\n")
-	}
-}
-
 func (c Config) cloneBridgeDomains() map[string]*BridgeDomain {
 	if len(c.BridgeDomains) == 0 {
 		return nil

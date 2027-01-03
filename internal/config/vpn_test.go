@@ -95,7 +95,7 @@ func TestWireGuardConfigPerClientPoliciesSplitFullAndRoundTrip(t *testing.T) {
 		}
 	}
 	human := c.Render()
-	for _, want := range []string{"wireguard {", "interface wg0 {", "peer client1 {", "remote-access {", "client1 {"} {
+	for _, want := range []string{"wireguard {", "interface wg0 {", "peer wg0 {", "client1 {", "remote-access client1 {"} {
 		if !strings.Contains(human, want) {
 			t.Errorf("human render missing %q:\n%s", want, human)
 		}

@@ -91,7 +91,7 @@ func (e *Engine) WebSnapshot(author string) (webui.Snapshot, error) {
 		LockOwner:     e.lockOwner,
 		Candidate:     redactSecrets(candidate.RenderSet()),
 		Committed:     redactSecrets(committed.RenderSet()),
-		Diff:          redactSecrets(config.Diff(committed, candidate)),
+		Diff:          config.Diff(committed, candidate),
 		CandidateHash: candidateHashLocked(candidate),
 		CommittedHash: candidateHashLocked(committed),
 	}

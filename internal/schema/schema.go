@@ -1513,3 +1513,55 @@ func valueCandidates(n *Node, path []string, lookup Lookup) []Candidate {
 	}
 	return out
 }
+
+// nodeOrder numbers the schema nodes in declaration order.
+var nodeOrder = func() map[*Node]int {
+	order := map[*Node]int{}
+	var visit func(n *Node)
+	visit = func(n *Node) {
+		if _, seen := order[n]; seen {
+			return
+		}
+		order[n] = len(order)
+		for _, ch := range n.Children {
+			visit(ch)
+		}
+	}
+	visit(root)
+	return order
+}()
+
+// Split divides a configuration path into the hierarchy levels that enclose
+// it and the statement at the innermost level. Keyword and instance levels
+// are returned with their canonical names; the statement starts at the first
+// leaf and keeps the tokens as written. order holds the schema position of
+// each level followed by that of the statement, for sorting siblings into a
+// stable order. ok is false when tokens do not form a path known to the
+// schema.
+func Split(tokens []string) (levels [][]string, statement []string, order []int, ok bool) {
+	if len(tokens) == 0 {
+		return nil, nil, nil, true
+	}
+	res, err := walk(tokens, true, false)
+	if err != nil {
+		return nil, nil, nil, false
+	}
+	used := 0
+	for _, seg := range res.Segments {
+		if seg.Leaf {
+			order = append(order, nodeOrder[seg.Node])
+			break
+		}
+		level := append([]string(nil), seg.Tokens...)
+		if seg.Node != nil && seg.Node.Name != "" {
+			level[0] = seg.Node.Name
+		}
+		levels = append(levels, level)
+		order = append(order, nodeOrder[seg.Node])
+		used += len(seg.Tokens)
+	}
+	if used > len(tokens) {
+		return nil, nil, nil, false
+	}
+	return levels, append([]string(nil), tokens[used:]...), order, true
+}
