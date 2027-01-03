@@ -4,6 +4,7 @@ set -f
 ETC="${DPKG_ROOT:-}/etc/arca-firewall"
 CONF="$ETC/config.json"
 TEMPLATE="${DPKG_ROOT:-}/usr/share/arca-firewall/config.json"
+SYSCTL="${DPKG_ROOT:-}/usr/lib/sysctl.d/80-arca-firewall.conf"
 
 # default_route_interfaces: the Linux interfaces that carry a default route.
 default_route_interfaces() {
@@ -42,6 +43,10 @@ if [ "$1" = "configure" ]; then
   chown root:root "$ETC" "$CONF"
   chmod 0750 "$ETC"
   chmod 0600 "$CONF"
+  # Host interfaces that VPP creates from now on take the packaged send
+  # buffer; existing ones keep theirs until VPP restarts. A container without
+  # a writable /proc/sys gets the value when it boots.
+  sysctl -q -p "$SYSCTL" >/dev/null 2>&1 || true
 fi
 systemctl daemon-reload || true
 if [ "$1" = "configure" ]; then

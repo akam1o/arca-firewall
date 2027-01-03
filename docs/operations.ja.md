@@ -193,6 +193,7 @@ VPP を再起動するまでは、古いプラグインと新しいデーモン�
 
 - デーモンは、`config.json` と `state.json` のモードを 0600 に、それらのディレクトリのモードを 0750 に保ちます。これより広いモードは、起動時にログを残して狭めます。root 以外のアカウントでこれらのファイルを読んでいる場合は、読めなくなります。代わりに `arcafwctl` を使ってください。
 - `arca-firewall-vpp-ifaces` は、`vpp-ifaces.conf` に不正な行がある場合と、VPP がコマンドを拒否した場合に失敗します。bond のモードは `active` と `passive` 以外を拒否します。不正な行が 1 つでもあると、何も反映されません。失敗してもデーモンは起動するので、更新後に `systemctl is-active arca-firewall-vpp-ifaces` で確認してください。
+- パッケージは、`/usr/lib/sysctl.d/80-arca-firewall.conf` で `net.core.wmem_default` を 16777216 に設定します。これは、TCP を除くホスト上のすべてのソケットの送信バッファの既定値です。また、新しく作るホストインターフェースには `qdisc-bypass-disable` を付けるため、転送する通信に NIC のキューイング規則（qdisc）が適用されます。どちらも VPP がインターフェースを作成した時点で有効になるので、更新時の VPP の再起動で反映されます。[性能](performance.ja.md#チューニング)を参照してください。
 - Ansible モジュール `arca_firewall_info` は、タスクに `no_log: true` も設定しないかぎり、`include_secrets: true` を拒否します。
 
 データプレーン:

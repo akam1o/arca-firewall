@@ -23,6 +23,8 @@ CONF=${ARCA_FW_IFACES_CONF:-/etc/arca-firewall/vpp-ifaces.conf}
 HA_ENV=${ARCA_FW_HA_ENV:-/etc/arca-firewall/ha.env}
 VPPCTL=${VPPCTL:-vppctl}
 WAIT_SECONDS=${ARCA_FW_VPP_WAIT_SECONDS:-30}
+WMEM_DEFAULT=${ARCA_FW_WMEM_DEFAULT:-/proc/sys/net/core/wmem_default}
+WMEM_MIN=16777216
 failed=0
 
 fail() {
@@ -33,6 +35,21 @@ fail() {
 die() {
   echo "arca-firewall-vpp-ifaces: $*" >&2
   exit 1
+}
+
+# check_send_buffer: a host interface takes net.core.wmem_default as its send
+# buffer when VPP creates it. Below the packaged value VPP can leave frames in
+# the TX ring and forwarded TCP stalls, so say so once; it is not a failure.
+wmem_checked=0
+check_send_buffer() {
+  [ "$wmem_checked" = 0 ] || return 0
+  wmem_checked=1
+  [ -r "$WMEM_DEFAULT" ] && read -r wmem <"$WMEM_DEFAULT" || return 0
+  case "$wmem" in
+    '' | *[!0-9]*) return 0 ;;
+  esac
+  [ "$wmem" -ge "$WMEM_MIN" ] ||
+    echo "arca-firewall-vpp-ifaces: warning: net.core.wmem_default is $wmem, below $WMEM_MIN (/usr/lib/sysctl.d/80-arca-firewall.conf); forwarded TCP can stall on host interfaces" >&2
 }
 
 # env_value <file> <name>: print the last value assigned to <name>. The file is
@@ -288,11 +305,14 @@ while IFS= read -r raw || [ -n "$raw" ]; do
       broken="$broken $vpp_if $target"
       continue
     fi
-    set -- name "$linux_if"
+    check_send_buffer
+    # Match dataplane.HostInterfaceArgs. Without the Linux qdisc a busy NIC
+    # makes sendto() fail and VPP leaves the rest of the TX ring unsent.
+    set -- name "$linux_if" qdisc-bypass-disable
     if [ -n "$rx_queues" ]; then
       set -- "$@" num-rx-queues "$rx_queues"
     fi
-    # Match dataplane.HostInterfaceArgs: only "default" delegates to VPP.
+    # Only "default" leaves the AF_PACKET version to VPP.
     if [ "${ARCA_VPP_AF_PACKET:-}" != default ]; then
       set -- v2 "$@"
     fi

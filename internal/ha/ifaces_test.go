@@ -52,7 +52,7 @@ func TestVPPInterfaceControllerPromoteDemote(t *testing.T) {
 	}
 	joined := strings.Join(calls, "\n")
 	for _, want := range []string{
-		"vppctl create host-interface v2 name ens19",
+		"vppctl create host-interface v2 name ens19 qdisc-bypass-disable",
 		"vppctl set interface state host-ens19 up",
 		"vppctl set interface ip address host-ens19 10.0.0.1/24",
 	} {

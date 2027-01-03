@@ -123,6 +123,7 @@ reset() {
   echo "local0 down" >"$FAKE_VPP/ifaces"
   : >"$FAKE_VPP/calls" >"$FAKE_VPP/reject" >"$FAKE_VPP/addrs" >"$FAKE_VPP/members"
   : >"$FAKE_VPP/ha.env"
+  echo 16777216 >"$FAKE_VPP/wmem"
   export FAKE_VPP
 }
 
@@ -133,7 +134,7 @@ apply() {
   : >"$FAKE_VPP/calls"
   set +e
   env PATH="$TMP/bin:$PATH" ARCA_FW_IFACES_CONF="$FAKE_VPP/conf" ARCA_FW_HA_ENV="$FAKE_VPP/ha.env" \
-    ARCA_FW_VPP_WAIT_SECONDS=1 "$@" "$shell" "$SCRIPT" </dev/null >"$FAKE_VPP/stdout" 2>"$FAKE_VPP/stderr"
+    ARCA_FW_WMEM_DEFAULT="$FAKE_VPP/wmem" ARCA_FW_VPP_WAIT_SECONDS=1 "$@" "$shell" "$SCRIPT" </dev/null >"$FAKE_VPP/stdout" 2>"$FAKE_VPP/stderr"
   rc=$?
   set -e
 }
@@ -171,7 +172,7 @@ CONF
   status 0
   quiet
   called "ip link set ens19 up"
-  called "create host-interface v2 name ens19 num-rx-queues 2"
+  called "create host-interface v2 name ens19 qdisc-bypass-disable num-rx-queues 2"
   called "set interface name host-ens19 lan0"
   called "set interface mac address lan0 02:00:00:00:00:19"
   called "set interface ip address lan0 192.0.2.1/24"
@@ -204,7 +205,27 @@ CONF
   echo "ens19 host-ens19" >"$FAKE_VPP/conf"
   apply "$shell" ARCA_VPP_AF_PACKET=default
   status 0
-  called "create host-interface name ens19"
+  called "create host-interface name ens19 qdisc-bypass-disable"
+
+  name="send buffer below the packaged value"
+  reset
+  echo 212992 >"$FAKE_VPP/wmem"
+  printf '%s\n' "ens19 host-ens19 192.0.2.1/24" "ens20 host-ens20" >"$FAKE_VPP/conf"
+  apply "$shell"
+  status 0
+  says "warning: net.core.wmem_default is 212992, below 16777216"
+  checks=$((checks + 1))
+  [ "$(wc -l <"$FAKE_VPP/stderr")" -eq 1 ] || bad "warning was not printed exactly once"
+  iface "host-ens19 up"
+  apply "$shell"
+  status 0
+  quiet
+  reset
+  rm "$FAKE_VPP/wmem"
+  echo "ens19 host-ens19 192.0.2.1/24" >"$FAKE_VPP/conf"
+  apply "$shell"
+  status 0
+  quiet
 
   name="rejected command"
   reset
@@ -219,7 +240,7 @@ CONF
   echo "host-ens21 4095|create sub-interfaces: vlan id out of range" >>"$FAKE_VPP/reject"
   apply "$shell"
   status 1
-  says "vppctl create host-interface v2 name ens19: host-ens19 was not created: create host-interface: Invalid interface name"
+  says "vppctl create host-interface v2 name ens19 qdisc-bypass-disable: host-ens19 was not created: create host-interface: Invalid interface name"
   says "vppctl set interface ip address host-ens20 198.51.100.300/24: unknown input"
   says 'ip link set missing0 up: Cannot find device "missing0"'
   says "vppctl create sub-interfaces host-ens21 4095: host-ens21.4095 was not created: create sub-interfaces: vlan id out of range"

@@ -146,6 +146,30 @@ To let VPP choose its own default instead, put `ARCA_VPP_AF_PACKET=default` in
 `/etc/arca-firewall/vpp.env` (create the file if it does not exist) and restart
 VPP. The measurements above used v2.
 
+**Transmit path.** VPP hands frames to a host interface through a TX ring and
+one `sendto()` call. When that call stops part-way, VPP sends the rest of the
+ring only with the next packet for that interface; forwarded TCP then stalls
+for seconds, and `vppctl show errors` counts `tx sendto temporary failure` on
+the `-tx` node of the interface. The package removes the two causes that were
+seen in the lab:
+
+- It installs `/usr/lib/sysctl.d/80-arca-firewall.conf`, which sets
+  `net.core.wmem_default` to 16777216 (16 MiB). VPP does not set the send
+  buffer of a host interface, so each interface takes this default when it is
+  created; the kernel default of 212992 bytes holds about 90 frames of 1500
+  bytes. 16 MiB holds a full ring of 1024 frames at an MTU of 9000.
+- It creates host interfaces with `qdisc-bypass-disable`, so that frames pass
+  through the Linux queueing discipline of the NIC. With the bypass, a busy NIC
+  refuses the frame and ends the `sendto()` call.
+
+The sysctl value is the default for every socket on the host except TCP, and it
+applies to host interfaces created after it is set. To use another value, copy
+the file to `/etc/sysctl.d/80-arca-firewall.conf`, change it, run
+`sysctl --system` and restart VPP. `arca-firewall-vpp-ifaces.service` logs a
+warning when it creates a host interface while the value is below 16 MiB. The
+queueing discipline of the NIC (`tc qdisc show dev <linux-if>`) now applies to
+forwarded traffic.
+
 **Session limit.** `set security flow session-limit <n>` sets the number of
 sessions the plugin allows; the default is 100000. The session table is
 allocated when the plugin starts for 100000 sessions plus a small reserve per

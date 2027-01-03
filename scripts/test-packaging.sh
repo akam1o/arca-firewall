@@ -26,7 +26,12 @@ cat >"$TMP/bin/chown" <<'FAKE'
 #!/bin/sh
 echo "chown $*" >>"$FAKE_HOST/calls"
 FAKE
-chmod 755 "$TMP/bin/ip" "$TMP/bin/systemctl" "$TMP/bin/chown"
+cat >"$TMP/bin/sysctl" <<'FAKE'
+#!/bin/sh
+echo "sysctl $*" >>"$FAKE_HOST/calls"
+[ ! -e "$FAKE_HOST/readonly-proc" ]
+FAKE
+chmod 755 "$TMP/bin/ip" "$TMP/bin/systemctl" "$TMP/bin/chown" "$TMP/bin/sysctl"
 
 shells=(sh)
 if command -v dash >/dev/null 2>&1; then
@@ -90,6 +95,7 @@ for shell in "${shells[@]}"; do
   says "it permits SSH to this host on: bond0.100 ens3 ens5"
   called "chown root:root $FAKE_HOST/etc/arca-firewall $conf"
   called "systemctl daemon-reload"
+  called "sysctl -q -p $FAKE_HOST/usr/lib/sysctl.d/80-arca-firewall.conf"
   not_called "systemctl enable"
   not_called "systemctl start"
   not_called "systemctl restart"
@@ -105,6 +111,14 @@ for shell in "${shells[@]}"; do
   says "before you start arca-firewalld"
   not_called "systemctl start"
   not_called "systemctl enable"
+
+  name="install where sysctl cannot be applied"
+  reset
+  touch "$FAKE_HOST/readonly-proc"
+  maint postinst configure ""
+  status 0
+  called "sysctl -q -p $FAKE_HOST/usr/lib/sysctl.d/80-arca-firewall.conf"
+  called "systemctl daemon-reload"
 
   name="upgrade keeps the configuration"
   reset
@@ -130,6 +144,7 @@ for shell in "${shells[@]}"; do
   checks=$((checks + 1))
   [ ! -e "$conf" ] || bad "configuration was created"
   not_called "chown"
+  not_called "sysctl"
 
   name="remove stops every service"
   reset

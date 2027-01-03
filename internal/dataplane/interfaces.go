@@ -17,7 +17,9 @@ func HostInterfaceArgs(linux string) []string {
 	if os.Getenv("ARCA_VPP_AF_PACKET") != "default" {
 		args = append(args, "v2")
 	}
-	return append(args, "name", linux)
+	// Without the Linux qdisc a busy NIC makes sendto() fail, and VPP sends
+	// the rest of the TX ring only with the next packet for the interface.
+	return append(args, "name", linux, "qdisc-bypass-disable")
 }
 
 type interfacePlan struct {

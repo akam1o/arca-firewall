@@ -31,7 +31,9 @@ that already exists in VPP, so an interface from `vpp-ifaces.conf` can carry
 units, addresses and an MTU from the CLI. Do not configure the same address in
 both places.
 
-New host interfaces use AF_PACKET v2. To let VPP choose its own default, put
+New host interfaces use AF_PACKET v2 and send through the Linux queueing
+discipline of the NIC (`qdisc-bypass-disable`). To let VPP choose its own
+AF_PACKET version, put
 `ARCA_VPP_AF_PACKET=default` in `/etc/arca-firewall/vpp.env` and restart VPP.
 The setting applies to the helper service, to the daemon and to HA promotion;
 use the same value on both nodes of an HA pair. A commit does not recreate an
@@ -194,7 +196,7 @@ At each commit and at startup the daemon reconciles the interfaces before it
 loads the policy into the plugin:
 
 1. It creates the missing host interfaces (`create host-interface v2 name
-   <linux-if>`), bonds (`create bond mode lacp|xor id <id>`) and tunnels, and
+   <linux-if> qdisc-bypass-disable`), bonds (`create bond mode lacp|xor id <id>`) and tunnels, and
    renames each to its configured name.
 2. It adds the bond members, sets the MTU, adds the addresses and sets each
    interface up.

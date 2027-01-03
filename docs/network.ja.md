@@ -31,8 +31,9 @@ VPP のインターフェースは、次の 2 か所から作成できます。
 インターフェースに、CLI からユニット、アドレス、MTU を設定できます。同じ
 アドレスを両方に設定しないでください。
 
-新しく作成するホストインターフェースは AF_PACKET v2 を使います。VPP の既定値に
-任せるには、`/etc/arca-firewall/vpp.env` に `ARCA_VPP_AF_PACKET=default` を
+新しく作成するホストインターフェースは AF_PACKET v2 を使い、NIC の Linux
+キューイング規則（qdisc）を通して送信します（`qdisc-bypass-disable`）。AF_PACKET の
+バージョンを VPP の既定値に任せるには、`/etc/arca-firewall/vpp.env` に `ARCA_VPP_AF_PACKET=default` を
 記述して VPP を再起動します。この設定は、ヘルパーサービス、デーモン、HA の昇格
 処理に適用されます。HA 構成では両ノードに同じ値を設定してください。commit では
 既存のホストインターフェースを作り直しません。この既定値の根拠となる測定結果は
@@ -194,7 +195,7 @@ commit のたびに、また起動時に、デーモンはポリシーをプラ�
 インターフェースを次の順で反映します。
 
 1. 不足しているホストインターフェース（`create host-interface v2 name
-   <linux-if>`）、ボンド（`create bond mode lacp|xor id <id>`）、トンネルを作成し、
+   <linux-if> qdisc-bypass-disable`）、ボンド（`create bond mode lacp|xor id <id>`）、トンネルを作成し、
    それぞれを設定名に改名します。
 2. ボンドのメンバーを追加し、MTU を設定し、アドレスを追加して、各インターフェースを
    up にします。

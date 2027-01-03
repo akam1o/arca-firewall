@@ -45,6 +45,7 @@ mkdir -p "$STAGE/DEBIAN" \
   "$STAGE/usr/lib/arca-firewall" \
   "$STAGE/usr/lib/x86_64-linux-gnu/vpp_plugins" \
   "$STAGE/usr/lib/systemd/system" \
+  "$STAGE/usr/lib/sysctl.d" \
   "$STAGE/usr/share/arca-firewall" \
   "$STAGE/usr/share/doc/arca-firewall" \
   "$STAGE/etc/arca-firewall"
@@ -59,6 +60,7 @@ install -m755 "$ROOT/packaging/scripts/arca-firewall-vpp-ifaces.sh" "$STAGE/usr/
 install -m644 "$ROOT/packaging/systemd/arca-firewalld.service" "$STAGE/usr/lib/systemd/system/arca-firewalld.service"
 install -m644 "$ROOT/packaging/systemd/arca-firewall-vpp-ifaces.service" "$STAGE/usr/lib/systemd/system/arca-firewall-vpp-ifaces.service"
 install -m644 "$ROOT/packaging/systemd/arcafw-witness.service" "$STAGE/usr/lib/systemd/system/arcafw-witness.service"
+install -m644 "$ROOT/packaging/sysctl/80-arca-firewall.conf" "$STAGE/usr/lib/sysctl.d/80-arca-firewall.conf"
 install -m644 "$ROOT/packaging/debian/ha.env.example" "$DOC/ha.env.example"
 install -m644 "$ROOT/packaging/debian/witness.env.example" "$DOC/witness.env.example"
 install -m644 "$ROOT/packaging/debian/netconf.env.example" "$DOC/netconf.env.example"

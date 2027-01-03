@@ -322,6 +322,13 @@ Files and packaging:
   and `passive`. An invalid line means that nothing is applied. The daemon
   still starts after a failure, so check
   `systemctl is-active arca-firewall-vpp-ifaces` after the upgrade.
+- The package sets `net.core.wmem_default` to 16777216 through
+  `/usr/lib/sysctl.d/80-arca-firewall.conf`. This is the default send buffer
+  of every socket on the host except TCP. New host interfaces are also created
+  with `qdisc-bypass-disable`, so the queueing discipline of the NIC applies
+  to forwarded traffic. Both take effect when VPP creates the interfaces, that
+  is with the VPP restart of the upgrade. See
+  [performance](performance.md#tuning).
 - The Ansible module `arca_firewall_info` refuses `include_secrets: true`
   unless the task also sets `no_log: true`.
 

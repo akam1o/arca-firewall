@@ -145,6 +145,7 @@ Debian 13 では `debian13` のファイルを使います。パッケージは�
 | `/usr/bin/arca-firewalld`、`/usr/bin/arcafwctl`、`/usr/bin/arcafw-witness` | デーモン、CLI、HA 用の Witness |
 | `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so` | VPP プラグイン |
 | `/etc/arca-firewall/vpp-ifaces.conf` | 通信用インターフェースの対応付け（更新しても保持されます） |
+| `/usr/lib/sysctl.d/80-arca-firewall.conf` | `net.core.wmem_default = 16777216`。VPP のホストインターフェースの送信バッファです。[性能](performance.ja.md#チューニング)を参照してください |
 | `/usr/share/arca-firewall/config.json` | 最初の設定のひな形 |
 | `/usr/share/doc/arca-firewall/` | 環境ファイルと設定のサンプル、第三者ソフトウェアのライセンス表示、変更履歴 |
 | `arca-firewalld.service`、`arca-firewall-vpp-ifaces.service`、`arcafw-witness.service` | systemd ユニット |

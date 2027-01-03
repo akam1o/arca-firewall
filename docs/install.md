@@ -181,6 +181,7 @@ On Debian 13 use the `debian13` file. The package installs:
 | `/usr/bin/arca-firewalld`, `/usr/bin/arcafwctl`, `/usr/bin/arcafw-witness` | Daemon, CLI, HA witness |
 | `/usr/lib/x86_64-linux-gnu/vpp_plugins/arca_fw_plugin.so` | VPP plugin |
 | `/etc/arca-firewall/vpp-ifaces.conf` | Data interface mapping (kept on upgrade) |
+| `/usr/lib/sysctl.d/80-arca-firewall.conf` | `net.core.wmem_default = 16777216`, the send buffer that VPP host interfaces take; see [performance](performance.md#tuning) |
 | `/usr/share/arca-firewall/config.json` | Template of the first configuration |
 | `/usr/share/doc/arca-firewall/` | Example environment files and configuration, third-party notices, changelog |
 | `arca-firewalld.service`, `arca-firewall-vpp-ifaces.service`, `arcafw-witness.service` | systemd units |

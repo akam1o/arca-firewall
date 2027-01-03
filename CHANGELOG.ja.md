@@ -79,6 +79,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 - `set security policies ... policy <name> match ... then ...` を 1 行で入力できるようにしました。また、エラーになったポリシーの `set` が、`match` の部分だけを持つポリシーを候補設定に残さないようにしました。
 - `set security zones security-zone <name> interfaces|screen|protection|host-inbound-traffic ...` で、SRX と同じくゾーンを作成するようにしました。従来は、ゾーンを単独の行で設定するまで `commit` が拒否していました。
 - ネクストホップが `interfaces` で設定したどのサブネットにも含まれない静的経路を、`ip route add <prefix> via <next-hop>` として VPP に登録するようにしました。従来は登録されず、エラーも報告されませんでした。インターフェースのアドレスを `vpp-ifaces.conf` だけに書いているファイアウォールは、すべて該当していました。
+- ホストインターフェースで、転送中の TCP が数秒間停滞しないようにしました。TX リングを送り出す `sendto()` が途中で止まると、VPP は残りを、そのインターフェース宛ての次のパケットが来るまで送信していませんでした（`vppctl show errors` の `tx sendto temporary failure`）。原因を 2 つ取り除いています。VPP の AF_PACKET ソケットがカーネルの既定の送信バッファ（212992 バイト）を使っていたため、パッケージは `/usr/lib/sysctl.d/80-arca-firewall.conf` で `net.core.wmem_default` を 16 MiB に設定します。また、Linux のキューイング規則（qdisc）を迂回したフレームが混雑した NIC に拒否されていたため、新しく作るホストインターフェースには `qdisc-bypass-disable` を付けます。sysctl の値は TCP を除くホスト上のすべてのソケットの既定値になり、転送する通信には NIC の qdisc が適用されるようになります。`arca-firewall-vpp-ifaces` は、この値未満の状態でホストインターフェースを作成すると警告を出します。更新後に VPP を再起動してください。
 - VPP プラグイン: ポリシーベースルーティングは、テーブルの FIB インデックスで転送先を選び、テーブルが存在しない場合はパケットを破棄するようにしました。
 - VPP プラグイン: QoS のトークンバケットごとに、マイクロ秒単位の時計で補充するようにしました。
 - VPP プラグイン: prerouting は解析できない IPv6 パケットを破棄し、postrouting は受信インターフェースのインデックスが 1024 以上のパケットを破棄するようにしました。
