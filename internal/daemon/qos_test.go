@@ -175,6 +175,11 @@ func writeTrafficConfig(t *testing.T, e *Engine, dir string) {
 				cmds = append(cmds, nat, policy+" match protocol "+proto+" destination-port "+port+" destination-address 192.0.2.2", policy+" then permit")
 			}
 		}
+		// Two ports, which TestVPPNATRulesLive uses up.
+		cmds = append(cmds,
+			"set security nat snat snat-full from-zone trust to-zone untrust protocol udp destination-port 41007 destination-address 192.0.2.2 translate source 192.0.1.9 port-range 43200-43201",
+			"set security policies from-zone trust to-zone untrust policy snat-full match protocol udp destination-port 41007 destination-address 192.0.2.2",
+			"set security policies from-zone trust to-zone untrust policy snat-full then permit")
 	}
 	if os.Getenv("VPP_TEST_IPS_SENSOR") == "1" {
 		cmds = append(cmds, "set suricata enabled true", "set suricata mode ips",

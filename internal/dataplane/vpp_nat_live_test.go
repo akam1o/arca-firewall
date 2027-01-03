@@ -103,4 +103,66 @@ func TestVPPNATRulesLive(t *testing.T) {
 			t.Logf("%s: peer=%s target=%s:%s -> %s:%s policy=1 NAT=1 extra drops=0", name, tc.peer, tc.public, tc.port, dst, tc.listen)
 		}
 	}
+
+	// Three flows for the two ports of snat-full: the third datagram is not
+	// delivered and counts as a NAT failure. A closed session gives its port
+	// back to the next flow.
+	initial := counters()
+	flow := func(sport, want string) {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), "python3", os.Getenv("ARCA_TEST_UDP_HELPER"),
+			src, dst, "41007", "snat-full", "192.0.1.9", "0", dst, "41007", sport).CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != want {
+			t.Fatalf("snat-full from port %s: %s %v, want %s", sport, out, err, want)
+		}
+	}
+	ports := func(want int) map[string]string {
+		t.Helper()
+		rows, err := dp.transitSessions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		used := map[string]string{}
+		for _, s := range rows {
+			if s.DstPort == "41007" && s.TransSrc == "192.0.1.9" && (s.TransSrcPort == "43200" || s.TransSrcPort == "43201") {
+				used[s.TransSrcPort] = s.SrcPort
+			}
+		}
+		if len(used) != want || len(rows) != 2+want {
+			t.Fatalf("snat-full sessions: %+v, want %d translated ports", rows, want)
+		}
+		return used
+	}
+	flow("42300", "1")
+	flow("42301", "1")
+	ports(2)
+	flow("42302", "0")
+	full, err := dp.binary.Stats(t.Context())
+	if err != nil || full.NATFailures != before.NATFailures+1 || full.Drops != before.Drops+1 || full.Sessions != before.Sessions+2 {
+		t.Fatalf("snat-full exhausted: %+v -> %+v: %v", before, full, err)
+	}
+	if err := dp.SyncSessions("DEL udp " + src + " 42300 " + dst + " 41007 0\n"); err != nil {
+		t.Fatal(err)
+	}
+	flow("42303", "1")
+	used := ports(2)
+	reused := ""
+	for port, sport := range used {
+		if sport == "42303" {
+			reused = port
+		}
+	}
+	for _, sport := range []string{"42301", "42303"} {
+		if err := dp.SyncSessions("DEL udp " + src + " " + sport + " " + dst + " 41007 0\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hits := counters()
+	after, err := dp.binary.Stats(t.Context())
+	if err != nil || reused == "" || after.NATFailures != before.NATFailures+1 || after.Drops != before.Drops+1 || after.Sessions != before.Sessions ||
+		hits[NATCommentPrefix+"snat-full"] != initial[NATCommentPrefix+"snat-full"]+4 {
+		t.Fatalf("snat-full: reused=%q stats %+v -> %+v hits %v -> %v: %v", reused, before, after, initial, hits, err)
+	}
+	t.Logf("snat-full: ports=43200-43201 sent=4 received=3 drops=%d NAT failures=%d reused port=%s",
+		after.Drops-before.Drops, after.NATFailures-before.NATFailures, reused)
 }
