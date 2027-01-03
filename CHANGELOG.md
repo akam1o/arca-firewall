@@ -4,7 +4,7 @@ English | [日本語](CHANGELOG.ja.md)
 
 All notable changes to arca-firewall are recorded in this file. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). The project intends to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0; 0.x releases made incompatible changes without notice. Release dates are omitted because the 0.x tags carry no meaningful dates. An entry describes what a release added or changed, not the current support status of a feature; for that, see [docs/feature-matrix.md](docs/feature-matrix.md).
 
-## [Unreleased]
+## [1.0.0]
 
 ### Changed
 
@@ -48,7 +48,7 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 - The package ships `THIRD-PARTY-NOTICES`, `changelog.Debian.gz` and, when the source tree has a `LICENSE` file, `copyright`; a tag build fails without `LICENSE`. `/etc/arca-firewall` has mode 0750.
 - `arca-firewall-vpp-ifaces` creates each interface and bond under its configured name and reads `ha.env` without executing it.
 - The `release` validation profile has 36 required checks (`development` 11, `ci` 15), with ten lab entries per Debian release including the new `writes` and `ipsec` entries.
-- The release gate reads its thresholds from `scripts/release-gate.json`: TCP throughput of at least 1,450 Mbps with 0, 1 and 2 workers, at most 100 ms from the last write of the throughput stream until the receiver confirms it (a stream that stalls until a retransmission fails), at least 8,000 connections per second, connect p99 of at most 25 ms, daemon restart within 2,500 ms, VPP restart within 3,000 ms, HA failover within 7,000 ms, and 0.48.0 as the upgrade origin. They are regression bounds for the 4-vCPU lab VM, not performance claims for other hardware.
+- The release gate reads its thresholds from `scripts/release-gate.json`: TCP throughput of at least 1,450 Mbps with 0, 1 and 2 workers, at most 100 ms from the last write of the throughput stream until the receiver confirms it (a stream that stalls until a retransmission fails), at least 8,000 connections per second, connect p99 of at most 25 ms, daemon restart within 2,500 ms, VPP restart within 3,000 ms, HA failover within 7,000 ms, and 0.50.0 as the upgrade origin: `scripts/freeze-lab.py` upgrades from the published package of that release and refuses a package with another version. They are regression bounds for the 4-vCPU lab VM, not performance claims for other hardware.
 - The Go test checks are judged per test by `scripts/go-test-report.py`; a skipped test passes only when `scripts/expected-skips.json` lists it.
 - CI installs VPP with `scripts/ci-install-vpp.sh`, which verifies the packages against `scripts/vpp-packages.sha256`, builds the plugin with `scripts/build-plugin.sh`, pins actions and container images to digests, and installs net-snmp for the SNMPv3 interoperability test.
 - The Terraform provider and the Ansible collection take their version from `VERSION`.
@@ -644,7 +644,7 @@ Versions 0.49.1 (documentation only) and 0.49.2 (a development stage) were not t
   - Added `show security policies`, `show security flow session` and `show system status`.
   - Added `set flow timeout …` and a session limit.
 
-[Unreleased]: https://github.com/akam1o/arca-firewall/compare/v0.50.0...HEAD
+[1.0.0]: https://github.com/akam1o/arca-firewall/releases/tag/v1.0.0
 [0.50.0]: https://github.com/akam1o/arca-firewall/releases/tag/v0.50.0
 [0.49.8]: https://github.com/akam1o/arca-firewall/releases/tag/v0.49.8
 [0.49.7]: https://github.com/akam1o/arca-firewall/releases/tag/v0.49.7

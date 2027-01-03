@@ -220,11 +220,12 @@ That combination is not supported.
 
 ### Upgrading from 0.50.0 or earlier
 
-Releases after 0.50.0 change defaults and refuse settings that 0.50.0
+Release 1.0.0 changes defaults and refuses settings that 0.50.0
 accepted. Work through this list before you install the package. A stored
 configuration still loads in every case below; the items say where a service
-stays down, a login fails or the next `commit` is refused until you act. This
-upgrade has not been run in the lab for the current tree (`NOT_RUN`).
+stays down, a login fails or the next `commit` is refused until you act. The
+release gate upgrades from the published 0.50.0 package with a small lab
+configuration; the items below were not exercised in the lab (`NOT_RUN`).
 
 Management interfaces:
 
@@ -447,7 +448,9 @@ The release gate runs the following sequence on Debian 12 and Debian 13
 virtual machines for every release, using
 `scripts/operational-baseline.sh` from the source repository. The numbers are
 from the gate run on commit `5978775`, which used the packages that CI built.
-They are single runs on virtual machines and are not guarantees.
+They are single runs on virtual machines and are not guarantees. In that run
+the earlier release was 0.48.0. The gate of release 1.0.0 uses 0.50.0, and its
+numbers are in the `lab-evidence.json` attached to the release.
 
 | Step | Debian 12 | Debian 13 |
 | --- | --- | --- |

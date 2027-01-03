@@ -86,7 +86,7 @@ def at_most(label, value, ceiling):
     require(math.isfinite(value) and 0 < value <= ceiling, f"{label}={value:g} exceeds the allowed {ceiling:g}")
 
 
-def measure(name, text, gate, package):
+def measure(name, text, gate, osid, version):
     require(isinstance(text, str) and not re.search(r"\b(?:SKIP|FAIL|NOT_RUN|NOT RUN)\b", text),
             "invalid or incomplete live test")
     if name in ("routed", "bridged"):
@@ -111,10 +111,10 @@ def measure(name, text, gate, package):
             one(text, rf"--- PASS: {test} .*")
         one(text, r".*snat-full: ports=43200-43201 sent=4 received=3 drops=1 NAT failures=1 reused port=4320[01]")
     elif name == "freeze":
-        previous, candidate = re.escape(gate["upgrade_from"]), re.escape(package)
+        previous, candidate = (re.escape(f"{v}-1.debian{osid}") for v in (gate["upgrade_from"], version))
         for action, transition in (("upgrade", f"{previous}->{candidate}"), ("downgrade", f"{candidate}->{previous}")):
             one(text, rf".*{action}: version={transition} config_preserved=true {SERVICES}")
-        one(text, rf"RESTORE v{previous} config=identical policy=loaded")
+        one(text, rf"RESTORE v{re.escape(gate['upgrade_from'])} config=identical policy=loaded")
         one(text, r".*load: cli_pairs_ok=[1-9]\d* cli_pairs_failed=0")
         for service in ("daemon", "vpp"):
             at_most(f"{service}_restart_ms", one(text, rf".*recovery: {service}_restart_ms=([1-9]\d*) {SERVICES}"),
@@ -186,10 +186,9 @@ def summarize(name, raw, sha, version, osid, digest, gate):
     require(datetime.strptime(started, "%Y-%m-%dT%H:%M:%SZ") <= datetime.strptime(finished, "%Y-%m-%dT%H:%M:%SZ"),
             "lab test ended before it started")
     one(text, "LAB PASS " + re.escape(name))
-    package = f"{version}-1.debian{osid}"
-    measure(name, text, gate, package)
+    measure(name, text, gate, osid, version)
     selected = "\n".join(line for line in text.splitlines() if any(k in line for k in KEEP))
-    measure(name, selected, gate, package)
+    measure(name, selected, gate, osid, version)
     return dict(status="PASS", host=host, started=started, finished=finished,
                 log_sha256=hashlib.sha256(raw).hexdigest(), measurements=selected)
 

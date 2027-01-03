@@ -43,7 +43,8 @@ built for that commit
 ([state of the evidence](feature-matrix.md#state-of-the-evidence)). The commit
 follows 0.50.0, still carries that version number and contains the
 transmit-path change described under [Tuning](#tuning). Each value is a single
-run.
+run. The measurements of release 1.0.0 itself are in the `lab-evidence.json`
+attached to the release.
 
 ### TCP through the installed package
 
@@ -235,7 +236,8 @@ Run these only on disposable lab VMs.
   package on the firewall VM, rewrites the `cpu` line of
   `/etc/vpp/startup.conf`, restores a saved configuration, restarts the
   services several times and stops them at the end. It refuses to run unless
-  the firewall VM has 4 vCPUs, has 0.48.0 installed and contains the marker
+  the firewall VM has 4 vCPUs, has the published package of the `upgrade_from`
+  release installed and contains the marker
   file `/var/tmp/allow-freeze`. It needs SSH access to the three VMs, both
   packages and `operational-baseline.sh` in `/var/tmp` on the firewall VM, and
   a prepared `freeze` network namespace with the `scripts/tcp-baseline.go`

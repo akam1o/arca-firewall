@@ -106,7 +106,7 @@ reviewed change like any other; the gate reads the file from the tagged commit.
 
 | Field | Meaning |
 |---|---|
-| `upgrade_from` | The earlier release that the rehearsal upgrades from and downgrades to. Must be lower than `VERSION` |
+| `upgrade_from` | The earlier release whose published packages the rehearsal upgrades from and downgrades to. Must be lower than `VERSION` |
 | `tcp.min_mbps` | Minimum TCP throughput in Mbps for 0, 1 and 2 VPP workers |
 | `tcp.max_drain_ms` | Maximum time from the last write of the throughput stream until the receiver confirms it. A stream whose last segments wait for a retransmission exceeds it |
 | `tcp.min_cps` | Minimum new TCP connections per second |
@@ -177,8 +177,8 @@ services. Run it only on a disposable VM (4 vCPU, 4 GiB, `cpu { main-core 1 }`,
 two RX queues per data port, GRO off on the data ports, SSH on a separate
 management interface).
 
-1. Install the `upgrade_from` release on the DUT with a `trust` to `untrust` TCP/5201 permit policy named `bench`. If that release has no published package, build one from its tag; its package version must be exactly the `upgrade_from` value. Building the 0.48.0 plugin against VPP 26.10 needs the declaration that `vnet/l2/l2_in_out_feat_arc.h` no longer provides, taken from the current plugin.
-2. In `/var/tmp` on the DUT save `arcafwctl backup previous.backup` and `arcafwctl show configuration >previous.conf`, and place `previous.deb`, the matching `candidate.deb` and `scripts/operational-baseline.sh`. Create `/var/tmp/allow-freeze`; the script refuses to run without it.
+1. Install the published package of the `upgrade_from` release for the Debian release of the DUT, and configure a `trust` to `untrust` TCP/5201 permit policy named `bench`. The package version is `<upgrade_from>-1.debian<release>`; the script refuses a package with another version, such as one rebuilt from the tag.
+2. In `/var/tmp` on the DUT save `arcafwctl backup previous.backup` and `arcafwctl show configuration >previous.conf`, and place the installed package as `previous.deb`, the candidate for the same Debian release as `candidate.deb`, and `scripts/operational-baseline.sh`. Create `/var/tmp/allow-freeze`; the script refuses to run without it.
 3. Build `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tcp-baseline scripts/tcp-baseline.go` and place it in `/var/tmp` on two separate 1-vCPU endpoints. On each, create the namespace `freeze` with the test interface `fw0` and route between the subnets through the DUT. A macvlan interface in bridge mode on the data port of the endpoint can serve as `fw0`. On the server run `ip netns exec freeze /var/tmp/tcp-baseline listen 198.18.51.2:5201`.
 4. From the checkout run `python3 scripts/freeze-lab.py DUT CLIENT SERVER "$SHA" >build/lab/12/freeze.log` with SSH destinations, then the same for 13. Restore the snapshots afterwards.
 

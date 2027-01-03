@@ -184,26 +184,27 @@ or Experimental. For Experimental features:
 
 ## Releases before 1.0
 
-For 0.x, including the current 0.50.0:
+For 0.x:
 
 - Minor releases (0.49 → 0.50) may change anything. The changelog lists the
   changes that affect an existing configuration.
 - All 0.x releases use `schema_version` 1, and added fields have defaults.
   Configurations and backups written by earlier 0.x releases load into later
   ones.
-- The upgrade from 0.48.0 to 0.50.0 and the downgrade back to 0.48.0 are
-  exercised by the release gate on Debian 12 and Debian 13. Other paths are
-  not tested.
+- The release gate of 0.50.0 exercised the upgrade from 0.48.0 and the
+  downgrade back to it on Debian 12 and Debian 13. The gate of 1.0.0 does the
+  same from 0.50.0. Other paths are not tested.
 - No release has deprecation warnings yet.
 
-### Changes after 0.50.0
+### Changes in 1.0.0
 
-The changes below are in the source tree and not in a release yet. They break
-compatibility with 0.50.0, as the first rule above allows. Configurations and
+Release 1.0.0 breaks compatibility with 0.50.0 in the points below, as the
+first rule above allows. Configurations and
 backups written by 0.50.0 still load. What to do for each item is in
 [operations](operations.md#upgrading-from-0500-or-earlier), and the complete
-list is in the [changelog](../CHANGELOG.md). The upgrade from 0.50.0 has not
-been run in the lab for this tree (`NOT_RUN`).
+list is in the [changelog](../CHANGELOG.md). The release gate upgrades from
+the published 0.50.0 package with a small lab configuration; the items below
+were not exercised in the lab (`NOT_RUN`).
 
 Defaults that changed:
 

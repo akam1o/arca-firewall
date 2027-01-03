@@ -23,13 +23,13 @@ def fixture(name, osid="12"):
     if name == "freeze":
         services = "services=vpp=active arca-firewall-vpp-ifaces=active arca-firewalld=active"
         return "\n".join([
-            f"upgrade: version=1.1.0->1.2.3-1.debian{osid} config_preserved=true {services}",
+            f"upgrade: version=1.1.0-1.debian{osid}->1.2.3-1.debian{osid} config_preserved=true {services}",
             "RESTORE v1.1.0 config=identical policy=loaded",
             "load: cli_pairs_ok=100 cli_pairs_failed=0",
             f"recovery: daemon_restart_ms=500 {services}",
             f"recovery: vpp_restart_ms=1000 {services}",
             *(f"TCP workers={w} bytes=100 Mbps={100 + 50 * w} drain_ms=50 connections=20 cps=2000 p99_ms=10 verified=200 active=201" for w in range(3)),
-            f"downgrade: version=1.2.3-1.debian{osid}->1.1.0 config_preserved=true {services}",
+            f"downgrade: version=1.2.3-1.debian{osid}->1.1.0-1.debian{osid} config_preserved=true {services}",
         ])
     if name in ("routed", "bridged"):
         lines = ["--- PASS: TestVPPAPITraffic (1s)", "--- PASS: TestVPPSocketLive (1s)",
@@ -184,8 +184,11 @@ class Profiles(unittest.TestCase):
             self.assertFalse(self.passed(gate=dict(GATE, upgrade_from=origin)), origin)
         self.lab["13"]["upgrade_from"] = "1.0.0"
         self.assertFalse(self.passed())
-        for line in ("version=1.1.0->", "->1.1.0 config", "RESTORE v1.1.0"):
+        for line in ("version=1.1.0-", "->1.1.0-", "RESTORE v1.1.0"):
             self.rejected(line, line.replace("1.1.0", "1.0.0"))
+        # Only the published package of the origin counts, not a rebuild with a bare version.
+        self.rejected("version=1.1.0-1.debian12->", "version=1.1.0->")
+        self.rejected("->1.1.0-1.debian13 config", "->1.1.0 config")
 
     def test_inventory(self):
         self.assertIn("trex-128000", LAB)

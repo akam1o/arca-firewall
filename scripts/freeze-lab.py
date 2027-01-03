@@ -1,7 +1,8 @@
 """Destructive release rehearsal on a disposable 4-vCPU Debian lab VM.
 
-Upgrades from the release named by upgrade_from in release-gate.json to the
-candidate in VERSION, measures recovery and TCP, then downgrades again.
+Upgrades from the published package of the release named by upgrade_from in
+release-gate.json to the candidate in VERSION, measures recovery and TCP, then
+downgrades again.
 """
 from datetime import datetime, timezone
 import json
@@ -74,13 +75,14 @@ previous = load_gate()["upgrade_from"]
 if release(previous) >= release(candidate):
     raise ValueError("upgrade_from must be an earlier release than VERSION")
 osid = dut(". /etc/os-release; echo $VERSION_ID")
-version = f"{candidate}-1.debian{osid}"
+version, origin = (f"{v}-1.debian{osid}" for v in (candidate, previous))
 dut("test -f allow-freeze; test $(nproc) = 4; "
-    "test $(dpkg-query -W -f='${Version}' arca-firewall) = " + shlex.quote(previous) + "; "
+    "test $(dpkg-query -W -f='${Version}' arca-firewall) = " + shlex.quote(origin) + "; "
     "test $(dpkg-deb -f candidate.deb Version) = " + shlex.quote(version) + "; "
-    "test $(dpkg-deb -f previous.deb Version) = " + shlex.quote(previous) + "; "
+    "test $(dpkg-deb -f previous.deb Version) = " + shlex.quote(origin) + "; "
     "systemctl start vpp arca-firewall-vpp-ifaces arca-firewalld")
 print(f"LAB {sha} {candidate} debian{osid} {dut('sha256sum candidate.deb').split()[0]}")
+print(f"PREVIOUS {origin} {dut('sha256sum previous.deb').split()[0]}")
 print("LAB HOST " + json.dumps(dict(hostname=dut("hostname"), os=dut('. /etc/os-release; echo "$PRETTY_NAME"'),
                                     kernel=dut("uname -r"), vpp=dut("dpkg-query -W -f='${Version}' vpp"))))
 stamp("START")

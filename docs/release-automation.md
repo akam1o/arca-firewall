@@ -37,7 +37,7 @@ The ten lab measurements are taken on a Debian 12 VM and a Debian 13 VM with the
 | `ipsec` | The payload of an IPsec tunnel does not cross the firewall without ESP, for IPv4 and for IPv6 tunnel endpoints. The tunnels have no SA. With the endpoint pair of a tunnel in the plugin configuration, a UDP datagram that is routed into the tunnel does not leave the firewall, a cleartext IP-in-IP packet from the address of the peer is not delivered, and both are counted as drops. Without the endpoint pair the same two packets are forwarded, which shows that the test detects a leak. No IKEv2 SA is negotiated. |
 | `ha` | Two VPP instances with a witness: session synchronisation is current on both nodes; after the HA process of the active node is stopped, a packet sent before the standby takes over is not forwarded; the standby then forwards 33 source NAT round trips, the old node forwards none of them, and the takeover completes within `ha.max_failover_ms` (7,000 ms). |
 | `alarms` | Resource alarms at the warning and critical thresholds, their clearing, an inconsistent consistency audit, and the IPS buffer and queue alarms; see [data-plane health](dataplane-health.md). |
-| `freeze` | With the installed package and the real systemd services: upgrade from the `upgrade_from` release (0.48.0) and downgrade with the configuration preserved, restore of a backup of that release, repeated CLI commands in parallel with none failing, recovery after a daemon restart and after a VPP restart within `recovery.max_daemon_restart_ms` and `recovery.max_vpp_restart_ms`, and TCP runs with 0, 1 and 2 workers that meet `tcp.min_mbps`, `tcp.max_drain_ms`, `tcp.min_cps` and `tcp.max_p99_ms`. |
+| `freeze` | With the installed package and the real systemd services: upgrade from the published package of the `upgrade_from` release (0.50.0) and downgrade with the configuration preserved, restore of a backup of that release, repeated CLI commands in parallel with none failing, recovery after a daemon restart and after a VPP restart within `recovery.max_daemon_restart_ms` and `recovery.max_vpp_restart_ms`, and TCP runs with 0, 1 and 2 workers that meet `tcp.min_mbps`, `tcp.max_drain_ms`, `tcp.min_cps` and `tcp.max_p99_ms`. |
 | `trex-128000` | 128,000 packets per second for five seconds from a separate VM, with 8,192 sessions and 20 commits during the traffic: no packet is lost and at least 95% of the offered rate is reached. |
 
 The thresholds and `upgrade_from` are declared in `scripts/release-gate.json`. They are set: the `status` field of the file reads "confirmed for 1.0 on the lab VM profile".
@@ -51,7 +51,7 @@ The thresholds and `upgrade_from` are declared in `scripts/release-gate.json`. T
 | `recovery.max_daemon_restart_ms` | 2,500 ms |
 | `recovery.max_vpp_restart_ms` | 3,000 ms |
 | `ha.max_failover_ms` | 7,000 ms |
-| `upgrade_from` | 0.48.0 |
+| `upgrade_from` | 0.50.0 |
 
 The values are regression bounds derived from measurements on the 4-vCPU lab VM; `derived_from` in the file names them. They are not performance claims for other hardware.
 

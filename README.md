@@ -8,7 +8,7 @@ between security zones, translates IPv4 addresses, and is configured through a
 CLI modelled on Junos SRX: you edit a candidate configuration with `set` and
 `delete`, review it, and `commit` it.
 
-The current version is 0.50.0, a feature-frozen release candidate for 1.0.
+The current version is 1.0.0, the first stable release.
 Features are either **Stable** or **Experimental**; the
 [feature support matrix](docs/feature-matrix.md) says which, with the evidence
 behind each. Read it before relying on a feature.

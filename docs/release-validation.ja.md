@@ -105,7 +105,7 @@ scripts/release-validation.sh --profile development --report-dir build/validatio
 
 | 項目 | 意味 |
 |---|---|
-| `upgrade_from` | 更新リハーサルの更新元かつ切り戻し先となる過去のリリース。`VERSION` より小さいこと |
+| `upgrade_from` | 更新リハーサルの更新元かつ切り戻し先となる過去のリリース。その公開パッケージを使う。`VERSION` より小さいこと |
 | `tcp.min_mbps` | VPP ワーカー 0、1、2 それぞれの TCP スループット下限（Mbps） |
 | `tcp.max_drain_ms` | スループット測定のストリームで、最後の書き込みから受信側の確認が届くまでの時間の上限。末尾のセグメントが再送を待ったストリームは、この値を超えます |
 | `tcp.min_cps` | TCP 新規接続数の下限（毎秒） |
@@ -174,8 +174,8 @@ VPP はワーカー 4 個で動作し、4 vCPU では起動しません。`vpp-t
 破棄できる VM（4 vCPU、4 GiB、`cpu { main-core 1 }`、データポートごとに RX 2 キュー、
 データポートの GRO 無効、SSH は別の管理インターフェース）でのみ実行します。
 
-1. DUT に `upgrade_from` のリリースを導入し、`trust` から `untrust` への TCP/5201 許可ポリシー `bench` を設定します。そのリリースに公開パッケージがない場合はタグからビルドします。パッケージのバージョンは `upgrade_from` の値と完全に一致させます。0.48.0 のプラグインを VPP 26.10 でビルドするには、`vnet/l2/l2_in_out_feat_arc.h` が提供しなくなった宣言を現行プラグインから補います。
-2. DUT の `/var/tmp` に `arcafwctl backup previous.backup` と `arcafwctl show configuration >previous.conf` を保存し、`previous.deb`、対応する `candidate.deb`、`scripts/operational-baseline.sh` を配置します。`/var/tmp/allow-freeze` を作成します。このファイルがなければスクリプトは実行を拒否します。
+1. DUT に、その Debian のリリース向けの `upgrade_from` のリリースの公開パッケージを導入し、`trust` から `untrust` への TCP/5201 許可ポリシー `bench` を設定します。パッケージのバージョンは `<upgrade_from>-1.debian<リリース番号>` です。タグからビルドし直したものなど、バージョンが異なるパッケージをスクリプトは拒否します。
+2. DUT の `/var/tmp` に `arcafwctl backup previous.backup` と `arcafwctl show configuration >previous.conf` を保存し、導入したパッケージを `previous.deb`、同じ Debian のリリース向けの候補を `candidate.deb` として、`scripts/operational-baseline.sh` とともに配置します。`/var/tmp/allow-freeze` を作成します。このファイルがなければスクリプトは実行を拒否します。
 3. `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o tcp-baseline scripts/tcp-baseline.go` を実行し、別々の 1 vCPU 端点 2 台の `/var/tmp` に配置します。各端点に名前空間 `freeze` と試験用インターフェース `fw0` を作成し、サブネット間を DUT 経由でルーティングします。`fw0` には、端点のデータポート上に作った bridge モードの macvlan インターフェースを使えます。サーバー側で `ip netns exec freeze /var/tmp/tcp-baseline listen 198.18.51.2:5201` を起動します。
 4. チェックアウトから、SSH 接続先を指定して `python3 scripts/freeze-lab.py DUT CLIENT SERVER "$SHA" >build/lab/12/freeze.log` を実行し、13 も同様に実行します。終了後にスナップショットから復元します。
 
