@@ -253,9 +253,28 @@ type XMLStaticRoute struct {
 	Prefix   string   `xml:"prefix,attr"`
 	NextHop  string   `xml:"next-hop,attr,omitempty"`
 	NextHops []string `xml:"next-hop-entry,omitempty"`
-	Distance int      `xml:"distance,attr,omitempty"`
-	BFD      bool     `xml:"bfd,attr,omitempty"`
+	// NextTable is the routing table that looks the destination up again.
+	NextTable string `xml:"next-table,attr,omitempty"`
+	Distance  int    `xml:"distance,attr,omitempty"`
+	BFD       bool   `xml:"bfd,attr,omitempty"`
 }
+
+func xmlStaticRoutes(routes []config.StaticRoute) []XMLStaticRoute {
+	var out []XMLStaticRoute
+	for _, route := range routes {
+		out = append(out, XMLStaticRoute{Prefix: route.Prefix, NextHop: route.NextHop, NextHops: append([]string(nil), route.NextHops...), NextTable: route.NextTable, Distance: route.Distance, BFD: route.BFD})
+	}
+	return out
+}
+
+func configStaticRoutes(routes []XMLStaticRoute) []config.StaticRoute {
+	var out []config.StaticRoute
+	for _, route := range routes {
+		out = append(out, config.StaticRoute{Prefix: route.Prefix, NextHop: route.NextHop, NextHops: append([]string(nil), route.NextHops...), NextTable: route.NextTable, Distance: route.Distance, BFD: route.BFD})
+	}
+	return out
+}
+
 type XMLPrefixList struct {
 	Name     string   `xml:"name,attr"`
 	Prefixes []string `xml:"prefix,omitempty"`
@@ -292,6 +311,8 @@ type XMLRoutingInstance struct {
 	VRFExport          []string `xml:"vrf-export,omitempty"`
 	Interfaces         []string `xml:"interface,omitempty"`
 	Table              int      `xml:"table,attr,omitempty"`
+	// StaticRoutes are the routes of the instance's own routing table.
+	StaticRoutes []XMLStaticRoute `xml:"static-route,omitempty"`
 }
 type XMLWANLink struct {
 	Name             string `xml:"name,attr"`
@@ -1417,9 +1438,7 @@ func ConfigToXML(c config.Config) XMLConfig {
 		if r.BFD != nil {
 			xr.BFD = &XMLBFD{Enabled: r.BFD.Enabled, MinRX: r.BFD.MinRX, MinTX: r.BFD.MinTX, Multiplier: r.BFD.Multiplier}
 		}
-		for _, route := range r.StaticRoutes {
-			xr.StaticRoutes = append(xr.StaticRoutes, XMLStaticRoute{Prefix: route.Prefix, NextHop: route.NextHop, NextHops: append([]string(nil), route.NextHops...), Distance: route.Distance, BFD: route.BFD})
-		}
+		xr.StaticRoutes = xmlStaticRoutes(r.StaticRoutes)
 		for _, name := range sortedMapKeysGeneric(r.PrefixLists) {
 			pl := r.PrefixLists[name]
 			if pl != nil {
@@ -1454,7 +1473,7 @@ func ConfigToXML(c config.Config) XMLConfig {
 		for _, name := range sortedMapKeysGeneric(r.RoutingInstances) {
 			inst := r.RoutingInstances[name]
 			if inst != nil {
-				xr.RoutingInstances = append(xr.RoutingInstances, XMLRoutingInstance{Name: name, InstanceType: inst.InstanceType, RouteDistinguisher: inst.RouteDistinguisher, VRFTarget: inst.VRFTarget, VRFTargetImport: append([]string(nil), inst.VRFTargetImport...), VRFTargetExport: append([]string(nil), inst.VRFTargetExport...), VRFImport: append([]string(nil), inst.VRFImport...), VRFExport: append([]string(nil), inst.VRFExport...), Interfaces: append([]string(nil), inst.Interfaces...), Table: inst.Table})
+				xr.RoutingInstances = append(xr.RoutingInstances, XMLRoutingInstance{Name: name, InstanceType: inst.InstanceType, RouteDistinguisher: inst.RouteDistinguisher, VRFTarget: inst.VRFTarget, VRFTargetImport: append([]string(nil), inst.VRFTargetImport...), VRFTargetExport: append([]string(nil), inst.VRFTargetExport...), VRFImport: append([]string(nil), inst.VRFImport...), VRFExport: append([]string(nil), inst.VRFExport...), Interfaces: append([]string(nil), inst.Interfaces...), Table: inst.Table, StaticRoutes: xmlStaticRoutes(inst.StaticRoutes)})
 			}
 		}
 		x.Routing = xr
@@ -1864,9 +1883,7 @@ func ConfigFromXML(x XMLConfig) config.Config {
 		if x.Routing.BFD != nil {
 			r.BFD = &config.BFDConfig{Enabled: x.Routing.BFD.Enabled, MinRX: x.Routing.BFD.MinRX, MinTX: x.Routing.BFD.MinTX, Multiplier: x.Routing.BFD.Multiplier}
 		}
-		for _, route := range x.Routing.StaticRoutes {
-			r.StaticRoutes = append(r.StaticRoutes, config.StaticRoute{Prefix: route.Prefix, NextHop: route.NextHop, NextHops: append([]string(nil), route.NextHops...), Distance: route.Distance, BFD: route.BFD})
-		}
+		r.StaticRoutes = configStaticRoutes(x.Routing.StaticRoutes)
 		if len(x.Routing.PrefixLists) > 0 {
 			r.PrefixLists = map[string]*config.PrefixList{}
 			for _, pl := range x.Routing.PrefixLists {
@@ -1900,7 +1917,7 @@ func ConfigFromXML(x XMLConfig) config.Config {
 		if len(x.Routing.RoutingInstances) > 0 {
 			r.RoutingInstances = map[string]*config.RoutingInstance{}
 			for _, inst := range x.Routing.RoutingInstances {
-				r.RoutingInstances[inst.Name] = &config.RoutingInstance{Name: inst.Name, InstanceType: inst.InstanceType, RouteDistinguisher: inst.RouteDistinguisher, VRFTarget: inst.VRFTarget, VRFTargetImport: append([]string(nil), inst.VRFTargetImport...), VRFTargetExport: append([]string(nil), inst.VRFTargetExport...), VRFImport: append([]string(nil), inst.VRFImport...), VRFExport: append([]string(nil), inst.VRFExport...), Interfaces: append([]string(nil), inst.Interfaces...), Table: inst.Table}
+				r.RoutingInstances[inst.Name] = &config.RoutingInstance{Name: inst.Name, InstanceType: inst.InstanceType, RouteDistinguisher: inst.RouteDistinguisher, VRFTarget: inst.VRFTarget, VRFTargetImport: append([]string(nil), inst.VRFTargetImport...), VRFTargetExport: append([]string(nil), inst.VRFTargetExport...), VRFImport: append([]string(nil), inst.VRFImport...), VRFExport: append([]string(nil), inst.VRFExport...), Interfaces: append([]string(nil), inst.Interfaces...), Table: inst.Table, StaticRoutes: configStaticRoutes(inst.StaticRoutes)}
 			}
 		}
 		c.Routing = r

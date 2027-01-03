@@ -39,6 +39,8 @@ type VPPDataPlane struct {
 	ipsecDirty         bool
 	routedPrefixes     map[string]map[string]routePath
 	routeSyncErr       error
+	routeResync        bool
+	fibTables          map[int]bool
 	appliedConfig      config.Config
 	policyRoutes       []routing.PolicyRoute
 	policyRoutesSynced bool
@@ -240,6 +242,14 @@ func (d *VPPDataPlane) Apply(cfg, previous config.Config) error {
 		return err
 	}
 	if err := d.reconcileIPsec(cfg, previous); err != nil {
+		d.ipsecDirty = true
+		return err
+	}
+	if err := d.bindLateInterfaces(cfg, previous); err != nil {
+		d.ipsecDirty = true
+		return err
+	}
+	if err := d.removeFIBTables(cfg, previous); err != nil {
 		d.ipsecDirty = true
 		return err
 	}

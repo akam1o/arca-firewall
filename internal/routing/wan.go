@@ -282,8 +282,8 @@ func (m *WANMonitor) EffectivePolicyRoutes(cfg config.Config) []PolicyRoute {
 	return out
 }
 
-// RouteEntries builds default-route entries for each WAN link table and the
-// main table's active WAN per address family. Per-WAN table routes remain
+// RouteEntries builds the default routes of the main table (the active WAN
+// per address family) and of each WAN link table. Per-WAN table routes remain
 // installed even when a link is unhealthy so established sessions pinned to
 // that WAN keep their return path until they expire.
 func (m *WANMonitor) RouteEntries(cfg config.Config) []RouteEntry {
@@ -291,15 +291,19 @@ func (m *WANMonitor) RouteEntries(cfg config.Config) []RouteEntry {
 		return nil
 	}
 	var out []RouteEntry
+	add := func(prefix string, p RoutePath) {
+		out = append(out, RouteEntry{
+			Prefix: prefix, Protocol: "wan", NextHop: p.NextHop, Interface: p.Interface,
+			Zone: p.Zone, Table: p.Table, Paths: []RoutePath{p},
+		})
+	}
 	for _, family := range []int{4, 6} {
 		prefix := "0.0.0.0/0"
 		if family == 6 {
 			prefix = "::/0"
 		}
-		var paths []RoutePath
-		best, haveBest := m.BestHealthyWAN(cfg, family)
-		if haveBest {
-			paths = append(paths, RoutePath{
+		if best, ok := m.BestHealthyWAN(cfg, family); ok {
+			add(prefix, RoutePath{
 				NextHop: best.Gateway, Interface: best.Interface,
 				Zone: cfg.Interfaces[best.Interface], Table: 0,
 				Preference: best.Priority,
@@ -319,21 +323,12 @@ func (m *WANMonitor) RouteEntries(cfg config.Config) []RouteEntry {
 			return links[i].Name < links[j].Name
 		})
 		for _, link := range links {
-			paths = append(paths, RoutePath{
+			add(prefix, RoutePath{
 				NextHop: link.Gateway, Interface: link.Interface,
 				Zone: cfg.Interfaces[link.Interface], Table: link.Table,
 				Preference: link.Priority,
 			})
 		}
-		if len(paths) == 0 {
-			continue
-		}
-		entry := RouteEntry{Prefix: prefix, Protocol: "wan", Paths: paths}
-		entry.NextHop = paths[0].NextHop
-		entry.Interface = paths[0].Interface
-		entry.Zone = paths[0].Zone
-		entry.Table = paths[0].Table
-		out = append(out, entry)
 	}
 	return out
 }

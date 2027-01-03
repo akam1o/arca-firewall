@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -741,6 +742,56 @@ func (c Config) validateInterfaceConfigs() error {
 			if u.VRF != "" {
 				if _, ok := c.VRFs[u.VRF]; !ok {
 					return fmt.Errorf("interface %q unit %d references undefined vrf %q", name, num, u.VRF)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// validateInterfaceAddresses rejects addresses of two interfaces that overlap
+// in one routing table. VPP refuses the second address when the configuration
+// is applied, so the commit would fail after it has started.
+func (c Config) validateInterfaceAddresses() error {
+	type assigned struct {
+		iface  string
+		prefix netip.Prefix
+	}
+	byTable := map[int][]assigned{}
+	names := make([]string, 0, len(c.InterfaceConfigs))
+	for name := range c.InterfaceConfigs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		ic := c.InterfaceConfigs[name]
+		if ic == nil {
+			continue
+		}
+		nums := make([]int, 0, len(ic.Units))
+		for num := range ic.Units {
+			nums = append(nums, num)
+		}
+		sort.Ints(nums)
+		for _, num := range nums {
+			u := ic.Units[num]
+			if u == nil {
+				continue
+			}
+			iface := logicalUnitName(name, num)
+			table := c.InterfaceVRFTable(iface)
+			for _, fam := range []string{"inet", "inet6"} {
+				for _, addr := range u.Families[fam] {
+					prefix, err := netip.ParsePrefix(addr)
+					if err != nil {
+						continue
+					}
+					for _, other := range byTable[table] {
+						if other.iface != iface && other.prefix.Overlaps(prefix) {
+							return fmt.Errorf("interface %q: address %s overlaps %s of interface %q in the same routing table", iface, addr, other.prefix, other.iface)
+						}
+					}
+					byTable[table] = append(byTable[table], assigned{iface, prefix})
 				}
 			}
 		}

@@ -723,6 +723,13 @@ func (c Config) Clone() Config {
 					copyInst.VRFImport = append([]string(nil), inst.VRFImport...)
 					copyInst.VRFExport = append([]string(nil), inst.VRFExport...)
 					copyInst.Interfaces = append([]string(nil), inst.Interfaces...)
+					if inst.StaticRoutes != nil {
+						copyInst.StaticRoutes = make([]StaticRoute, len(inst.StaticRoutes))
+						for i, route := range inst.StaticRoutes {
+							route.NextHops = append([]string(nil), route.NextHops...)
+							copyInst.StaticRoutes[i] = route
+						}
+					}
 					r.RoutingInstances[name] = &copyInst
 				}
 			}
@@ -907,6 +914,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validateInterfaceConfigs(); err != nil {
+		return err
+	}
+	if err := c.validateInterfaceAddresses(); err != nil {
 		return err
 	}
 	if err := c.validateZoneProtection(); err != nil {

@@ -342,6 +342,17 @@ func (c Config) RenderSubtree(ctx []string) string {
 		if len(ctx) == 2 {
 			return inst
 		}
+		if ctx[2] == "routing-options" {
+			options := extractBlock(inst, "routing-options")
+			if len(ctx) < 6 || ctx[3] != "static" || ctx[4] != "route" {
+				return options
+			}
+			route := extractBlock(options, "route "+ctx[5])
+			if len(ctx) == 6 {
+				return route
+			}
+			return filterBlockLine(route, ctx[6]+" ")
+		}
 		return filterBlockLine(inst, ctx[2]+" ")
 	case "applications":
 		apps := extractBlock(full, "applications")

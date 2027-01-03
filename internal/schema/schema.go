@@ -70,6 +70,19 @@ type Candidate struct {
 // Lookup resolves dynamic completion values by kind and current path.
 type Lookup func(kind string, path []string) []string
 
+// staticRoutes is the "static" subtree shared by routing-options and
+// routing-instances <name> routing-options.
+func staticRoutes() *Node {
+	return kw("static", "static routes",
+		inst("route", "prefix", "", "static route",
+			leaf("next-hop", "ip", "", "next hop"),
+			leaf("next-table", "table", "", "routing table that looks the destination up again (inet.0, <instance>.inet.0)"),
+			leaf("distance", "1..255", "", "administrative distance"),
+			flag("bfd", "BFD monitoring"),
+		),
+	)
+}
+
 func kw(name, desc string, children ...*Node) *Node {
 	return &Node{Name: name, Desc: desc, Kind: KindKeyword, Children: children}
 }
@@ -672,13 +685,7 @@ func build() *Node {
 	routingOptions := kw("routing-options", "routing options",
 		leaf("autonomous-system", "asn", "", "local AS number"),
 		leaf("router-id", "ipv4", "", "router ID"),
-		kw("static", "static routes",
-			inst("route", "prefix", "", "static route",
-				leaf("next-hop", "ip", "", "next hop"),
-				leaf("distance", "1..255", "", "administrative distance"),
-				flag("bfd", "BFD monitoring"),
-			),
-		),
+		staticRoutes(),
 		inst("wan-link", "name", "", "multi-WAN uplink",
 			leaf("interface", "interface", "interfaces", "WAN interface"),
 			leaf("gateway", "ip", "", "WAN gateway"),
@@ -765,7 +772,10 @@ func build() *Node {
 			leaf("vrf-import", "policy", "", "VRF import policy"),
 			leaf("vrf-export", "policy", "", "VRF export policy"),
 			leaf("interface", "interface", "interfaces", "routing-instance interface"),
-			leaf("table", "id", "", "VXLAN/VPP table ID"),
+			leaf("table", "id", "", "VPP FIB table ID"),
+			kw("routing-options", "routing options of the instance",
+				staticRoutes(),
+			),
 		),
 	)
 

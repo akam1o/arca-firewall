@@ -109,6 +109,9 @@ type routePath struct {
 	Table      int
 	Weight     int
 	Preference int
+	// Lookup paths look the destination up again in LookupTable.
+	Lookup      bool
+	LookupTable int
 }
 
 func routePathsForEntry(r routing.RouteEntry) []routePath {
@@ -122,6 +125,7 @@ func routePathsForEntry(r routing.RouteEntry) []routePath {
 			out = append(out, routePath{
 				NextHop: p.NextHop, Interface: p.Interface, Table: table,
 				Weight: p.Weight, Preference: p.Preference,
+				Lookup: p.Lookup, LookupTable: p.LookupTable,
 			})
 		}
 		return out
@@ -133,7 +137,11 @@ func routePathsForEntry(r routing.RouteEntry) []routePath {
 }
 
 func routePathKey(p routePath) string {
-	return fmt.Sprintf("%s|%s|%d|%d|%d", p.NextHop, p.Interface, p.Table, p.Weight, p.Preference)
+	key := fmt.Sprintf("%s|%s|%d|%d|%d", p.NextHop, p.Interface, p.Table, p.Weight, p.Preference)
+	if p.Lookup {
+		key += fmt.Sprintf("|lookup:%d", p.LookupTable)
+	}
+	return key
 }
 
 func routePathArgs(verb, prefix string, p routePath) []string {
@@ -142,11 +150,22 @@ func routePathArgs(verb, prefix string, p routePath) []string {
 		args = append(args, "table", strconv.Itoa(p.Table))
 	}
 	args = append(args, "via")
+	if p.Lookup {
+		node := "ip4-lookup-in-table"
+		if strings.Contains(prefix, ":") {
+			node = "ip6-lookup-in-table"
+		}
+		return append(args, node, strconv.Itoa(p.LookupTable))
+	}
 	if p.NextHop != "" {
 		args = append(args, p.NextHop)
 	}
 	if p.Interface != "" {
 		args = append(args, p.Interface)
+	} else if p.Table > 0 {
+		// VPP resolves a next hop without an interface in the main table
+		// unless told which table to use.
+		args = append(args, "next-hop-table", strconv.Itoa(p.Table))
 	}
 	if p.Weight > 0 {
 		args = append(args, "weight", strconv.Itoa(p.Weight))
@@ -197,7 +216,7 @@ func (d *VPPDataPlane) SyncRoutes(routes []routing.RouteEntry) error {
 			continue
 		}
 		for _, p := range routePathsForEntry(r) {
-			if p.Interface == "" && p.NextHop == "" {
+			if p.Interface == "" && p.NextHop == "" && !p.Lookup {
 				continue
 			}
 			if desired[r.Prefix] == nil {
@@ -263,6 +282,7 @@ func (d *VPPDataPlane) SyncRoutes(routes []routing.RouteEntry) error {
 		}
 	}
 	d.routeSyncErr = nil
+	d.routeResync = false
 	if len(failures) > 0 {
 		shown := failures
 		if len(shown) > maxRouteSyncErrors {
@@ -271,6 +291,12 @@ func (d *VPPDataPlane) SyncRoutes(routes []routing.RouteEntry) error {
 		d.routeSyncErr = fmt.Errorf("%s", strings.Join(shown, "; "))
 	}
 	return d.routeSyncErr
+}
+
+// RouteResyncNeeded reports whether VPP has lost the routes this data plane
+// installed, so that SyncRoutes has to run although no route changed.
+func (d *VPPDataPlane) RouteResyncNeeded() bool {
+	return d.routeResync
 }
 
 // RouteSyncError returns the refusals of the last SyncRoutes call, or nil when

@@ -39,6 +39,10 @@ func TestRoutingSyntaxXMLRoundTrip(t *testing.T) {
 		"set routing-instances BLUE vrf-target target:65001:100",
 		"set routing-instances BLUE vrf-import IMPORT",
 		"set routing-instances BLUE interface host-eth2",
+		"set routing-instances BLUE routing-options static route 172.16.0.0/16 next-hop 198.51.100.2 distance 20",
+		"set routing-instances BLUE routing-options static route 172.16.0.0/16 next-hop 198.51.100.3",
+		"set routing-instances BLUE routing-options static route 0.0.0.0/0 next-table inet.0",
+		"set routing-options static route 198.51.100.0/24 next-table BLUE.inet.0",
 	} {
 		if err := c.ApplyConfigLine(line); err != nil {
 			t.Fatalf("%s: %v", line, err)
@@ -58,5 +62,14 @@ func TestRoutingSyntaxXMLRoundTrip(t *testing.T) {
 	}
 	if !strings.Contains(back.RenderSet(), "set protocols bgp group EBGP neighbor 192.0.2.2 peer-as 65002") {
 		t.Fatalf("missing BGP group neighbor:\n%s", back.RenderSet())
+	}
+	for _, want := range []string{
+		"set routing-instances BLUE routing-options static route 172.16.0.0/16 next-hop 198.51.100.3 distance 20\n",
+		"set routing-instances BLUE routing-options static route 0.0.0.0/0 next-table inet.0\n",
+		"set routing-options static route 198.51.100.0/24 next-table BLUE.inet.0\n",
+	} {
+		if !strings.Contains(back.RenderSet(), want) {
+			t.Errorf("XML round-trip lost %q:\n%s", want, back.RenderSet())
+		}
 	}
 }

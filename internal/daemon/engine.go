@@ -2594,60 +2594,39 @@ func interfaceUnitAddresses(u *config.InterfaceUnit) []string {
 }
 
 func (e *Engine) showRouteLocked(mode string, args []string) (string, error) {
-	if len(args) > 1 {
-		return "", fmt.Errorf("usage: show route [terse|<prefix>]")
-	}
+	const usage = "usage: show route [terse|<prefix>|table <table>]"
 	filter := ""
-	if len(args) == 1 && args[0] != "terse" {
+	tableName := ""
+	switch {
+	case len(args) == 2 && args[0] == "table":
+		tableName = args[1]
+	case len(args) == 1 && args[0] != "terse" && args[0] != "table":
 		filter = args[0]
+	case len(args) > 1 || (len(args) == 1 && args[0] == "table"):
+		return "", fmt.Errorf("%s", usage)
 	}
 	cfg := e.activeConfigLocked()
 	if mode == "configure" {
 		cfg = e.Candidate
 	}
-	rows := append([]routing.RouteEntry(nil), e.RouteTable.Entries()...)
-	seen := map[string]bool{}
-	for _, r := range rows {
-		seen[r.Prefix] = true
-	}
-	staticEntries := staticRouteEntries(cfg)
-	applyRouteContext(cfg, staticEntries)
-	for _, r := range staticEntries {
-		if !seen[r.Prefix] {
-			rows = append(rows, r)
-			seen[r.Prefix] = true
+	table, tableV6 := 0, false
+	if tableName != "" {
+		var err error
+		if table, tableV6, err = cfg.RoutingTableID(tableName); err != nil {
+			return "", err
 		}
 	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].Prefix < rows[j].Prefix })
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "PREFIX\tPROTOCOL\tNEXT-HOP\tINTERFACE\tZONE\tTABLE\tMETRIC")
-	for _, r := range rows {
+	for _, r := range e.routeRowsLocked(cfg) {
 		if filter != "" && r.Prefix != filter {
 			continue
 		}
-		paths := r.Paths
-		if len(paths) == 0 {
-			paths = []routing.RoutePath{{NextHop: r.NextHop, Interface: r.Interface, Zone: r.Zone, Table: r.Table}}
+		if tableName != "" && (r.Table != table || strings.Contains(r.Prefix, ":") != tableV6) {
+			continue
 		}
-		for _, p := range paths {
-			zone := p.Zone
-			if zone == "" {
-				zone = cfg.Interfaces[p.Interface]
-			}
-			if zone == "" {
-				zone = "-"
-			}
-			nh := p.NextHop
-			if nh == "" {
-				nh = "-"
-			}
-			iface := p.Interface
-			if iface == "" {
-				iface = "-"
-			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\n", r.Prefix, r.Protocol, nh, iface, zone, p.Table, r.Metric)
-		}
+		writeRouteRows(w, cfg, r)
 	}
 	w.Flush()
 	return b.String(), nil
@@ -3773,6 +3752,9 @@ const helpText = `Commands:
   set routing-options wan-link <name> interface <iface> gateway <ip> [probe <ip>] [interval <s>] [timeout <s>] [failure-threshold <n>] [success-threshold <n>] [priority <n>] [table <id>] [disabled]
   set routing-options policy-based-route <name> [from-zone <zone>] [source-address <cidr|book>] [destination-address <cidr|book>] [protocol <proto>] [destination-port <port>] then wan-link <name> [disabled]
   delete routing-options wan-link|policy-based-route <name>
+  set routing-options static route <prefix> next-hop <ip> | next-table <table> [distance <n>] [bfd] / delete routing-options static route <prefix> [next-hop <ip> | next-table]
+  set routing-instances <name> instance-type vrf | interface <iface> | table <id> / delete routing-instances <name> [interface <iface>]
+  set routing-instances <name> routing-options static route <prefix> next-hop <ip> | next-table <table> [distance <n>] / delete routing-instances <name> routing-options [static [route <prefix> [next-hop <ip> | next-table]]]
   set security ipsec profile <name> zone <zone> interface <vpp-if> local-address <ip> remote-address <ip>
       local-subnet <cidr> remote-subnet <cidr> [local-subnet <cidr> remote-subnet <cidr> ...]
       (pre-shared-key <key> | auth-method rsa-sig certificate <peer-cert>)
@@ -3852,7 +3834,7 @@ const helpText = `Commands:
   show security policies [detail] [from-zone <zone>] [to-zone <zone>]
   show security flow session ... | display json|xml / | no-more
   show interfaces [terse|<name>]    configured interfaces, MTU, addresses and zones
-  show route [terse|<prefix>]       configured/learned routes with next-hop, interface and zone
+  show route [terse|<prefix>|table <table>]  configured/learned routes with next-hop, interface, zone and table
   show bgp summary                  configured BGP neighbors
   show system telemetry             IPFIX/Syslog exporter configuration
   show system dhcp                  DHCPv4 server/relay/client and DHCPv6-PD status

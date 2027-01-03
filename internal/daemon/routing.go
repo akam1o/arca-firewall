@@ -22,20 +22,42 @@ func (e *Engine) PollRouting() {
 	e.pollRoutingLocked()
 }
 
+// staticRouteEntries returns the static routes of the main table and of each
+// routing instance. A next hop is resolved against the interfaces of the
+// route's own instance only.
 func staticRouteEntries(cfg config.Config) []routing.RouteEntry {
-	if cfg.Routing == nil || len(cfg.Routing.StaticRoutes) == 0 {
+	if cfg.Routing == nil {
 		return nil
 	}
-	var out []routing.RouteEntry
-	for _, sr := range cfg.Routing.StaticRoutes {
-		hops := sr.EffectiveNextHops()
-		if len(hops) == 0 {
-			continue
+	out := staticRouteTableEntries(cfg, "", 0, cfg.Routing.StaticRoutes)
+	names := make([]string, 0, len(cfg.Routing.RoutingInstances))
+	for name := range cfg.Routing.RoutingInstances {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if inst := cfg.Routing.RoutingInstances[name]; inst != nil {
+			out = append(out, staticRouteTableEntries(cfg, name, inst.Table, inst.StaticRoutes)...)
 		}
-		entry := routing.RouteEntry{Prefix: sr.Prefix, Protocol: "static", Metric: sr.Distance}
-		for _, nh := range hops {
-			iface := cfg.ResolveNextHopInterface(nh)
-			entry.Paths = append(entry.Paths, routing.RoutePath{NextHop: nh, Interface: iface})
+	}
+	return out
+}
+
+func staticRouteTableEntries(cfg config.Config, vrf string, table int, routes []config.StaticRoute) []routing.RouteEntry {
+	var out []routing.RouteEntry
+	for _, sr := range routes {
+		entry := routing.RouteEntry{Prefix: sr.Prefix, Protocol: "static", Metric: sr.Distance, Table: table}
+		for _, nh := range sr.EffectiveNextHops() {
+			entry.Paths = append(entry.Paths, routing.RoutePath{NextHop: nh, Interface: cfg.ResolveNextHopInterface(vrf, nh)})
+		}
+		if sr.NextTable != "" {
+			// Validation has already resolved the table name.
+			if target, _, err := cfg.RoutingTableID(sr.NextTable); err == nil {
+				entry.Paths = append(entry.Paths, routing.RoutePath{Lookup: true, LookupTable: target})
+			}
+		}
+		if len(entry.Paths) == 0 {
+			continue
 		}
 		entry.NextHop = entry.Paths[0].NextHop
 		entry.Interface = entry.Paths[0].Interface
@@ -44,6 +66,28 @@ func staticRouteEntries(cfg config.Config) []routing.RouteEntry {
 	return out
 }
 
+// assignDynamicRouteTables puts each route FRR learned into the table of the
+// routing instance its output interface belongs to. FRR runs a single
+// instance and reports every route in one table.
+func assignDynamicRouteTables(cfg config.Config, routes []routing.RouteEntry) {
+	if len(cfg.InterfaceVRFs) == 0 {
+		return
+	}
+	for i := range routes {
+		r := &routes[i]
+		if r.Table != 0 {
+			continue
+		}
+		iface := r.Interface
+		if len(r.Paths) > 0 {
+			iface = r.Paths[0].Interface
+		}
+		r.Table = cfg.InterfaceVRFTable(iface)
+	}
+}
+
+// applyRouteContext fills in the zone of each path and the table the path is
+// installed in. A path without a table of its own is in the route's table.
 func applyRouteContext(cfg config.Config, routes []routing.RouteEntry) {
 	for i := range routes {
 		r := &routes[i]
@@ -54,21 +98,21 @@ func applyRouteContext(cfg config.Config, routes []routing.RouteEntry) {
 			p := &r.Paths[j]
 			p.Zone = cfg.Interfaces[p.Interface]
 			if p.Table == 0 {
-				p.Table = cfg.InterfaceVRFTable(p.Interface)
+				p.Table = r.Table
 			}
 		}
 		if len(r.Paths) > 0 {
 			r.NextHop = r.Paths[0].NextHop
 			r.Interface = r.Paths[0].Interface
 			r.Zone = r.Paths[0].Zone
-			r.Table = r.Paths[0].Table
 		} else {
 			r.Zone = cfg.Interfaces[r.Interface]
-			r.Table = cfg.InterfaceVRFTable(r.Interface)
 		}
 	}
 }
 
+// mergeRoutes returns the dynamic routes followed by the static routes whose
+// table has no dynamic route for the same prefix.
 func mergeRoutes(dynamic, static []routing.RouteEntry) []routing.RouteEntry {
 	seen := map[string]bool{}
 	out := make([]routing.RouteEntry, 0, len(dynamic)+len(static))
@@ -76,52 +120,32 @@ func mergeRoutes(dynamic, static []routing.RouteEntry) []routing.RouteEntry {
 		if r.Prefix == "" {
 			continue
 		}
-		seen[r.Prefix] = true
+		seen[r.Key()] = true
 		out = append(out, r)
 	}
 	for _, r := range static {
-		if r.Prefix == "" || seen[r.Prefix] {
+		if r.Prefix == "" || seen[r.Key()] {
 			continue
 		}
-		seen[r.Prefix] = true
+		seen[r.Key()] = true
 		out = append(out, r)
 	}
 	return out
 }
 
+// mergeWANRoutes adds the WAN default routes. An explicit route for the same
+// prefix in the same table wins; the per-link tables keep their own default
+// route so PBR and pinned sessions still have one.
 func mergeWANRoutes(routes, wan []routing.RouteEntry) []routing.RouteEntry {
-	if len(wan) == 0 {
-		return routes
-	}
-	index := map[string]int{}
-	for i, r := range routes {
-		index[r.Prefix] = i
+	seen := map[string]bool{}
+	for _, r := range routes {
+		seen[r.Key()] = true
 	}
 	for _, wr := range wan {
-		if wr.Prefix == "" {
+		if wr.Prefix == "" || seen[wr.Key()] {
 			continue
 		}
-		if i, ok := index[wr.Prefix]; ok {
-			// Keep the explicit route's main-table path but retain per-WAN
-			// table routes so PBR/pinned sessions still have a default route.
-			for _, p := range wr.Paths {
-				if p.Table == 0 {
-					continue
-				}
-				found := false
-				for _, ep := range routes[i].Paths {
-					if ep.Table == p.Table && ep.Interface == p.Interface && ep.NextHop == p.NextHop {
-						found = true
-						break
-					}
-				}
-				if !found {
-					routes[i].Paths = append(routes[i].Paths, p)
-				}
-			}
-			continue
-		}
-		index[wr.Prefix] = len(routes)
+		seen[wr.Key()] = true
 		routes = append(routes, wr)
 	}
 	return routes
@@ -144,6 +168,7 @@ func (e *Engine) pollRoutingLocked() {
 			e.RoutingError = err.Error()
 			return
 		}
+		assignDynamicRouteTables(cfg, dynamic)
 		routes = mergeRoutes(dynamic, staticRoutes)
 	} else {
 		routes = mergeRoutes(nil, staticRoutes)
@@ -154,8 +179,8 @@ func (e *Engine) pollRoutingLocked() {
 			_, withdrawn, _ := e.RouteTable.Update(nil)
 			for _, r := range withdrawn {
 				e.RouteChangesTotal++
-				e.Logger.Printf("routing withdrawn prefix=%s protocol=%s next-hop=%s interface=%s zone=%s",
-					r.Prefix, r.Protocol, r.NextHop, r.Interface, r.Zone)
+				e.Logger.Printf("routing withdrawn prefix=%s protocol=%s next-hop=%s interface=%s zone=%s table=%d",
+					r.Prefix, r.Protocol, r.NextHop, r.Interface, r.Zone, r.Table)
 			}
 			if err := e.DP.SyncRoutes(nil); err != nil {
 				e.RoutingError = err.Error()
@@ -174,23 +199,27 @@ func (e *Engine) pollRoutingLocked() {
 	e.RoutingError = ""
 	for _, r := range learned {
 		e.RouteChangesTotal++
-		e.Logger.Printf("routing learned prefix=%s protocol=%s next-hop=%s interface=%s zone=%s",
-			r.Prefix, r.Protocol, r.NextHop, r.Interface, r.Zone)
+		e.Logger.Printf("routing learned prefix=%s protocol=%s next-hop=%s interface=%s zone=%s table=%d",
+			r.Prefix, r.Protocol, r.NextHop, r.Interface, r.Zone, r.Table)
 	}
 	for _, r := range withdrawn {
 		e.RouteChangesTotal++
-		e.Logger.Printf("routing withdrawn prefix=%s protocol=%s next-hop=%s interface=%s zone=%s",
-			r.Prefix, r.Protocol, r.NextHop, r.Interface, r.Zone)
+		e.Logger.Printf("routing withdrawn prefix=%s protocol=%s next-hop=%s interface=%s zone=%s table=%d",
+			r.Prefix, r.Protocol, r.NextHop, r.Interface, r.Zone, r.Table)
 	}
 	for _, r := range changed {
 		e.RouteChangesTotal++
-		e.Logger.Printf("routing changed prefix=%s protocol=%s next-hop=%s interface=%s zone=%s",
-			r.Prefix, r.Protocol, r.NextHop, r.Interface, r.Zone)
+		e.Logger.Printf("routing changed prefix=%s protocol=%s next-hop=%s interface=%s zone=%s table=%d",
+			r.Prefix, r.Protocol, r.NextHop, r.Interface, r.Zone, r.Table)
 	}
 	if cfg.Routing != nil && cfg.Routing.FRR.DisableRouteSync {
 		return
 	}
-	if len(learned)+len(withdrawn)+len(changed) == 0 {
+	resync := false
+	if dp, ok := e.DP.(interface{ RouteResyncNeeded() bool }); ok {
+		resync = dp.RouteResyncNeeded()
+	}
+	if len(learned)+len(withdrawn)+len(changed) == 0 && !resync {
 		// Paths the data plane refused stay reported until a later sync installs them.
 		if dp, ok := e.DP.(interface{ RouteSyncError() error }); ok {
 			if err := dp.RouteSyncError(); err != nil {
@@ -237,33 +266,16 @@ func (e *Engine) showRoutingLocked() (string, error) {
 	} else {
 		b.WriteString("BFD: disabled\n")
 	}
-	entries := append([]routing.RouteEntry(nil), e.RouteTable.Entries()...)
-	seen := map[string]bool{}
-	for _, r := range entries {
-		seen[r.Prefix] = true
-	}
-	staticEntries := staticRouteEntries(cfg)
-	applyRouteContext(cfg, staticEntries)
-	for _, r := range staticEntries {
-		if !seen[r.Prefix] {
-			entries = append(entries, r)
-			seen[r.Prefix] = true
-		}
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Prefix < entries[j].Prefix })
+	entries := e.routeRowsLocked(cfg)
 	fmt.Fprintf(&b, "Routes: %d (changes=%d)\n", len(entries), e.RouteChangesTotal)
 	if e.RoutingError != "" {
 		fmt.Fprintf(&b, "Routing error: %s\n", e.RoutingError)
 	}
 	if len(entries) > 0 {
 		w := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "PREFIX\tPROTOCOL\tNEXT-HOP\tINTERFACE\tZONE\tMETRIC")
+		fmt.Fprintln(w, "PREFIX\tPROTOCOL\tNEXT-HOP\tINTERFACE\tZONE\tTABLE\tMETRIC")
 		for _, rt := range entries {
-			zone := rt.Zone
-			if zone == "" {
-				zone = "-"
-			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\n", rt.Prefix, rt.Protocol, rt.NextHop, rt.Interface, zone, rt.Metric)
+			writeRouteRows(w, cfg, rt)
 		}
 		w.Flush()
 	}
@@ -272,6 +284,65 @@ func (e *Engine) showRoutingLocked() (string, error) {
 		b.WriteString(wanText)
 	}
 	return b.String(), nil
+}
+
+// routeRowsLocked returns the synchronized routes and the configured static
+// routes that are not among them, sorted by prefix and table.
+func (e *Engine) routeRowsLocked(cfg config.Config) []routing.RouteEntry {
+	rows := append([]routing.RouteEntry(nil), e.RouteTable.Entries()...)
+	seen := map[string]bool{}
+	for _, r := range rows {
+		seen[r.Key()] = true
+	}
+	staticEntries := staticRouteEntries(cfg)
+	applyRouteContext(cfg, staticEntries)
+	for _, r := range staticEntries {
+		if !seen[r.Key()] {
+			rows = append(rows, r)
+			seen[r.Key()] = true
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Prefix != rows[j].Prefix {
+			return rows[i].Prefix < rows[j].Prefix
+		}
+		return rows[i].Table < rows[j].Table
+	})
+	return rows
+}
+
+// writeRouteRows writes one line per path of r. A path that looks the
+// destination up in another table shows that table as its next hop.
+func writeRouteRows(w *tabwriter.Writer, cfg config.Config, r routing.RouteEntry) {
+	paths := r.Paths
+	if len(paths) == 0 {
+		paths = []routing.RoutePath{{NextHop: r.NextHop, Interface: r.Interface, Zone: r.Zone, Table: r.Table}}
+	}
+	for _, p := range paths {
+		zone := p.Zone
+		if zone == "" {
+			zone = cfg.Interfaces[p.Interface]
+		}
+		if zone == "" {
+			zone = "-"
+		}
+		nh := p.NextHop
+		if p.Lookup {
+			nh = "next-table:" + cfg.RoutingTableName(p.LookupTable, strings.Contains(r.Prefix, ":"))
+		}
+		if nh == "" {
+			nh = "-"
+		}
+		iface := p.Interface
+		if iface == "" {
+			iface = "-"
+		}
+		table := p.Table
+		if table == 0 {
+			table = r.Table
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\n", r.Prefix, r.Protocol, nh, iface, zone, table, r.Metric)
+	}
 }
 
 func sortedProtocols(counts map[string]int) []string {

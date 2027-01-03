@@ -47,8 +47,15 @@ func TestWANFailoverPolicyRoutesDefaultRoutesAndMetrics(t *testing.T) {
 	if wanRoute == nil || wanRoute.Protocol != "wan" {
 		t.Fatalf("WAN default route missing: %+v", dp.syncedRoutes)
 	}
-	if len(wanRoute.Paths) != 3 || wanRoute.Paths[0].Interface != "host-eth2" || wanRoute.Paths[0].Table != 0 {
+	if len(wanRoute.Paths) != 1 || wanRoute.Paths[0].Interface != "host-eth2" || wanRoute.Paths[0].Table != 0 {
 		t.Fatalf("initial WAN route paths: %+v", wanRoute.Paths)
+	}
+	// Each link also has a default route in its own table.
+	for table, iface := range map[int]string{1001: "host-eth2", 1002: "host-eth3"} {
+		r := findTableRoute(dp.syncedRoutes, table, "0.0.0.0/0")
+		if r == nil || len(r.Paths) != 1 || r.Paths[0].Interface != iface || r.Paths[0].Table != table {
+			t.Fatalf("WAN default route in table %d should use %s: %+v", table, iface, dp.syncedRoutes)
+		}
 	}
 	// Fail wan1 after reaching failure-threshold 2.
 	failWan1 = true
@@ -67,14 +74,8 @@ func TestWANFailoverPolicyRoutesDefaultRoutesAndMetrics(t *testing.T) {
 		t.Fatalf("main default route did not fail over: %+v", wanRoute)
 	}
 	// The failed WAN's table route remains for established sessions pinned to it.
-	hasWan1Table := false
-	for _, p := range wanRoute.Paths {
-		if p.Interface == "host-eth2" && p.Table == 1001 {
-			hasWan1Table = true
-		}
-	}
-	if !hasWan1Table {
-		t.Fatalf("established-session WAN table route removed: %+v", wanRoute.Paths)
+	if r := findTableRoute(dp.syncedRoutes, 1001, "0.0.0.0/0"); r == nil || r.Paths[0].Interface != "host-eth2" {
+		t.Fatalf("established-session WAN table route removed: %+v", dp.syncedRoutes)
 	}
 	out, err := e.Execute("show security wan", "operational")
 	if err != nil {
@@ -120,9 +121,14 @@ func TestWANFailoverPolicyRoutesDefaultRoutesAndMetrics(t *testing.T) {
 	}
 }
 
+// findRoute returns the route for prefix in the main table.
 func findRoute(routes []routing.RouteEntry, prefix string) *routing.RouteEntry {
+	return findTableRoute(routes, 0, prefix)
+}
+
+func findTableRoute(routes []routing.RouteEntry, table int, prefix string) *routing.RouteEntry {
 	for i := range routes {
-		if routes[i].Prefix == prefix {
+		if routes[i].Prefix == prefix && routes[i].Table == table {
 			return &routes[i]
 		}
 	}

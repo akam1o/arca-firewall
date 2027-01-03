@@ -14,16 +14,23 @@ import (
 )
 
 // RoutePath is one forwarding path of a route (one or more paths for ECMP).
+// Table is the FIB table the path is installed in; 0 means the table of the
+// route. A path with Lookup set has no next hop: the destination is looked up
+// again in LookupTable.
 type RoutePath struct {
-	NextHop    string `json:"next_hop,omitempty"`
-	Interface  string `json:"interface,omitempty"`
-	Zone       string `json:"zone,omitempty"`
-	Table      int    `json:"table,omitempty"`
-	Weight     int    `json:"weight,omitempty"`
-	Preference int    `json:"preference,omitempty"`
+	NextHop     string `json:"next_hop,omitempty"`
+	Interface   string `json:"interface,omitempty"`
+	Zone        string `json:"zone,omitempty"`
+	Table       int    `json:"table,omitempty"`
+	Weight      int    `json:"weight,omitempty"`
+	Preference  int    `json:"preference,omitempty"`
+	Lookup      bool   `json:"lookup,omitempty"`
+	LookupTable int    `json:"lookup_table,omitempty"`
 }
 
-// RouteEntry is one selected dynamic or static route.
+// RouteEntry is one selected dynamic or static route. Table is the FIB table
+// the route belongs to (0 is the main table), so the same prefix can be a
+// route in several tables.
 type RouteEntry struct {
 	Prefix    string      `json:"prefix"`
 	Protocol  string      `json:"protocol"`
@@ -33,6 +40,31 @@ type RouteEntry struct {
 	Metric    int         `json:"metric,omitempty"`
 	Table     int         `json:"table,omitempty"`
 	Paths     []RoutePath `json:"paths,omitempty"`
+}
+
+// Key identifies a route: its table and its prefix.
+func (r RouteEntry) Key() string {
+	return fmt.Sprintf("%d|%s", r.Table, r.Prefix)
+}
+
+// forwards reports whether the route has anything to install.
+func (r RouteEntry) forwards() bool {
+	if r.Interface != "" || r.NextHop != "" {
+		return true
+	}
+	for _, p := range r.Paths {
+		if p.Lookup || p.Interface != "" || p.NextHop != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func routeLess(a, b RouteEntry) bool {
+	if a.Table != b.Table {
+		return a.Table < b.Table
+	}
+	return a.Prefix < b.Prefix
 }
 
 // RenderFRRConfig renders the FRR configuration managed by arca-firewall.
@@ -392,40 +424,42 @@ func (t *RouteTable) Update(routes []RouteEntry) (learned, withdrawn, changed []
 	next := map[string]RouteEntry{}
 	for _, r := range routes {
 		// A next hop without an interface is resolved by the data plane.
-		if r.Prefix == "" || (r.Interface == "" && r.NextHop == "") {
+		if r.Prefix == "" || !r.forwards() {
 			continue
 		}
-		next[r.Prefix] = r
-		if old, ok := t.entries[r.Prefix]; !ok {
+		key := r.Key()
+		next[key] = r
+		if old, ok := t.entries[key]; !ok {
 			learned = append(learned, r)
 		} else if !reflect.DeepEqual(old, r) {
 			changed = append(changed, r)
 		}
 	}
-	for prefix, old := range t.entries {
-		if _, ok := next[prefix]; !ok {
+	for key, old := range t.entries {
+		if _, ok := next[key]; !ok {
 			withdrawn = append(withdrawn, old)
 		}
 	}
-	sort.Slice(learned, func(i, j int) bool { return learned[i].Prefix < learned[j].Prefix })
-	sort.Slice(withdrawn, func(i, j int) bool { return withdrawn[i].Prefix < withdrawn[j].Prefix })
-	sort.Slice(changed, func(i, j int) bool { return changed[i].Prefix < changed[j].Prefix })
+	sort.Slice(learned, func(i, j int) bool { return routeLess(learned[i], learned[j]) })
+	sort.Slice(withdrawn, func(i, j int) bool { return routeLess(withdrawn[i], withdrawn[j]) })
+	sort.Slice(changed, func(i, j int) bool { return routeLess(changed[i], changed[j]) })
 	t.entries = next
 	return learned, withdrawn, changed
 }
 
-// Entries returns routes sorted by prefix.
+// Entries returns routes sorted by table and prefix.
 func (t *RouteTable) Entries() []RouteEntry {
 	out := make([]RouteEntry, 0, len(t.entries))
 	for _, r := range t.entries {
 		out = append(out, r)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Prefix < out[j].Prefix })
+	sort.Slice(out, func(i, j int) bool { return routeLess(out[i], out[j]) })
 	return out
 }
 
+// Lookup returns the route for prefix in the main table.
 func (t *RouteTable) Lookup(prefix string) (RouteEntry, bool) {
-	r, ok := t.entries[prefix]
+	r, ok := t.entries[RouteEntry{Prefix: prefix}.Key()]
 	return r, ok
 }
 

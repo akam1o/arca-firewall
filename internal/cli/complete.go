@@ -596,7 +596,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		}
 	case "route":
 		if len(args) == 1 {
-			return list(c("terse", "brief route summary"))
+			return list(c("terse", "brief route summary"), c("table", "routes of one routing table (inet.0, <instance>.inet.0)"))
 		}
 	case "bgp":
 		if len(args) == 1 {

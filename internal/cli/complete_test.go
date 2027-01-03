@@ -429,7 +429,11 @@ func TestSharedRoutingCompletionAndContexts(t *testing.T) {
 		want []string
 	}{
 		{"set routing-options ", nil, []string{"autonomous-system", "router-id", "static"}},
-		{"set routing-options static route 203.0.113.0/24 ", nil, []string{"next-hop", "distance", "bfd"}},
+		{"set routing-options static route 203.0.113.0/24 ", nil, []string{"next-hop", "next-table", "distance", "bfd"}},
+		{"set routing-instances BLUE routing-options ", nil, []string{"static"}},
+		{"set routing-instances BLUE routing-options static route 203.0.113.0/24 ", nil, []string{"next-hop", "next-table", "distance", "bfd"}},
+		{"set route 203.0.113.0/24 ", []string{"routing-instances", "BLUE", "routing-options", "static"}, []string{"next-hop", "next-table", "distance", "bfd"}},
+		{"set ", []string{"routing-instances", "BLUE", "routing-options", "static", "route", "203.0.113.0/24"}, []string{"next-hop", "next-table", "distance", "bfd"}},
 		{"set protocols ", nil, []string{"bgp", "ospf", "bfd"}},
 		{"set protocols bgp ", nil, []string{"group", "router-id", "network"}},
 		{"set protocols bgp group EBGP ", nil, []string{"type", "import", "export", "neighbor", "network"}},
@@ -441,8 +445,8 @@ func TestSharedRoutingCompletionAndContexts(t *testing.T) {
 		{"set policy-options policy-statement IMPORT term 10 ", nil, []string{"from", "then"}},
 		{"set policy-options policy-statement IMPORT term 10 from ", nil, []string{"prefix-list", "protocol", "neighbor", "validation-state", "as-path"}},
 		{"set policy-options policy-statement IMPORT term 10 then ", nil, []string{"accept", "reject", "local-preference", "community"}},
-		{"set routing-instances BLUE ", nil, []string{"instance-type", "route-distinguisher", "vrf-target", "vrf-import", "vrf-export", "interface", "table"}},
-		{"show route ", nil, []string{"terse"}},
+		{"set routing-instances BLUE ", nil, []string{"instance-type", "route-distinguisher", "vrf-target", "vrf-import", "vrf-export", "interface", "table", "routing-options"}},
+		{"show route ", nil, []string{"terse", "table"}},
 		{"show bgp ", nil, []string{"summary"}},
 	}
 	for _, tc := range cases {
@@ -459,12 +463,31 @@ func TestSharedRoutingCompletionAndContexts(t *testing.T) {
 		{"protocols", "ospf", "area", "0.0.0.0", "interface", "eth1"},
 		{"policy-options", "policy-statement", "IMPORT", "term", "10", "then"},
 		{"routing-instances", "BLUE", "interface", "eth1"},
+		{"routing-instances", "BLUE", "routing-options"},
+		{"routing-instances", "BLUE", "routing-options", "static"},
+		{"routing-instances", "BLUE", "routing-options", "static", "route", "203.0.113.0/24"},
 	} {
 		if !ValidContext(ctx) {
 			t.Errorf("ValidContext(%v) false", ctx)
 		}
 		if _, err := NormalizeContext(ctx); err != nil {
 			t.Errorf("NormalizeContext(%v): %v", ctx, err)
+		}
+	}
+	// Input relative to a hierarchy level and from the top is the same statement.
+	const top = "set routing-instances BLUE routing-options static route 203.0.113.0/24 next-table inet.0"
+	for _, tc := range []struct {
+		line string
+		ctx  []string
+	}{
+		{"set routing-options static route 203.0.113.0/24 next-table inet.0", []string{"routing-instances", "BLUE"}},
+		{"set static route 203.0.113.0/24 next-table inet.0", []string{"routing-instances", "BLUE", "routing-options"}},
+		{"set route 203.0.113.0/24 next-table inet.0", []string{"routing-instances", "BLUE", "routing-options", "static"}},
+		{"set next-table inet.0", []string{"routing-instances", "BLUE", "routing-options", "static", "route", "203.0.113.0/24"}},
+		{top, []string{"routing-instances", "BLUE", "routing-options", "static"}},
+	} {
+		if got := ApplyContext(tc.line, tc.ctx); got != top {
+			t.Errorf("ApplyContext(%q, %v) = %q, want %q", tc.line, tc.ctx, got, top)
 		}
 	}
 }

@@ -40,7 +40,7 @@ func TestIntegratedInterfaceConfigAndRoundTrip(t *testing.T) {
 		"set interfaces ae0 aggregated-ether-options lacp passive",
 		"set interfaces ae0 mtu 9216",
 		"set interfaces ae0 unit 7 vlan-id 20",
-		"set interfaces ae0 unit 7 family inet address 198.51.100.10/24",
+		"set interfaces ae0 unit 7 family inet address 203.0.113.10/24",
 		"set interfaces ae0 unit 7 zone trust",
 		"set interfaces st0 tunnel source 192.0.2.1 destination 198.51.100.2",
 		"set interfaces st0 mtu 1400",

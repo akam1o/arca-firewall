@@ -435,9 +435,19 @@ func (d *VPPDataPlane) reconcileInterfaces(cfg config.Config) error {
 }
 
 func (d *VPPDataPlane) reconcileInterfacesWithPrevious(cfg, previous config.Config) error {
+	// The tables exist before an interface is moved into one, and an
+	// interface is moved before it gets an address: VPP installs the
+	// connected routes in the table the interface is in at that moment.
+	if err := d.ensureFIBTables(cfg); err != nil {
+		return err
+	}
+	binder, err := d.newVRFBinder(cfg, previous)
+	if err != nil {
+		return err
+	}
 	plans := buildInterfacePlans(cfg)
 	if len(plans) == 0 {
-		return nil
+		return binder.bindRest()
 	}
 	live, err := d.showInterfaceNames()
 	if err != nil {
@@ -471,6 +481,7 @@ func (d *VPPDataPlane) reconcileInterfacesWithPrevious(cfg, previous config.Conf
 				}
 			}
 			available[p.Name] = true
+			binder.forget(p.Name)
 		}
 	}
 	for _, p := range plans {
@@ -514,6 +525,10 @@ func (d *VPPDataPlane) reconcileInterfacesWithPrevious(cfg, previous config.Conf
 				}
 			}
 			available[p.Name] = true
+			binder.forget(p.Name)
+			for _, s := range p.Subs {
+				binder.forget(s.Name)
+			}
 		}
 	}
 	for _, p := range plans {
@@ -528,6 +543,7 @@ func (d *VPPDataPlane) reconcileInterfacesWithPrevious(cfg, previous config.Conf
 				return err
 			}
 			available[p.Name] = true
+			binder.forget(p.Name)
 		}
 	}
 	// Pass 2: configure base interfaces and aggregate members.
@@ -557,6 +573,9 @@ func (d *VPPDataPlane) reconcileInterfacesWithPrevious(cfg, previous config.Conf
 				return fmt.Errorf("set mtu %s: %w", p.Name, err)
 			}
 		}
+		if err := binder.bind(p.Name); err != nil {
+			return err
+		}
 		addrs := append([]string(nil), p.Addrs...)
 		sort.Strings(addrs)
 		for _, addr := range addrs {
@@ -583,6 +602,10 @@ func (d *VPPDataPlane) reconcileInterfacesWithPrevious(cfg, previous config.Conf
 					return fmt.Errorf("create subinterface %s: %w", s.Name, err)
 				}
 				available[s.Name] = true
+				binder.forget(s.Name)
+			}
+			if err := binder.bind(s.Name); err != nil {
+				return err
 			}
 			if s.MTU > 0 {
 				if err := d.vppCommand("set", "interface", "mtu", "packet", strconv.Itoa(s.MTU), s.Name); err != nil && !benignVPPError(err) {
@@ -600,6 +623,9 @@ func (d *VPPDataPlane) reconcileInterfacesWithPrevious(cfg, previous config.Conf
 				return fmt.Errorf("set state %s: %w", s.Name, err)
 			}
 		}
+	}
+	if err := binder.bindRest(); err != nil {
+		return err
 	}
 	if err := d.reconcileBridgeDomains(cfg, previous); err != nil {
 		return err
@@ -662,7 +688,7 @@ func (d *VPPDataPlane) reconcileBridgeDomains(cfg, previous config.Config) error
 // plugin configuration are already present.
 func (d *VPPDataPlane) RecoverInterfaces(cfg config.Config) error {
 	plans := buildInterfacePlans(cfg)
-	if len(plans) == 0 {
+	if len(plans) == 0 && len(fibTables(cfg)) == 0 {
 		return d.reconcileBridgeDomains(cfg, config.Config{})
 	}
 	live, err := d.showInterfaceNames()
@@ -692,9 +718,15 @@ func (d *VPPDataPlane) RecoverInterfaces(cfg config.Config) error {
 	if err != nil || !strings.Contains(out, "STATS") {
 		pluginOK = false
 	}
-	if !missing && pluginOK {
+	if !missing && pluginOK && !d.missingFIBTable(cfg) {
 		return nil
 	}
+	// VPP has lost its state: nothing this data plane created or installed
+	// is there any more, so the tables are created again and the next route
+	// synchronization installs every route.
+	d.fibTables = nil
+	d.routedPrefixes = nil
+	d.routeResync = true
 	if err := d.reconcileInterfacesWithPrevious(cfg, config.Config{}); err != nil {
 		return err
 	}

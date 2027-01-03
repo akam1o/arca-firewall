@@ -32,6 +32,16 @@ func wanMonitorConfig(t *testing.T) config.Config {
 	return c
 }
 
+// wanRoute returns the WAN default route of one table.
+func wanRoute(routes []RouteEntry, table int) *RouteEntry {
+	for i := range routes {
+		if routes[i].Prefix == "0.0.0.0/0" && routes[i].Table == table {
+			return &routes[i]
+		}
+	}
+	return nil
+}
+
 func TestWANMonitorHealthFallbackRecoveryAndRoutes(t *testing.T) {
 	c := wanMonitorConfig(t)
 	m := NewWANMonitor()
@@ -60,11 +70,15 @@ func TestWANMonitorHealthFallbackRecoveryAndRoutes(t *testing.T) {
 		t.Fatalf("initial pbr: %+v", pbr)
 	}
 	routes := m.RouteEntries(c)
-	if len(routes) != 1 || routes[0].Prefix != "0.0.0.0/0" || len(routes[0].Paths) != 3 {
+	// One default route per table: the main table and the table of each link.
+	if len(routes) != 3 {
 		t.Fatalf("initial WAN routes: %+v", routes)
 	}
-	if routes[0].Paths[0].Interface != "host-eth2" || routes[0].Paths[0].Table != 0 {
-		t.Fatalf("main default path should use wan1: %+v", routes[0].Paths)
+	for table, iface := range map[int]string{0: "host-eth2", 1001: "host-eth2", 1002: "host-eth3"} {
+		r := wanRoute(routes, table)
+		if r == nil || len(r.Paths) != 1 || r.Paths[0].Interface != iface || r.Paths[0].Table != table {
+			t.Fatalf("WAN default route in table %d should use %s: %+v", table, iface, routes)
+		}
 	}
 	// Two failures within threshold keep wan1 healthy.
 	failWan1 = true
@@ -85,17 +99,11 @@ func TestWANMonitorHealthFallbackRecoveryAndRoutes(t *testing.T) {
 		t.Fatalf("fallback pbr: %+v", pbr)
 	}
 	routes = m.RouteEntries(c)
-	if routes[0].Paths[0].Interface != "host-eth3" || routes[0].Paths[0].Table != 0 {
-		t.Fatalf("main default path should fail over to wan2: %+v", routes[0].Paths)
+	if r := wanRoute(routes, 0); r == nil || r.Paths[0].Interface != "host-eth3" {
+		t.Fatalf("main default path should fail over to wan2: %+v", routes)
 	}
-	foundWan1Table := false
-	for _, p := range routes[0].Paths {
-		if p.Interface == "host-eth2" && p.Table == 1001 {
-			foundWan1Table = true
-		}
-	}
-	if !foundWan1Table {
-		t.Fatalf("per-WAN table route for established sessions missing: %+v", routes[0].Paths)
+	if r := wanRoute(routes, 1001); r == nil || r.Paths[0].Interface != "host-eth2" {
+		t.Fatalf("per-WAN table route for established sessions missing: %+v", routes)
 	}
 	// Recovery requires success-threshold 2.
 	failWan1 = false
@@ -140,7 +148,12 @@ func TestWANMonitorDisabledAndNoProbeLinks(t *testing.T) {
 		t.Fatalf("states: %+v %+v", st1, st2)
 	}
 	routes := m.RouteEntries(c)
-	if len(routes) != 1 || len(routes[0].Paths) != 2 || routes[0].Paths[0].Interface != "host-eth2" || routes[0].Paths[1].Interface != "host-eth2" {
+	if len(routes) != 2 || wanRoute(routes, 0) == nil || wanRoute(routes, 1000) == nil {
 		t.Fatalf("routes should only contain enabled WAN: %+v", routes)
+	}
+	for _, r := range routes {
+		if len(r.Paths) != 1 || r.Paths[0].Interface != "host-eth2" {
+			t.Fatalf("routes should only contain enabled WAN: %+v", routes)
+		}
 	}
 }

@@ -9,13 +9,15 @@ import (
 )
 
 // StaticRoute is one static route entry. NextHops holds all ECMP next hops;
-// NextHop mirrors the first entry for compatibility.
+// NextHop mirrors the first entry for compatibility. NextTable names the
+// routing table that looks the destination up again instead of a next hop.
 type StaticRoute struct {
-	Prefix   string   `json:"prefix"`
-	NextHop  string   `json:"next_hop,omitempty"`
-	NextHops []string `json:"next_hops,omitempty"`
-	Distance int      `json:"distance,omitempty"`
-	BFD      bool     `json:"bfd,omitempty"`
+	Prefix    string   `json:"prefix"`
+	NextHop   string   `json:"next_hop,omitempty"`
+	NextHops  []string `json:"next_hops,omitempty"`
+	NextTable string   `json:"next_table,omitempty"`
+	Distance  int      `json:"distance,omitempty"`
+	BFD       bool     `json:"bfd,omitempty"`
 }
 
 // EffectiveNextHops returns all configured next hops for a static route.
@@ -82,13 +84,15 @@ type RoutingInstance struct {
 	VRFExport          []string `json:"vrf_export,omitempty"`
 	Interfaces         []string `json:"interfaces,omitempty"`
 	Table              int      `json:"table,omitempty"`
+	// StaticRoutes are installed in the instance's own routing table.
+	StaticRoutes []StaticRoute `json:"static_routes,omitempty"`
 }
 
 var routingProtocols = []string{"bgp", "ospf", "ospf3", "static", "connected", "direct", "kernel", "rip"}
 
 func (c *Config) setRoutingOptions(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: set routing-options autonomous-system <asn> | router-id <ipv4> | static route <prefix> next-hop <ip> [distance <n>] [bfd]")
+		return fmt.Errorf("usage: set routing-options autonomous-system <asn> | router-id <ipv4> | static route <prefix> next-hop <ip> | next-table <table> [distance <n>] [bfd]")
 	}
 	r := c.ensureRouting()
 	switch args[0] {
@@ -121,7 +125,7 @@ func (c *Config) setRoutingOptions(args []string) error {
 		}
 		return nil
 	case "static":
-		return c.setRoutingStaticRoute(args[1:])
+		return setStaticRoute(&r.StaticRoutes, args[1:], "set routing-options static route <prefix> next-hop <ip> | next-table <table> [distance <n>] [bfd]")
 	case "wan-link":
 		return c.setWANLink(args[1:])
 	case "policy-based-route":
@@ -131,27 +135,29 @@ func (c *Config) setRoutingOptions(args []string) error {
 	}
 }
 
-func (c *Config) setRoutingStaticRoute(args []string) error {
+// setStaticRoute adds a route to routes or extends the one with the same
+// prefix. routes is the main routing table's list or a routing instance's.
+func setStaticRoute(routes *[]StaticRoute, args []string, usage string) error {
 	if len(args) < 4 || args[0] != "route" {
-		return fmt.Errorf("usage: set routing-options static route <prefix> next-hop <ip> [distance <n>] [bfd]")
+		return fmt.Errorf("usage: %s", usage)
 	}
 	prefix := normalizeCIDR(args[1])
 	if _, _, err := net.ParseCIDR(prefix); err != nil {
 		return fmt.Errorf("invalid static route prefix %q", args[1])
 	}
-	r := c.ensureRouting()
 	idx := -1
-	for i := range r.StaticRoutes {
-		if r.StaticRoutes[i].Prefix == prefix {
+	for i := range *routes {
+		if (*routes)[i].Prefix == prefix {
 			idx = i
 			break
 		}
 	}
 	route := StaticRoute{Prefix: prefix}
 	if idx >= 0 {
-		route = r.StaticRoutes[idx]
+		route = (*routes)[idx]
 	}
 	var nextHops []string
+	nextTable := ""
 	distance := 0
 	bfd := false
 	i := 2
@@ -166,6 +172,15 @@ func (c *Config) setRoutingStaticRoute(args []string) error {
 				return fmt.Errorf("invalid next-hop %q", nh)
 			}
 			nextHops = append(nextHops, nh)
+			i += 2
+		case "next-table":
+			if i+1 >= len(args) {
+				return fmt.Errorf("missing next-table value")
+			}
+			if _, _, err := parseRoutingTableName(args[i+1]); err != nil {
+				return err
+			}
+			nextTable = args[i+1]
 			i += 2
 		case "distance":
 			if i+1 >= len(args) {
@@ -184,8 +199,8 @@ func (c *Config) setRoutingStaticRoute(args []string) error {
 			return fmt.Errorf("unknown static route keyword %q", args[i])
 		}
 	}
-	if len(nextHops) == 0 {
-		return fmt.Errorf("static route requires next-hop")
+	if len(nextHops) == 0 && nextTable == "" {
+		return fmt.Errorf("static route requires next-hop or next-table")
 	}
 	// Add next hops, de-duplicating while preserving order.
 	existing := route.EffectiveNextHops()
@@ -202,7 +217,13 @@ func (c *Config) setRoutingStaticRoute(args []string) error {
 		}
 	}
 	route.NextHops = existing
-	route.NextHop = existing[0]
+	route.NextHop = ""
+	if len(existing) > 0 {
+		route.NextHop = existing[0]
+	}
+	if nextTable != "" {
+		route.NextTable = nextTable
+	}
 	if distance != 0 {
 		route.Distance = distance
 	}
@@ -210,11 +231,53 @@ func (c *Config) setRoutingStaticRoute(args []string) error {
 		route.BFD = true
 	}
 	if idx >= 0 {
-		r.StaticRoutes[idx] = route
+		(*routes)[idx] = route
 		return nil
 	}
-	r.StaticRoutes = append(r.StaticRoutes, route)
+	*routes = append(*routes, route)
 	return nil
+}
+
+// parseRoutingTableName splits a Junos routing table name: "inet.0" and
+// "inet6.0" are the main tables, "<instance>.inet.0" and "<instance>.inet6.0"
+// the tables of a routing instance.
+func parseRoutingTableName(name string) (instance string, v6 bool, err error) {
+	rest := name
+	switch {
+	case strings.HasSuffix(rest, "inet6.0"):
+		v6 = true
+		rest = strings.TrimSuffix(rest, "inet6.0")
+	case strings.HasSuffix(rest, "inet.0"):
+		rest = strings.TrimSuffix(rest, "inet.0")
+	default:
+		return "", false, fmt.Errorf("invalid routing table %q (want inet.0, inet6.0, <instance>.inet.0 or <instance>.inet6.0)", name)
+	}
+	if rest == "" {
+		return "", v6, nil
+	}
+	instance = strings.TrimSuffix(rest, ".")
+	if instance == rest || !identRe.MatchString(instance) {
+		return "", false, fmt.Errorf("invalid routing table %q (want inet.0, inet6.0, <instance>.inet.0 or <instance>.inet6.0)", name)
+	}
+	return instance, v6, nil
+}
+
+// RoutingTableID returns the VPP FIB table a Junos routing table name stands
+// for: 0 for the main tables, the table of the named routing instance or VRF
+// otherwise.
+func (c Config) RoutingTableID(name string) (table int, v6 bool, err error) {
+	instance, v6, err := parseRoutingTableName(name)
+	if err != nil {
+		return 0, false, err
+	}
+	if instance == "" {
+		return 0, v6, nil
+	}
+	vrf, ok := c.VRFs[instance]
+	if !ok {
+		return 0, false, fmt.Errorf("routing table %q: undefined routing instance %q", name, instance)
+	}
+	return vrf.Table, v6, nil
 }
 
 func (c *Config) setProtocols(args []string) error {
@@ -756,7 +819,7 @@ func (c *Config) nextFreeVRFTable() int {
 
 func (c *Config) setRoutingInstances(args []string) error {
 	if len(args) < 3 {
-		return fmt.Errorf("usage: set routing-instances <name> instance-type vrf | route-distinguisher <rd> | vrf-target ... | interface <iface>")
+		return fmt.Errorf("usage: set routing-instances <name> instance-type vrf | route-distinguisher <rd> | vrf-target ... | interface <iface> | routing-options static route <prefix> next-hop <ip> | next-table <table>")
 	}
 	name := args[0]
 	if !identRe.MatchString(name) {
@@ -818,6 +881,13 @@ func (c *Config) setRoutingInstances(args []string) error {
 			return err
 		}
 		inst.Table = table
+	case "routing-options":
+		if args[2] != "static" {
+			return fmt.Errorf("unknown routing-instances routing-options keyword %q (want static)", args[2])
+		}
+		if err := setStaticRoute(&inst.StaticRoutes, args[3:], "set routing-instances <name> routing-options static route <prefix> next-hop <ip> | next-table <table> [distance <n>] [bfd]"); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("unknown routing-instances keyword %q", args[1])
 	}
@@ -892,26 +962,12 @@ func (c *Config) normalizeRoutingSyntax() {
 			}
 		}
 	}
-	for i := range r.StaticRoutes {
-		route := &r.StaticRoutes[i]
-		route.Prefix = normalizeCIDR(route.Prefix)
-		hops := route.EffectiveNextHops()
-		for j := range hops {
-			if ip := net.ParseIP(hops[j]); ip != nil {
-				hops[j] = ip.String()
-			}
-		}
-		route.NextHops = hops
-		if len(hops) > 0 {
-			route.NextHop = hops[0]
+	normalizeStaticRoutes(r.StaticRoutes)
+	for _, inst := range r.RoutingInstances {
+		if inst != nil {
+			normalizeStaticRoutes(inst.StaticRoutes)
 		}
 	}
-	sort.Slice(r.StaticRoutes, func(i, j int) bool {
-		if r.StaticRoutes[i].Prefix != r.StaticRoutes[j].Prefix {
-			return r.StaticRoutes[i].Prefix < r.StaticRoutes[j].Prefix
-		}
-		return r.StaticRoutes[i].NextHop < r.StaticRoutes[j].NextHop
-	})
 	for _, pl := range r.PrefixLists {
 		if pl != nil {
 			pl.Prefixes = normalizeAndDedupeCIDRs(pl.Prefixes)
@@ -929,20 +985,35 @@ func (c *Config) normalizeRoutingSyntax() {
 	}
 }
 
-func (c Config) validateRoutingSyntax() error {
-	if err := c.validateWAN(); err != nil {
-		return err
+func normalizeStaticRoutes(routes []StaticRoute) {
+	for i := range routes {
+		route := &routes[i]
+		route.Prefix = normalizeCIDR(route.Prefix)
+		hops := route.EffectiveNextHops()
+		for j := range hops {
+			if ip := net.ParseIP(hops[j]); ip != nil {
+				hops[j] = ip.String()
+			}
+		}
+		route.NextHops = hops
+		if len(hops) > 0 {
+			route.NextHop = hops[0]
+		}
 	}
-	r := c.Routing
-	if r == nil {
-		return nil
-	}
-	if err := validateIPv4ID("routing-options router-id", r.RouterID); err != nil {
-		return err
-	}
+	sort.Slice(routes, func(i, j int) bool {
+		if routes[i].Prefix != routes[j].Prefix {
+			return routes[i].Prefix < routes[j].Prefix
+		}
+		return routes[i].NextHop < routes[j].NextHop
+	})
+}
+
+// validateStaticRoutes checks the static routes of one routing table. scope
+// prefixes the error text and table is the FIB table the routes are in.
+func (c Config) validateStaticRoutes(scope string, table int, routes []StaticRoute) error {
 	seenStatic := map[string]bool{}
-	for i, route := range r.StaticRoutes {
-		where := fmt.Sprintf("static route %q (index %d)", route.Prefix, i)
+	for i, route := range routes {
+		where := fmt.Sprintf("%sstatic route %q (index %d)", scope, route.Prefix, i)
 		_, netw, err := net.ParseCIDR(route.Prefix)
 		if err != nil {
 			return fmt.Errorf("%s: invalid prefix", where)
@@ -952,8 +1023,27 @@ func (c Config) validateRoutingSyntax() error {
 			return fmt.Errorf("%s: distance must be 1..255", where)
 		}
 		hops := route.EffectiveNextHops()
+		if route.NextTable != "" {
+			if len(hops) > 0 {
+				return fmt.Errorf("%s: next-hop and next-table cannot both be set", where)
+			}
+			if route.BFD {
+				return fmt.Errorf("%s: bfd requires next-hop", where)
+			}
+			target, tableV6, err := c.RoutingTableID(route.NextTable)
+			if err != nil {
+				return fmt.Errorf("%s: %v", where, err)
+			}
+			if tableV6 != prefixV6 {
+				return fmt.Errorf("%s: next-table %s family does not match prefix", where, route.NextTable)
+			}
+			if target == table {
+				return fmt.Errorf("%s: next-table %s is the table the route is in", where, route.NextTable)
+			}
+			continue
+		}
 		if len(hops) == 0 {
-			return fmt.Errorf("%s: next-hop is required", where)
+			return fmt.Errorf("%s: next-hop or next-table is required", where)
 		}
 		for _, nh := range hops {
 			ip := net.ParseIP(nh)
@@ -969,6 +1059,23 @@ func (c Config) validateRoutingSyntax() error {
 			}
 			seenStatic[key] = true
 		}
+	}
+	return nil
+}
+
+func (c Config) validateRoutingSyntax() error {
+	if err := c.validateWAN(); err != nil {
+		return err
+	}
+	r := c.Routing
+	if r == nil {
+		return nil
+	}
+	if err := validateIPv4ID("routing-options router-id", r.RouterID); err != nil {
+		return err
+	}
+	if err := c.validateStaticRoutes("", 0, r.StaticRoutes); err != nil {
+		return err
 	}
 	for name, pl := range r.PrefixLists {
 		if !identRe.MatchString(name) {
@@ -1058,6 +1165,50 @@ func (c Config) validateRoutingSyntax() error {
 				return fmt.Errorf("routing-instance %q: vrf-export references unknown policy-statement %q", name, policy)
 			}
 		}
+		if err := c.validateStaticRoutes(fmt.Sprintf("routing-instance %q: ", name), inst.Table, inst.StaticRoutes); err != nil {
+			return err
+		}
+	}
+	return c.validateNextTableLoops()
+}
+
+// validateNextTableLoops rejects next-table routes for one prefix that lead
+// back to the table they start in. A loop through routes of different prefix
+// lengths is not detected here.
+func (c Config) validateNextTableLoops() error {
+	type key struct {
+		table  int
+		prefix string
+	}
+	next := map[key]int{}
+	add := func(table int, routes []StaticRoute) {
+		for _, route := range routes {
+			if route.NextTable == "" {
+				continue
+			}
+			if target, _, err := c.RoutingTableID(route.NextTable); err == nil {
+				next[key{table, route.Prefix}] = target
+			}
+		}
+	}
+	add(0, c.Routing.StaticRoutes)
+	for _, inst := range c.Routing.RoutingInstances {
+		if inst != nil {
+			add(inst.Table, inst.StaticRoutes)
+		}
+	}
+	for start := range next {
+		table := start.table
+		for range next {
+			target, ok := next[key{table, start.prefix}]
+			if !ok {
+				break
+			}
+			if target == start.table {
+				return fmt.Errorf("static route %q: next-table loops back to %s", start.prefix, c.RoutingTableName(start.table, strings.Contains(start.prefix, ":")))
+			}
+			table = target
+		}
 	}
 	return nil
 }
@@ -1081,39 +1232,8 @@ func (c *Config) deleteRoutingOptions(args []string) error {
 			r.OSPF.RouterID = ""
 		}
 	case "static":
-		if len(args) < 3 || args[1] != "route" {
-			return fmt.Errorf("usage: delete routing-options static route <prefix> [next-hop <ip>]")
-		}
-		prefix := normalizeCIDR(args[2])
-		if len(args) == 3 {
-			var keep []StaticRoute
-			for _, route := range r.StaticRoutes {
-				if route.Prefix != prefix && normalizeCIDR(route.Prefix) != prefix {
-					keep = append(keep, route)
-				}
-			}
-			r.StaticRoutes = keep
-		} else if len(args) == 5 && args[3] == "next-hop" {
-			for i := range r.StaticRoutes {
-				if normalizeCIDR(r.StaticRoutes[i].Prefix) != prefix {
-					continue
-				}
-				var keep []string
-				for _, nh := range r.StaticRoutes[i].EffectiveNextHops() {
-					if nh != args[4] {
-						keep = append(keep, nh)
-					}
-				}
-				r.StaticRoutes[i].NextHops = keep
-				if len(keep) > 0 {
-					r.StaticRoutes[i].NextHop = keep[0]
-				} else {
-					r.StaticRoutes = append(r.StaticRoutes[:i], r.StaticRoutes[i+1:]...)
-				}
-				break
-			}
-		} else {
-			return fmt.Errorf("usage: delete routing-options static route <prefix> [next-hop <ip>]")
+		if err := deleteStaticRoute(&r.StaticRoutes, args[1:], "delete routing-options static route <prefix> [next-hop <ip> | next-table]"); err != nil {
+			return err
 		}
 	case "wan-link":
 		return c.deleteWANLink(args[1:])
@@ -1334,6 +1454,52 @@ func (c *Config) deletePolicyOptions(args []string) error {
 	return nil
 }
 
+// deleteStaticRoute removes a route from routes, or one of its next hops or its
+// next-table. A route left without either is removed.
+func deleteStaticRoute(routes *[]StaticRoute, args []string, usage string) error {
+	if len(args) < 2 || args[0] != "route" {
+		return fmt.Errorf("usage: %s", usage)
+	}
+	prefix := normalizeCIDR(args[1])
+	rest := args[2:]
+	nextHop := len(rest) == 2 && rest[0] == "next-hop"
+	nextTable := (len(rest) == 1 || len(rest) == 2) && rest[0] == "next-table"
+	if len(rest) != 0 && !nextHop && !nextTable {
+		return fmt.Errorf("usage: %s", usage)
+	}
+	var keep []StaticRoute
+	for _, route := range *routes {
+		if normalizeCIDR(route.Prefix) != prefix {
+			keep = append(keep, route)
+			continue
+		}
+		if len(rest) == 0 {
+			continue
+		}
+		if nextHop {
+			var hops []string
+			for _, nh := range route.EffectiveNextHops() {
+				if nh != rest[1] {
+					hops = append(hops, nh)
+				}
+			}
+			route.NextHops = hops
+			route.NextHop = ""
+			if len(hops) > 0 {
+				route.NextHop = hops[0]
+			}
+		}
+		if nextTable && (len(rest) == 1 || rest[1] == route.NextTable) {
+			route.NextTable = ""
+		}
+		if len(route.EffectiveNextHops()) > 0 || route.NextTable != "" {
+			keep = append(keep, route)
+		}
+	}
+	*routes = keep
+	return nil
+}
+
 func (c *Config) deleteRoutingInstances(args []string) error {
 	if c.Routing == nil || len(args) == 0 {
 		return nil
@@ -1374,6 +1540,15 @@ func (c *Config) deleteRoutingInstances(args []string) error {
 		if c.InterfaceVRFs[args[2]] == name {
 			delete(c.InterfaceVRFs, args[2])
 		}
+	case "routing-options":
+		if len(args) == 2 || (len(args) == 3 && args[2] == "static") {
+			inst.StaticRoutes = nil
+			return nil
+		}
+		if args[2] != "static" {
+			return fmt.Errorf("unknown routing-instances routing-options delete keyword %q (want static)", args[2])
+		}
+		return deleteStaticRoute(&inst.StaticRoutes, args[3:], "delete routing-instances <name> routing-options static route <prefix> [next-hop <ip> | next-table]")
 	default:
 		return fmt.Errorf("unknown routing-instances delete keyword %q", args[1])
 	}
@@ -1392,18 +1567,7 @@ func (c Config) RenderRoutingSharedSet() string {
 	if r.BGP != nil && r.BGP.LocalAS != 0 {
 		fmt.Fprintf(&b, "set routing-options autonomous-system %d\n", r.BGP.LocalAS)
 	}
-	for _, route := range r.StaticRoutes {
-		for _, nh := range route.EffectiveNextHops() {
-			fmt.Fprintf(&b, "set routing-options static route %s next-hop %s", route.Prefix, nh)
-			if route.Distance > 0 {
-				fmt.Fprintf(&b, " distance %d", route.Distance)
-			}
-			if route.BFD {
-				b.WriteString(" bfd")
-			}
-			b.WriteString("\n")
-		}
-	}
+	renderStaticRoutesSet(&b, "set routing-options", r.StaticRoutes)
 	b.WriteString(c.RenderWANSet())
 	if r.BGP != nil {
 		if r.BGP.RouterID != "" && r.BGP.RouterID != r.RouterID {
@@ -1582,14 +1746,86 @@ func (c Config) RenderRoutingSharedSet() string {
 			if inst.Table != 0 {
 				fmt.Fprintf(&b, "set routing-instances %s table %d\n", name, inst.Table)
 			}
+			renderStaticRoutesSet(&b, "set routing-instances "+name+" routing-options", inst.StaticRoutes)
 		}
 	}
 	return b.String()
 }
 
-// ResolveNextHopInterface returns the configured interface whose address
-// subnet contains nextHop, or "" when no interface matches.
-func (c Config) ResolveNextHopInterface(nextHop string) string {
+func renderStaticRoutesSet(b *strings.Builder, base string, routes []StaticRoute) {
+	for _, route := range routes {
+		targets := make([]string, 0, len(route.NextHops)+1)
+		for _, nh := range route.EffectiveNextHops() {
+			targets = append(targets, "next-hop "+nh)
+		}
+		if route.NextTable != "" {
+			targets = append(targets, "next-table "+route.NextTable)
+		}
+		for _, target := range targets {
+			fmt.Fprintf(b, "%s static route %s %s", base, route.Prefix, target)
+			if route.Distance > 0 {
+				fmt.Fprintf(b, " distance %d", route.Distance)
+			}
+			if route.BFD {
+				b.WriteString(" bfd")
+			}
+			b.WriteString("\n")
+		}
+	}
+}
+
+// renderStaticRoutesHuman writes a "static { ... }" block indented by indent.
+func renderStaticRoutesHuman(b *strings.Builder, indent string, list []StaticRoute) {
+	if len(list) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "%sstatic {\n", indent)
+	routes := append([]StaticRoute(nil), list...)
+	sort.SliceStable(routes, func(i, j int) bool { return routes[i].Prefix < routes[j].Prefix })
+	for _, route := range routes {
+		fmt.Fprintf(b, "%s    route %s {\n", indent, route.Prefix)
+		for _, nh := range route.EffectiveNextHops() {
+			fmt.Fprintf(b, "%s        next-hop %s;\n", indent, nh)
+		}
+		if route.NextTable != "" {
+			fmt.Fprintf(b, "%s        next-table %s;\n", indent, route.NextTable)
+		}
+		if route.Distance > 0 {
+			fmt.Fprintf(b, "%s        distance %d;\n", indent, route.Distance)
+		}
+		if route.BFD {
+			fmt.Fprintf(b, "%s        bfd;\n", indent)
+		}
+		fmt.Fprintf(b, "%s    }\n", indent)
+	}
+	fmt.Fprintf(b, "%s}\n", indent)
+}
+
+// RoutingTableName returns the Junos name of FIB table id for one address
+// family: "inet.0" or "inet6.0" for the main table, "<instance>.inet.0" for a
+// routing instance or VRF. A table with no name of its own, such as the table
+// of a WAN link, is "table-<id>".
+func (c Config) RoutingTableName(table int, v6 bool) string {
+	family := "inet.0"
+	if v6 {
+		family = "inet6.0"
+	}
+	if table == 0 {
+		return family
+	}
+	for _, name := range sortedKeys(c.VRFs) {
+		if c.VRFs[name].Table == table {
+			return name + "." + family
+		}
+	}
+	return "table-" + strconv.Itoa(table)
+}
+
+// ResolveNextHopInterface returns the configured interface of the routing
+// instance vrf ("" is the main instance) whose address subnet contains
+// nextHop, or "" when no interface matches. Interfaces of other instances are
+// not considered, so the same subnet can be used in several instances.
+func (c Config) ResolveNextHopInterface(vrf, nextHop string) string {
 	ip := net.ParseIP(nextHop)
 	if ip == nil {
 		return ""
@@ -1614,14 +1850,18 @@ func (c Config) ResolveNextHopInterface(nextHop string) string {
 			if u == nil {
 				continue
 			}
+			logical := name
+			if n != 0 {
+				logical = logicalUnitName(name, n)
+			}
+			if c.InterfaceVRFs[logical] != vrf {
+				continue
+			}
 			for _, addrs := range u.Families {
 				for _, cidr := range addrs {
 					_, network, err := net.ParseCIDR(cidr)
 					if err == nil && network.Contains(ip) {
-						if n == 0 {
-							return name
-						}
-						return logicalUnitName(name, n)
+						return logical
 					}
 				}
 			}
@@ -1643,25 +1883,7 @@ func (c Config) renderRoutingSyntaxHuman(b *strings.Builder) {
 		if r.BGP != nil && r.BGP.LocalAS != 0 {
 			fmt.Fprintf(b, "    autonomous-system %d;\n", r.BGP.LocalAS)
 		}
-		if len(r.StaticRoutes) > 0 {
-			b.WriteString("    static {\n")
-			routes := append([]StaticRoute(nil), r.StaticRoutes...)
-			sort.Slice(routes, func(i, j int) bool { return routes[i].Prefix < routes[j].Prefix })
-			for _, route := range routes {
-				fmt.Fprintf(b, "        route %s {\n", route.Prefix)
-				for _, nh := range route.EffectiveNextHops() {
-					fmt.Fprintf(b, "            next-hop %s;\n", nh)
-				}
-				if route.Distance > 0 {
-					fmt.Fprintf(b, "            distance %d;\n", route.Distance)
-				}
-				if route.BFD {
-					b.WriteString("            bfd;\n")
-				}
-				b.WriteString("        }\n")
-			}
-			b.WriteString("    }\n")
-		}
+		renderStaticRoutesHuman(b, "    ", r.StaticRoutes)
 		c.renderWANHuman(b)
 		b.WriteString("}\n")
 	}
@@ -1874,6 +2096,11 @@ func (c Config) renderRoutingSyntaxHuman(b *strings.Builder) {
 			}
 			if inst.Table != 0 {
 				fmt.Fprintf(b, "        table %d;\n", inst.Table)
+			}
+			if len(inst.StaticRoutes) > 0 {
+				b.WriteString("        routing-options {\n")
+				renderStaticRoutesHuman(b, "            ", inst.StaticRoutes)
+				b.WriteString("        }\n")
 			}
 			b.WriteString("    }\n")
 		}
