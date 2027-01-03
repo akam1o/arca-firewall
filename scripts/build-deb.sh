@@ -13,6 +13,8 @@
 # Usage: scripts/build-deb.sh [version]
 # Output: dist/arca-firewall_<version>[-1.debian<major>]_amd64.deb
 set -euo pipefail
+# The files of the package take their modes from the build tree.
+umask 022
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="${1:-${VERSION:-$(cat "$ROOT/VERSION")}}"
