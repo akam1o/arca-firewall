@@ -47,8 +47,10 @@ the 0.50.0 package and has not been repeated since.
 ### TCP through the installed package
 
 A client VM and a server VM send traffic through the firewall VM. VPP runs with
-`cpu { main-core 1 }` plus 0, 1 or 2 workers. Each row is one run of
-`scripts/tcp-baseline.go`, 5 seconds per measurement:
+`cpu { main-core 1 }` plus 0, 1 or 2 workers. GRO is off on the data ports of
+the firewall VM and the client limits `gso_max_size` to 1500, as the
+[upgrade rehearsal](release-validation.md#upgrade-rehearsal) requires. Each
+row is one run of `scripts/tcp-baseline.go`, 5 seconds per measurement:
 
 - Throughput: one TCP stream; the receiver confirms the byte count.
 - Drain: the time from the last write of that stream until the confirmation

@@ -126,6 +126,12 @@ of the gate.
 | IKEv2 tunnel with a pre-shared key and IPv4 endpoints to a second firewall VM with the same package, 200 TCP connections | 200 connected, ESP only on the wire | 200 connected. 800 ESP packets from the firewall on the wire, equal to the tunnel counters of both firewalls. No cleartext between the firewalls or on the server VM |
 | The same tunnel with no SA (profile deleted on the peer, VPP restarted on the firewall), 20 TCP connections | None connected, no cleartext | 0 connected. 3 IKE packets and nothing else on the wire |
 
+The two TCP rows were measured with GRO off on the data ports of the firewall
+VM and `gso_max_size 1500` on the client, the conditions of the upgrade
+rehearsal. With GRO on, which is the default of the VM, three streams over
+AF_PACKET v2 measured 4,599.98 to 4,836.51 Mbps, and the time from the last
+write to the confirmation was 0.276 to 1.493 ms.
+
 In two of these runs the first packet after a VPP restart was lost: 19 of 20
 datagrams and 4 of 5 connections arrived. VPP drops the packet that starts
 ARP resolution of the next hop. The runs in the table were made after the
