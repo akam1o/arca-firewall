@@ -558,12 +558,13 @@ func (c Config) RenderWANSet() string {
 	return b.String()
 }
 
+// renderWANHuman writes the WAN links and policy-based routes inside the
+// routing-options block the caller has opened.
 func (c Config) renderWANHuman(b *strings.Builder) {
 	r := c.Routing
 	if r == nil || (len(r.WANLinks) == 0 && len(r.PolicyBasedRoutes) == 0) {
 		return
 	}
-	b.WriteString("routing-options {\n")
 	links := append([]WANLink(nil), r.WANLinks...)
 	sort.Slice(links, func(i, j int) bool { return links[i].Name < links[j].Name })
 	for _, link := range links {
@@ -600,7 +601,6 @@ func (c Config) renderWANHuman(b *strings.Builder) {
 		}
 		b.WriteString("    }\n")
 	}
-	b.WriteString("}\n")
 }
 
 // WANLinkByName returns a configured WAN link.

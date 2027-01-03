@@ -59,6 +59,9 @@ func TestWANLinkAndPolicyBasedRouteConfigRoundTrip(t *testing.T) {
 	if !strings.Contains(human, "wan-link wan1 {") || !strings.Contains(human, "policy-based-route web {") {
 		t.Fatalf("human render missing WAN/PBR:\n%s", human)
 	}
+	if n := strings.Count(human, "routing-options {"); n != 1 {
+		t.Fatalf("human render has %d routing-options blocks, want 1:\n%s", n, human)
+	}
 	loaded := NewDefault()
 	applyLines(t, &loaded, strings.Split(strings.TrimSpace(set), "\n")...)
 	loaded.Normalize()
