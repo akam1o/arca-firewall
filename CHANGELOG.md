@@ -4,6 +4,13 @@ English | [日本語](CHANGELOG.ja.md)
 
 All notable changes to arca-firewall are recorded in this file. The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). The project intends to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) from 1.0.0; 0.x releases made incompatible changes without notice. Release dates are omitted because the 0.x tags carry no meaningful dates. An entry describes what a release added or changed, not the current support status of a feature; for that, see [docs/feature-matrix.md](docs/feature-matrix.md).
 
+## [Unreleased]
+
+### Security
+
+- `arca-firewalld` is built with gRPC-Go 1.83.2 instead of 1.79.3. `govulncheck` reported GO-2026-6443, GO-2026-6348 and GO-2026-6061 in 1.79.3 as reachable through the gRPC and gNMI servers, which are disabled by default, and reports no vulnerability after the update. The 1.0.0 packages contain gRPC-Go 1.79.3.
+- Terraform provider: the module selects the Go 1.27.5 toolchain and updates gRPC-Go from 1.67.1 to 1.83.2, `golang.org/x/net` from 0.28.0 to 0.65.0 and `golang.org/x/text` from 0.19.0 to 0.45.0. `govulncheck` reported 21 reachable vulnerabilities in these three modules and the Go 1.27.0 standard library, and reports none after the update. The provider is built from source; rebuild it.
+
 ## [1.0.0]
 
 ### Changed
