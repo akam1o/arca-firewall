@@ -50,7 +50,8 @@ arca-firewall の列は、デーモンの設定エンジンで実行して確認
 
 arca-firewall のポリシーの `match` では、`source-address`、
 `destination-address`、`application` をそろえる必要はありません。指定しなかった
-項目は、すべてに一致します。CLI が受け付けるスクリーンのオプションが、すべて
+項目は、すべてに一致します。Junos と同じく `source-address any`、
+`destination-address any`、`application any` と書くこともできます。CLI が受け付けるスクリーンのオプションが、すべて
 実際に適用されるわけではありません。詳しくは
 [スクリーンとゾーン保護](dos.ja.md)を参照してください。
 

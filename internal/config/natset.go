@@ -220,6 +220,7 @@ func (c *Config) applyNATRuleSetRule(kind, rsName, ruleName string, tokens []str
 		switch tokens[i] {
 		case "match":
 			i++
+			var check matchValueCheck
 			for i < len(tokens) && tokens[i] != "then" {
 				key, err := resolveKeyword(tokens[i], matchKeywords...)
 				if err != nil {
@@ -234,6 +235,12 @@ func (c *Config) applyNATRuleSetRule(kind, rsName, ruleName string, tokens []str
 					return fmt.Errorf("match %s requires a value", key)
 				}
 				i = next
+				if err := check.see(c, key, vals); err != nil {
+					return err
+				}
+				if len(vals) != 1 {
+					return fmt.Errorf("match %s takes one value", key)
+				}
 				switch key {
 				case "protocol":
 					proto, err := resolveProtocol(vals[0])

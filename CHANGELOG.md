@@ -15,9 +15,11 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 ### Added
 
 - `set system host-name <name>` and `delete system host-name`, as on Junos. `set system hostname` is still accepted and sets the same item. The display and `| display set` now print `host-name`, so a set file that is saved from this release does not load on 1.0.1 or earlier. The field in saved configuration files and in the management APIs remains `hostname`.
+- `match application any` in security policies and NAT rules, as on Junos. It matches every protocol and port, as a policy without `application`, `protocol` and `destination-port` does, and is not an application object. Giving it with `protocol` or `destination-port` in one command is an error. A configuration that defines its own application or application set named `any` keeps using that definition, and the definition cannot be deleted while a policy or NAT rule refers to it.
 
 ### Fixed
 
+- `match application`, `application-set`, `protocol` and `destination-port` reject a bracketed list. The list was accepted and everything after its first value was dropped, so `match application [ a b ]` matched `a` only. A NAT rule rejects a list for `source-address` and `destination-address` for the same reason.
 - `show | display set` and `show configuration | display set` show the file name after `private-key` in `set security pki local` instead of `********`. The value is a path, and the masked line could not be loaded again.
 
 ### Security

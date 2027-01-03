@@ -61,6 +61,82 @@ func (c Config) LookupApplication(name string) (Application, bool) {
 	return app, ok
 }
 
+// AnyApplication is the application that matches every protocol and port, as
+// in "match application any". It is not an application object: a policy or
+// NAT rule that names it matches what one without an application, protocol
+// and destination-port matches.
+const AnyApplication = "any"
+
+// IsAnyApplication reports whether name refers to the built-in any. A
+// configuration that defines its own application or application-set named any
+// keeps referring to that definition.
+func (c Config) IsAnyApplication(name string) bool {
+	if name != AnyApplication {
+		return false
+	}
+	if _, ok := c.Applications[name]; ok {
+		return false
+	}
+	_, ok := c.ApplicationSets[name]
+	return !ok
+}
+
+// checkAnyApplicationStays rejects deleting a definition named any while a
+// policy or NAT rule refers to it: the reference would silently become the
+// built-in any and match every protocol and port.
+func (c Config) checkAnyApplicationStays(name string) error {
+	if name != AnyApplication {
+		return nil
+	}
+	for _, p := range c.Policies {
+		if p.Application == name {
+			return fmt.Errorf("application %s is used by policy %s; change the policy first, because without this definition %s matches every protocol and port", name, p.Key(), name)
+		}
+	}
+	for _, n := range c.NATRules {
+		if n.Application == name {
+			return fmt.Errorf("application %s is used by nat rule %s; change the rule first, because without this definition %s matches every protocol and port", name, n.Name, name)
+		}
+	}
+	return nil
+}
+
+// matchValueCheck enforces what one match command may say about the
+// application: the keywords that take one value get one, and application any
+// is not given together with protocol or destination-port.
+type matchValueCheck struct {
+	any    bool
+	direct bool
+}
+
+func (m *matchValueCheck) see(c *Config, key string, values []string) error {
+	switch key {
+	case "source-address", "source", "destination-address", "destination":
+		return nil
+	}
+	if len(values) != 1 {
+		if key == "application" || key == "application-set" {
+			return fmt.Errorf("match %s takes one name; define an application-set for several applications", key)
+		}
+		return fmt.Errorf("match %s takes one value", key)
+	}
+	switch key {
+	case "application", "application-set":
+		if c.IsAnyApplication(values[0]) {
+			if key == "application-set" {
+				return fmt.Errorf("any is an application, not an application-set; use match application any")
+			}
+			m.any = true
+		}
+	case "protocol", "destination-port", "port":
+		m.direct = true
+	}
+	if m.any && m.direct {
+		return fmt.Errorf("match application any cannot be combined with protocol or destination-port")
+	}
+	return nil
+}
+
 // DNSNames returns the sorted unique DNS names configured in named addresses.
 func (c Config) DNSNames() []string {
 	seen := map[string]bool{}

@@ -341,6 +341,8 @@ func completeSchema(args []string, verb string, dyn Dynamic) []Candidate {
 			return uniqueStrings(out)
 		case "applications":
 			return dyn.Applications
+		case "match-applications":
+			return uniqueStrings(append([]string{"any"}, dyn.Applications...))
 		case "application-sets":
 			return dyn.ApplicationSets
 		case "schedules":
@@ -526,7 +528,7 @@ func completeMatch(verb string, args []string, dyn Dynamic) []Candidate {
 		return list(
 			c("protocol", "protocol"),
 			c("destination-port", "destination port"),
-			c("application", "application name"),
+			c("application", "application name, or any for every protocol and port"),
 			c("application-set", "application set"),
 			c("source-address", "source address or address book"),
 			c("source-address-book", "source address book"),
@@ -543,7 +545,7 @@ func completeMatch(verb string, args []string, dyn Dynamic) []Candidate {
 		case "protocol":
 			return list(c("tcp", ""), c("udp", ""), c("icmp", ""), c("icmpv6", ""), c("esp", ""), c("any", ""))
 		case "application":
-			return values(dyn.Applications, "application")
+			return append(list(c("any", "every protocol and port")), values(dyn.Applications, "application")...)
 		case "application-set":
 			return values(dyn.ApplicationSets, "application set")
 		case "source-address", "source-address-book", "destination-address", "destination-address-book":

@@ -1159,7 +1159,7 @@ func (c Config) Validate() error {
 			}
 			_, isApp := c.Applications[p.Application]
 			_, isSet := c.ApplicationSets[p.Application]
-			if !isApp && !isSet && !IsBuiltinApplication(p.Application) {
+			if !isApp && !isSet && !IsBuiltinApplication(p.Application) && p.Application != AnyApplication {
 				return fmt.Errorf("%s: references undefined application or application-set %q", where, p.Application)
 			}
 		} else {
@@ -1263,7 +1263,7 @@ func (c Config) validateNATMatch(where string, n NATRule) error {
 		}
 		_, isApp := c.Applications[n.Application]
 		_, isSet := c.ApplicationSets[n.Application]
-		if !isApp && !isSet && !IsBuiltinApplication(n.Application) {
+		if !isApp && !isSet && !IsBuiltinApplication(n.Application) && n.Application != AnyApplication {
 			return fmt.Errorf("%s: references undefined application or application-set %q", where, n.Application)
 		}
 	} else {
@@ -2090,6 +2090,7 @@ func (c *Config) setNAT(args []string) error {
 		}
 	}
 	i := 2
+	var check matchValueCheck
 	for i < len(args) {
 		key := args[i]
 		if key == "match" {
@@ -2121,6 +2122,12 @@ func (c *Config) setNAT(args []string) error {
 		}
 		val := args[i+1]
 		i += 2
+		switch key {
+		case "application", "application-set", "protocol", "destination-port", "port":
+			if err := check.see(c, key, []string{val}); err != nil {
+				return err
+			}
+		}
 		switch key {
 		case "from-zone", "from":
 			n.FromZone = val
@@ -2211,6 +2218,7 @@ func (c *Config) setPolicy(args []string) error {
 	i := 3
 	if i < len(args) && args[i] == "match" {
 		i++
+		var check matchValueCheck
 		for i < len(args) && args[i] != "then" {
 			key := args[i]
 			if i+1 >= len(args) {
@@ -2218,6 +2226,9 @@ func (c *Config) setPolicy(args []string) error {
 			}
 			val := args[i+1]
 			i += 2
+			if err := check.see(c, key, []string{val}); err != nil {
+				return err
+			}
 			switch key {
 			case "protocol":
 				p.Protocol = val
@@ -2416,9 +2427,21 @@ func (c *Config) Delete(args []string) error {
 		if len(args) != 2 {
 			return fmt.Errorf("usage: delete application <name>")
 		}
+		if _, ok := c.Applications[args[1]]; ok {
+			if err := c.checkAnyApplicationStays(args[1]); err != nil {
+				return err
+			}
+		}
 		delete(c.Applications, args[1])
 		return nil
 	case "application-set":
+		if _, ok := c.ApplicationSets[args[1]]; ok && (len(args) == 2 || len(args) == 4) {
+			if set := c.ApplicationSets[args[1]]; len(args) == 2 || (len(set.Members) == 1 && set.Members[0] == args[3]) {
+				if err := c.checkAnyApplicationStays(args[1]); err != nil {
+					return err
+				}
+			}
+		}
 		if len(args) == 2 {
 			delete(c.ApplicationSets, args[1])
 			return nil

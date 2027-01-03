@@ -523,6 +523,7 @@ func (c *Config) applyPolicyMatch(p *Policy, terms []string) error {
 		return fmt.Errorf("match requires a keyword")
 	}
 	i := 0
+	var check matchValueCheck
 	for i < len(terms) {
 		rawKey := terms[i]
 		key, err := resolveKeyword(rawKey, matchKeywords...)
@@ -537,6 +538,9 @@ func (c *Config) applyPolicyMatch(p *Policy, terms []string) error {
 		i = next
 		if len(values) == 0 {
 			return fmt.Errorf("match %s requires a value", key)
+		}
+		if err := check.see(c, key, values); err != nil {
+			return err
 		}
 		switch key {
 		case "protocol":

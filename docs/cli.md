@@ -207,6 +207,15 @@ Notes on policies:
   `destination-address` accept an IP address or prefix, a global named
   address, an address set, an address book, `any`, or a bracketed list such as
   `[ office-a office-b ]`.
+- `match application any` matches every protocol and port. It means what a
+  policy without `application`, `protocol` and `destination-port` means, and
+  the data plane receives the same rules. `any` is not an application
+  definition, so `show security applications` does not list it. Giving it
+  with `protocol` or `destination-port` in one command is an error. A later
+  command that sets `protocol` replaces `application any`, as it replaces any
+  other application.
+- `application`, `application-set`, `protocol` and `destination-port` take one
+  value. Define an application set to match several applications.
 - One `set` can give `match` followed by `then`, for example
   `... policy allow-web match protocol tcp destination-port 443 then permit`.
   It produces the same candidate as the two separate commands. A `set` with
@@ -479,7 +488,9 @@ Configuration:
 
 - Policy actions are `permit` and `deny`. `reject` and `count` do not exist.
 - `match` takes `protocol` and `destination-port` directly; an application is
-  not required. `application any` is not defined: leave the application out.
+  not required.
+- `match application` takes one name. A list such as
+  `[ junos-http junos-https ]` is not accepted: define an application set.
 - The built-in applications are named `arca-*`, not `junos-*`.
 - There are no global policies and no `default-policy` statement. Traffic that
   matches no policy is always denied.

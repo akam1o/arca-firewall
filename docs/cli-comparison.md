@@ -51,6 +51,8 @@ differences that were verified in the implementation are listed in
 
 In arca-firewall a policy `match` does not need `source-address`,
 `destination-address` and `application`; what is left out matches anything.
+`source-address any`, `destination-address any` and `application any` can be
+written as on Junos.
 Not every screen option that the CLI accepts is enforced; see
 [screens and zone protection](dos.md).
 

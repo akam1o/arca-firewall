@@ -209,6 +209,16 @@ arca-fw# top
   `source-address` と `destination-address` には、IP アドレスまたは
   プレフィックス、グローバルの名前付きアドレス、アドレスセット、アドレス帳、
   `any`、`[ office-a office-b ]` のような角括弧のリストを指定できます。
+- `match application any` は、すべてのプロトコルとポートに一致します。
+  `application`、`protocol`、`destination-port` をどれも指定しないポリシーと
+  同じ意味で、データプレーンに渡す規則も同じです。`any` はアプリケーションの
+  定義ではないので、`show security applications` には現れません。1 つの
+  コマンドで `protocol` や `destination-port` と一緒に指定するとエラーに
+  なります。別のコマンドで `protocol` を指定すると、ほかのアプリケーションと
+  同じく、`application any` はその指定に置き換わります。
+- `application`、`application-set`、`protocol`、`destination-port` に指定できる
+  値は 1 つです。複数のアプリケーションに一致させるには、アプリケーション
+  セットを定義します。
 - 1 つの `set` に `match` と `then` を続けて書けます。たとえば
   `... policy allow-web match protocol tcp destination-port 443 then permit`
   です。別々のコマンドで入力した場合と同じ候補設定になります。エラーのある
@@ -484,8 +494,9 @@ arca-fw# commit check detail
 - ポリシーのアクションは `permit` と `deny` です。`reject` と `count` は
   ありません。
 - `match` には `protocol` と `destination-port` を直接指定でき、
-  アプリケーションの指定は必須ではありません。`application any` は定義されて
-  いないので、アプリケーションを限定しない場合は指定を省きます。
+  アプリケーションの指定は必須ではありません。
+- `match application` に指定できる名前は 1 つです。`[ junos-http junos-https ]`
+  のようなリストは指定できないので、アプリケーションセットを定義します。
 - 組み込みアプリケーションの名前は `junos-*` ではなく `arca-*` です。
 - グローバルポリシーと `default-policy` ステートメントはありません。どの
   ポリシーにも一致しない通信は、常に拒否されます。

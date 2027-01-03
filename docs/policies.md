@@ -95,6 +95,13 @@ An application defined in the configuration with one of these names replaces
 the built-in definition. Built-in applications can be members of an application
 set.
 
+`match application any` in a policy or a NAT rule matches every protocol and
+port. `any` is not an application definition and cannot be a member of an
+application set. Where the configuration defines an application or an
+application set named `any`, that definition is used. It cannot be deleted
+while a policy or a NAT rule refers to it, because the reference would then
+match every protocol and port.
+
 ## Schedules and policy fields
 
 ```

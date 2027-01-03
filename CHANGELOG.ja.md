@@ -15,9 +15,11 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 ### 追加
 
 - Junos と同じ `set system host-name <name>` と `delete system host-name` を追加しました。`set system hostname` も引き続き受け付け、同じ項目を設定します。表示と `| display set` の出力は `host-name` になったので、このリリースで保存した set 形式のファイルは 1.0.1 以前では読み込めません。保存した設定ファイルと管理 API のフィールド名は `hostname` のままです。
+- セキュリティポリシーと NAT ルールに、Junos と同じ `match application any` を追加しました。`application`、`protocol`、`destination-port` を指定しないポリシーと同じく、すべてのプロトコルとポートに一致します。アプリケーションの定義は作りません。1 つのコマンドで `protocol` や `destination-port` と一緒に指定するとエラーになります。`any` という名前のアプリケーションかアプリケーションセットを定義している設定では、引き続きその定義が使われ、ポリシーか NAT ルールが参照している間は削除できません。
 
 ### 修正
 
+- `match application`、`application-set`、`protocol`、`destination-port` は、角括弧のリストを拒否します。これまではリストを受け付けて 2 番目以降の値を捨てていたため、`match application [ a b ]` は `a` だけに一致していました。NAT ルールの `source-address` と `destination-address` も、同じ理由でリストを拒否します。
 - `show | display set` と `show configuration | display set` は、`set security pki local` の `private-key` に続くファイル名を `********` にせず、そのまま表示します。この値はパスで、マスクした行は読み込み直せませんでした。
 
 ### セキュリティ

@@ -53,6 +53,9 @@ func (c Config) resolveAppMatches(application, protocol string, port int) []AppM
 			Application:     application,
 		}}
 	}
+	if application == AnyApplication {
+		return []AppMatch{{Protocol: "any", Application: application}}
+	}
 	return nil
 }
 

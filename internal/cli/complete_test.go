@@ -599,3 +599,29 @@ func TestSystemHostNameCompletion(t *testing.T) {
 		t.Errorf("ApplyContext = %q", got)
 	}
 }
+
+func TestMatchApplicationOffersAny(t *testing.T) {
+	dyn := ParseDynamic("set applications application web protocol tcp destination-port 8080\n")
+	for _, tc := range []struct {
+		line string
+		ctx  []string
+	}{
+		{"set security policies from-zone trust to-zone untrust policy p1 match application ", nil},
+		{"set match application ", []string{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "p1"}},
+		{"set application ", []string{"security", "policies", "from-zone", "trust", "to-zone", "untrust", "policy", "p1", "match"}},
+		{"set security nat source rule-set out rule r1 match application ", nil},
+	} {
+		_, cands := Complete(tc.line, tc.ctx, "configure", dyn)
+		if !hasCandidate(cands, "any") || !hasCandidate(cands, "web") {
+			t.Errorf("Complete(%q, ctx=%v) = %v, want any and web", tc.line, tc.ctx, texts(cands))
+		}
+	}
+	// any is not an application object: it is not offered where one is
+	// defined or listed as a member.
+	for _, line := range []string{"set applications application-set s1 application ", "delete applications application "} {
+		_, cands := Complete(line, nil, "configure", dyn)
+		if hasCandidate(cands, "any") {
+			t.Errorf("Complete(%q) offers any: %v", line, texts(cands))
+		}
+	}
+}
