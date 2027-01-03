@@ -79,6 +79,22 @@ Record the tested version, environment, evidence level, result and limitations i
 
 Use separate short tests to target 10 Gbps forwarding, 100,000 new connections/s, 1 million concurrent sessions, 500,000 NAT sessions, 10,000 policies, 100,000 address objects and at most one second of traffic interruption during HA failover. These are proposed targets, not measurements or simultaneous guarantees. [Performance](docs/performance.md#targets-not-measurements) compares each target with the current state. Record CPU, NIC, worker count, packet sizes and mix, and enabled features with each result.
 
+## Next release: CLI compatibility with Junos SRX
+
+Make a function that Junos SRX also has work with the same syntax and behaviour. Keep the syntax that is specific to arca-firewall, and keep loading existing configuration files, CLI input and API requests. Do not accept a syntax and then behave differently from SRX; refuse an unsupported statement with the reason. The version number is decided at release. The Status column records implementation and verification separately. An item with verification outstanding is not complete and is marked Experimental if it ships.
+
+| Item | Completion criteria | Required verification levels | Status |
+| --- | --- | --- | --- |
+| Hierarchical display and load | `show configuration` prints the curly-brace format with the same hierarchy as the set statements. `load merge` and `load override` detect the curly-brace and set formats, and a syntax error names the line and applies nothing. Output that is loaded back gives the same configuration. A masked secret value is not loaded | L1, L3 | Not started |
+| `system host-name` | `set system host-name` and `delete system host-name` are canonical and `hostname` is accepted as a compatibility alias. The display uses `host-name`, and earlier configuration files load | L1 | Not started |
+| `match application any` | `application any` matches every protocol and port and gives the data plane the same rule as a policy without `application`. It is refused together with `protocol` or `destination-port` | L1 | Not started |
+| `show security match-policies` | Makes the same decision as `show security policy-match` with the SRX argument names. Tests cover deactivated policies, order, the implicit deny, IPv4 and IPv6, and missing and invalid arguments | L1 | Not started |
+| `show version` | Shows the host name, product name, daemon and CLI versions, commit, build information, and the VPP and plugin versions. It answers when VPP is not running | L1, L3 | Not started |
+| `show configuration <level>` in operational mode | Narrows the committed configuration to a level and combines with `| display set` and `| match`. A level that does not exist is an error, and a level without configuration is empty | L1, L3 | Not started |
+| `configure private` | Each administrator gets a candidate made from the committed configuration, and commit compares it three ways with the commits of others. Changes that do not conflict are both kept, and a conflict is refused with the level it is at. `update` takes in committed changes. `configure exclusive` is the existing exclusive editing | L1, L3 | Not started |
+| Editing while `commit confirmed` is pending | The candidate can be edited while a confirmation is pending; `commit` applies the changes and confirms, and `commit confirmed` applies them and restarts the timer. Expiry returns to the last confirmed configuration and does not reapply uncommitted changes | L1, L3 | Not started |
+| `then source-nat interface` | Source NAT translates to the IPv4 address of the egress interface. New traffic after an address change uses the new address, and while there is no address packets are dropped rather than forwarded untranslated | L1, L3, L4 (IPv4 routed, multiple workers) | Not started |
+
 ## Proposed work after the v1.0 release
 
 **Run the 168-hour (seven-day) sustained load test after v1.0 ships. It is not a v1.0 release requirement.** Track memory usage, session and NAT resource reclamation, packet loss, latency and HA synchronization over time. Publish test conditions and results.
@@ -97,7 +113,7 @@ Use separate short tests to target 10 Gbps forwarding, 100,000 new connections/s
 | v1.10 | Identity-based traffic policies: map VPN and directory users and groups to traffic sources and remove expired mappings |
 | v1.11 | Policy lifecycle management: persistent UUIDs, authors, last hits, review deadlines and automatic expiration of temporary permits |
 | v1.12 | Configuration groups and external archives: `apply-groups` inheritance, `display inheritance`, automatic backups on commit and failure notifications |
-| TBD | Per-administrator candidates with `configure private`, conflict detection and declarative commit policies to protect management access |
+| TBD | Declarative commit policies to protect management access |
 | TBD | External notifications for failures, recovery, certificate expiration and configuration changes via webhooks, SMTP or Alertmanager, with duplicate suppression |
 | TBD | Extend the VPP Binary API to configuration updates and the full HA session snapshot, inspect packet content and streams inline, and add queue-based shaping and priority scheduling |
 | v2.0 | Integrate application control, threat prevention and analytics in a next-generation firewall (NGFW) with arca-router FlowSpec integration |
