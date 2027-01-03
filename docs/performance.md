@@ -38,13 +38,12 @@ target with no port errors.
 
 Environment: Debian 12 and Debian 13 VMs, VPP 26.10, AF_PACKET v2 host
 interfaces. The firewall VM has 4 vCPUs, and 6 for the UDP measurement. All
-results are from the gate run on commit `5978775`, with the packages that CI
-built for that commit
-([state of the evidence](feature-matrix.md#state-of-the-evidence)). The commit
-follows 0.50.0, still carries that version number and contains the
-transmit-path change described under [Tuning](#tuning). Each value is a single
-run. The measurements of release 1.0.0 itself are in the `lab-evidence.json`
-attached to the release.
+results are from the gate of release 1.0.0, run on the release commit
+`45cf91b` with the published packages
+([state of the evidence](feature-matrix.md#state-of-the-evidence)). They
+include the transmit-path change described under [Tuning](#tuning). Each value
+is a single run, and the same values are in the `lab-evidence.json` attached
+to the release.
 
 ### TCP through the installed package
 
@@ -65,20 +64,23 @@ row is one run of `scripts/tcp-baseline.go`, 5 seconds per measurement:
 
 | Debian | VPP workers | Throughput (Mbps) | Drain (ms) | Connections/s | Connect p99 (ms) |
 | --- | --- | --- | --- | --- | --- |
-| 12 | 0 | 4129.64 | 3.161 | 11914.61 | 10.989 |
-| 12 | 1 | 4025.40 | 0.172 | 12842.50 | 10.524 |
-| 12 | 2 | 4081.00 | 3.212 | 12341.44 | 11.017 |
-| 13 | 0 | 3890.93 | 0.257 | 12268.68 | 11.042 |
-| 13 | 1 | 3043.01 | 4.340 | 13412.92 | 8.973 |
-| 13 | 2 | 3938.83 | 3.036 | 12781.63 | 10.765 |
+| 12 | 0 | 4316.46 | 1.116 | 12358.70 | 11.316 |
+| 12 | 1 | 3931.32 | 2.552 | 12640.89 | 11.061 |
+| 12 | 2 | 4072.53 | 0.476 | 12274.63 | 10.988 |
+| 13 | 0 | 2877.82 | 2.152 | 12374.81 | 10.793 |
+| 13 | 1 | 3947.71 | 2.932 | 13064.75 | 10.949 |
+| 13 | 2 | 3977.88 | 1.140 | 11818.00 | 10.911 |
 
-An earlier lab run on commit `1b8b157`, with packages built in the lab,
-measured 4083.81 to 4190.57 Mbps on Debian 12. On Debian 13 it was made three
-times: 4021.71 to 4117.90 Mbps with no worker, 2975.33 to 3133.78 Mbps with
-one worker and 3264.17 to 3997.20 Mbps with two. On Debian 13, one worker gave
-lower throughput than none in those three runs and in the gate run. These
-measurements do not demonstrate that throughput scales with the number of
-workers.
+The gate run on commit `5978775`, which has the same plugin and daemon
+source, measured 4025.40 to 4129.64 Mbps on Debian 12, and 3890.93, 3043.01 and
+3938.83 Mbps with 0, 1 and 2 workers on Debian 13. An earlier lab run on
+commit `1b8b157`, with packages built in the lab, measured 4083.81 to
+4190.57 Mbps on Debian 12. On Debian 13 it was made three times: 4021.71 to
+4117.90 Mbps with no worker, 2975.33 to 3133.78 Mbps with one worker and
+3264.17 to 3997.20 Mbps with two. On Debian 13 the lowest throughput was
+measured with one worker in those runs and with no worker in the gate of
+release 1.0.0. These measurements do not demonstrate that throughput scales
+with the number of workers.
 
 Before the transmit-path change, the same run failed on Debian 12 (commit
 `8290747`): the stream with two workers stalled and measured 41.16 Mbps,
@@ -90,13 +92,13 @@ recorded then.
 
 | Measurement | Debian 12 | Debian 13 |
 | --- | --- | --- |
-| `arca-firewalld` restart until all services are active and the CLI answers | 1038 ms | 1031 ms |
-| VPP restart until all services are active and the CLI answers | 1238 ms | 1282 ms |
-| CLI query pairs in 10 seconds from 4 parallel loops (failed) | 2943 (0) | 2812 (0) |
+| `arca-firewalld` restart until all services are active and the CLI answers | 1047 ms | 1031 ms |
+| VPP restart until all services are active and the CLI answers | 1306 ms | 1284 ms |
+| CLI query pairs in 10 seconds from 4 parallel loops (failed) | 2974 (0) | 2777 (0) |
 
 A query pair is `show system status` followed by `show security flow session`.
 The restart script polls once per second, so the restart times have a
-resolution of about one second. The package upgrade from 0.48.0 to 0.50.0 and
+resolution of about one second. The package upgrade from 0.50.0 to 1.0.0 and
 the downgrade back kept the configuration file unchanged.
 
 ### UDP at a fixed rate with commits
@@ -111,14 +113,18 @@ times, each changing the action of one policy that the traffic does not match.
 | Measurement | Debian 12 | Debian 13 |
 | --- | --- | --- |
 | Packets sent / received at the target rate | 640000 / 640000 | 640000 / 640000 |
-| Send rate measured by the generator (pps) | 127834.6 | 127778.0 |
+| Send rate measured by the generator (pps) | 127441.8 | 127580.6 |
 | Sessions in VPP | 8192 | 8192 |
-| Commit time, shortest to longest of 20 (ms) | 13.0–39.2 | 12.0–29.4 |
-| `tx sendto temporary failure` on the egress host interface | 0 | 0 |
+| Commit time, shortest to longest of 20 (ms) | 16.4–34.4 | 13.9–29.6 |
+| `tx sendto temporary failure` on the egress host interface | 0 | 21 |
 
-Both runs delivered every packet, and `vppctl show errors` listed no counter
-after either run. The firewall VM had 6 vCPUs: with 4, VPP does not start with
-four workers. The host interfaces of the 0.50.0 package bypassed the Linux
+Both runs delivered every packet. `vppctl show errors` listed no counter
+after the Debian 12 run, and after the Debian 13 run it listed 21
+`tx sendto temporary failure` on the egress host interface and nothing else.
+In the gate run on `5978775` it listed no counter on either release, at
+127834.6 and 127778.0 pps. The firewall VM had 6 vCPUs: with 4, VPP does not
+start with four workers. The host interfaces of the 0.50.0 package bypassed
+the Linux
 queueing discipline. That package also delivered every packet in this
 measurement, at 126296.0 and 126851.1 pps, and counted 18 and 23
 `tx sendto temporary failure` on the egress host interface.
@@ -127,7 +133,7 @@ measurement, at 126296.0 and 126851.1 pps, and counted 18 and 23
 
 Two VPP instances in one VM share a witness. The test kills the HA manager of
 the active node and measures the time until the first packet round trip through
-the other node: 4769 ms on Debian 12 and 5024 ms on Debian 13. One packet sent
+the other node: 4973 ms on Debian 12 and 4973 ms on Debian 13. One packet sent
 during fencing was dropped, 33 round trips followed, and the old node forwarded
 no packets. The test script waits a fixed 3.3 seconds before it probes, so this
 is one handover with that wait included, not the shortest possible

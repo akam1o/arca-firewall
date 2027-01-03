@@ -424,8 +424,9 @@ missing.
 
 ### Recorded lab runs
 
-The release gate ran in full on v0.50.0 and on commit `5978775`. Its `ips`
-entry passed both times on Debian 12 and Debian 13, with a test verdict
+The release gate ran in full on v0.50.0, on commit `5978775` and on the
+release commit of 1.0.0, `45cf91b`. Its `ips` entry passed each time on
+Debian 12 and Debian 13, with a test verdict
 adapter and no sensor
 ([state of the evidence](feature-matrix.md#state-of-the-evidence)).
 

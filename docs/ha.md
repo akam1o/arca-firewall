@@ -382,9 +382,9 @@ follows it. A negative value or one above 86400 is answered with `400`. Keep
 ## Verification
 
 The gate entry `ha` (two VPP instances in one virtual machine) passed in the
-gate run on commit `5978775`, with the packages that CI built: the first
-round trip through the other node came 4,769.247 ms after the manager was
-killed on Debian 12 and 5,023.856 ms on Debian 13
+gate of release 1.0.0 (commit `45cf91b`), with the published packages: the
+first round trip through the other node came 4,972.908 ms after the manager
+was killed on Debian 12 and 4,973.196 ms on Debian 13
 ([state of the evidence](feature-matrix.md#state-of-the-evidence)). The lab runs in the subsections below
 were made at the release named in each and have not been repeated since
 (`NOT_RUN`).
