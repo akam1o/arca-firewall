@@ -16,7 +16,7 @@
 
 ## 脆弱性の報告方法
 
-脆弱性の報告には、GitHub の非公開の脆弱性報告機能（private vulnerability reporting）を使います。このフォームはまだ有効になっていません。リポジトリが非公開のためで、リポジトリを公開した時点で使えるようになります。公開後の手順は次のとおりです。
+脆弱性の報告には、GitHub の非公開の脆弱性報告機能（private vulnerability reporting）を使います。フォームの利用には GitHub アカウントが必要です。
 
 1. <https://github.com/akam1o/arca-firewall/security> を開きます。
 2. **Report a vulnerability** を選びます。

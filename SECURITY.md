@@ -19,8 +19,7 @@ releases.
 ## Reporting a vulnerability
 
 Vulnerabilities are reported privately through GitHub private vulnerability
-reporting. The form is not active yet: the repository is private, and the form
-becomes available when the repository is public. From then on:
+reporting. The form requires a GitHub account.
 
 1. Open <https://github.com/akam1o/arca-firewall/security>.
 2. Select **Report a vulnerability**.
