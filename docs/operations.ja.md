@@ -262,17 +262,17 @@ sudo systemctl start arca-firewalld
 
 ## リリース判定試験での測定値
 
-リリース判定試験では、リリースのたびに、Debian 12 と Debian 13 の仮想マシンで次の一連の手順を実行します。手順には、ソースリポジトリの `scripts/operational-baseline.sh` を使います。下表はコミット `1b8b157` でのラボ実行の値で、パッケージはラボでビルドしました。いずれも仮想マシンで 1 回ずつ測定した値で、保証値ではありません。
+リリース判定試験では、リリースのたびに、Debian 12 と Debian 13 の仮想マシンで次の一連の手順を実行します。手順には、ソースリポジトリの `scripts/operational-baseline.sh` を使います。下表はコミット `5978775` での判定試験の実行の値で、パッケージは CI がビルドしました。いずれも仮想マシンで 1 回ずつ測定した値で、保証値ではありません。
 
 | 手順 | Debian 12 | Debian 13 |
 | --- | --- | --- |
 | 0.48.0 からの更新。設定ファイルに変化がなく、サービスが動作中であること | 合格 | 合格 |
 | 0.48.0 で取ったバックアップの復元。設定が一致すること | 合格 | 合格 |
-| CLI クライアント 4 つを並列に動かし、`show system status` と `show security flow session` を繰り返し実行 | 3,174 組、失敗 0 | 2,819 組、失敗 0 |
-| `systemctl restart arca-firewalld` から `show system status` が応答するまで | 1,047 ms | 1,030 ms |
-| `systemctl restart vpp` からサービスとプラグインが応答するまで | 1,286 ms | 1,285 ms |
+| CLI クライアント 4 つを並列に動かし、`show system status` と `show security flow session` を繰り返し実行 | 2,943 組、失敗 0 | 2,812 組、失敗 0 |
+| `systemctl restart arca-firewalld` から `show system status` が応答するまで | 1,038 ms | 1,031 ms |
+| `systemctl restart vpp` からサービスとプラグインが応答するまで | 1,238 ms | 1,282 ms |
 | 0.48.0 への切り戻し。設定ファイルに変化がなく、サービスが動作中であること | 合格 | 合格 |
 
-デーモンの再起動に 2,500 ms、VPP の再起動に 3,000 ms を超える時間がかかると、判定試験は不合格になります。上限は `scripts/release-gate.json` で定めています。上表の値はこの上限を定める前に測定したもので、上限に照らして判定したラボの実行はまだありません。
+デーモンの再起動に 2,500 ms、VPP の再起動に 3,000 ms を超える時間がかかると、判定試験は不合格になります。上限は `scripts/release-gate.json` で定めています。上表の実行は、この上限に照らして判定し、上限を満たしました。
 
 これ以外の更新経路、HA 構成での更新、実機での `commit confirmed` の期限切れは、判定試験に含まれません。スループットの測定値は[性能](performance.ja.md)にあります。

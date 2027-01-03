@@ -446,22 +446,21 @@ the daemon every two seconds; `journalctl -u arca-firewalld` shows the reason.
 The release gate runs the following sequence on Debian 12 and Debian 13
 virtual machines for every release, using
 `scripts/operational-baseline.sh` from the source repository. The numbers are
-from the lab run on commit `1b8b157`, which used packages built in the lab.
+from the gate run on commit `5978775`, which used the packages that CI built.
 They are single runs on virtual machines and are not guarantees.
 
 | Step | Debian 12 | Debian 13 |
 | --- | --- | --- |
 | Upgrade from 0.48.0, configuration file unchanged, services active | Pass | Pass |
 | Restore of a backup written by 0.48.0, configuration identical | Pass | Pass |
-| Four parallel CLI clients running `show system status` and `show security flow session` | 3,174 pairs, 0 failed | 2,819 pairs, 0 failed |
-| `systemctl restart arca-firewalld` until `show system status` answers | 1,047 ms | 1,030 ms |
-| `systemctl restart vpp` until services and plugin answer | 1,286 ms | 1,285 ms |
+| Four parallel CLI clients running `show system status` and `show security flow session` | 2,943 pairs, 0 failed | 2,812 pairs, 0 failed |
+| `systemctl restart arca-firewalld` until `show system status` answers | 1,038 ms | 1,031 ms |
+| `systemctl restart vpp` until services and plugin answer | 1,238 ms | 1,282 ms |
 | Downgrade to 0.48.0, configuration file unchanged, services active | Pass | Pass |
 
 The gate fails when the daemon restart takes longer than 2,500 ms or the VPP
 restart longer than 3,000 ms; the limits are in `scripts/release-gate.json`.
-The numbers above were measured before these limits existed, and no lab run
-has been judged against them yet.
+The run above was judged against these limits and met them.
 
 Other upgrade paths, upgrades of HA pairs, and the expiry of `commit
 confirmed` on a live system are not part of the gate. Throughput measurements

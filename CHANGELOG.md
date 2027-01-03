@@ -94,7 +94,7 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 - VPP plugin: each QoS token bucket is refilled from its own microsecond clock.
 - VPP plugin: prerouting drops an IPv6 packet that it cannot parse, and postrouting drops a packet whose receive interface index is 1024 or higher.
 - VPP plugin: a prefix length that is not a number is rejected instead of being read as `/0`.
-- The plugin with the fixes above was loaded into VPP by the lab entries, which passed on commit `1b8b157` on Debian 12 and 13 ([state of the evidence](docs/feature-matrix.md#state-of-the-evidence)). Policy-based routing was run with IPv4 UDP once, outside the gate, on `0547825`. No lab entry sends a packet through a rate limit or the two new drops: L4 is `NOT_RUN` for these fixes.
+- The plugin with the fixes above was loaded into VPP by the lab entries of the release gate, which passed on commit `5978775` on Debian 12 and 13 with the packages that CI built ([state of the evidence](docs/feature-matrix.md#state-of-the-evidence)). Policy-based routing was run with IPv4 UDP once, outside the gate, on `0547825`. No lab entry sends a packet through a rate limit or the two new drops: L4 is `NOT_RUN` for these fixes.
 
 ### Security
 

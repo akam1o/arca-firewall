@@ -278,8 +278,8 @@ Class of service:
 ## Verification
 
 The levels are defined in the [feature matrix](feature-matrix.md). The gate
-entry below was last run in the lab on commit `1b8b157`, with packages built
-in the lab ([state of the evidence](feature-matrix.md#state-of-the-evidence)).
+entry below was last run in the gate run on commit `5978775`, with the
+packages that CI built ([state of the evidence](feature-matrix.md#state-of-the-evidence)).
 
 | Check | Level | Covers |
 | --- | --- | --- |
@@ -288,8 +288,8 @@ in the lab ([state of the evidence](feature-matrix.md#state-of-the-evidence)).
 | `TestRenderVPPConfigQoS` (`internal/dataplane`) | L2 | The plugin configuration lines for classes and classifiers |
 | `TestQoSRejectsPartialCLI`, `TestVPPRPCReaderQoSMatchesCLI`, `TestVPPBinaryMonitorQoSMatchesCLI` (`internal/dataplane`) | L2 | Parsing of `arca-fw show qos`, rejection of an incomplete answer, and the comparison of Binary API counters with the CLI output, against stand-ins |
 | `TestQoSOperationalCounters` and the class-of-service status test in `internal/daemon/qos_test.go` | L2 | `show class-of-service` and `show security qos` with a stand-in for VPP: configuration lines, counters, `unavailable`, `no installed classes`, candidate changes not shown, `disabled` after delete |
-| `scripts/vpp-api-smoke.sh` (CI package job) | L3 | VPP with the packaged plugin and one class: the Binary API counter dump equals `arca-fw show qos`. No packets. `NOT_RUN` since v0.50.0 |
-| Release gate entry `routed`: `scripts/vpp-api-traffic.sh` with `TestQoSConfigLive` and `TestQoSCommandLive` | L4 | A default class without marking and without rate limit counts the 16 UDP packets of the entry, IPv4 and IPv6: `packets=16 bytes=736 drops=0`, read through the Binary API and printed by both show commands. Passed on v0.50.0 and on `1b8b157`, Debian 12 and 13 |
+| `scripts/vpp-api-smoke.sh` (CI package job) | L3 | VPP with the packaged plugin and one class: the Binary API counter dump equals `arca-fw show qos`. No packets. Passed in the CI run of `5978775`, on Debian 12 and 13 |
+| Release gate entry `routed`: `scripts/vpp-api-traffic.sh` with `TestQoSConfigLive` and `TestQoSCommandLive` | L4 | A default class without marking and without rate limit counts the 16 UDP packets of the entry, IPv4 and IPv6: `packets=16 bytes=736 drops=0`, read through the Binary API and printed by both show commands. Passed on v0.50.0 and on `5978775`, Debian 12 and 13 |
 | `scripts/qos-live-validation.sh` | L4 | A lab helper outside the gate. It checks that `vppctl arca-fw show qos` answers and can capture one packet, send pings and run `iperf3`. It prints what it measures and does not compare a DSCP value or a rate with the configuration. No run is recorded: `NOT_RUN` |
 
 - No test sends traffic above a configured rate. The drops of `rate` and
@@ -299,5 +299,5 @@ in the lab ([state of the evidence](feature-matrix.md#state-of-the-evidence)).
 - No test sends traffic that matches a classifier. The gate uses the default
   class only.
 - The plugin with the token-bucket refill that changed after v0.50.0 was
-  loaded by the lab entries on `1b8b157`, which configure no rate. L4 is
+  loaded by the lab entries on `5978775`, which configure no rate. L4 is
   `NOT_RUN` for the refill.

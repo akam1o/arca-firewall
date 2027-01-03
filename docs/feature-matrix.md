@@ -50,8 +50,9 @@ No feature has reached L5 or L6. L6 is planned after 1.0.
 The `release` profile in `scripts/validation_profiles.py` defines the gate.
 Besides build, unit, race, licence-review and SBOM checks, it requires the lab
 entries below to pass on Debian 12 and on Debian 13. Each runs on a 4-vCPU
-virtual machine. [Release validation](release-validation.md) describes how the
-gate is run and reported.
+virtual machine, except `trex-128000`: its four workers need more vCPUs.
+[Release validation](release-validation.md) describes how the gate is run and
+reported.
 
 | Gate entry | What it exercises |
 | --- | --- |
@@ -78,35 +79,73 @@ performance claims for other hardware.
 
 ### State of the evidence
 
-The gate last ran in full on the v0.50.0 commit, where all 32 checks it then
-had passed. Unless a row names a later run, the statuses and evidence in the
-tables below describe that run.
+The gate has run in full twice: on the v0.50.0 commit, where all 32 checks it
+then had passed, and on commit `5978775`, where all 36 checks it has now
+passed. Where a row in the tables below cites a gate entry, that entry passed
+on `5978775`.
 
 The gate now has 36 checks: it adds the `writes` and `ipsec` entries for each
 Debian release, applies the thresholds above and requires the raw lab logs
 (`lab-logs.tar.gz`). The code has also changed since v0.50.0; the
 [changelog](../CHANGELOG.md) lists the changes under Unreleased.
 
+#### Gate run on commit `5978775`
+
+The `release` profile was run on commit `5978775`, which carries version
+0.50.0 and contains every change listed under Unreleased. All 36 checks
+passed: the 15 checks of the `ci` profile, the check of the lab evidence files
+(`lab-inventory`) and the 10 lab entries on each of Debian 12 and Debian 13.
+The packages were the ones that the CI run of that commit built, and each lab
+log records their SHA-256. Each log was judged by its content with
+`scripts/validation_profiles.py` and `scripts/release-gate.json`, not by the
+exit code.
+
+| Lab entry | Debian 12 | Debian 13 |
+| --- | --- | --- |
+| `routed`, `bridged`, `writes`, `ips`, `dhcp`, `ipsec`, `alarms` | `PASS` | `PASS` |
+| `ha` | `PASS`, first round trip after 4,769.247 ms | `PASS`, first round trip after 5,023.856 ms |
+| `freeze` | `PASS` | `PASS` |
+| `trex-128000` | `PASS`, 640,000 of 640,000 packets received at 127,834.6 packets per second | `PASS`, 640,000 of 640,000 packets received at 127,778.0 packets per second |
+
+The Debian 12 VM ran kernel 6.1.0-59. On Debian 13, `freeze` ran on a VM with
+kernel 6.12.122 and the other entries on a VM with kernel 6.12.121. VPP was
+26.10.0-58 on every VM. The measurements are in
+[performance](performance.md#measured-results).
+
+The run differed from the lab profile and from a release in these points:
+
+- `trex-128000` ran with 6 vCPUs on the firewall VM. With 4 vCPUs, VPP does
+  not start with the four workers of the entry (`no available cpus to be used
+  for the 'workers' thread #3`). The other entries ran with 4 vCPUs.
+- The 0.48.0 package that `freeze` upgrades from was built in the lab from its
+  tag on Debian 13, and the same file was used on Debian 12.
+- The profile was run from a checkout. The tag workflow was not run, so the
+  creation, signing and publication of a release were not exercised, and the
+  evidence files (`lab-evidence.json`, `lab-logs.tar.gz`) are not published.
+
+The gate is bound to a commit. On any later commit, the release commit
+included, it is `NOT_RUN` until it is run again. The commits after `5978775`
+change documentation only.
+
 #### Lab run on commit `1b8b157`
 
-The lab entries except `trex-128000` were run again on commit `1b8b157`, on
-Debian 12 (kernel 6.1.0-59) and Debian 13 (kernel 6.12.121) with VPP
-26.10.0-58. The packages were built in the lab from that commit, not by CI.
-This is not a gate run: the gate needs the CI jobs, the packages that CI
-builds, `trex-128000` and the release commit itself. The commits after
-`1b8b157` change the gate thresholds, the TCP measurement tool and the
-documentation, and leave the daemon, the plugin and the package as they are.
+Before the gate run above, the lab entries except `trex-128000` were run on
+commit `1b8b157`, on Debian 12 (kernel 6.1.0-59) and Debian 13 (kernel
+6.12.121) with VPP 26.10.0-58. The packages were built in the lab from that
+commit, not by CI, so this was not a gate run. Between `1b8b157` and
+`5978775` the plugin source did not change; the daemon, the package contents,
+the gate thresholds and the TCP measurement tool did.
 
 | Lab entry | Debian 12 | Debian 13 |
 | --- | --- | --- |
 | `dhcp`, `ipsec`, `alarms`, `routed`, `bridged`, `writes`, `ips` | `PASS` | `PASS` |
 | `ha` | `PASS`, first round trip after 4,972.730 ms | `PASS`, first round trip after 5,024.110 ms |
 | `freeze` | `PASS`, one run | `PASS`, three runs |
-| `trex-128000` | `NOT_RUN`, the lab has no generator VM | `NOT_RUN` |
+| `trex-128000` | `NOT_RUN`, the lab had no generator VM | `NOT_RUN` |
 
 Each log was judged by its content with the check that the gate applies
 (`scripts/validation_profiles.py` and `scripts/release-gate.json`), not by the
-exit code. The `freeze` measurements are in
+exit code. A summary of the `freeze` measurements of this run is in
 [performance](performance.md#measured-results).
 
 The Debian 13 package of that commit was also installed on a firewall VM
@@ -141,17 +180,17 @@ The state of the changes made after v0.50.0 is:
 
 | Area | Verification of the changes made after v0.50.0 |
 | --- | --- |
-| Release gate | `NOT_RUN` as a whole on any commit after v0.50.0: the CI jobs and `trex-128000` have not been run. The other lab entries passed on `1b8b157`, as shown above. |
-| VPP plugin: policy-based routing by FIB index, QoS token buckets, dropping of unparsable IPv6 packets, the receive-interface bound in postrouting, prefix parsing | Built against the VPP 26.10 headers and loaded into VPP by the lab entries on `1b8b157` (L3). Policy-based routing was run with traffic once, outside the gate, on `0547825`: IPv4 UDP steered into the table of a WAN link ([lab run](routing.md#lab-run-of-routing-instances-and-policy-based-routing)). No lab entry sends a packet through a rate limit, an unparsable IPv6 packet, or a packet with a receive interface index of 1024 or higher: L4 is `NOT_RUN` for these changes. |
+| Release gate | `PASS` on `5978775`, as shown above: all 36 checks, with the packages that CI built. `NOT_RUN` on every later commit, the release commit included. |
+| VPP plugin: policy-based routing by FIB index, QoS token buckets, dropping of unparsable IPv6 packets, the receive-interface bound in postrouting, prefix parsing | Built against the VPP 26.10 headers and loaded into VPP by the lab entries on `1b8b157` and on `5978775` (L3). Policy-based routing was run with traffic once, outside the gate, on `0547825`: IPv4 UDP steered into the table of a WAN link ([lab run](routing.md#lab-run-of-routing-instances-and-policy-based-routing)). No lab entry sends a packet through a rate limit, an unparsable IPv6 packet, or a packet with a receive interface index of 1024 or higher: L4 is `NOT_RUN` for these changes. |
 | Routing tables of routing instances and WAN links, binding of interfaces to them, static routes of an instance, routes between tables (`next-table`) | Go unit and model tests (L1, L2), and one [lab run](routing.md#lab-run-of-routing-instances-and-policy-based-routing) on `0547825` outside the gate (L3, L4): 69 checks passed on Debian 13 with VPP without worker threads. The gate has no entry for them, and the run lists what is `NOT_RUN`. |
-| VPP plugin: IP-in-IP between the endpoints of an IPsec profile is dropped | `ipsec` on `1b8b157` (L4), and the tunnel checks above. |
+| VPP plugin: IP-in-IP between the endpoints of an IPsec profile is dropped | `ipsec` on `1b8b157` and on `5978775` (L4), and the tunnel checks above. |
 | Authentication and limits of the management interfaces, HA token, TLS and configuration sequence, external authentication, SNMPv3, file modes, `commit confirmed` timer | Go unit tests (L1). The `commit confirmed` timer was also run once on the installed package, as shown above. The rest has not been run on Debian, with real VPP or in the lab. |
 | Daemon control of the data plane: bond modes, commit checks for screens and IPsec, ESP lifetime, source NAT port range, default IPS failure policy, reporting of routes that VPP refuses, masking of keys, checks of command and output paths, capture directory | Go unit tests (L1). The default source NAT port range was also run with traffic, by `writes` and by the check above. The rest has not been run against VPP (L3 and L4 `NOT_RUN`). |
-| Package scripts, the interface helper and the transmit path of the host interfaces | Shell tests with stand-in commands (L2), and `freeze` on `1b8b157`: upgrade from 0.48.0, restart recovery, TCP and downgrade on Debian 12 and 13. The upgrade from 0.50.0 and `trex-128000` with the changed transmit path have not been run. |
+| Package scripts, the interface helper and the transmit path of the host interfaces | Shell tests with stand-in commands (L2), and `freeze` on `1b8b157` and on `5978775`: upgrade from 0.48.0, restart recovery, TCP and downgrade on Debian 12 and 13. `trex-128000` passed on `5978775` with the changed transmit path, and `vppctl show errors` listed no `tx sendto temporary failure` afterwards. The upgrade from 0.50.0 has not been run. |
 
-A Stable status is therefore established by a gate run for v0.50.0 only. It
-has to be re-established by a full gate run on the release commit before the
-next release.
+A Stable status therefore rests on the gate runs on v0.50.0 and on
+`5978775`. The gate has to pass again on the release commit before the next
+release.
 
 ## Feature matrix
 
@@ -192,7 +231,7 @@ next release.
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| Active/standby pair with witness lease, fencing and session synchronisation | Stable | L4 | `ha`, and lease fence, renewal and expiry in `routed` and `bridged` | Both nodes run in one virtual machine with 0 workers and an IPv4 UDP session. The first round trip after fencing took about 5 s at v0.50.0 and on `1b8b157`; the gate now requires at most 7 s. Not driven through the installed systemd services. The shared token, TLS between the nodes and the witness, and the configuration sequence were added after v0.50.0 and have unit tests only (L1). A clock difference between a node and the witness can open a dual-active window. |
+| Active/standby pair with witness lease, fencing and session synchronisation | Stable | L4 | `ha`, and lease fence, renewal and expiry in `routed` and `bridged` | Both nodes run in one virtual machine with 0 workers and an IPv4 UDP session. The first round trip after fencing took about 5 s at v0.50.0, on `1b8b157` and on `5978775`; the gate now requires at most 7 s. Not driven through the installed systemd services. The shared token, TLS between the nodes and the witness, and the configuration sequence were added after v0.50.0 and have unit tests only (L1). A clock difference between a node and the witness can open a dual-active window. |
 | Virtual MAC, path monitoring, redundant witnesses, maintenance mode, rolling upgrade | Experimental | L2 | Unit and model tests in `internal/ha` | No gate traffic. |
 
 ### VPN

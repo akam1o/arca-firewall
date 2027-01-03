@@ -384,8 +384,8 @@ NAT translation failures: 0 (conntrack insert_failed)
 ## 検証結果
 
 検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。以下の判定試験の
-項目を最後に実行したのは、コミット `1b8b157` でのラボ実行です。パッケージは
-ラボでビルドしました（[証拠の現状](feature-matrix.ja.md#証拠の現状)）。
+項目を最後に実行したのは、コミット `5978775` での判定試験の実行です。
+パッケージは CI がビルドしました（[証拠の現状](feature-matrix.ja.md#証拠の現状)）。
 
 | 確認内容 | 区分 | 対象 |
 | --- | --- | --- |
@@ -394,8 +394,8 @@ NAT translation failures: 0 (conntrack insert_failed)
 | `TestSourceNATWithoutPortRangeTranslatesIntoTheDefaultRange`、`TestStaticAndDestinationNATCarryNoSourcePortRange`、`TestDefaultSourcePortRangeIsNotWrittenIntoTheConfiguration`、`TestNATListingShowsTheEffectiveSourcePortRange`（`internal/dataplane`） | L1 | デーモンがプラグイン向けに書き込み、`show security nat` に表示する送信元ポート範囲 |
 | `TestRenderVPPConfigAddressBookAppSetAndNAT`、`TestRenderVPPConfigNATRuleSetsAndScreens`、`TestRenderNATPoolsTwiceHairpin`、`TestTraceFlowPoolTwiceHairpin`（`internal/dataplane`） | L2 | すべての種類のルールについて、プラグイン向けに書き込む NAT の行 |
 | `TestShowSecurityScreenAndNATRuleSets`（`internal/daemon`） | L2 | `show security nat`。データプレーンは代役です |
-| `TestVPPNATRulesLive`（`internal/dataplane`）。リリース判定試験で `scripts/vpp-api-traffic.sh` が実行します | L4 | VPP を通る TCP と UDP。`198.51.100.40:41004` から `192.0.2.2:41005` への宛先 NAT と、変換後の宛先に対するポリシーの一致、`192.0.1.2` から `192.0.1.9` への送信元 NAT を確認します。v0.50.0 と `1b8b157` の Debian 12 と 13 で合格しました |
-| リリース判定試験の `ha` と `ips` | L4 | `ha`: スタンバイに同期する UDP セッションの送信元 NAT。`ips`: 宛先 NAT。v0.50.0 と `1b8b157` で合格しました |
+| `TestVPPNATRulesLive`（`internal/dataplane`）。リリース判定試験で `scripts/vpp-api-traffic.sh` が実行します | L4 | VPP を通る TCP と UDP。`198.51.100.40:41004` から `192.0.2.2:41005` への宛先 NAT と、変換後の宛先に対するポリシーの一致、`192.0.1.2` から `192.0.1.9` への送信元 NAT を確認します。v0.50.0 と `5978775` の Debian 12 と 13 で合格しました |
+| リリース判定試験の `ha` と `ips` | L4 | `ha`: スタンバイに同期する UDP セッションの送信元 NAT。`ips`: 宛先 NAT。v0.50.0 と `5978775` で合格しました |
 
 - 既定の送信元ポート範囲（`port-range` を設定していない場合の 1024-65535）は、
   v0.50.0 での実行より後に導入しました。判定試験の外で、導入済みの `1b8b157`

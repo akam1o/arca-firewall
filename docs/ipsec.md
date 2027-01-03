@@ -406,8 +406,8 @@ into the tunnel and one cleartext IP-in-IP packet from the address of the
 peer. When the plugin configuration lacks the endpoint pair, both packets are
 forwarded, which shows that the test detects a leak. When it has the endpoint
 pair, neither packet is forwarded and the drop counter rises by two. The entry
-negotiates no IKEv2 SA. It passed in the lab on commit `1b8b157`, on Debian 12
-and 13 with packages built in the lab
+negotiates no IKEv2 SA. It passed in the gate run on commit `5978775`, on
+Debian 12 and 13 with the packages that CI built
 ([state of the evidence](feature-matrix.md#state-of-the-evidence)).
 
 IKEv2 negotiation, traffic through an established tunnel and rekeying are not
