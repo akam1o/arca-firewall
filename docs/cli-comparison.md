@@ -90,6 +90,7 @@ prints it.
 | Named NAT rule | `set security nat snat\|dnat\|static <name> ...` | `set nat snat\|dnat\|static <name> ...` |
 | IPsec profile | `set security ipsec profile <name> ...` | `set ipsec profile <name> ...` |
 | Flow settings | `set security flow session-limit <n>`, `set security flow timeout <name> <seconds>` | `set flow session-limit <n>`, `set flow timeout <name> <seconds>` |
+| Host name | `set system host-name <name>` | `set system hostname <name>` |
 
 Named NAT rules and IPsec profiles are older statements that exist beside the
 `security nat ... rule-set` and the `security ike` and `security ipsec vpn`

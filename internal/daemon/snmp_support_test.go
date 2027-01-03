@@ -240,7 +240,7 @@ func TestSNMPDataMatchesCLIAndMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatalf("support-bundle command output is not base64: %v", err)
 	}
-	if files := readTarGz(t, bundle); !strings.Contains(files["config.set"], "set system hostname fw-snmp") {
+	if files := readTarGz(t, bundle); !strings.Contains(files["config.set"], "set system host-name fw-snmp") {
 		t.Fatalf("support-bundle command archive lacks the configuration: %v", files["config.set"])
 	}
 }

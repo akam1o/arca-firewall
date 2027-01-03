@@ -881,7 +881,7 @@ func (c Config) Validate() error {
 		return fmt.Errorf("unsupported configuration schema_version %d (want 1)", c.SchemaVersion)
 	}
 	if c.Hostname != "" && !identRe.MatchString(c.Hostname) {
-		return fmt.Errorf("invalid hostname %q", c.Hostname)
+		return fmt.Errorf("invalid host-name %q", c.Hostname)
 	}
 	zones := map[string]bool{}
 	for _, z := range c.Zones {
@@ -1667,7 +1667,7 @@ func (c *Config) Set(args []string) error {
 		return c.setClassOfService(args[1:])
 	case "system":
 		if len(args) >= 2 {
-			kw, err := resolveKeyword(args[1], "hostname", "rbac", "auth", "snmp", "services")
+			kw, err := resolveSystemKeyword(args[1])
 			if err == nil && kw == "rbac" {
 				return c.setSystemRBAC(args[2:])
 			}
@@ -1680,12 +1680,12 @@ func (c *Config) Set(args []string) error {
 			if err == nil && kw == "services" {
 				return c.setSystemServices(args[2:])
 			}
-			if len(args) == 3 && kw == "hostname" {
+			if len(args) == 3 && kw == "host-name" {
 				c.Hostname = args[2]
 				return nil
 			}
 		}
-		return fmt.Errorf("usage: set system hostname <name> | rbac ... | auth ... | snmp ... | services ...")
+		return fmt.Errorf("usage: set system host-name <name> | rbac ... | auth ... | snmp ... | services ...")
 	case "zone":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: set zone <zone>")
@@ -2323,7 +2323,7 @@ func (c *Config) Delete(args []string) error {
 		return c.deleteClassOfService(args[1:])
 	case "system":
 		if len(args) >= 2 {
-			kw, err := resolveKeyword(args[1], "hostname", "rbac", "auth", "snmp", "services")
+			kw, err := resolveSystemKeyword(args[1])
 			if err == nil && kw == "rbac" {
 				return c.deleteSystemRBAC(args[2:])
 			}
@@ -2336,12 +2336,15 @@ func (c *Config) Delete(args []string) error {
 			if err == nil && kw == "services" {
 				return c.deleteSystemServices(args[2:])
 			}
-			if len(args) == 2 && kw == "hostname" {
+			if kw == "host-name" && len(args) == 3 && args[2] != c.Hostname {
+				return fmt.Errorf("system host-name is %q, not %q", c.Hostname, args[2])
+			}
+			if kw == "host-name" && len(args) <= 3 {
 				c.Hostname = ""
 				return nil
 			}
 		}
-		return fmt.Errorf("usage: delete system hostname | rbac ... | auth ... | snmp ... | services ...")
+		return fmt.Errorf("usage: delete system host-name | rbac ... | auth ... | snmp ... | services ...")
 	case "zone":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: delete zone <zone>")

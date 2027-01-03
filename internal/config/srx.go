@@ -1131,7 +1131,7 @@ func (c *Config) setSchedules(args []string) error {
 func (c Config) RenderSet() string {
 	var b strings.Builder
 	if c.Hostname != "" {
-		fmt.Fprintf(&b, "set system hostname %s\n", c.Hostname)
+		fmt.Fprintf(&b, "set system host-name %s\n", c.Hostname)
 	}
 	b.WriteString(c.RenderRBACSet())
 	b.WriteString(c.RenderAuthSet())

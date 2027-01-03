@@ -37,6 +37,10 @@ type Node struct {
 	Trailing   bool
 	Children   []*Node
 	Legacy     bool
+	// Respelled marks a statement whose aliases are earlier spellings of its
+	// name. A prefix of both the name and such an alias resolves to the name
+	// instead of being ambiguous.
+	Respelled bool
 }
 
 // NeedsValue reports whether a leaf consumes a value token.
@@ -111,6 +115,12 @@ func value(dynamic, desc string, children ...*Node) *Node {
 
 func alias(n *Node, names ...string) *Node {
 	n.Aliases = append(n.Aliases, names...)
+	return n
+}
+
+func respelled(n *Node, names ...string) *Node {
+	n.Aliases = append(n.Aliases, names...)
+	n.Respelled = true
 	return n
 }
 
@@ -957,7 +967,7 @@ func build() *Node {
 		),
 	)
 	system := kw("system", "system settings",
-		leaf("hostname", "name", "", "system hostname"),
+		respelled(leaf("host-name", "name", "", "system host name"), "hostname"),
 		rbac,
 		auth,
 		snmp,
@@ -1097,11 +1107,18 @@ func resolveChild(parent *Node, tok string) (*Node, string, error) {
 		}
 		return node, tok, nil
 	}
+	if len(prefix) == 0 {
+		return nil, "", errNotFound
+	}
 	if len(prefix) == 1 {
 		return prefix[0].node, prefix[0].token, nil
 	}
-	if len(prefix) == 0 {
-		return nil, "", errNotFound
+	same := prefix[0].node.Respelled
+	for _, m := range prefix[1:] {
+		same = same && m.node == prefix[0].node
+	}
+	if same {
+		return prefix[0].node, prefix[0].node.Name, nil
 	}
 	return nil, "", fmt.Errorf("ambiguous abbreviation %q (matches %s)", tok, strings.Join(matchTokens(prefix), ", "))
 }

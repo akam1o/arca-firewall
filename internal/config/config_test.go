@@ -34,7 +34,7 @@ func TestValidateAndRender(t *testing.T) {
 		t.Fatalf("validate: %v", err)
 	}
 	text := c.Render()
-	for _, want := range []string{"hostname fw;", "from-zone trust to-zone untrust {", "policy allow-https {", "protocol tcp destination-port 443;", "then {\n", "permit;"} {
+	for _, want := range []string{"host-name fw;", "from-zone trust to-zone untrust {", "policy allow-https {", "protocol tcp destination-port 443;", "then {\n", "permit;"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("render missing %q:\n%s", want, text)
 		}

@@ -18,7 +18,7 @@ Junos SRX のコマンドとの対応は [CLI 対応表](cli-comparison.ja.md)�
 sudo arcafwctl
 sudo arcafwctl show security policies
 sudo arcafwctl 'show security policies | match allow'
-sudo arcafwctl -c 'configure; set system hostname fw1; commit'
+sudo arcafwctl -c 'configure; set system host-name fw1; commit'
 sudo arcafwctl save /root/config.set
 ```
 
@@ -143,7 +143,7 @@ set security flow session-limit <n>
 set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
 set security threat-feed <name> url <url> [interval <seconds>]
 
-set system hostname <name>
+set system host-name <name>
 set system rbac enabled <true|false> | default-role <role> | user <name> role <role>
 set system auth radius|tacacs server <host> [port <n>] secret <secret> [timeout <n>]
 set system auth radius|tacacs user-role|group-role <name> role <role>
@@ -469,6 +469,11 @@ arca-fw# commit check detail
 対応は、[CLI 対応表](cli-comparison.ja.md#正規の構文と従来の短縮構文)に
 まとめています。
 
+ホスト名は `set system host-name <name>` で設定します。以前の表記の
+`set system hostname <name>` も受け付け、同じ項目を設定します。表示と
+`| display set` の出力は `host-name` です。保存した設定ファイルと管理 API の
+フィールド名は `hostname` のままです。
+
 ## Junos SRX との違い
 
 ここには、実装と照らし合わせて確認した違いだけを挙げています。Junos との
@@ -476,7 +481,6 @@ arca-fw# commit check detail
 
 設定
 
-- ホスト名は `host-name` ではなく `set system hostname` で設定します。
 - ポリシーのアクションは `permit` と `deny` です。`reject` と `count` は
   ありません。
 - `match` には `protocol` と `destination-port` を直接指定でき、

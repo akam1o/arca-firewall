@@ -12,6 +12,10 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 - `show` inside `[edit ...]` shows only what is below that level; it used to repeat the enclosing level.
 - Release validation: `scripts/freeze-lab.py` compares `show configuration | display json` across the upgrade and the downgrade instead of the text of `show configuration`. Save `previous.conf` in that format.
 
+### Added
+
+- `set system host-name <name>` and `delete system host-name`, as on Junos. `set system hostname` is still accepted and sets the same item. The display and `| display set` now print `host-name`, so a set file that is saved from this release does not load on 1.0.1 or earlier. The field in saved configuration files and in the management APIs remains `hostname`.
+
 ### Fixed
 
 - `show | display set` and `show configuration | display set` show the file name after `private-key` in `set security pki local` instead of `********`. The value is a path, and the masked line could not be loaded again.

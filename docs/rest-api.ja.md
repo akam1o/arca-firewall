@@ -82,7 +82,7 @@ arca-firewalld --rest-addr 127.0.0.1:9445 \
 ```
 
 ```json
-{"format": "set", "content": "set system hostname fw1\nset zone trust\nset interface eth1 zone trust"}
+{"format": "set", "content": "set system host-name fw1\nset zone trust\nset interface eth1 zone trust"}
 ```
 
 - `format: "json"` は完全な設定オブジェクトを扱います（ラッパーなしの生 JSON も可）。

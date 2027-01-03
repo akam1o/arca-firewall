@@ -70,7 +70,7 @@ EXAMPLES = r'''
     password: "{{ vault_arca_password }}"
     format: set
     content: |
-      set hostname fw1
+      set system host-name fw1
       set zone trust
       set interface eth1 zone trust
 '''

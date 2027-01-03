@@ -85,8 +85,8 @@ Make a function that Junos SRX also has work with the same syntax and behaviour.
 
 | Item | Completion criteria | Required verification levels | Status |
 | --- | --- | --- | --- |
-| Hierarchical display and load | `show configuration` prints the curly-brace format with the same hierarchy as the set statements. `load merge` and `load override` detect the curly-brace and set formats, and a syntax error names the line and applies nothing. Output that is loaded back gives the same configuration. A masked secret value is not loaded | L1, L3 | Not started |
-| `system host-name` | `set system host-name` and `delete system host-name` are canonical and `hostname` is accepted as a compatibility alias. The display uses `host-name`, and earlier configuration files load | L1 | Not started |
+| Hierarchical display and load | `show configuration` prints the curly-brace format with the same hierarchy as the set statements. `load merge` and `load override` detect the curly-brace and set formats, and a syntax error names the line and applies nothing. Output that is loaded back gives the same configuration. A masked secret value is not loaded | L1, L3 | Display implemented (L1 passed). Load and L3 not started |
+| `system host-name` | `set system host-name` and `delete system host-name` are canonical and `hostname` is accepted as a compatibility alias. The display uses `host-name`, and earlier configuration files load | L1 | Implemented. L1 passed |
 | `match application any` | `application any` matches every protocol and port and gives the data plane the same rule as a policy without `application`. It is refused together with `protocol` or `destination-port` | L1 | Not started |
 | `show security match-policies` | Makes the same decision as `show security policy-match` with the SRX argument names. Tests cover deactivated policies, order, the implicit deny, IPv4 and IPv6, and missing and invalid arguments | L1 | Not started |
 | `show version` | Shows the host name, product name, daemon and CLI versions, commit, build information, and the VPP and plugin versions. It answers when VPP is not running | L1, L3 | Not started |

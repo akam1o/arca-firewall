@@ -226,7 +226,7 @@ func TestSharedSchemaCompletionAcrossHierarchies(t *testing.T) {
 		{"set security flow timeout ", nil, []string{"icmp", "tcp-established", "tcp-unreplied", "udp"}},
 		{"set security address-book global ", nil, []string{"address", "address-set"}},
 		{"set security address-book global address ", nil, []string{"office"}},
-		{"edit system ", nil, []string{"hostname", "rbac"}},
+		{"edit system ", nil, []string{"host-name", "rbac"}},
 		{"edit interfaces ", nil, []string{"eth1", "eth2"}},
 		{"edit vrf ", nil, []string{"blue"}},
 		{"edit telemetry ipfix ", nil, []string{"collector", "port", "protocol"}},
@@ -572,5 +572,30 @@ func TestSharedCLIAlignmentCompletions(t *testing.T) {
 				t.Errorf("Complete(%q) missing %q; got %v", tc.line, want, texts(cands))
 			}
 		}
+	}
+}
+
+func TestSystemHostNameCompletion(t *testing.T) {
+	dyn := ParseDynamic("")
+	for _, line := range []string{"set system ", "delete system ", "set system h", "set system host", "set ", "delete "} {
+		ctx := []string(nil)
+		if line == "set " || line == "delete " {
+			ctx = []string{"system"}
+		}
+		_, cands := Complete(line, ctx, "configure", dyn)
+		if !hasCandidate(cands, "host-name") {
+			t.Errorf("Complete(%q, ctx=%v) lacks host-name: %v", line, ctx, texts(cands))
+		}
+		if hasCandidate(cands, "hostname") {
+			t.Errorf("Complete(%q, ctx=%v) offers the earlier spelling: %v", line, ctx, texts(cands))
+		}
+	}
+	for _, c := range func() []Candidate { _, c := Complete("set system host-name ", nil, "configure", dyn); return c }() {
+		if c.Text == "<cr>" {
+			t.Errorf("host-name is complete without a value: %v", c)
+		}
+	}
+	if got := ApplyContext("set hostname fw1", []string{"system"}); got != "set system hostname fw1" {
+		t.Errorf("ApplyContext = %q", got)
 	}
 }

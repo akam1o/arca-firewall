@@ -12,6 +12,10 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 - `[edit ...]` の中の `show` は、その階層より下だけを表示します。これまでは、囲んでいる階層も繰り返して表示していました。
 - リリース検証: `scripts/freeze-lab.py` は、更新と切り戻しの前後で、`show configuration` の表示ではなく `show configuration | display json` を照合します。`previous.conf` はこの形式で保存してください。
 
+### 追加
+
+- Junos と同じ `set system host-name <name>` と `delete system host-name` を追加しました。`set system hostname` も引き続き受け付け、同じ項目を設定します。表示と `| display set` の出力は `host-name` になったので、このリリースで保存した set 形式のファイルは 1.0.1 以前では読み込めません。保存した設定ファイルと管理 API のフィールド名は `hostname` のままです。
+
 ### 修正
 
 - `show | display set` と `show configuration | display set` は、`set security pki local` の `private-key` に続くファイル名を `********` にせず、そのまま表示します。この値はパスで、マスクした行は読み込み直せませんでした。

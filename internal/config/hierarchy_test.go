@@ -60,7 +60,7 @@ func TestRenderHierarchyFormat(t *testing.T) {
 	}
 	full := c.Render()
 	for _, want := range []string{
-		"system {\n    hostname fw;\n}\n",
+		"system {\n    host-name fw;\n}\n",
 		"    zones {\n        security-zone trust {\n            interfaces eth1;\n        }\n",
 		"    policies {\n        from-zone trust to-zone untrust {\n            policy allow-web {\n",
 	} {

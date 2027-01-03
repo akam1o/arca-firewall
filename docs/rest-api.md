@@ -88,7 +88,7 @@ raw JSON config:
 ```
 
 ```json
-{"format": "set", "content": "set system hostname fw1\nset zone trust\nset interface eth1 zone trust"}
+{"format": "set", "content": "set system host-name fw1\nset zone trust\nset interface eth1 zone trust"}
 ```
 
 - `format: "json"` takes a complete configuration object (also accepted as the

@@ -89,6 +89,7 @@ arca-firewall のポリシーの `match` では、`source-address`、
 | 名前付き NAT ルール | `set security nat snat\|dnat\|static <name> ...` | `set nat snat\|dnat\|static <name> ...` |
 | IPsec プロファイル | `set security ipsec profile <name> ...` | `set ipsec profile <name> ...` |
 | フローの設定 | `set security flow session-limit <n>`、`set security flow timeout <name> <seconds>` | `set flow session-limit <n>`、`set flow timeout <name> <seconds>` |
+| ホスト名 | `set system host-name <name>` | `set system hostname <name>` |
 
 名前付き NAT ルールと IPsec プロファイルは、`security nat ... rule-set` や
 `security ike`、`security ipsec vpn` の階層とは別に残っている以前からの

@@ -32,3 +32,13 @@ func resolveKeyword(val string, candidates ...string) (string, error) {
 func resolveProtocol(val string) (string, error) {
 	return resolveKeyword(val, "tcp", "udp", "icmp", "icmpv6", "esp", "any")
 }
+
+// resolveSystemKeyword resolves the statement after system. host-name is the
+// name that is shown; hostname, the spelling before it, and a prefix of
+// either remain accepted and set the same item.
+func resolveSystemKeyword(val string) (string, error) {
+	if val != "" && (strings.HasPrefix("hostname", val) || strings.HasPrefix("host-name", val)) {
+		return "host-name", nil
+	}
+	return resolveKeyword(val, "host-name", "rbac", "auth", "snmp", "services")
+}

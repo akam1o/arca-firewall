@@ -19,7 +19,7 @@ open it.
 sudo arcafwctl
 sudo arcafwctl show security policies
 sudo arcafwctl 'show security policies | match allow'
-sudo arcafwctl -c 'configure; set system hostname fw1; commit'
+sudo arcafwctl -c 'configure; set system host-name fw1; commit'
 sudo arcafwctl save /root/config.set
 ```
 
@@ -141,7 +141,7 @@ set security flow session-limit <n>
 set security flow timeout <tcp-established|tcp-unreplied|udp|icmp> <seconds>
 set security threat-feed <name> url <url> [interval <seconds>]
 
-set system hostname <name>
+set system host-name <name>
 set system rbac enabled <true|false> | default-role <role> | user <name> role <role>
 set system auth radius|tacacs server <host> [port <n>] secret <secret> [timeout <n>]
 set system auth radius|tacacs user-role|group-role <name> role <role>
@@ -465,6 +465,11 @@ the hierarchy form whichever form was entered. The
 [CLI comparison](cli-comparison.md#canonical-syntax-and-legacy-shorthand)
 maps the short forms to the hierarchy.
 
+The host name is set with `set system host-name <name>`. The earlier spelling
+`set system hostname <name>` is accepted and sets the same item. The display
+and `| display set` print `host-name`. The field in saved configuration files
+and in the management APIs remains `hostname`.
+
 ## Differences from Junos SRX
 
 This list contains the differences that were checked against the
@@ -472,7 +477,6 @@ implementation. It is not a complete comparison with Junos.
 
 Configuration:
 
-- The host name is set with `set system hostname`, not `host-name`.
 - Policy actions are `permit` and `deny`. `reject` and `count` do not exist.
 - `match` takes `protocol` and `destination-port` directly; an application is
   not required. `application any` is not defined: leave the application out.
