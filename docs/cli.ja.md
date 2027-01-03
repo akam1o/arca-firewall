@@ -341,6 +341,30 @@ arca-fw# run show security policies
   protocol <p>` は、同じ判定を Junos の引数名で行います。プロトコルは `tcp`、
   `udp`、`icmp`、`icmp6` か、その番号（`6`、`17`、`1`、`58`）で指定します。
   表示は `show security policy-match` と同じです。
+- `show version` は、ホスト名、製品名、`arca-firewalld` のバージョン、
+  `arcafwctl` のバージョン、デーモンをビルドしたコミットと Go のバージョン、
+  動作中の VPP のバージョン、ファイアウォールプラグインのバージョンを表示
+  します。VPP が応答しないときも、VPP の 2 行を `unavailable` として残りを
+  表示します。
+
+```text
+arca-fw> show version
+Hostname: fw1
+Product: arca-firewall
+arca-firewalld version: 1.0.1
+arcafwctl version: 1.0.1
+Git commit: 0123456789ab
+Build: go1.26.0 linux/amd64
+VPP version: 26.10-release
+VPP plugin version: 26.10-release
+```
+
+`arcafwctl version` は、コマンドを実行した `arcafwctl` 自身のバージョンです。
+デーモンと異なるコミットからビルドした `arcafwctl` では、その後ろに
+`(commit <id>)` が付きます。`VPP plugin version` は、プラグインのビルドに
+使った VPP のバージョンです。`Git commit` は、git の作業ツリーの外でビルド
+すると `unknown` になります。`arcafwctl --version` は、デーモンに接続せずに
+`arcafwctl` のバージョンだけを表示します。
 
 `show configuration` と設定モードの `show` は、`set` の階層をそのまま入れ子に
 した波括弧形式で表示します。
@@ -537,7 +561,7 @@ arca-fw# commit check detail
   ICMPv6 だけを評価し、ほかの名前と番号はエラーになります。表示は
   `show security policy-match` の形式で、一致するポリシーをすべて示します。
   SRX のポリシー詳細の形式ではありません。
-- `show version` はありません。バージョンは `arcafwctl --version` で確認
-  します。`clear`、`ping`、`show log`、`show chassis`、
-  `request system reboot` もありません。ホストの Linux のツールを使って
-  ください。
+- `show version` の表示項目は arca-firewall のもので、SRX の `Model` と
+  `Junos` の行はありません。`show version detail` と `brief` はありません。
+- `clear`、`ping`、`show log`、`show chassis`、`request system reboot` は
+  ありません。ホストの Linux のツールを使ってください。

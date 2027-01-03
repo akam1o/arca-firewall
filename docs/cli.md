@@ -335,6 +335,30 @@ arca-fw# run show security policies
   protocol <p>` makes the same decision with the argument names of Junos. The
   protocol is `tcp`, `udp`, `icmp` or `icmp6`, or its number (`6`, `17`, `1`
   or `58`). The output is that of `show security policy-match`.
+- `show version` shows the host name, the product name, the version of
+  `arca-firewalld`, the version of `arcafwctl`, the commit and the Go version
+  the daemon was built with, the version of the running VPP and the version of
+  the firewall plugin. When VPP does not answer, the two VPP lines say
+  `unavailable` and the rest is shown.
+
+```text
+arca-fw> show version
+Hostname: fw1
+Product: arca-firewall
+arca-firewalld version: 1.0.1
+arcafwctl version: 1.0.1
+Git commit: 0123456789ab
+Build: go1.26.0 linux/amd64
+VPP version: 26.10-release
+VPP plugin version: 26.10-release
+```
+
+`arcafwctl version` is the version of the `arcafwctl` that ran the command;
+`(commit <id>)` follows it when that `arcafwctl` was built from another commit
+than the daemon. `VPP plugin version` is the VPP version the plugin was built
+for. `Git commit` is `unknown` for a build outside a git work tree.
+`arcafwctl --version` prints the version of `arcafwctl` only, without
+connecting to the daemon.
 
 `show configuration` and `show` in configuration mode print the curly-brace
 format, which nests the levels of the `set` hierarchy as they are.
@@ -528,6 +552,7 @@ Operational commands:
   evaluated; any other protocol name or number is an error. The output has the
   format of `show security policy-match` and lists every matching policy; it
   is not the policy detail format of SRX.
-- `show version` does not exist; use `arcafwctl --version`. `clear`, `ping`,
-  `show log`, `show chassis` and `request system reboot` do not exist either.
-  Use the Linux tools on the host.
+- `show version` prints the items of arca-firewall; it has no `Model` and
+  `Junos` lines as on SRX, and `show version detail` and `brief` do not exist.
+- `clear`, `ping`, `show log`, `show chassis` and `request system reboot` do
+  not exist. Use the Linux tools on the host.

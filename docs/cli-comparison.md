@@ -73,7 +73,7 @@ Not every screen option that the CLI accepts is enforced; see
 | Commit history | `show system commit` | `show system commit` |
 | Audit log | `show system audit [limit <n>]` | — |
 | Daemon and data plane status | `show system status` | — |
-| Version | `arcafwctl --version` | `show version` |
+| Version | `show version`, `arcafwctl --version` | `show version` |
 
 ## Canonical syntax and legacy shorthand
 

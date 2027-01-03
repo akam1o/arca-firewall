@@ -72,7 +72,7 @@ arca-firewall のポリシーの `match` では、`source-address`、
 | コミット履歴 | `show system commit` | `show system commit` |
 | 監査ログ | `show system audit [limit <n>]` | — |
 | デーモンとデータプレーンの状態 | `show system status` | — |
-| バージョン | `arcafwctl --version` | `show version` |
+| バージョン | `show version`、`arcafwctl --version` | `show version` |
 
 ## 正規の構文と従来の短縮構文
 

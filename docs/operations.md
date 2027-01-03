@@ -32,6 +32,8 @@ sudo arcafwctl show system commit
 | `show system configuration-drift` | Differences between the committed configuration and what is programmed in VPP, FRR and nftables |
 | `show system commit` | Who committed what and when; revision 0 is the running configuration |
 
+`sudo arcafwctl show version` shows the versions of the daemon, `arcafwctl`, the running VPP and the firewall plugin together. Before and after an upgrade it shows whether the daemon and `arcafwctl` are of the same version and whether the two VPP lines are other than `unavailable`.
+
 `Forwarding stopped (fail-closed): true` means a commit and the automatic
 return to the previous configuration both failed, and the plugin drops all
 transit traffic. Fix the cause shown in the daemon log

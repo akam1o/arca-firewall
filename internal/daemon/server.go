@@ -19,6 +19,10 @@ type Request struct {
 	Content string   `json:"content,omitempty"`
 	Context []string `json:"context,omitempty"`
 	Author  string   `json:"author,omitempty"`
+	// ClientVersion and ClientCommit name the program that sends the request,
+	// for show version.
+	ClientVersion string `json:"client_version,omitempty"`
+	ClientCommit  string `json:"client_commit,omitempty"`
 }
 
 // Response is the result of one command.
@@ -97,7 +101,7 @@ func handleConn(conn net.Conn, engine *Engine) {
 	}
 	account := peerAccount(uid, known)
 	owner := fmt.Sprintf("cli-%d", cliSessionSeq.Add(1))
-	defer func() { _ = engine.ReleaseLock(owner) }()
+	defer engine.EndSession(owner)
 	dec := json.NewDecoder(conn)
 	enc := json.NewEncoder(conn)
 	for {
@@ -106,6 +110,7 @@ func handleConn(conn net.Conn, engine *Engine) {
 			return
 		}
 		var out string
+		engine.SetClient(owner, ClientInfo{Version: req.ClientVersion, Commit: req.ClientCommit})
 		author, err := socketAuthor(req.Author, owner, account)
 		switch {
 		case err != nil:

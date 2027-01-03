@@ -571,6 +571,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 			c("|", "pipe output"),
 			c("security", "security status"),
 			c("system", "system status"),
+			c("version", "versions of the daemon, this client, VPP and the plugin"),
 			c("compare", "compare candidate with committed"),
 		)
 	}

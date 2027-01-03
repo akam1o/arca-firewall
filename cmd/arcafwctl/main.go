@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/akam1o/arca-firewall/internal/buildinfo"
 	"github.com/akam1o/arca-firewall/internal/cli"
 	"github.com/akam1o/arca-firewall/internal/daemon"
 )
@@ -48,6 +49,8 @@ func (c *client) execRequest(req daemon.Request) (daemon.Response, error) {
 	if req.Author == "" {
 		req.Author = c.author
 	}
+	req.ClientVersion = version
+	req.ClientCommit = buildinfo.Commit(commit)
 	if c.conn != nil {
 		if err := c.enc.Encode(req); err != nil {
 			return daemon.Response{}, err
@@ -449,6 +452,10 @@ func hasPrefix(args, prefix []string) bool {
 }
 
 var version = "dev"
+
+// commit is set by the linker; without it the revision that the Go toolchain
+// recorded is used.
+var commit = ""
 
 func main() {
 	socketPath := flag.String("socket", "/run/arca-firewall/arcafw.sock", "Unix socket path")

@@ -26,6 +26,8 @@ sudo arcafwctl show system commit
 | `show system configuration-drift` | 確定済みの設定と、VPP、FRR、nftables に実際に反映されている内容との差分 |
 | `show system commit` | いつ、誰が、何を commit したか。リビジョン 0 が動作中の設定です |
 
+`sudo arcafwctl show version` は、デーモン、`arcafwctl`、動作中の VPP、ファイアウォールプラグインのバージョンをまとめて表示します。更新の前後で、デーモンと `arcafwctl` が同じバージョンであることと、VPP の 2 行が `unavailable` でないことを確認できます。
+
 `Forwarding stopped (fail-closed): true` は、commit に失敗し、元の設定への自動復帰にも失敗したため、プラグインが通過通信をすべて破棄している状態です。デーモンのログ（`journalctl -u arca-firewalld`）で原因を調べて修正し、もう一度 commit してください。または、`rollback <n>` か `rollback rescue` で正常に動作していた設定を読み込み、commit します。
 
 アラームと整合性確認は[データプレーンの状態確認](dataplane-health.ja.md)、差分の報告と `request system reconcile` は[設定のずれと再適用](configuration-drift.ja.md)、破棄カウンタ、トレース、サポートバンドルは[フロー診断](diagnostics.ja.md)で説明しています。監視用のカウンタは Prometheus のエンドポイント（既定では `http://127.0.0.1:9101/metrics`）から取得できます。[テレメトリ](telemetry.ja.md)を参照してください。

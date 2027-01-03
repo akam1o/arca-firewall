@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/akam1o/arca-firewall/internal/auth"
+	"github.com/akam1o/arca-firewall/internal/buildinfo"
 	"github.com/akam1o/arca-firewall/internal/capture"
 	"github.com/akam1o/arca-firewall/internal/config"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
@@ -62,6 +63,13 @@ type Engine struct {
 	DP         dataplane.DataPlane
 	Logger     *log.Logger
 	Version    string
+	// BuildCommit is the commit the daemon was built from; empty when unknown.
+	BuildCommit string
+	// clients holds what each CLI connection reported about its program.
+	clients map[string]ClientInfo
+	// execOwner is the session of the command being executed. It is set and
+	// read with mu held.
+	execOwner string
 	// DNSLookup resolves dns-name address-book entries; nil uses net.LookupHost.
 	DNSLookup func(host string) ([]string, error)
 	// Now returns the current time; nil uses time.Now.
@@ -1711,6 +1719,8 @@ func (e *Engine) ExecuteForAuthorContext(owner, author, line, mode string, ctx [
 	tokens[0] = cmd
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.execOwner = owner
+	defer func() { e.execOwner = "" }()
 	action := tokens[0]
 	reconcile := action == "request" && len(tokens) >= 3 && strings.HasPrefix("system", tokens[1]) && strings.HasPrefix("reconcile", tokens[2])
 	if reconcile {
@@ -2184,11 +2194,17 @@ func (e *Engine) showCGNATLocked() (string, error) {
 func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string, error) {
 	tokens = append([]string(nil), tokens...)
 	if len(tokens) >= 2 && tokens[1] != "|" {
-		kw, err := resolveToken(tokens[1], "configuration", "security", "system", "interfaces", "route", "bgp", "compare", "class-of-service")
+		kw, err := resolveToken(tokens[1], "configuration", "security", "system", "interfaces", "route", "bgp", "compare", "class-of-service", "version")
 		if err != nil {
 			return "", fmt.Errorf("unknown show command %q: %v", strings.Join(tokens, " "), err)
 		}
 		tokens[1] = kw
+	}
+	if len(tokens) >= 2 && tokens[1] == "version" {
+		if len(tokens) != 2 {
+			return "", fmt.Errorf("usage: show version")
+		}
+		return e.showVersionLocked(), nil
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
 		kw, err := resolveToken(tokens[2], "policies", "policy-match", "match-policies", "policy-diagnostics", "flow", "nat", "nat64", "nptv6", "cgnat", "ike", "ipsec", "wireguard", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace", "qos", "pki", "dataplane")
@@ -3491,6 +3507,87 @@ func (e *Engine) showEventsLocked() (string, error) {
 	return b.String(), nil
 }
 
+// ClientInfo is what a management client reports about its own program.
+type ClientInfo struct {
+	Version string
+	Commit  string
+}
+
+// SetClient records what the client of a CLI connection reported, for
+// show version. An empty report leaves the earlier one in place.
+func (e *Engine) SetClient(owner string, info ClientInfo) {
+	if owner == "" || info.Version == "" {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.clients == nil {
+		e.clients = map[string]ClientInfo{}
+	}
+	e.clients[owner] = info
+}
+
+// EndSession releases what a CLI connection holds when it closes.
+func (e *Engine) EndSession(owner string) {
+	_ = e.ReleaseLock(owner)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.clients, owner)
+}
+
+// showVersionLocked reports the versions of the parts of the firewall. The
+// daemon and the client are separate programs and can be of different
+// versions; the client line is present when the client reported itself. The
+// VPP lines come from the running VPP and say so when it does not answer.
+func (e *Engine) showVersionLocked() string {
+	var b strings.Builder
+	hostname := e.activeConfigLocked().Hostname
+	if hostname == "" {
+		hostname = "(unset)"
+	}
+	orUnknown := func(s string) string {
+		if s == "" {
+			return "unknown"
+		}
+		return s
+	}
+	fmt.Fprintf(&b, "Hostname: %s\n", hostname)
+	b.WriteString("Product: arca-firewall\n")
+	fmt.Fprintf(&b, "arca-firewalld version: %s\n", orUnknown(e.Version))
+	if client, ok := e.clients[e.execOwner]; ok {
+		line := client.Version
+		if client.Commit != "" && client.Commit != e.BuildCommit {
+			line += " (commit " + client.Commit + ")"
+		}
+		fmt.Fprintf(&b, "arcafwctl version: %s\n", line)
+	}
+	fmt.Fprintf(&b, "Git commit: %s\n", orUnknown(e.BuildCommit))
+	fmt.Fprintf(&b, "Build: %s\n", buildinfo.Toolchain())
+	vpp, plugin := "unavailable (the data plane backend does not report versions)", ""
+	if dp, ok := e.DP.(interface {
+		Versions() (dataplane.Versions, error)
+	}); ok {
+		v, err := dp.Versions()
+		switch {
+		case err != nil:
+			vpp = "unavailable (VPP does not answer)"
+			plugin = vpp
+		default:
+			vpp = orUnknown(v.VPP)
+			plugin = v.Plugin
+			if plugin == "" {
+				plugin = "not loaded"
+			}
+		}
+	}
+	fmt.Fprintf(&b, "VPP version: %s\n", vpp)
+	if plugin == "" {
+		plugin = vpp
+	}
+	fmt.Fprintf(&b, "VPP plugin version: %s\n", plugin)
+	return b.String()
+}
+
 func (e *Engine) showStatusLocked() (string, error) {
 	var b strings.Builder
 	hostname := e.activeConfigLocked().Hostname
@@ -3952,6 +4049,7 @@ const helpText = `Commands:
   show security applications        configured applications and application sets
   show system events                recent session start/close events
   show system status                daemon, HA and conntrack status
+  show version                      host name, versions of the daemon, this client, VPP and the plugin
   Legacy shorthand aliases (set policy, set zone, set interface, set address-book,
   set application, set application-set, set nat, set ipsec, set suricata,
   set threat-feed, set management, set flow) remain supported.

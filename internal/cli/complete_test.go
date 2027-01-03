@@ -655,3 +655,14 @@ func TestShowSecurityMatchPoliciesCompletion(t *testing.T) {
 		}
 	}
 }
+
+func TestShowVersionCompletion(t *testing.T) {
+	for _, mode := range []string{"operational", "configure"} {
+		if _, cands := Complete("show ", nil, mode, Dynamic{}); !hasCandidate(cands, "version") {
+			t.Errorf("%s: show does not offer version; got %v", mode, texts(cands))
+		}
+		if _, cands := Complete("show ver", nil, mode, Dynamic{}); !hasCandidate(cands, "version") {
+			t.Errorf("%s: show ver does not complete to version; got %v", mode, texts(cands))
+		}
+	}
+}

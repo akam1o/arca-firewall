@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/akam1o/arca-firewall/internal/buildinfo"
 	"github.com/akam1o/arca-firewall/internal/daemon"
 	"github.com/akam1o/arca-firewall/internal/dataplane"
 	"github.com/akam1o/arca-firewall/internal/gnmi"
@@ -22,6 +23,10 @@ import (
 )
 
 var version = "dev"
+
+// commit is set by the linker; without it the revision that the Go toolchain
+// recorded is used.
+var commit = ""
 
 func main() {
 	socketPath := flag.String("socket", "/run/arca-firewall/arcafw.sock", "Unix socket path")
@@ -63,6 +68,7 @@ func main() {
 		logger.Fatalf("initialize engine: %v", err)
 	}
 	engine.Version = version
+	engine.BuildCommit = buildinfo.Commit(commit)
 	if *rescuePath != "" {
 		engine.RescuePath = *rescuePath
 	}

@@ -2,6 +2,7 @@ GO ?= go
 BIN_DIR ?= bin
 VPP_BUILD_DIR ?= build/vpp-plugin
 VERSION ?= $(shell cat VERSION)
+COMMIT ?= $(shell ./scripts/build-commit.sh)
 PROFILE ?= development
 EVIDENCE_DIR ?= build/evidence
 
@@ -9,9 +10,9 @@ EVIDENCE_DIR ?= build/evidence
 
 build:
 	mkdir -p $(BIN_DIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN_DIR)/arca-firewalld ./cmd/arca-firewalld
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN_DIR)/arcafwctl ./cmd/arcafwctl
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BIN_DIR)/arcafw-witness ./cmd/arcafw-witness
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)" -o $(BIN_DIR)/arca-firewalld ./cmd/arca-firewalld
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)" -o $(BIN_DIR)/arcafwctl ./cmd/arcafwctl
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)" -o $(BIN_DIR)/arcafw-witness ./cmd/arcafw-witness
 
 vpp-plugin:
 	VPP_BUILD_DIR="$(abspath $(VPP_BUILD_DIR))" ./scripts/build-plugin.sh

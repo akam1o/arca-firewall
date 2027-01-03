@@ -89,7 +89,7 @@ Junos SRX と同じ機能は同じ構文と挙動で操作できるようにす�
 | `system host-name` | `set system host-name` と `delete system host-name` を正規とし、`hostname` を互換エイリアスとして受け付ける。表示は `host-name` で、従来の設定ファイルを読み込める | L1 | 実装済み。L1 合格 |
 | `match application any` | `application any` がすべてのプロトコルとポートに一致し、`application` を省略したポリシーと同じ規則をデータプレーンに渡す。`protocol` や `destination-port` との併用は拒否する | L1 | 実装済み。L1 合格 |
 | `show security match-policies` | SRX の引数名で `show security policy-match` と同じ判定を行う。無効化したポリシー、順序、暗黙の拒否、IPv4/IPv6、引数の不足と不正を試験する | L1 | 実装済み。L1 合格 |
-| `show version` | ホスト名、製品名、デーモンと CLI のバージョン、コミット、ビルド情報、VPP とプラグインのバージョンを表示する。VPP が動作していなくても表示する | L1、L3 | 未着手 |
+| `show version` | ホスト名、製品名、デーモンと CLI のバージョン、コミット、ビルド情報、VPP とプラグインのバージョンを表示する。VPP が動作していなくても表示する | L1、L3 | 実装済み。L1 合格。L3 は未実施 |
 | 運用モードの `show configuration <階層>` | 確定済みの設定を階層で絞り込み、`| display set` と `| match` を併用できる。存在しない階層はエラー、設定のない階層は空とする | L1、L3 | 未着手 |
 | `configure private` | 管理者ごとの候補設定を確定済みの設定から作り、commit 時に他者の commit と 3 者比較する。競合しない変更は両方を残し、競合は該当する階層を示して拒否する。`update` で確定済みの変更を取り込む。`configure exclusive` は従来の排他編集と同じ | L1、L3 | 未着手 |
 | `commit confirmed` の確認待ち中の編集 | 確認待ちの間も候補設定を編集でき、`commit` は変更を適用して確定し、`commit confirmed` は適用して期限を更新する。期限切れは最後に確定した設定へ戻し、未確定の変更を再適用しない | L1、L3 | 未着手 |

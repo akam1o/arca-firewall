@@ -45,6 +45,48 @@ func loadedPlugins(data []byte) map[string]bool {
 	return plugins
 }
 
+// Versions are the versions that the running VPP reports.
+type Versions struct {
+	// VPP is the version of the running VPP.
+	VPP string
+	// Plugin is the version in the registration of arca_fw_plugin.so, which is
+	// the VPP version the plugin was built for. It is empty when the plugin
+	// is not loaded.
+	Plugin string
+}
+
+func vppVersion(data []byte) string {
+	fields := strings.Fields(string(data))
+	if len(fields) < 2 || fields[0] != "vpp" {
+		return ""
+	}
+	return strings.TrimPrefix(fields[1], "v")
+}
+
+func pluginVersion(data []byte, file string) string {
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 3 && strings.HasSuffix(fields[0], ".") && fields[1] == file {
+			return fields[2]
+		}
+	}
+	return ""
+}
+
+// Versions asks the running VPP for its version and for the version of the
+// firewall plugin, with the two read-only queries the capability probes use.
+func (d *VPPDataPlane) Versions() (Versions, error) {
+	out, err := d.probe(d.VppctlPath, "show", "version")
+	if err != nil {
+		return Versions{}, err
+	}
+	v := Versions{VPP: vppVersion(out)}
+	if out, err := d.probe(d.VppctlPath, "show", "plugins"); err == nil {
+		v.Plugin = pluginVersion(out, "arca_fw_plugin.so")
+	}
+	return v, nil
+}
+
 // Capabilities checks the loaded plugin list once. Validation skips expensive
 // optional probes when their corresponding setting is absent.
 func (d *VPPDataPlane) Capabilities(cfg config.Config, all bool) []Capability {
