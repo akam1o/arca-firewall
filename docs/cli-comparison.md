@@ -66,7 +66,7 @@ Not every screen option that the CLI accepts is enforced; see
 | Interfaces | `show interfaces terse`, `show interfaces <name>` | `show interfaces terse`, `show interfaces <name>` |
 | Routes and BGP | `show route`, `show bgp summary` | `show route`, `show bgp summary` |
 | Policies | `show security policies [detail]` | `show security policies [detail]` |
-| Policy lookup for a flow | `show security policy-match ...` | `show security match-policies ...` |
+| Policy lookup for a flow | `show security match-policies ...`, `show security policy-match ...` | `show security match-policies ...` |
 | Shadowed and unused policies | `show security policies diagnostics` | `show security shadow-policies ...` |
 | Sessions | `show security flow session [summary]`, `show security flow session top-talkers` | `show security flow session [summary]` |
 | Drop reasons | `show security flow drop-statistics` | — |

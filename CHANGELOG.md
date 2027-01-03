@@ -16,6 +16,7 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 
 - `set system host-name <name>` and `delete system host-name`, as on Junos. `set system hostname` is still accepted and sets the same item. The display and `| display set` now print `host-name`, so a set file that is saved from this release does not load on 1.0.1 or earlier. The field in saved configuration files and in the management APIs remains `hostname`.
 - `match application any` in security policies and NAT rules, as on Junos. It matches every protocol and port, as a policy without `application`, `protocol` and `destination-port` does, and is not an application object. Giving it with `protocol` or `destination-port` in one command is an error. A configuration that defines its own application or application set named `any` keeps using that definition, and the definition cannot be deleted while a policy or NAT rule refers to it.
+- `show security match-policies from-zone <zone> to-zone <zone> source-ip <ip> destination-ip <ip> source-port <port> destination-port <port> protocol <protocol>`, which looks a flow up with the argument names of Junos. The decision and the output are those of `show security policy-match`, which is unchanged. The protocol is `tcp`, `udp`, `icmp` or `icmp6`, or its number. `source-port` can be left out and does not affect the result. `global`, `result-count` and `source-identity` are not supported and are errors.
 
 ### Fixed
 

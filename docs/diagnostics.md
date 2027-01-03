@@ -10,6 +10,7 @@ This guide covers the commands for finding out why transit traffic is dropped: d
 | `vppctl arca-fw show datapath` | Per-worker packet and lock counters, straight from the plugin |
 | `set security flow traceoptions …`, `show security flow traceoptions` | Record session start and close events for a limited time |
 | `show security policy-match …` | Which policy a flow matches |
+| `show security match-policies …` | The same lookup with the argument names of Junos |
 | `show security flow trace …` | Predicted policy and NAT result, compared with the live session |
 | `show security flow session …`, `show system events` | Live sessions and recent session events |
 | `capture …` | Packet capture on a Linux interface |
@@ -149,14 +150,16 @@ The daemon also writes every session start and close to its log (`journalctl -u 
 
 ## Policy and flow prediction
 
-Both commands evaluate the configuration; they do not send or capture packets. In configure mode they evaluate the candidate configuration, in operational mode the active one.
+These commands evaluate the configuration; they do not send or capture packets. In configure mode they evaluate the candidate configuration, in operational mode the active one.
 
 ```text
 show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp|icmpv6> source <ip> destination <ip> [destination-port <port>]
+show security match-policies from-zone <zone> to-zone <zone> source-ip <ip> destination-ip <ip> [source-port <port>] [destination-port <port>] protocol <tcp|udp|icmp|icmp6|6|17|1|58>
 show security flow trace [in-interface <name>] [from-zone <zone>] to-zone <zone> protocol <tcp|udp|icmp|icmpv6|esp|any> source <ip> [source-port <port>] destination <ip> [destination-port <port>]
 ```
 
 - `destination-port` is required for `tcp` and `udp`.
+- `show security match-policies` makes the same decision as `show security policy-match` and prints the same format. The arguments can be in any order. `source-port` is checked to be 1 to 65535 and is not used in the decision. Ports are ignored for ICMP and ICMPv6. `source-ip` and `destination-ip` are one address each, of the same address family.
 - `show security flow trace` needs `from-zone` or `in-interface`. `show security packet-trace` is an alias with the same arguments.
 
 ```text
@@ -282,7 +285,7 @@ The daemon's Prometheus endpoint (`http://127.0.0.1:9101/metrics` in the package
 
 ## Limitations
 
-- Differences from Junos SRX: flow traceoptions take `match`, `records`, `duration` and `max-size` instead of `flag` and `packet-filter`, and they record session events, not the processing of each packet. The policy lookup command is `show security policy-match`; the SRX name `show security match-policies` is not accepted.
+- Differences from Junos SRX: flow traceoptions take `match`, `records`, `duration` and `max-size` instead of `flag` and `packet-filter`, and they record session events, not the processing of each packet. `show security match-policies` accepts the zone, address, port and protocol arguments of SRX only, and prints the format of `show security policy-match`.
 - There is no per-packet trace through the firewall nodes. `show security flow trace` and `show security packet-trace` are predictions from the configuration plus a lookup of the live session. For a packet-level view of VPP use VPP's own `vppctl trace add` and `vppctl show trace`.
 - Dropped packets are only counted. No command shows the addresses of a dropped packet; use a capture for that.
 - Flow traceoptions record session events only, are limited to one window per change of the options, and lose their in-memory records on a daemon restart. An error while writing the file is shown as `file-error` in `show security flow traceoptions`; it is not logged and raises no alarm.

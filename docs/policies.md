@@ -173,6 +173,9 @@ candidate configuration.
 pair and prints the action, the rule that applies, and every rule that matches.
 Policies that are deactivated or outside their schedule are skipped. It
 evaluates the configuration only; no packet is sent.
+`show security match-policies` makes the same evaluation with the argument
+names of Junos (`source-ip`, `destination-ip`, `source-port`,
+`destination-port` and `protocol`).
 
 ## Limitations
 

@@ -336,6 +336,11 @@ arca-fw# run show security policies
 - `show security policy-match from-zone <src> to-zone <dst> protocol <p>
   source <ip> destination <ip> destination-port <port>` は、指定したフローが
   どのポリシーに一致するかと、その理由を表示します。
+- `show security match-policies from-zone <src> to-zone <dst> source-ip <ip>
+  destination-ip <ip> source-port <port> destination-port <port>
+  protocol <p>` は、同じ判定を Junos の引数名で行います。プロトコルは `tcp`、
+  `udp`、`icmp`、`icmp6` か、その番号（`6`、`17`、`1`、`58`）で指定します。
+  表示は `show security policy-match` と同じです。
 
 `show configuration` と設定モードの `show` は、`set` の階層をそのまま入れ子に
 した波括弧形式で表示します。
@@ -524,8 +529,14 @@ arca-fw# commit check detail
 - 運用モードの `show configuration` には、パスを指定できません。一部だけを
   表示するには、設定モードで `edit <path>` に入って `show` を実行するか、
   `show configuration | display set | match <regex>` を使います。
-- フローに一致するポリシーを調べるコマンドは、`show security match-policies`
-  ではなく `show security policy-match` です。
+- `show security match-policies` は、`from-zone`、`to-zone`、`source-ip`、
+  `destination-ip`、`source-port`、`destination-port`、`protocol` だけを
+  受け付けます。`global`、`result-count`、`source-identity` などを指定すると
+  エラーになります。`source-port` は省略でき、指定しても結果は変わりません。
+  ポリシーは送信元ポートで照合しないためです。プロトコルは TCP、UDP、ICMP、
+  ICMPv6 だけを評価し、ほかの名前と番号はエラーになります。表示は
+  `show security policy-match` の形式で、一致するポリシーをすべて示します。
+  SRX のポリシー詳細の形式ではありません。
 - `show version` はありません。バージョンは `arcafwctl --version` で確認
   します。`clear`、`ping`、`show log`、`show chassis`、
   `request system reboot` もありません。ホストの Linux のツールを使って

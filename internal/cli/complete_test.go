@@ -625,3 +625,33 @@ func TestMatchApplicationOffersAny(t *testing.T) {
 		}
 	}
 }
+
+func TestShowSecurityMatchPoliciesCompletion(t *testing.T) {
+	dyn := Dynamic{Zones: []string{"trust", "untrust"}}
+	for _, tc := range []struct {
+		line       string
+		want, none []string
+	}{
+		{"show security ", []string{"match-policies", "policy-match"}, nil},
+		{"show security match-policies ", []string{"from-zone", "to-zone", "source-ip", "destination-ip", "source-port", "destination-port", "protocol"}, nil},
+		{"show security match-policies from-zone ", []string{"trust", "untrust"}, []string{"local"}},
+		{"show security match-policies from-zone trust to-zone ", []string{"trust", "untrust", "local"}, nil},
+		{"show security match-policies from-zone trust ", []string{"to-zone", "source-ip", "protocol"}, []string{"from-zone"}},
+		{"show security match-policies from-zone trust to-zone untrust protocol ", []string{"tcp", "udp", "icmp", "icmp6"}, nil},
+		{"show security match-policies from-zone trust to-zone untrust source-ip 192.0.2.10 destination-ip 198.51.100.10 source-port 40000 destination-port 443 protocol tcp ", []string{"|"}, []string{"from-zone", "protocol"}},
+	} {
+		for _, mode := range []string{"operational", "configure"} {
+			_, cands := Complete(tc.line, nil, mode, dyn)
+			for _, want := range tc.want {
+				if !hasCandidate(cands, want) {
+					t.Errorf("%s: Complete(%q) missing %q; got %v", mode, tc.line, want, texts(cands))
+				}
+			}
+			for _, none := range tc.none {
+				if hasCandidate(cands, none) {
+					t.Errorf("%s: Complete(%q) offers %q; got %v", mode, tc.line, none, texts(cands))
+				}
+			}
+		}
+	}
+}

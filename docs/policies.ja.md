@@ -166,7 +166,9 @@ arca-fw> show security policy-match from-zone trust to-zone untrust protocol tcp
 `show security policy-match` は、1 つのフローをゾーン対のポリシーに照らして評価し、
 アクション、適用されるルール、一致するすべてのルールを表示します。無効化された
 ポリシーと時間帯の外にあるポリシーは評価から除きます。評価するのは設定だけで、
-パケットは送信しません。
+パケットは送信しません。`show security match-policies` は、同じ評価を Junos の
+引数名（`source-ip`、`destination-ip`、`source-port`、`destination-port`、
+`protocol`）で行います。
 
 ## 制約
 

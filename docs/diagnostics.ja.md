@@ -10,6 +10,7 @@
 | `vppctl arca-fw show datapath` | プラグインから直接取得する、ワーカーごとのパケット数とロックのカウンタ |
 | `set security flow traceoptions …`、`show security flow traceoptions` | セッションの開始と終了のイベントを、期間を限って記録 |
 | `show security policy-match …` | フローに一致するポリシー |
+| `show security match-policies …` | 同じ判定を Junos の引数名で行う |
 | `show security flow trace …` | ポリシーと NAT の予測結果と、実際のセッションとの比較 |
 | `show security flow session …`、`show system events` | 現在のセッションと最近のセッションイベント |
 | `capture …` | Linux インターフェース上のパケットキャプチャ |
@@ -149,14 +150,16 @@ traceoptions が記録するのはセッションで、パケットではあり�
 
 ## ポリシーとフローの予測
 
-どちらのコマンドも設定を評価するだけで、パケットの送信やキャプチャはしません。設定モードでは候補設定を、運用モードでは有効な設定を評価します。
+これらのコマンドは設定を評価するだけで、パケットの送信やキャプチャはしません。設定モードでは候補設定を、運用モードでは有効な設定を評価します。
 
 ```text
 show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp|icmpv6> source <ip> destination <ip> [destination-port <port>]
+show security match-policies from-zone <zone> to-zone <zone> source-ip <ip> destination-ip <ip> [source-port <port>] [destination-port <port>] protocol <tcp|udp|icmp|icmp6|6|17|1|58>
 show security flow trace [in-interface <name>] [from-zone <zone>] to-zone <zone> protocol <tcp|udp|icmp|icmpv6|esp|any> source <ip> [source-port <port>] destination <ip> [destination-port <port>]
 ```
 
 - `tcp` と `udp` では `destination-port` が必須です。
+- `show security match-policies` は、`show security policy-match` と同じ判定を行い、同じ形式で表示します。引数の順序は問いません。`source-port` は 1〜65535 の範囲だけを確認し、判定には使いません。ICMP と ICMPv6 ではポートを無視します。`source-ip` と `destination-ip` には、同じアドレスファミリーのアドレスを 1 つずつ指定します。
 - `show security flow trace` には `from-zone` か `in-interface` のどちらかが必要です。`show security packet-trace` は同じ引数を取る別名です。
 
 ```text
@@ -282,7 +285,7 @@ capture written to /var/lib/arca-firewall/captures/web.pcap (packets=12 bytes=15
 
 ## 制限事項
 
-- Junos SRX との違いは次のとおりです。フローの traceoptions は、`flag` と `packet-filter` の代わりに `match`、`records`、`duration`、`max-size` を取り、パケットごとの処理ではなくセッションイベントを記録します。ポリシーを検索するコマンドは `show security policy-match` です。SRX の `show security match-policies` という名前は受け付けません。
+- Junos SRX との違いは次のとおりです。フローの traceoptions は、`flag` と `packet-filter` の代わりに `match`、`records`、`duration`、`max-size` を取り、パケットごとの処理ではなくセッションイベントを記録します。`show security match-policies` は、SRX の引数のうちゾーン、アドレス、ポート、プロトコルだけを受け付け、`show security policy-match` の形式で表示します。
 - ファイアウォールのノードを通るパケットを 1 つずつ追跡する機能はありません。`show security flow trace` と `show security packet-trace` は、設定からの予測と実際のセッションの検索です。VPP 内のパケット単位の動きは、VPP 自体の `vppctl trace add` と `vppctl show trace` で確認してください。
 - 破棄されたパケットは件数だけを数えます。破棄されたパケットのアドレスを表示するコマンドはありません。アドレスの確認にはキャプチャを使ってください。
 - フローの traceoptions が記録するのはセッションイベントだけです。記録期間はオプションの変更ごとに 1 回で、メモリー上の記録はデーモンの再起動で失われます。ファイルへの書き込みに失敗すると、`show security flow traceoptions` に `file-error` として表示されます。ログには出力されず、アラームも発生しません。

@@ -330,6 +330,11 @@ arca-fw# run show security policies
 - `show security policy-match from-zone <src> to-zone <dst> protocol <p>
   source <ip> destination <ip> destination-port <port>` shows which policy a
   flow would match and why.
+- `show security match-policies from-zone <src> to-zone <dst> source-ip <ip>
+  destination-ip <ip> source-port <port> destination-port <port>
+  protocol <p>` makes the same decision with the argument names of Junos. The
+  protocol is `tcp`, `udp`, `icmp` or `icmp6`, or its number (`6`, `17`, `1`
+  or `58`). The output is that of `show security policy-match`.
 
 `show configuration` and `show` in configuration mode print the curly-brace
 format, which nests the levels of the `set` hierarchy as they are.
@@ -515,8 +520,14 @@ Operational commands:
 - `show configuration` in operational mode takes no path. To see one part,
   use `show` inside `edit <path>` in configuration mode, or
   `show configuration | display set | match <regex>`.
-- The policy lookup command is `show security policy-match`, not
-  `show security match-policies`.
+- `show security match-policies` accepts `from-zone`, `to-zone`, `source-ip`,
+  `destination-ip`, `source-port`, `destination-port` and `protocol` only;
+  `global`, `result-count`, `source-identity` and the like are errors.
+  `source-port` can be left out and does not change the result, because
+  policies do not match on the source port. Only TCP, UDP, ICMP and ICMPv6 are
+  evaluated; any other protocol name or number is an error. The output has the
+  format of `show security policy-match` and lists every matching policy; it
+  is not the policy detail format of SRX.
 - `show version` does not exist; use `arcafwctl --version`. `clear`, `ping`,
   `show log`, `show chassis` and `request system reboot` do not exist either.
   Use the Linux tools on the host.

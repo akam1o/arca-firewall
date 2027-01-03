@@ -609,6 +609,7 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 			return list(
 				c("policies", "policy table"),
 				c("policy-match", "policy lookup"),
+				c("match-policies", "policy lookup with the arguments of Junos"),
 				c("packet-trace", "predict policy/NAT and compare session"),
 				c("policy-diagnostics", "shadowed/unused policy diagnostics"),
 				c("flow", "flow sessions"),
@@ -657,6 +658,9 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		if args[1] == "policy-match" && len(args) == 2 {
 			return list(c("from-zone", ""))
 		}
+		if args[1] == "match-policies" {
+			return completeMatchPolicies(args[2:], dyn)
+		}
 	case "system":
 		if len(args) == 1 {
 			return list(c("status", "daemon status"), c("alarms", "active dataplane resource alarms"), c("capabilities", "local feature dependencies"), c("configuration-drift", "compare managed configuration"), c("events", "recent events"), c("telemetry", "IPFIX/Syslog configuration"), c("commit", "configuration revisions"), c("audit", "audit log"))
@@ -666,6 +670,41 @@ func completeShow(args []string, dyn Dynamic) []Candidate {
 		}
 	}
 	return nil
+}
+
+// completeMatchPolicies completes the arguments of show security
+// match-policies: the keywords that are not given yet, then the pipe.
+func completeMatchPolicies(args []string, dyn Dynamic) []Candidate {
+	if len(args)%2 == 1 {
+		switch args[len(args)-1] {
+		case "from-zone":
+			return values(dyn.Zones, "zone")
+		case "to-zone":
+			return append(values(dyn.Zones, "zone"), c("local", "the firewall itself"))
+		case "protocol":
+			return list(c("tcp", ""), c("udp", ""), c("icmp", ""), c("icmp6", ""))
+		}
+		return nil
+	}
+	given := map[string]bool{}
+	for i := 0; i < len(args); i += 2 {
+		given[args[i]] = true
+	}
+	var out []Candidate
+	for _, k := range list(
+		c("from-zone", "source zone"),
+		c("to-zone", "destination zone"),
+		c("source-ip", "source address"),
+		c("destination-ip", "destination address"),
+		c("source-port", "source port (checked, not matched by policies)"),
+		c("destination-port", "destination port"),
+		c("protocol", "tcp, udp, icmp, icmp6 or a protocol number"),
+	) {
+		if !given[k.Text] {
+			out = append(out, k)
+		}
+	}
+	return append(out, c("|", "pipe output"))
 }
 
 func values(items []string, desc string) []Candidate {

@@ -16,6 +16,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 
 - Junos と同じ `set system host-name <name>` と `delete system host-name` を追加しました。`set system hostname` も引き続き受け付け、同じ項目を設定します。表示と `| display set` の出力は `host-name` になったので、このリリースで保存した set 形式のファイルは 1.0.1 以前では読み込めません。保存した設定ファイルと管理 API のフィールド名は `hostname` のままです。
 - セキュリティポリシーと NAT ルールに、Junos と同じ `match application any` を追加しました。`application`、`protocol`、`destination-port` を指定しないポリシーと同じく、すべてのプロトコルとポートに一致します。アプリケーションの定義は作りません。1 つのコマンドで `protocol` や `destination-port` と一緒に指定するとエラーになります。`any` という名前のアプリケーションかアプリケーションセットを定義している設定では、引き続きその定義が使われ、ポリシーか NAT ルールが参照している間は削除できません。
+- Junos の引数名でフローに一致するポリシーを調べる `show security match-policies from-zone <zone> to-zone <zone> source-ip <ip> destination-ip <ip> source-port <port> destination-port <port> protocol <protocol>` を追加しました。判定と表示は `show security policy-match` と同じで、`show security policy-match` は変わりません。プロトコルは `tcp`、`udp`、`icmp`、`icmp6` か、その番号で指定します。`source-port` は省略でき、結果には影響しません。`global`、`result-count`、`source-identity` には対応しておらず、指定するとエラーになります。
 
 ### 修正
 

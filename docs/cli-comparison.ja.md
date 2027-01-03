@@ -65,7 +65,7 @@ arca-firewall のポリシーの `match` では、`source-address`、
 | インターフェース | `show interfaces terse`、`show interfaces <name>` | `show interfaces terse`、`show interfaces <name>` |
 | 経路と BGP | `show route`、`show bgp summary` | `show route`、`show bgp summary` |
 | ポリシー | `show security policies [detail]` | `show security policies [detail]` |
-| フローに一致するポリシーの確認 | `show security policy-match ...` | `show security match-policies ...` |
+| フローに一致するポリシーの確認 | `show security match-policies ...`、`show security policy-match ...` | `show security match-policies ...` |
 | 隠れているポリシーと未使用のポリシー | `show security policies diagnostics` | `show security shadow-policies ...` |
 | セッション | `show security flow session [summary]`、`show security flow session top-talkers` | `show security flow session [summary]` |
 | 破棄の理由 | `show security flow drop-statistics` | — |

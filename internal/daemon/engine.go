@@ -2191,7 +2191,7 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		tokens[1] = kw
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] != "|" {
-		kw, err := resolveToken(tokens[2], "policies", "policy-match", "policy-diagnostics", "flow", "nat", "nat64", "nptv6", "cgnat", "ike", "ipsec", "wireguard", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace", "qos", "pki", "dataplane")
+		kw, err := resolveToken(tokens[2], "policies", "policy-match", "match-policies", "policy-diagnostics", "flow", "nat", "nat64", "nptv6", "cgnat", "ike", "ipsec", "wireguard", "suricata", "threat-feed", "threat-feeds", "routing", "wan", "address-book", "applications", "zones", "screen", "packet-trace", "qos", "pki", "dataplane")
 		if err != nil {
 			return "", fmt.Errorf("unknown show security command: %v", err)
 		}
@@ -2360,7 +2360,10 @@ func (e *Engine) showLocked(tokens []string, mode string, ctx []string) (string,
 		return e.showPacketTraceLocked(tokens[3:], mode)
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "policy-match" {
-		return e.showPolicyMatchLocked(tokens[3:], mode)
+		return e.showPolicyMatchLocked(tokens[3:], mode, parseFlowQuery)
+	}
+	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "match-policies" {
+		return e.showPolicyMatchLocked(tokens[3:], mode, parseMatchPoliciesQuery)
 	}
 	if len(tokens) >= 3 && tokens[1] == "security" && tokens[2] == "nat" {
 		return e.showNATLocked()
@@ -3185,12 +3188,15 @@ func (e *Engine) showNATLocked() (string, error) {
 	return b.String(), nil
 }
 
-func (e *Engine) showPolicyMatchLocked(args []string, mode string) (string, error) {
+// showPolicyMatchLocked answers show security policy-match and show security
+// match-policies. The two differ only in how parse reads their arguments; the
+// lookup and the output are the same.
+func (e *Engine) showPolicyMatchLocked(args []string, mode string, parse func([]string) (config.FlowQuery, error)) (string, error) {
 	cfg := e.activeConfigLocked()
 	if mode == "configure" {
 		cfg = e.Candidate
 	}
-	q, err := parseFlowQuery(args)
+	q, err := parse(args)
 	if err != nil {
 		return "", err
 	}
@@ -3256,6 +3262,100 @@ func parseFlowQuery(args []string) (config.FlowQuery, error) {
 		}
 	default:
 		return q, fmt.Errorf("unsupported protocol %q (want tcp, udp, icmp or icmpv6)", q.Protocol)
+	}
+	return q, nil
+}
+
+const matchPoliciesUsage = "usage: show security match-policies from-zone <zone> to-zone <zone> source-ip <ip> destination-ip <ip> [source-port <port>] [destination-port <port>] protocol <tcp|udp|icmp|icmp6|6|17|1|58>"
+
+// parseMatchPoliciesQuery reads the arguments of show security match-policies,
+// which are named as on Junos, into the flow query that show security
+// policy-match evaluates. A policy does not match on the source port, so the
+// port is checked and otherwise unused.
+func parseMatchPoliciesQuery(args []string) (config.FlowQuery, error) {
+	q := config.FlowQuery{}
+	seen := map[string]bool{}
+	var protocol string
+	for i := 0; i < len(args); i += 2 {
+		key, err := resolveToken(args[i], "from-zone", "to-zone", "source-ip", "destination-ip", "source-port", "destination-port", "protocol")
+		if err != nil {
+			switch args[i] {
+			case "global", "result-count", "source-identity", "source-end-user-profile", "url-category", "dynamic-application", "tenant", "logical-system", "root-logical-system":
+				return q, fmt.Errorf("show security match-policies does not support %s", args[i])
+			}
+			return q, fmt.Errorf("show security match-policies: %v\n%s", err, matchPoliciesUsage)
+		}
+		if seen[key] {
+			return q, fmt.Errorf("%s is given twice", key)
+		}
+		seen[key] = true
+		if i+1 >= len(args) {
+			return q, fmt.Errorf("missing value for %s", key)
+		}
+		val := args[i+1]
+		switch key {
+		case "from-zone":
+			q.FromZone = val
+		case "to-zone":
+			q.ToZone = val
+		case "source-ip":
+			if net.ParseIP(val) == nil {
+				return q, fmt.Errorf("invalid source-ip %q", val)
+			}
+			q.Source = val
+		case "destination-ip":
+			if net.ParseIP(val) == nil {
+				return q, fmt.Errorf("invalid destination-ip %q", val)
+			}
+			q.Destination = val
+		case "source-port", "destination-port":
+			n, err := strconv.Atoi(val)
+			if err != nil || n < 1 || n > 65535 {
+				return q, fmt.Errorf("%s must be 1..65535, got %q", key, val)
+			}
+			if key == "destination-port" {
+				q.DestinationPort = n
+			}
+		case "protocol":
+			protocol = val
+			switch strings.ToLower(val) {
+			case "tcp", "6":
+				q.Protocol = "tcp"
+			case "udp", "17":
+				q.Protocol = "udp"
+			case "icmp", "1":
+				q.Protocol = "icmp"
+			case "icmp6", "icmpv6", "58":
+				q.Protocol = "icmpv6"
+			default:
+				return q, fmt.Errorf("unsupported protocol %q (want tcp, udp, icmp, icmp6 or the number 6, 17, 1 or 58)", val)
+			}
+		}
+	}
+	for _, key := range []string{"from-zone", "to-zone", "source-ip", "destination-ip", "protocol"} {
+		if !seen[key] {
+			return q, fmt.Errorf("%s is required\n%s", key, matchPoliciesUsage)
+		}
+	}
+	srcV4 := net.ParseIP(q.Source).To4() != nil
+	if dstV4 := net.ParseIP(q.Destination).To4() != nil; srcV4 != dstV4 {
+		return q, fmt.Errorf("source-ip %s and destination-ip %s are not of the same address family", q.Source, q.Destination)
+	}
+	switch q.Protocol {
+	case "tcp", "udp":
+		if !seen["destination-port"] {
+			return q, fmt.Errorf("destination-port is required for protocol %s\n%s", protocol, matchPoliciesUsage)
+		}
+	case "icmp":
+		if !srcV4 {
+			return q, fmt.Errorf("protocol %s is IPv4 only; use icmp6 for %s", protocol, q.Source)
+		}
+		q.DestinationPort = 0
+	case "icmpv6":
+		if srcV4 {
+			return q, fmt.Errorf("protocol %s is IPv6 only; use icmp for %s", protocol, q.Source)
+		}
+		q.DestinationPort = 0
 	}
 	return q, nil
 }
@@ -3816,6 +3916,9 @@ const helpText = `Commands:
   show security zones protection    per-zone DoS thresholds and drop counters
   show security policy-match from-zone <zone> to-zone <zone> protocol <tcp|udp|icmp|icmpv6>
       source <ip> destination <ip> [destination-port <port>]
+  show security match-policies from-zone <zone> to-zone <zone> source-ip <ip> destination-ip <ip>
+      [source-port <port>] destination-port <port> protocol <tcp|udp|icmp|icmp6|number>
+                                    the same lookup with the arguments of Junos
   show security flow session [summary|top-talkers [N]] [source-prefix <cidr>] [destination-prefix <cidr>] [source-port <p>] [destination-port <p>] [protocol <proto>]
   show security flow trace ...      predict policy/NAT and compare with observed session
   show security flow drop-statistics  drop reasons, NAT failures, worker counts

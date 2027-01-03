@@ -154,7 +154,7 @@ v0.50.0 より後の変更の検証状況は次のとおりです。
 | 透過ブリッジでの検査（タグなし、IPv4・IPv6） | Stable | L4 | `bridged` | ブリッジ経路には NAT も QoS も適用しません。VLAN タグ付きのブリッジドメインは判定試験に含まれません。 |
 | VPP ワーカースレッド | Stable | L4 | `routed`・`bridged`（ワーカー 2）、`freeze`（0・1・2）、`trex-128000`（4） | 測定した仮想マシンでは、ワーカーを増やしてもスループットは伸びませんでした。[性能](performance.ja.md)を参照してください。 |
 | 通信中の commit | Stable | L4 | `trex-128000`（20 回の commit で損失なし） | ラボの仮想マシンでは 1 回あたり 16～47 ミリ秒でした。判定試験に上限値はありません。 |
-| アドレス帳とアドレスセット、DNS 名アドレス、アプリケーションとアプリケーションセット、スケジュール、ポリシーのヒット数、`show security policy-match` | Experimental | L2 | `internal/config` と `internal/daemon` の単体・モデル試験 | これらを参照するポリシーを実通信で確かめる試験がありません。 |
+| アドレス帳とアドレスセット、DNS 名アドレス、アプリケーションとアプリケーションセット、スケジュール、ポリシーのヒット数、`show security policy-match`、`show security match-policies` | Experimental | L2 | `internal/config` と `internal/daemon` の単体・モデル試験 | これらを参照するポリシーを実通信で確かめる試験がありません。 |
 | ポリシー回帰試験と変更影響分析 | Experimental | L2 | 単体試験 | Go のポリシーモデル上で評価しており、データプレーンとは照合していません。 |
 | スクリーンと DoS 対策 | Experimental | L2 | 単体・モデル試験 | 適用するのは、land の検査と、SYN フラッド、UDP フラッド、IP スイープのしきい値です。しきい値はゾーン単位かつセッションテーブルのシャード単位のレート制限で、送信元ごとの追跡はしません。`icmp ip-sweep threshold` は、プロトコルを問わず新しいフローを制限します。この点は SRX と異なります。これ以外のスクリーンオプションは `commit` が拒否します。保存済みの設定に含まれている場合は読み込めますが、`show security screen` に `(not enforced)` と表示されます。実通信の試験はありません。 |
 
