@@ -128,3 +128,36 @@ func findRoute(routes []routing.RouteEntry, prefix string) *routing.RouteEntry {
 	}
 	return nil
 }
+
+func TestWANLinkDefaultsCommitFromTheCLI(t *testing.T) {
+	dp := &fakeDP{}
+	e, _ := newTestEngine(t, dp)
+	e.WANProber = func(config.WANLink) error { return nil }
+	for _, cmd := range []string{
+		"set security zones security-zone untrust",
+		"set interfaces host-eth2 unit 0 zone untrust",
+		"set routing-options wan-link wan1 interface host-eth2 gateway 198.51.100.1",
+	} {
+		if _, err := e.Execute(cmd, "configure"); err != nil {
+			t.Fatalf("%s: %v", cmd, err)
+		}
+	}
+	out, err := e.Execute("show | compare", "configure")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"interval 5;", "timeout 2;", "failure-threshold 3;", "success-threshold 2;", "priority 100;", "table 1000;"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("candidate does not show the default %q:\n%s", want, out)
+		}
+	}
+	if _, err := e.Execute("commit check", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Execute("commit", "configure"); err != nil {
+		t.Fatal(err)
+	}
+	if r := findRoute(dp.syncedRoutes, "0.0.0.0/0"); r == nil || r.Paths[0].Interface != "host-eth2" {
+		t.Fatalf("default route of the link is missing: %+v", dp.syncedRoutes)
+	}
+}

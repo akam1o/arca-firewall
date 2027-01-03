@@ -150,6 +150,7 @@ func (c *Config) setWANLink(args []string) error {
 	} else {
 		r.WANLinks = append(r.WANLinks, link)
 	}
+	c.normalizeWAN()
 	return nil
 }
 

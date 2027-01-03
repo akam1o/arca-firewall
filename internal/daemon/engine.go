@@ -3561,6 +3561,10 @@ func (e *Engine) commitLocked(tokens []string, author string) (string, error) {
 			tokens = tokens[:1]
 		}
 	}
+	// set and delete edit the candidate in place. Fill in the defaults here,
+	// as load and the API paths do when they store a candidate.
+	e.Candidate.EnsureDefaults()
+	e.Candidate.Normalize()
 	if len(tokens) >= 2 && tokens[1] == "check" {
 		if len(tokens) > 2 && tokens[2] != "detail" {
 			return "", fmt.Errorf("usage: commit check [detail]")
