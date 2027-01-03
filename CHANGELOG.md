@@ -36,8 +36,10 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 - **Breaking:** A bond with LACP mode `on` is a static bond (VPP mode `xor`), and mode `passive` only answers LACP; 0.50.0 negotiated LACP actively in every mode. Make the peer match. Changing between `on` and an LACP mode recreates the bond and interrupts traffic.
 - **Breaking:** `routing frr reload-command` and the Suricata `verdict-command` must be root-owned regular files that group and others cannot write, and not symbolic links. Change the owner and mode, or `commit` is refused.
 - **Breaking:** The FRR configuration file must be directly in `/etc/frr` and the flow trace file directly in `/var/log/arca-firewall`. A stored path elsewhere still loads; correct it before the next commit.
-- **Breaking:** A route that VPP refuses is reported in `show security routing` as `Routing error: ...`, and `arca_firewall_routing_healthy` is 0 while it is refused; 0.50.0 recorded it as installed. Routes of routing instances and multi-WAN link tables are refused, so alerts on this metric fire for them.
-- Routing instances (VRF) and multi-WAN link tables are documented as incomplete: no VPP FIB table is created and no interface is bound to one, so they neither isolate nor steer routing.
+- **Breaking:** A route that VPP refuses is reported in `show security routing` as `Routing error: ...`, and `arca_firewall_routing_healthy` is 0 while it is refused; 0.50.0 recorded it as installed.
+- **Breaking:** Routing instances (VRF) and multi-WAN links have their own VPP routing tables. The daemon creates the IPv4 and the IPv6 table of each instance and each WAN link, binds the interfaces of an instance to its table, and deletes a table that the configuration no longer uses. 0.50.0 created no table and forwarded the traffic of these interfaces by the main table. After the upgrade an instance forwards between its own interfaces only: add `next-table` routes for traffic that has to cross between tables. Experimental: run once in a lab, outside the release gate ([routing](docs/routing.md#lab-run-of-routing-instances-and-policy-based-routing)).
+- **Breaking:** `commit` refuses two interfaces whose addresses overlap in the same routing table. VPP refused the second address while the commit was being applied.
+- **Breaking:** `show route` has a `TABLE` column in front of `METRIC`. Adjust scripts that read the columns by position.
 - The inline IPS failure policy defaults to `drop` in the modes `ips` and `inline`. A stored `pass` is kept on upgrade.
 - The lifetime of an IPsec proposal is applied to the ESP SA; the initiator rekeys.
 - A role resolved by an external authentication provider expires five minutes after the authentication that produced it.
@@ -60,6 +62,9 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 - `principals="..."` in `netconf_authorized_keys`.
 - `config_seq` in the HA sync and in `/ha/status`.
 - Installation guide (`docs/install.md`), security policy (`SECURITY.md`) and this changelog, in English and Japanese.
+- `set routing-options static route <prefix> next-table <table>`, a route that looks the destination up again in another routing table. The tables are named `inet.0`, `inet6.0`, `<instance>.inet.0` and `<instance>.inet6.0`, as on Junos.
+- `set routing-instances <name> routing-options static route ...`, static routes in the table of a routing instance.
+- `show route table <table>`.
 - `LICENSE`: arca-firewall is licensed under the Apache License 2.0. The Ansible collection declared MIT before and now declares Apache-2.0, and the SBOM names the licence of the application.
 
 ### Removed
@@ -81,11 +86,15 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 - `set security zones security-zone <name> interfaces|screen|protection|host-inbound-traffic ...` creates the zone, as on SRX; `commit` refused the statement until the zone had been set on its own line.
 - A static route whose next hop is in no subnet configured under `interfaces` is installed in VPP as `ip route add <prefix> via <next-hop>`; it was not installed and no error was reported. This affected every firewall whose interface addresses are only in `vpp-ifaces.conf`.
 - Forwarded TCP no longer stalls for seconds on host interfaces. When the `sendto()` call that flushes the TX ring stopped part-way, VPP sent the rest only with the next packet for that interface (`tx sendto temporary failure` in `vppctl show errors`). Two causes are removed: the package sets `net.core.wmem_default` to 16 MiB in `/usr/lib/sysctl.d/80-arca-firewall.conf`, because VPP's AF_PACKET sockets took the kernel's default send buffer of 212992 bytes, and new host interfaces are created with `qdisc-bypass-disable`, because a busy NIC refused frames that bypassed the Linux queueing discipline. The sysctl value is the default for every socket on the host except TCP, and the queueing discipline of the NIC now applies to forwarded traffic. `arca-firewall-vpp-ifaces` warns when it creates a host interface below that value. Restart VPP after the upgrade.
+- A commit no longer fails when an interface under `interfaces` already has its address in VPP. The daemon set the address again with every commit and VPP refused it, so the commit after the one that configured the address failed.
+- A WAN link entered on the CLI without `interval`, `timeout`, the thresholds, `priority` or `table` gets their defaults before the commit; the commit refused such a link.
+- `show configuration` and `show | compare` print `wan-link` and `policy-based-route` inside the `routing-options` block; they opened a second `routing-options` block inside it.
+- `scripts/build-deb.sh` builds with umask 022, so the modes of the packaged files do not depend on the umask of the caller.
 - VPP plugin: policy-based routing steers by the FIB index of the table and drops the packet when the table does not exist.
 - VPP plugin: each QoS token bucket is refilled from its own microsecond clock.
 - VPP plugin: prerouting drops an IPv6 packet that it cannot parse, and postrouting drops a packet whose receive interface index is 1024 or higher.
 - VPP plugin: a prefix length that is not a number is rejected instead of being read as `/0`.
-- The plugin with the fixes above was loaded into VPP by the lab entries, which passed on commit `1b8b157` on Debian 12 and 13 ([state of the evidence](docs/feature-matrix.md#state-of-the-evidence)). No lab entry sends a packet through policy-based routing, a rate limit or the two new drops: L4 is `NOT_RUN` for these fixes.
+- The plugin with the fixes above was loaded into VPP by the lab entries, which passed on commit `1b8b157` on Debian 12 and 13 ([state of the evidence](docs/feature-matrix.md#state-of-the-evidence)). Policy-based routing was run with IPv4 UDP once, outside the gate, on `0547825`. No lab entry sends a packet through a rate limit or the two new drops: L4 is `NOT_RUN` for these fixes.
 
 ### Security
 

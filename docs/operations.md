@@ -366,9 +366,23 @@ Data plane:
   warning at start, and the next `commit` is refused until it is corrected.
 - **Routes that VPP refuses** are reported: `show security routing` prints
   `Routing error: ...` and `arca_firewall_routing_healthy` is 0. 0.50.0
-  recorded them as installed. The daemon creates no VPP table for a routing
-  instance or a multi-WAN link, so VPP refuses the routes into such a table
-  and an alert on this metric fires.
+  recorded them as installed, so an alert on this metric can fire after the
+  upgrade.
+- **Routing instances and WAN links** have their own VPP routing tables.
+  0.50.0 created no table and forwarded the traffic of an interface in a
+  routing instance by the main table. After the upgrade, the daemon moves
+  each of these interfaces into the table of its instance when it starts, and
+  the instance forwards between its own interfaces only. Before the upgrade,
+  list the traffic that crosses between an instance and another table; after
+  it, add a `next-table` route for each direction and put the static routes
+  of an instance under `routing-instances <name> routing-options`. See
+  [Routes between tables](routing.md#routes-between-tables). A configuration
+  without routing instances is not affected.
+- **Interface addresses**: `commit` refuses two interfaces whose addresses
+  overlap in the same routing table. Move one of them into a routing
+  instance or change its address.
+- **`show route`** has a `TABLE` column in front of `METRIC`. Adjust scripts
+  that read the columns by position.
 - **Keys**: `show configuration | display set`, the audit log, the Web UI,
   REST and the support bundle mask IKE pre-shared keys and WireGuard keys.
   Use `arcafwctl backup` for a copy that can be restored.

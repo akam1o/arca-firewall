@@ -13,7 +13,7 @@ the [feature matrix](feature-matrix.md):
 | Transparent bridge filtering, untagged, IPv4 and IPv6 | Stable |
 | Interfaces, VLAN subinterfaces and IPIP tunnels managed from the CLI | Experimental |
 | Bond interfaces | Experimental |
-| VRFs (routing instances) | Experimental, not complete: a VRF does not isolate routing |
+| VRFs (routing instances) | Experimental |
 
 VLAN-tagged bridge domains are not part of the release gate.
 
@@ -114,7 +114,9 @@ set interfaces ge-0/0/0 unit 7 zone untrust
   interfaces <interface>`, where the interface of unit `<n>` is
   `<interface>.<n>` and unit 0 is `<interface>`.
 - `commit check` rejects an address that does not match its family, an invalid
-  CIDR, a `vlan-id` on unit 0 and a reference to an undefined zone or VRF.
+  CIDR, a `vlan-id` on unit 0 and a reference to an undefined zone or VRF. It
+  also rejects two interfaces whose addresses overlap in the same routing
+  table.
 
 `delete interfaces <interface>` removes the whole interface from the
 configuration. `delete` also accepts each statement, for example `delete
@@ -195,33 +197,43 @@ These older forms are still accepted and produce the same interfaces.
 At each commit and at startup the daemon reconciles the interfaces before it
 loads the policy into the plugin:
 
-1. It creates the missing host interfaces (`create host-interface v2 name
+1. It creates the IPv4 and IPv6 routing table of every VRF and of every WAN
+   link (`ip table add <id>`, `ip6 table add <id>`).
+2. It creates the missing host interfaces (`create host-interface v2 name
    <linux-if> qdisc-bypass-disable`), bonds (`create bond mode lacp|xor id <id>`) and tunnels, and
    renames each to its configured name.
-2. It adds the bond members, sets the MTU, adds the addresses and sets each
-   interface up.
-3. It creates the missing subinterfaces and sets their MTU, addresses and
-   state.
-4. It puts the members of each bridge domain into the domain with `set
+3. It adds the bond members, sets the MTU, binds the interface to the table
+   of its VRF, adds the addresses and sets each interface up.
+4. It creates the missing subinterfaces, binds each to the table of its VRF
+   and sets their MTU, addresses and state.
+5. It puts the members of each bridge domain into the domain with `set
    interface l2 bridge <iface> <domain-id>`, and returns a removed member to
    routed mode with `set interface l3 <iface>`.
-5. It loads the plugin configuration, which binds each interface to its zone
+6. It binds the WireGuard and IPsec interfaces of a VRF after it has created
+   them.
+7. It deletes the routing tables that the configuration no longer uses.
+8. It loads the plugin configuration, which binds each interface to its zone
    and VRF ID.
 
 If VPP refuses a command, the commit fails and the daemon applies the previous
 configuration again.
 
-Every five seconds the daemon checks that the interfaces it manages and the
-plugin configuration still exist in VPP. When something is missing, as after a
-VPP restart, it repeats the steps above.
+Every five seconds the daemon checks that the interfaces it manages, the
+routing tables and the plugin configuration still exist in VPP. When something
+is missing, as after a VPP restart, it repeats the steps above and installs
+every route again.
 
-The daemon only adds to VPP. See [Limitations](#limitations) for what stays in
-VPP when a statement is deleted.
+Apart from the routing tables and the VRF of an interface, the daemon only
+adds to VPP. See [Limitations](#limitations) for what stays in VPP when a
+statement is deleted.
 
 ## VRFs
 
-A VRF is a routing instance with a table ID. An interface in a VRF carries
-that ID into the session table of the plugin.
+A VRF is a routing instance with a table ID. The daemon creates an IPv4 and an
+IPv6 routing table with that ID in VPP and binds the interfaces of the VRF to
+it. A packet that arrives on an interface of the VRF is routed with the routes
+of that table only. The interface also carries the ID into the session table
+of the plugin.
 
 ```
 set routing-instances blue instance-type vrf
@@ -233,31 +245,43 @@ set routing-instances red interface host-eth2.100
 ```
 
 The short forms `set vrf <name> table <id>` and `set interfaces <iface> vrf
-<name>` define the same VRF. [Routing](routing.md) describes the remaining
+<name>` define the same VRF. [Routing](routing.md#routing-instances) describes
+the static routes of an instance, routes between tables and the remaining
 statements of `routing-instances`.
 
 - The table ID is 1-65535 and unique. Without `table`, a routing instance
   takes the lowest free ID.
 - An interface in a VRF has to be assigned to a zone.
 - `delete vrf <name>` is refused while an interface uses the VRF.
+- Two VRFs can use the same addresses and prefixes. `commit check` refuses
+  two interfaces whose addresses overlap in the same table.
 - The plugin puts the VRF ID of the receiving interface into the session key
   and stores the VRF IDs of both directions in the session. The same 5-tuple
   in two VRFs creates two sessions. Source NAT ports are allocated per source
   VRF.
 - HA session synchronisation carries the VRF IDs.
 
-**A VRF does not isolate routing.** The VRF ID separates only the session and
-source NAT state of the firewall. The daemon does not create the VPP FIB table
-(`ip table add <id>`, `ip6 table add <id>`) and does not bind the interface to
-it (`set interface ip table <iface> <id>`). Every interface stays in the
-default FIB, and packets from a VRF interface are forwarded with the main
-routing table. Overlapping prefixes in different VRFs cannot be routed
-separately.
+How an interface gets into the table of its VRF:
 
-A route whose next hop is on a VRF interface is sent to VPP as `ip route add
-<prefix> table <id> via ...`. Unless the table was created outside the daemon,
-VPP refuses it. [Route sync errors](routing.md#route-sync-errors) describes
-how the refusal is reported.
+- The daemon runs `set interface ip table <iface> <id>` and `set interface
+  ip6 table <iface> <id>` before it adds the addresses. VPP puts the
+  connected route of an address into the table the interface is in at that
+  moment.
+- VPP refuses to move an interface that has addresses. For such an interface
+  the daemon removes the addresses of the address family, moves the interface
+  and sets the same addresses again. The interface is without these addresses
+  between the first and the last command.
+- The daemon moves an interface in the same way when the interface leaves a
+  VRF and returns to the main table, when the table ID of its VRF changes,
+  and when `vpp-ifaces.conf` has created the interface with an address.
+- If VPP refuses the move, the daemon sets the addresses again in the old
+  table and the commit fails.
+- When a VRF or a WAN link is removed from the configuration, the daemon
+  removes the routes it installed in the table and deletes the table.
+- A unit that is deleted from the configuration while it is in a VRF stays in
+  VPP, in the table of that VRF.
+- While neither the configuration nor the previous configuration puts an
+  interface into a VRF, the daemon sends none of these commands.
 
 ## Transparent bridge firewall
 
@@ -349,8 +373,8 @@ ge-0/0/0.7           up    up    9000   untrust    198.51.100.1/24    vlan 20
   VLAN, a bond member, a tunnel or an `mtu` statement changes the
   configuration, but the object stays in VPP until VPP restarts. Changing the
   `source` or `destination` of an existing tunnel is not applied until then
-  either. Only bond mode changes and bridge domain membership are applied in
-  place.
+  either. Only bond mode changes, bridge domain membership, the VRF of an
+  interface and the routing tables of VRFs and WAN links are applied in place.
 - The daemon sets every interface it manages up at each commit, including
   zone-assigned interfaces whose names start with `host-`, `ae` or `st`. It
   does not check the HA role. On an HA pair this also happens on the standby
@@ -365,7 +389,10 @@ ge-0/0/0.7           up    up    9000   untrust    198.51.100.1/24    vlan 20
   ID. `commit check` does not compare this implicit ID with the `vlan-id` of
   other units.
 - Tunnels are IPIP only.
-- A VRF separates session and source NAT state only; see [VRFs](#vrfs).
+- A VRF has static routes only. FRR does not run per VRF; see
+  [Routing instance limitations](routing.md#routing-instance-limitations).
+- Tunnel, WireGuard and IPsec interfaces in a VRF have not been run on a real
+  VPP.
 - Policies for `to-zone local` are enforced by Linux nftables, not by the
   plugin, and do not use the VRF ID.
 - Bridged traffic has no NAT and no QoS.
@@ -399,13 +426,16 @@ repeated.
 | Check | Level | Covers |
 | --- | --- | --- |
 | `TestIntegratedInterfaceConfigAndRoundTrip`, `TestIntegratedInterfaceValidationAndDelete`, `TestVLANLACPBondAndVRFConfig`, `TestBridgeDomainConfigRenderRoundTripAndJSON`, `TestBridgeDomainDeleteMemberAndValidation` (`internal/config`) | L1 | Parsing, validation, `delete` and rendering of interfaces, VLANs, bonds, VRFs and bridge domains |
+| `TestInterfaceAddressesOverlapOnlyAcrossRoutingTables` (`internal/config`) | L1 | Overlapping addresses are refused in one routing table and accepted in different tables |
 | `TestShowInterfacesTerse` (`internal/daemon`) | L1 | `show interfaces` output |
 | `TestHostInterfacePacketVersion`, `TestReconcileInterfacesCommands`, `TestReconcileLegacyVLANSubinterface`, `TestRecoverInterfacesRestoresAfterVPPRestart`, the `TestBondMode...` tests, `TestRenderVPPConfigVLANBondVRF`, `TestTransparentBridgeVPPProvisioningAndRender`, `TestTransparentBridgeVLANIsolationAndDetach`, `TestTransparentBridgeConfigWrittenByRecover` (`internal/dataplane`) | L2 | The VPP commands the daemon generates, checked against a recorded command runner, not against VPP |
+| `TestVRFInterfacesAreBoundBeforeTheirAddresses`, `TestVRFNotConfiguredAsksVPPNothing`, `TestVRFInterfaceMovesBetweenTables`, `TestVRFBindsInterfaceVPPStartedWithAnAddress`, `TestVRFDeletedUnitStaysInItsTable`, `TestVRFBindFailureRestoresAddresses`, `TestVRFLateInterfacesAreBound`, `TestVRFTablesAreRestoredAfterVPPRestart`, `TestInterfaceAddressesAreKeptOnTheNextCommit`, `TestAddressAlreadySet`, `TestParseInterfaceAddresses` (`internal/dataplane`) | L2 | Creation and deletion of the VRF tables, the order of binding and addresses, moves between tables, the restore after a refused move, interfaces created late, a VPP restart, and an address that VPP already has; recorded command runner |
 | `TestParseIfacesConfVLANAndBond`, `TestPromoteCreatesBondsAsTheBootScriptDoes` (`internal/ha`) | L2 | `vpp-ifaces.conf` parsing and the commands of HA promotion |
 | `scripts/test-vpp-ifaces.sh` | L2 | The helper service against a stand-in `vppctl` |
 | Release gate entry `bridged` | L4 | UDP probes and TCP through an untagged bridge domain, IPv4 and IPv6, on Debian 12 and 13. Last run on `1b8b157` |
 | Release gate entry `freeze` | L4 | The installed helper service, including recovery after a VPP restart. Last run on `1b8b157` |
 | `VPP_TEST_VLAN=1` with `scripts/vpp-api-traffic.sh` (`TestVPPVLANLive`) | L4 | Two VLANs in two bridge domains. Not part of the release gate. Last recorded run at v0.49.2 |
+| [Lab run of routing instances](routing.md#lab-run-of-routing-instances-and-policy-based-routing) | L3, L4 | Two VRFs with the same prefixes on routed VLAN units created from the CLI: isolation, a change of the table ID, deletion and rollback of a VRF, and a VPP restart, with IPv4 and IPv6 UDP and TCP. Not part of the release gate. Run on `0547825`, Debian 13, VPP without worker threads |
 
 The v0.49.2 run of the VLAN lab used VLANs 100 and 200 with different zone
 pairs and non-overlapping subnets on Debian 12 and 13. It checked IPv4 and
@@ -413,6 +443,8 @@ IPv6 UDP and TCP: delivery of a permitted first packet, no delivery of a
 denied one, data in both directions, and FIN and RST. Overlapping addresses,
 802.1ad and stacked tags were not tested.
 
-Not verified at any level above L2: interfaces, VLAN subinterfaces, tunnels
-and bonds created from the CLI on a real VPP, LACP negotiation and member
-failover, and VRFs.
+Not verified at any level above L2: host interfaces, tunnels and bonds created
+from the CLI on a real VPP, LACP negotiation and member failover, and a VRF on
+an interface that `vpp-ifaces.conf` created with an address. Routed VLAN units
+created from the CLI and VRFs have been run on a real VPP in the lab run of
+routing instances only, with the `NOT_RUN` items listed there.

@@ -359,9 +359,9 @@ Notes:
   upstream routers open. Sessions that the firewall opens need no policy.
 - In an HA pair, learned routes are not synchronised between the nodes.
 - This example uses two BGP upstreams for redundancy instead of Multi-WAN
-  failover (`routing-options wan-link`) and policy-based routing. Both rely on
-  per-link VPP route tables that arca-firewall does not create, and neither is
-  verified against VPP. The plugin drops a packet that policy-based routing
-  sends to a table that does not exist.
+  failover (`routing-options wan-link`) and policy-based routing. Both are
+  Experimental: one policy-based route was run with traffic in a lab outside
+  the release gate, and WAN failover has not been run with traffic. See
+  [routing.md](routing.md#verification).
 
 See [routing.md](routing.md) for route policies and advertised prefixes.

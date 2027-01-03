@@ -12,8 +12,8 @@ firewall plugin. The support status of each feature is defined in the
 | --- | --- |
 | Static routes and ECMP | Experimental |
 | BGP, OSPF and BFD through FRR | Experimental |
-| Routing instances (VRF) | Experimental, not complete: an instance does not isolate routing |
-| Multi-WAN and policy-based routing | Experimental, not complete: the per-link routing tables are not created |
+| Routing instances (VRF) | Experimental |
+| Multi-WAN and policy-based routing | Experimental |
 
 None of these features is part of the release gate.
 
@@ -25,27 +25,33 @@ set routing-options static route 203.0.113.0/24 next-hop 192.0.2.3
 set routing-options static route 2001:db8:100::/64 next-hop 2001:db8:1::2
 ```
 
-Syntax: `set routing-options static route <prefix> next-hop <ip>
-[distance <1-255>] [bfd]`.
+Syntax: `set routing-options static route <prefix> next-hop <ip> |
+next-table <table> [distance <1-255>] [bfd]`.
 
 - Repeat the statement with another `next-hop` to add an equal-cost path.
 - The next hop has the address family of the prefix.
+- `next-table <table>` looks the destination up again in another routing
+  table. A route has either next hops or one `next-table`. See
+  [Routes between tables](#routes-between-tables).
 - `delete routing-options static route <prefix>` removes the route. Add
-  `next-hop <ip>` to remove one path.
+  `next-hop <ip>` or `next-table` to remove one path.
 - The daemon installs static routes in VPP itself, with or without FRR, as
   `ip route add <prefix> via <next-hop> <interface>`, one command per path.
 - The daemon finds the interface of a next hop among the addresses configured
-  with `set interfaces <name> unit <n> family inet|inet6 address`. An address
-  that exists only in `/etc/arca-firewall/vpp-ifaces.conf` does not count.
+  with `set interfaces <name> unit <n> family inet|inet6 address`. It searches
+  the interfaces of the table the route is in: for these routes, the
+  interfaces that belong to no routing instance. An address that exists only
+  in `/etc/arca-firewall/vpp-ifaces.conf` does not count.
 - A next hop outside these subnets is sent to VPP without an interface, as
   `ip route add <prefix> via <next-hop>`, and VPP resolves it through its own
   FIB. `show route` lists the path with `-` as the interface and the zone. VPP
   accepts a next hop that it cannot reach and drops the packets of the route.
 - `distance` is written into the FRR configuration and shown in the `METRIC`
   column. It does not change the route in VPP. A route that FRR learned for
-  the same prefix replaces the static route, whatever the distance.
-- `bfd` is written into the FRR configuration only. The daemon keeps the
-  static route in VPP when the BFD session goes down.
+  the same prefix in the same table replaces the static route, whatever the
+  distance.
+- `bfd` needs a next hop and is written into the FRR configuration only. The
+  daemon keeps the static route in VPP when the BFD session goes down.
 
 ## Dynamic routing through FRR
 
@@ -154,13 +160,16 @@ interface eth2
   and FRR is not reloaded.
 - A failed write or reload fails the commit, and the daemon restores the
   previous configuration, including the previous FRR file.
-- Static routes are written as `ip route` and `ipv6 route` lines, prefix
-  lists as `ip prefix-list` and `ipv6 prefix-list`, and policy statements as
-  route maps. A term becomes a `deny` entry only with `then reject`.
+- Static routes of the main table that have a next hop are written as
+  `ip route` and `ipv6 route` lines, prefix lists as `ip prefix-list` and
+  `ipv6 prefix-list`, and policy statements as route maps. A term becomes a
+  `deny` entry only with `then reject`.
   `validation-state unknown` becomes `match rpki notfound`.
 - BGP neighbours and networks are written directly under `router bgp`,
   without `address-family` blocks. Redistribution is not generated.
-- A routing instance is written as `vrf <name>` and `exit-vrf` only.
+- A routing instance is written as `vrf <name>` and `exit-vrf` only. Its
+  static routes and `next-table` routes are not written; the daemon installs
+  them in VPP itself.
 - Interface names are written unchanged. FRR has to know the interface under
   the name used in the firewall configuration.
 - `set routing frr enabled false` writes a file with the four header lines
@@ -193,13 +202,20 @@ configuration.
 
 ## Routing instances
 
+A routing instance has its own IPv4 and IPv6 routing table in VPP. A packet
+that arrives on an interface of the instance is routed with the routes of
+that instance only, so two instances can use the same prefixes.
+
 ```
 set routing-instances BLUE instance-type vrf
+set routing-instances BLUE table 100
+set routing-instances BLUE interface host-eth1.100
+set routing-instances BLUE interface host-eth2.100
+set routing-instances BLUE routing-options static route 172.16.1.0/24 next-hop 10.0.1.10
 set routing-instances BLUE route-distinguisher 65001:100
 set routing-instances BLUE vrf-target target:65001:100
 set routing-instances BLUE vrf-import IMPORT
 set routing-instances BLUE vrf-export EXPORT
-set routing-instances BLUE interface eth2
 ```
 
 | Statement | Meaning |
@@ -207,33 +223,89 @@ set routing-instances BLUE interface eth2
 | `instance-type vrf` | The only instance type |
 | `table <id>` | Table ID, 1-65535. Without it the instance takes the lowest free ID |
 | `interface <iface>` | Puts the interface into the instance |
+| `routing-options static route <prefix> next-hop <ip> \| next-table <table> [distance <1-255>] [bfd]` | Static route in the table of the instance |
 | `route-distinguisher <rd>` | Stored and displayed only |
 | `vrf-target [import\|export] <target>` | Stored and displayed only |
 | `vrf-import <policy>`, `vrf-export <policy>` | Stored and displayed only. The policy statement has to exist |
 
-[Interfaces](network.md#vrfs) describes what the table ID does in the
-firewall plugin and the short forms `set vrf` and `set interfaces <iface>
-vrf`.
+- The table of an instance holds the connected networks of its interfaces
+  and the static routes of the instance. It has no default route and no
+  route to the networks of the main table or of another instance unless one
+  is configured.
+- The next hop of an instance route is looked up among the interfaces of the
+  same instance.
+- `delete routing-instances <name> routing-options static route <prefix>
+  [next-hop <ip> | next-table]` removes a route or one path. `delete
+  routing-instances <name> routing-options` removes every static route of
+  the instance.
+- After `edit routing-instances <name>`, `set routing-options static route
+  ...` adds a route to the instance. It produces the same configuration as
+  the statement entered from the top level.
+- Different instances can use the same address. `commit check` refuses two
+  interfaces whose addresses overlap in the same table, the main table
+  included.
+- Zones and security policies do not depend on the instance. Traffic inside
+  an instance needs a policy from the zone of the incoming interface to the
+  zone of the outgoing interface.
+
+[Interfaces](network.md#vrfs) describes how the daemon creates the table and
+binds the interfaces in VPP, what the table ID does in the firewall plugin,
+and the short forms `set vrf` and `set interfaces <iface> vrf`.
+
+### Routes between tables
+
+Each routing table has a name:
+
+| Table | Name |
+| --- | --- |
+| Main IPv4 table | `inet.0` |
+| Main IPv6 table | `inet6.0` |
+| IPv4 table of an instance | `<instance>.inet.0` |
+| IPv6 table of an instance | `<instance>.inet6.0` |
+
+A `next-table` route sends the packets of a prefix to another table, where
+the destination is looked up again:
+
+```
+set routing-options static route 10.0.1.0/24 next-table BLUE.inet.0
+set routing-instances BLUE routing-options static route 10.10.1.0/24 next-table inet.0
+```
+
+- The first statement lets the main table reach `10.0.1.0/24` in `BLUE`. The
+  second lets `BLUE` reach `10.10.1.0/24` in the main table.
+- A `next-table` route works in one direction. The reply arrives on an
+  interface of the other table and needs a route in that table. With the
+  first statement alone, the packets reach the host in `BLUE` and VPP drops
+  the replies.
+- The table has the address family of the prefix, belongs to an existing
+  instance or is a main table, and is not the table the route is in.
+- `commit check` refuses `next-table` routes for one prefix that lead back
+  to the table they started in. It does not detect a loop between routes
+  with different prefix lengths.
+- The daemon installs the route as `ip route add <prefix> [table <id>] via
+  ip4-lookup-in-table <id>`, or `ip6-lookup-in-table` for IPv6.
+- The table of a WAN link has no name and cannot be the target of
+  `next-table`.
 
 ### Routing instance limitations
 
-A routing instance is accepted, stored and displayed, but it has no routing
-table of its own in the data plane:
-
-- The daemon does not create the VPP FIB table (`ip table add <id>`,
-  `ip6 table add <id>`) and does not bind the interfaces of the instance to
-  it (`set interface ip table <iface> <id>`). Every interface stays in the
-  default FIB. Traffic that arrives on a VRF interface is forwarded with the
-  main table, and overlapping prefixes are not kept apart.
-- A route that resolves to a VRF interface is sent to VPP as `ip route add
-  <prefix> table <id> via ...`. VPP refuses it while the table does not exist
-  (`ip route: Nonexistent table id <id>`). See
-  [Route sync errors](#route-sync-errors).
-- `route-distinguisher`, `vrf-target`, `vrf-import` and `vrf-export` are not
-  written into the FRR configuration. Learned routes are read from the
-  default VRF of FRR only.
-- The table ID is passed to the firewall plugin, which keeps sessions and
-  source NAT port allocation separate per VRF.
+- `route-distinguisher`, `vrf-target`, `vrf-import` and `vrf-export` are
+  stored and displayed only. They are not written into the FRR
+  configuration, and no routes are imported or exported with them.
+- There is no dynamic routing per instance. FRR runs one routing instance
+  and the daemon reads its default VRF. A route that FRR learned is
+  installed in the table of the instance that its output interface belongs
+  to. Only a Go test covers this.
+- `distance` on a static route of an instance is shown in the `METRIC`
+  column and has no other effect. `bfd` on such a route has no effect.
+- The interface of a WAN link cannot be in an instance.
+- A unit that is deleted from the configuration stays in VPP, in the table
+  it was in, until VPP restarts.
+- The table ID is also passed to the firewall plugin, which keeps sessions
+  and source NAT port allocation separate per instance.
+- Not verified: tunnel interfaces (IPIP, IPsec, WireGuard) in an instance,
+  NAT for traffic of an instance, HA pairs with instances, VPP with worker
+  threads and physical NICs. See [Verification](#verification).
 
 ## Multi-WAN and policy-based routing
 
@@ -289,9 +361,10 @@ Routes:
 - For each address family the daemon installs a default route in the main
   table through the up link with the lowest `priority` value. When that link
   goes down, the route moves to the next up link.
-- A static or learned default route takes the place of this main-table route.
-- The daemon also sends a default route for the table of every enabled link,
-  whether the link is up or down.
+- A static or learned default route in the main table takes the place of
+  this main-table route.
+- The daemon also installs a default route in the table of every enabled
+  link, whether the link is up or down.
 
 Policy-based routes:
 
@@ -313,17 +386,17 @@ Policy-based routes:
   or later.
 - Bridged traffic is not policy-routed.
 
-**The per-link tables are not created.** The daemon does not create the VPP
-FIB table of a WAN link (`ip table add <id>`, `ip6 table add <id>`). Unless
-the table was created outside the daemon:
+Tables of the WAN links:
 
-- VPP refuses the default route of that table, and the refusal is reported as
-  described in [Route sync errors](#route-sync-errors).
-- The plugin drops every packet that a policy-based route or a pinned session
-  sends to that table.
-
-The main-table default route does not depend on these tables, so failover of
-traffic that matches no policy-based route works without them.
+- The daemon creates the IPv4 and IPv6 table of every WAN link in VPP
+  (`ip table add <id>`, `ip6 table add <id>`) before it installs routes, and
+  deletes the tables of a link that is removed from the configuration.
+- The table of a link holds one route, the default route through the gateway
+  of the link. It holds no connected routes. A packet that a policy-based
+  route sends to the table goes to that gateway, also when its destination
+  is on a network connected to the firewall.
+- The plugin drops a packet that a policy-based route or a pinned session
+  sends to a table that does not exist in VPP.
 
 ## Short forms
 
@@ -361,15 +434,27 @@ Once per second the daemon:
    "show ipv6 route json"`. It keeps the selected route of each prefix when
    the protocol is `bgp`, `ospf`, `ospf6` or `isis`, with every active next
    hop. Connected, kernel and static routes of FRR are ignored.
-3. Merges the routes. A learned route replaces a static route with the same
-   prefix. The WAN default routes are added.
-4. Looks up the zone and the VRF table of each path from its interface.
-5. Compares the result with the routes it holds, logs each change as
-   `routing learned`, `routing changed` or `routing withdrawn`, and counts it.
+3. Puts each learned route into the table of the routing instance that its
+   output interface belongs to.
+4. Merges the routes. A route is identified by its table and its prefix, so
+   the same prefix can exist in several tables. A learned route replaces a
+   static route with the same prefix in the same table. The WAN default
+   routes are added.
+5. Looks up the zone of each path from its interface, compares the result
+   with the routes it holds, logs each change as `routing learned`, `routing
+   changed` or `routing withdrawn` with `table=<id>`, and counts it.
 6. When something changed, runs `vppctl ip route del` and `vppctl ip route
    add <prefix> [table <id>] via <next-hop> <interface> [weight <n>]
    [preference <n>]` for each path. It removes only paths that it installed
    itself. Routes of IPsec tunnels are not touched.
+
+Two kinds of path are sent in another form:
+
+- A next hop without an interface in a table other than the main table is
+  sent as `via <next-hop> next-hop-table <id>`, so that VPP resolves it in
+  that table.
+- A `next-table` route is sent as `via ip4-lookup-in-table <id>` or `via
+  ip6-lookup-in-table <id>`.
 
 - The daemon passes the interface name that FRR reports to VPP unchanged and
   uses it to look up the zone. A learned route is installed only when FRR
@@ -384,6 +469,10 @@ Once per second the daemon:
 - The route table and the change counter are held in memory. After a daemon
   restart the routes are read again. They are not synchronised between HA
   nodes: each node runs its own FRR.
+- After a VPP restart the daemon creates the tables again and installs every
+  route again, also when no route changed. It detects the restart with the
+  check described in
+  [How the daemon programs VPP](network.md#how-the-daemon-programs-vpp).
 - The next hop has to be reachable through the interface (ARP or neighbour
   discovery in VPP).
 - One `vppctl` process is started per path. The time to synchronise a large
@@ -411,16 +500,18 @@ Routing error: sync route 10.20.0.0/16 table 10 via 192.0.2.2 host-eth2: ip rout
   after a route or the configuration changes. When VPP accepts it, the error
   clears. The daemon does not retry on every poll.
 
-The usual cause is a route into the table of a VRF or a WAN link that does
-not exist in VPP. See
-[Routing instance limitations](#routing-instance-limitations).
+The daemon creates the tables of routing instances and WAN links before it
+installs routes. `Nonexistent table id` therefore means that the table was
+removed from VPP outside the daemon. The daemon checks every five seconds
+that the tables exist, creates a missing table again and then installs every
+route again.
 
 ## Show commands
 
 | Command | Output |
 | --- | --- |
 | `show security routing` | FRR state, file and reload command, BGP, OSPF and BFD settings, number of routes and changes, the routing error, one line per route, then the output of `show security wan` |
-| `show route [terse\|<prefix>]` | One line per path: prefix, protocol, next hop, interface, zone, table and metric. `<prefix>` has to match exactly |
+| `show route [terse\|<prefix>\|table <table>]` | One line per path: prefix, protocol, next hop, interface, zone, table ID and metric. `<prefix>` has to match exactly. `table <table>` takes a table name such as `inet.0` or `BLUE.inet6.0` and lists the routes of that table |
 | `show bgp summary` | Local AS, router ID and the configured neighbours with remote AS and group |
 | `show security wan` | Links with interface, gateway, table, priority, state (`up`, `down`, `disabled`), probe and failure counts and the last error; the policy-based routes in effect; the WAN error |
 | `show system status` | `Routing: enabled\|disabled (routes=N changes=M)` and the routing error |
@@ -432,6 +523,19 @@ not exist in VPP. See
   summary"` for that.
 - `Routing: enabled` and `Routing: disabled` report whether FRR is enabled,
   not whether routes are installed.
+- The `TABLE` column shows the table ID, 0 for the main table. A `next-table`
+  route shows `next-table:<table>` as the next hop and `-` as the interface
+  and the zone.
+
+```
+arca-fw> show route
+PREFIX         PROTOCOL  NEXT-HOP                INTERFACE       ZONE     TABLE  METRIC
+0.0.0.0/0      wan       198.51.100.1            host-eth2       untrust  0      0
+0.0.0.0/0      wan       198.51.100.1            host-eth2       untrust  1001   0
+10.0.1.0/24    static    next-table:BLUE.inet.0  -               -        0      0
+10.10.1.0/24   static    next-table:inet.0       -               -        100    0
+172.16.1.0/24  static    10.0.1.10               host-eth2.100   untrust  100    0
+```
 - NETCONF carries the routing configuration in both directions.
 
 Prometheus metrics:
@@ -452,9 +556,12 @@ routing error from `show security routing`.
 
 ## Limitations
 
-- Routing instances and the per-link tables of WAN links do not exist in VPP.
-  An instance does not isolate routing, and a policy-based route into a
-  missing table drops the traffic it matches.
+- Routing instances are limited as described in
+  [Routing instance limitations](#routing-instance-limitations): no dynamic
+  routing per instance, and route targets and import and export policies are
+  stored only.
+- Routes move between tables with `next-table` only. There are no RIB groups
+  and no automatic import of connected routes into another table.
 - `show route` shows no interface and no zone for a static route whose next
   hop is outside the subnets configured with `set interfaces`.
 - Learned routes need the same interface names in FRR and in VPP.
@@ -474,8 +581,16 @@ routing error from `show security routing`.
 
 ### Differences from Junos SRX
 
-- A `vrf` routing instance on Junos has its own forwarding table. Here it
-  labels firewall sessions and source NAT ports and does not separate routes.
+- `vrf` is the only instance type. `virtual-router` and `forwarding` are not
+  accepted. A `vrf` instance here needs no route distinguisher and exchanges
+  no routes through BGP, so it behaves like a Junos `virtual-router`.
+- `table <id>` under `routing-instances` is an extension. Junos has no
+  numeric table ID.
+- The table names and `next-table` are the same as on Junos. RIB groups,
+  `instance-import`, `instance-export`, `auto-export` and `interface-routes`
+  do not exist here.
+- `show route table <table>` prints the same columns as `show route`, not the
+  Junos route format.
 - Junos runs the routing protocols itself. Here FRR runs them, and the
   firewall generates the FRR configuration.
 - `set routing-options wan-link` and `set routing-options policy-based-route`
@@ -487,26 +602,69 @@ routing error from `show security routing`.
 
 ## Verification
 
-The levels are defined in the [feature matrix](feature-matrix.md). Nothing
-beyond the Go tests has been run on the current tree, and no lab result is
-recorded for the features in this guide: BGP and OSPF adjacencies, route
-installation in VPP, WAN failover and policy-based routing with traffic are
-`NOT_RUN`.
+The levels are defined in the [feature matrix](feature-matrix.md). Routing
+instances, `next-table` routes and one policy-based route were run with
+traffic in the lab on commit `0547825`; see
+[Lab run](#lab-run-of-routing-instances-and-policy-based-routing). BGP and
+OSPF adjacencies, the installation of learned routes in VPP and WAN failover
+with traffic are `NOT_RUN`.
 
 | Check | Level | Covers |
 | --- | --- | --- |
 | `TestSharedRoutingSyntaxParseRenderAndRoundTrip`, `TestSharedRoutingValidationFailures`, `TestRoutingConfigFRRBGPOSPFBFD` (`internal/config`) | L1 | Parsing, validation, `delete` and rendering of the routing hierarchy and the short forms |
 | `TestWANLinkAndPolicyBasedRouteConfigRoundTrip`, `TestWANLinkNormalizeAutoTableAndDelete`, `TestWANLinkAndPolicyBasedRouteValidation` (`internal/config`) | L1 | WAN links and policy-based routes: defaults, table allocation, validation |
 | The `TestCheckCommandFile...` and `TestCheckOutputFile...` tests (`internal/config`) | L1 | Ownership, mode and location rules for `reload-command` and `config-file` |
-| `TestRoutingSyntaxXMLRoundTrip`, `TestWANConfigXMLRoundTrip` (`internal/netconf`) | L1 | NETCONF XML round trip |
+| `TestRoutingInstanceStaticRoutesRenderAndRoundTrip`, `TestRoutingInstanceStaticRouteDelete`, `TestRoutingInstanceStaticRouteValidation`, `TestRoutingTableNamesAndNextHopResolution`, `TestInterfaceAddressesOverlapOnlyAcrossRoutingTables` (`internal/config`) | L1 | Static routes of an instance and `next-table`: input from the top level and after `edit`, `delete`, rendering, validation, table names, next-hop lookup per instance, overlapping addresses |
+| `TestRoutingSyntaxXMLRoundTrip`, `TestWANConfigXMLRoundTrip` (`internal/netconf`) | L1 | NETCONF XML round trip, with instance routes and `next-table` |
 | `TestRenderFRRConfigBGPOSPFBFD`, `TestRenderFRRConfigSharedRoutingSyntax`, `TestParseFRRRoutesAndRouteTable` (`internal/routing`) | L1 | The generated FRR configuration, parsing of the FRR route JSON, learned, changed and withdrawn routes |
 | `TestWANMonitorHealthFallbackRecoveryAndRoutes`, `TestWANMonitorDisabledAndNoProbeLinks` (`internal/routing`) | L2 | Thresholds, fallback, recovery and default routes with a stand-in prober |
 | `TestRoutingApplyFRRConfigAndSyncRoutes`, `TestFRRCapabilities`, `TestFRRReloadCommandMustNotBeReplaceableByOthers`, `TestFRRConfigIsWrittenThroughAPrivateTemporaryFile` (`internal/dataplane`) | L2 | Writing the FRR file, skipping the reload for an unchanged file, the capability row; FRR is a recorded command runner |
-| `TestSyncRoutesNextHopECMPAndVRFTable`, `TestSyncRoutesReportsRouteRefusedForMissingTable`, `TestSyncRoutesLimitsReportedRefusals`, `TestSyncRoutesReinstallsPathWithdrawnEarlier`, `TestVPPRejection` (`internal/dataplane`) | L2 | The `ip route` commands and the handling of refusals, against recorded VPP replies |
+| `TestSyncRoutesNextHopECMPAndVRFTable`, `TestSyncRoutesNextHopWithoutInterface`, `TestSyncRoutesPerTableAndNextTable`, `TestSyncRoutesReportsRouteRefusedForMissingTable`, `TestSyncRoutesLimitsReportedRefusals`, `TestSyncRoutesReinstallsPathWithdrawnEarlier`, `TestVPPRejection` (`internal/dataplane`) | L2 | The `ip route` commands per table, `next-hop-table`, `next-table` and the handling of refusals, against recorded VPP replies |
+| `TestWANLinkTablesAreCreated`, `TestVRFTablesAreRestoredAfterVPPRestart` (`internal/dataplane`) | L2 | Creation of the WAN link tables, and tables and routes after a VPP restart, against a recorded command runner |
 | `TestRenderVPPConfigWANPolicyRoutes`, `TestSyncPolicyRoutesReloadsAppliedConfig` (`internal/dataplane`) | L2 | The `PBR` lines written for the plugin and the reload after a link change |
 | `TestRoutingRouteLearningWithdrawalAndZonePolicy`, `TestSharedRoutingStaticSyncShowRouteAndBGPSummary`, `TestRouteSyncRefusalStaysVisibleUntilRoutesInstall`, `TestWANFailoverPolicyRoutesDefaultRoutesAndMetrics` (`internal/daemon`) | L2 | The poll loop, zone lookup, `show` output, error reporting and metrics with a stand-in data plane |
+| `TestRoutingInstanceStaticRoutesAreSyncedPerTable`, `TestRoutingInstanceRouteCandidateCommitAndRollback`, `TestDynamicRouteFollowsItsInterfaceInstance`, `TestWANLinkDefaultsCommitFromTheCLI` (`internal/daemon`) | L2 | Routes per table in the poll loop and in `show route`, candidate, commit and rollback of instance routes, the table of a learned route, a WAN link committed with default values; stand-in data plane |
 | `VPP_TEST_MANAGEMENT=1 VPP_TEST_FRR=1` with `scripts/vpp-api-traffic.sh` | L3 | Starts `zebra` and `staticd`, commits one static route and checks that the daemon writes the FRR file, reloads FRR and detects and repairs drift. No BGP or OSPF session. Not part of the release gate. `NOT_RUN`: no recorded run |
 
-Policy-based routing in the plugin is compiled with the plugin and has no
-test of its own: steering by FIB table, the drop for a missing table and the
-pinning of sessions have not been run against VPP (L3 and L4 `NOT_RUN`).
+### Lab run of routing instances and policy-based routing
+
+Commit `0547825`, run on 2026-12-31, levels L3 and L4. The run is not part
+of the release gate, and the probe script is not in the repository.
+
+| Item | Value |
+| --- | --- |
+| Firewall | One VM, Debian 13 (trixie), kernel 6.12.121+deb13-amd64, VPP v26.10.0-58~g939f95e2d with the main thread only |
+| Package | Built on the firewall from `git archive 0547825` with `scripts/build-deb.sh 0.50.0`. The plugin binary was built from `1b8b157`; the plugin source has not changed since |
+| Interfaces | AF_PACKET host interfaces `host-ens19` (zone `trust`) and `host-ens20` (zone `untrust`), each with the VLAN units 100 and 200, and `host-ens20.300` |
+| Instances | `blue` (table 100) with the units 100, `red` (table 200) with the units 200. Both use 10.0.0.0/24 and 2001:db8:10::/64 on the `trust` side and 10.0.1.0/24 and 2001:db8:11::/64 on the `untrust` side |
+| WAN links | `wan1` on `host-ens20` (table 1001, priority 10) and `wan2` on `host-ens20.300` (table 1002, priority 20), both without a probe |
+| Hosts | One VM on each side, with one network namespace per VLAN |
+| Probe | Sends UDP datagrams or opens TCP connections from one namespace, counts the packets that arrive on the interface of each receiving namespace and the answers that return, and reads the interface and error counters of VPP before and after |
+
+| Step | Configuration | Expected | Measured |
+| --- | --- | --- | --- |
+| 1 | The two instances without static routes | An instance forwards between its own interfaces only | 8 checks PASS, IPv4 and IPv6 in both instances. UDP: 50 sent, 50 received by the host of the same instance, 0 by the host of the other instance, 50 answered. TCP: 10 of 10 connections |
+| 1 | The same | No delivery without a route | 3 checks PASS. 10 datagrams from `blue` to 172.16.1.10 and 10 to 2001:db8:c::10: 0 received, 10 drops counted on the incoming interface. 10 datagrams from the main table to 10.0.1.10: 0 received in `blue` and in `red` |
+| 2 | In `blue`: `static route 172.16.1.0/24 next-hop 10.0.1.10` and `static route 2001:db8:c::/64 next-hop 2001:db8:11::10` | The routes exist in `blue` only | 4 checks PASS. From `blue`: 50 sent, 50 received, 50 answered. From `red`: 10 sent, 0 received |
+| 3 | In the main table: `static route 10.0.1.0/24 next-table blue.inet.0` and `static route 2001:db8:11::/64 next-table blue.inet6.0` | The packets reach `blue`; no answer returns without a route back | 2 checks PASS. 10 sent, 10 received by the host in `blue`, 0 by the host in `red`, 0 answered |
+| 4 | In `blue`, entered after `edit routing-instances blue`: `static route 10.10.1.0/24 next-table inet.0` and `static route 2001:db8:1::/64 next-table inet6.0` | Traffic between the main table and `blue` in both directions | 4 checks PASS, IPv4 and IPv6. UDP: 50 sent, 50 answered. TCP: 10 of 10 connections. The 12 checks of steps 1 and 2 passed again |
+| 4 | `policy-based-route lab from-zone trust source-address 10.10.1.0/24 destination-address 198.51.100.0/24 protocol udp destination-port 5001 then wan-link wan2` | UDP port 5001 leaves through `wan2`; other traffic follows the main default route through `wan1` | 2 checks PASS. 20 datagrams to port 5001: 20 received behind `wan2`, 0 behind `wan1`, 20 answered. 10 TCP SYN packets to port 443: 0 behind `wan2`, 10 behind `wan1` |
+| 5 | `set routing-instances red table 300`, commit | The interfaces move to the new table with their addresses | 8 checks of step 1 PASS. `vppctl show ip table` lists 0, 100, 300, 1001 and 1002, and after the change back to 200 it lists 0, 100, 200, 1001 and 1002 |
+| 6 | A candidate that puts the interfaces of `red` into `blue` | `commit check` refuses it | `interface "host-ens19.200": address 10.0.0.1/24 overlaps 10.0.0.1/24 of interface "host-ens19.100" in the same routing table`. `rollback 0` discarded the candidate |
+| 7 | `delete routing-instances red`, commit; then `rollback 1`, commit | The table is deleted and the interfaces return to the main table; the rollback restores the instance | After the commit, `vppctl show ip table` and `show ip6 table` list no table 200 and the units 200 show no table ID. After the rollback: 8 checks of step 1 PASS |
+| 8 | `systemctl restart vpp` | The daemon restores tables, interface bindings and routes | After 25 seconds the tables 100, 200, 1001 and 1002 exist for IPv4 and IPv6 and the units are bound. The 18 checks of step 4 PASS. `show system status` reports `Forwarding stopped (fail-closed): false` and nine routes |
+
+Total: 69 checks PASS, 0 FAIL.
+
+`NOT_RUN` for routing instances and policy-based routing:
+
+- VPP with worker threads, and physical NICs.
+- Debian 12.
+- Tunnel interfaces (IPIP, IPsec, WireGuard) in an instance.
+- NAT for traffic of an instance.
+- Routes learned from FRR in an instance (L2 only).
+- HA pairs with instances or WAN link tables.
+- WAN failover with traffic, session pinning after a failover, IPv6
+  policy-based routes, and the drop for a table that is missing in VPP.
+- A unit deleted from the configuration while it is in an instance (L2
+  only).

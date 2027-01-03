@@ -363,8 +363,10 @@ set security policies from-zone trust to-zone untrust policy allow-outbound then
 - HA ペアでは、学習したルートはノード間で同期されません。
 - この例では、Multi-WAN フェイルオーバー（`routing-options wan-link`）と
   ポリシーベースルーティングの代わりに、2 つの BGP 上流で冗長化しています。
-  この 2 つの機能はリンクごとの VPP ルートテーブルを前提としますが、
-  arca-firewall はそのテーブルを作成しません。VPP 上での動作も未検証です。
+  この 2 つの機能は Experimental です。ポリシーベースルート 1 つを、リリース
+  判定試験とは別のラボで実通信により実行しました。WAN のフェイルオーバーは
+  実通信で実行していません。[routing.ja.md](routing.ja.md#検証結果) を参照
+  してください。
 
 ルートポリシーと広告するプレフィックスは [routing.ja.md](routing.ja.md) を参照
 してください。

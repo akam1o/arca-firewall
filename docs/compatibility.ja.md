@@ -164,5 +164,8 @@ CLI 以外の管理 API は、現在すべて Experimental です。以下の規
 - `config.json` と `state.json` のモードは 0600、それらのディレクトリのモードは 0750 です。これより広いモードは、デーモンが起動時に狭めます。
 - `arca-firewall-vpp-ifaces` は、`vpp-ifaces.conf` に不正な行がある場合と、VPP がコマンドを拒否した場合に失敗します。bond のモードは `active` と `passive` 以外を拒否します。
 - `fail-apply` と `fail-restore` のファイルは読み込まれず、`--hooks-dir` は無視されます。
-- `show security routing` は、VPP が拒否した経路を `Routing error: ...` として報告し、拒否されている間、`arca_firewall_routing_healthy` は 0 になります。0.50.0 は、そのような経路を導入済みとして記録していました。デーモンは、ルーティングインスタンスとマルチ WAN の回線に対応する VPP のテーブルを作成しません。そのため、VPP はそれらのテーブルへの経路を拒否します。
+- `show security routing` は、VPP が拒否した経路を `Routing error: ...` として報告し、拒否されている間、`arca_firewall_routing_healthy` は 0 になります。0.50.0 は、そのような経路を導入済みとして記録していました。
+- ルーティングインスタンスとマルチ WAN の回線は、それぞれ VPP のルーティングテーブルを持ち、インスタンスのインターフェースはそのテーブルに割り当てられます。0.50.0 はテーブルを作成せず、これらのインターフェースの通信をメインテーブルで転送していました。インスタンスは、自分のインターフェースの間でだけ転送するようになりました。テーブルをまたぐ通信には `next-table` の経路が必要です。
+- `commit` は、同じルーティングテーブルの中で 2 つのインターフェースのアドレスが重なる設定を拒否します。
+- `show route` の `METRIC` の前に `TABLE` 列があります。
 - IKE の事前共有鍵と WireGuard の鍵は、`show configuration | display set`、監査ログ、Web UI、REST、サポートバンドルでマスクされます。

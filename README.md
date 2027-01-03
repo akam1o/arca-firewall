@@ -197,8 +197,9 @@ likely to affect a deployment are:
 - IPsec uses one proposal per policy and has no PFS; `commit` refuses PFS, a
   second proposal and an IKE lifetime other than 28800 seconds. IPsec and
   WireGuard have no traffic test in the release gate.
-- Routing instances and multi-WAN links create no VPP routing table and bind
-  no interface to one, so they neither isolate nor steer routing.
+- Routing instances and multi-WAN links are Experimental. An instance has
+  static routes only, and they were run with traffic in one lab run outside
+  the release gate, without VPP worker threads.
 - High availability is active/standby for two nodes and needs a witness and a
   shared token; traffic between the nodes and the witness needs TLS unless it
   stays on loopback. It is verified with both nodes in one virtual machine.

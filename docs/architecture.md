@@ -261,14 +261,15 @@ Throughput and scaling measurements are in [performance.md](performance.md).
   protection are counted per shard, so a zone as a whole can admit more than
   the configured value. See [dos.md](dos.md).
 - **IPv6 NAT.** The plugin translates IPv4 only.
-- **Routing instances.** The plugin stores a VRF name per interface, but no VPP
-  FIB table is created and no interface is bound to one, for routing instances
-  and for multi-WAN links alike. They therefore neither isolate nor steer
-  routing, and VPP refuses a route into such a table; the daemon reports the
-  refusal (see [routing.md](routing.md)). Policy-based routing sends a matching
-  packet to the FIB table with the configured table ID and drops it when that
-  table does not exist; no test sends traffic through it. All of these are
-  Experimental.
+- **Routing instances.** The daemon creates one IPv4 and one IPv6 VPP FIB
+  table for each routing instance and each multi-WAN link and binds the
+  interfaces of an instance to its table; the plugin stores the table ID of
+  each interface as its VRF ID. An instance has static routes only, and FRR
+  does not run per instance (see [routing.md](routing.md)). Policy-based
+  routing sends a matching packet to the FIB table with the configured table
+  ID and drops it when that table does not exist. All of these are
+  Experimental: they were run with traffic in one lab run outside the release
+  gate, without VPP worker threads.
 - **Deep inspection.** The plugin matches zones, addresses, protocol and ports.
   Application-level decisions come from an external IPS.
 

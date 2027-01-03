@@ -273,9 +273,15 @@ Files, services and output:
   ignored.
 - `show security routing` reports a route that VPP refuses as
   `Routing error: ...` and `arca_firewall_routing_healthy` is 0 while it is
-  refused. 0.50.0 recorded such a route as installed. The daemon creates no
-  VPP table for a routing instance or a multi-WAN link, so VPP refuses the
-  routes into such a table.
+  refused. 0.50.0 recorded such a route as installed.
+- Routing instances and multi-WAN links have their own VPP routing tables,
+  and the interfaces of an instance are bound to its table. 0.50.0 created no
+  table and forwarded the traffic of these interfaces by the main table. An
+  instance now forwards between its own interfaces only; traffic that has to
+  cross between tables needs `next-table` routes.
+- `commit` refuses two interfaces whose addresses overlap in the same routing
+  table.
+- `show route` has a `TABLE` column in front of `METRIC`.
 - IKE pre-shared keys and WireGuard keys are masked in
   `show configuration | display set`, the audit log, the Web UI, REST and the
   support bundle.

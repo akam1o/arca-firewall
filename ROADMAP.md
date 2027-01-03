@@ -6,7 +6,7 @@ arca-firewall aims to provide zone-based stateful filtering on Linux. The first 
 
 ## Current status
 
-The current version is v0.50.0, a release candidate for v1.0.0. Features are frozen: the work that remains before v1.0.0 is the release criteria below, not new functions. The fixes made after v0.50.0 are listed under Unreleased in the changelog; the release gate has not been run in full on them. Its lab entries except `trex-128000` passed on commit `1b8b157` with packages built in the lab.
+The current version is v0.50.0, a release candidate for v1.0.0. Features are frozen: the work that remains before v1.0.0 is the release criteria below, not new functions. The fixes made after v0.50.0 are listed under Unreleased in the changelog; the release gate has not been run in full on them. Its lab entries except `trex-128000` passed on commit `1b8b157` with packages built in the lab. One exception to the freeze was made after `1b8b157`: routing instances and multi-WAN links got their VPP routing tables, which v0.50.0 documented as not complete. They stay Experimental and outside the release gate; one lab run on `0547825` is recorded in [Routing](docs/routing.md#lab-run-of-routing-instances-and-policy-based-routing).
 
 - The [feature matrix](docs/feature-matrix.md) lists what is implemented, which features are Stable or Experimental, and the evidence behind each status.
 - The [changelog](CHANGELOG.md) lists what changed in each release.

@@ -13,7 +13,7 @@ IPIP トンネル、VRF、透過型ブリッジドメインです。各機能の
 | 透過型ブリッジのフィルタリング（タグなし、IPv4・IPv6） | Stable |
 | CLI で管理するインターフェース、VLAN サブインターフェース、IPIP トンネル | Experimental |
 | ボンドインターフェース | Experimental |
-| VRF（ルーティングインスタンス） | Experimental（未完成）。VRF は経路を分離しません |
+| VRF（ルーティングインスタンス） | Experimental |
 
 VLAN タグ付きのブリッジドメインは、リリース判定試験に含まれていません。
 
@@ -115,7 +115,8 @@ set interfaces ge-0/0/0 unit 7 zone untrust
   割り当てられます。このとき、ユニット `<n>` のインターフェースは
   `<interface>.<n>`、ユニット 0 は `<interface>` です。
 - `commit check` は、ファミリと一致しないアドレス、不正な CIDR、ユニット 0 への
-  `vlan-id`、未定義のゾーンや VRF の参照を拒否します。
+  `vlan-id`、未定義のゾーンや VRF の参照を拒否します。同じルーティングテーブルの
+  中で 2 つのインターフェースのアドレスが重なる設定も拒否します。
 
 `delete interfaces <interface>` は、インターフェース全体を設定から削除します。
 `delete` は個々の設定にも使えます。たとえば `delete interfaces ge-0/0/0 mtu`、
@@ -194,31 +195,41 @@ set interfaces st0 unit 0 zone untrust
 commit のたびに、また起動時に、デーモンはポリシーをプラグインに読み込む前に
 インターフェースを次の順で反映します。
 
-1. 不足しているホストインターフェース（`create host-interface v2 name
+1. 各 VRF と各 WAN 回線の IPv4 と IPv6 のルーティングテーブルを作成します
+   （`ip table add <id>`、`ip6 table add <id>`）。
+2. 不足しているホストインターフェース（`create host-interface v2 name
    <linux-if> qdisc-bypass-disable`）、ボンド（`create bond mode lacp|xor id <id>`）、トンネルを作成し、
    それぞれを設定名に改名します。
-2. ボンドのメンバーを追加し、MTU を設定し、アドレスを追加して、各インターフェースを
-   up にします。
-3. 不足しているサブインターフェースを作成し、MTU、アドレス、状態を設定します。
-4. 各ブリッジドメインのメンバーを `set interface l2 bridge <iface> <domain-id>` で
+3. ボンドのメンバーを追加し、MTU を設定し、インターフェースを VRF のテーブルに
+   割り当て、アドレスを追加して、各インターフェースを up にします。
+4. 不足しているサブインターフェースを作成し、それぞれを VRF のテーブルに
+   割り当て、MTU、アドレス、状態を設定します。
+5. 各ブリッジドメインのメンバーを `set interface l2 bridge <iface> <domain-id>` で
    ドメインに参加させ、削除されたメンバーを `set interface l3 <iface>` で
    ルーティングモードに戻します。
-5. プラグインの設定を読み込みます。これにより、各インターフェースがゾーンと
+6. VRF に属する WireGuard と IPsec のインターフェースを、作成した後でテーブルに
+   割り当てます。
+7. 設定で使わなくなったルーティングテーブルを削除します。
+8. プラグインの設定を読み込みます。これにより、各インターフェースがゾーンと
    VRF ID に結び付きます。
 
 VPP がコマンドを拒否すると commit は失敗し、デーモンは直前の設定を反映し直します。
 
-デーモンは 5 秒ごとに、管理対象のインターフェースとプラグインの設定が VPP に
-残っているかを確認します。VPP の再起動後のように不足があれば、上記の手順を
-やり直します。
+デーモンは 5 秒ごとに、管理対象のインターフェース、ルーティングテーブル、
+プラグインの設定が VPP に残っているかを確認します。VPP の再起動後のように
+不足があれば、上記の手順をやり直し、全経路を登録し直します。
 
-デーモンは VPP に追加するだけです。設定を削除したときに VPP に残るものは
-[制限事項](#制限事項)を参照してください。
+ルーティングテーブルとインターフェースの VRF を除き、デーモンは VPP に追加する
+だけです。設定を削除したときに VPP に残るものは[制限事項](#制限事項)を参照して
+ください。
 
 ## VRF
 
-VRF は、テーブル ID を持つルーティングインスタンスです。VRF に属する
-インターフェースは、その ID をプラグインのセッションテーブルに持ち込みます。
+VRF は、テーブル ID を持つルーティングインスタンスです。デーモンは、その ID の
+IPv4 と IPv6 のルーティングテーブルを VPP に作成し、VRF のインターフェースを
+そのテーブルに割り当てます。VRF のインターフェースに届いたパケットは、その
+テーブルの経路だけで転送されます。VRF に属するインターフェースは、その ID を
+プラグインのセッションテーブルにも持ち込みます。
 
 ```
 set routing-instances blue instance-type vrf
@@ -230,30 +241,42 @@ set routing-instances red interface host-eth2.100
 ```
 
 短縮形の `set vrf <name> table <id>` と `set interfaces <iface> vrf <name>` でも
-同じ VRF を定義できます。`routing-instances` のそのほかの設定は
-[ルーティング](routing.ja.md)で説明しています。
+同じ VRF を定義できます。インスタンスの静的経路、テーブル間の経路、
+`routing-instances` のそのほかの設定は
+[ルーティング](routing.ja.md#ルーティングインスタンス)で説明しています。
 
 - テーブル ID は 1〜65535 で、重複できません。`table` を省略すると、
   ルーティングインスタンスには空いている最小の ID が割り当てられます。
 - VRF に属するインターフェースは、ゾーンに割り当てる必要があります。
 - インターフェースが使用している VRF は、`delete vrf <name>` で削除できません。
+- 2 つの VRF で、同じアドレスとプレフィックスを使えます。同じテーブルの中で
+  2 つのインターフェースのアドレスが重なる設定は、`commit check` が拒否します。
 - プラグインは、受信インターフェースの VRF ID をセッションキーに含め、両方向の
   VRF ID をセッションに保存します。2 つの VRF に同じ 5 タプルがあると、2 つの
   セッションができます。送信元 NAT のポートは、送信元の VRF ごとに割り当てます。
 - HA のセッション同期は VRF ID を引き継ぎます。
 
-**VRF は経路を分離しません。** VRF ID が分離するのは、ファイアウォールの
-セッションと送信元 NAT の状態だけです。デーモンは VPP の FIB テーブルを作成せず
-（`ip table add <id>`、`ip6 table add <id>`）、インターフェースをテーブルに
-結び付けません（`set interface ip table <iface> <id>`）。すべてのインターフェースは
-既定の FIB に残り、VRF のインターフェースで受信したパケットは、メインの
-ルーティングテーブルで転送されます。異なる VRF にある重複したプレフィックスを、
-別々に経路制御することはできません。
+インターフェースを VRF のテーブルに割り当てる手順:
 
-ネクストホップが VRF のインターフェース上にある経路は、`ip route add <prefix>
-table <id> via ...` として VPP に送られます。テーブルをデーモンの外で作成して
-いないかぎり、VPP はこの経路を拒否します。拒否された経路の表示は
-[ルート同期エラー](routing.ja.md#ルート同期エラー)で説明しています。
+- デーモンは、アドレスを追加する前に `set interface ip table <iface> <id>` と
+  `set interface ip6 table <iface> <id>` を実行します。VPP は、アドレスを追加
+  した時点でインターフェースが属しているテーブルに、そのアドレスの直接接続の
+  経路を入れます。
+- VPP は、アドレスを持つインターフェースのテーブル変更を拒否します。この場合、
+  デーモンはそのアドレスファミリのアドレスを削除し、インターフェースを移し、
+  同じアドレスを設定し直します。最初のコマンドから最後のコマンドまでの間、
+  インターフェースにはこれらのアドレスがありません。
+- インターフェースが VRF から外れてメインテーブルへ戻る場合、VRF のテーブル ID
+  が変わる場合、`vpp-ifaces.conf` がアドレス付きで作成したインターフェースを
+  VRF に入れる場合も、同じ手順で移します。
+- VPP が移動を拒否した場合、デーモンは元のテーブルでアドレスを設定し直し、
+  commit は失敗します。
+- VRF または WAN 回線を設定から削除すると、デーモンはそのテーブルに登録した
+  経路を削除し、テーブルを削除します。
+- VRF に属したまま設定から削除したユニットは、その VRF のテーブルに入ったまま
+  VPP に残ります。
+- 設定と直前の設定のどちらにも VRF に属するインターフェースがない間、デーモンは
+  これらのコマンドを送りません。
 
 ## 透過型ブリッジファイアウォール
 
@@ -345,7 +368,8 @@ ge-0/0/0.7           up    up    9000   untrust    198.51.100.1/24    vlan 20
   ボンドのメンバー、トンネル、`mtu` の設定を削除すると設定は変わりますが、
   VPP 上のオブジェクトは VPP を再起動するまで残ります。既存のトンネルの `source`
   や `destination` の変更も、それまで反映されません。その場で反映されるのは、
-  ボンドのモード変更とブリッジドメインのメンバー構成だけです。
+  ボンドのモード変更、ブリッジドメインのメンバー構成、インターフェースの VRF、
+  VRF と WAN 回線のルーティングテーブルだけです。
 - デーモンは、管理対象のすべてのインターフェースを commit のたびに up にします。
   名前が `host-`、`ae`、`st` で始まり、ゾーンに割り当てたインターフェースも対象
   です。HA の役割は確認しません。HA 構成では、設定が同期されたときにスタンバイ
@@ -358,8 +382,11 @@ ge-0/0/0.7           up    up    9000   untrust    198.51.100.1/24    vlan 20
 - 0 より大きいユニットに `vlan-id` がないと、ユニット番号が VLAN ID になります。
   `commit check` は、この暗黙の ID をほかのユニットの `vlan-id` と比較しません。
 - トンネルは IPIP だけです。
-- VRF が分離するのは、セッションと送信元 NAT の状態だけです。[VRF](#vrf) を参照
-  してください。
+- VRF で使える経路は静的経路だけです。FRR は VRF ごとには動作しません。
+  [ルーティングインスタンスの制限](routing.ja.md#ルーティングインスタンスの制限)を
+  参照してください。
+- VRF に属するトンネル、WireGuard、IPsec のインターフェースは、実 VPP で実行して
+  いません。
 - `to-zone local` のポリシーは、プラグインではなく Linux の nftables が適用し、
   VRF ID を使いません。
 - ブリッジする通信には NAT も QoS も適用されません。
@@ -393,13 +420,16 @@ ge-0/0/0.7           up    up    9000   untrust    198.51.100.1/24    vlan 20
 | 確認内容 | 区分 | 対象 |
 | --- | --- | --- |
 | `TestIntegratedInterfaceConfigAndRoundTrip`、`TestIntegratedInterfaceValidationAndDelete`、`TestVLANLACPBondAndVRFConfig`、`TestBridgeDomainConfigRenderRoundTripAndJSON`、`TestBridgeDomainDeleteMemberAndValidation`（`internal/config`） | L1 | インターフェース、VLAN、ボンド、VRF、ブリッジドメインの構文解析、検証、`delete`、設定表示 |
+| `TestInterfaceAddressesOverlapOnlyAcrossRoutingTables`（`internal/config`） | L1 | アドレスの重複を、同じルーティングテーブルでは拒否し、異なるテーブルでは受け付けること |
 | `TestShowInterfacesTerse`（`internal/daemon`） | L1 | `show interfaces` の出力 |
 | `TestHostInterfacePacketVersion`、`TestReconcileInterfacesCommands`、`TestReconcileLegacyVLANSubinterface`、`TestRecoverInterfacesRestoresAfterVPPRestart`、`TestBondMode...` の各試験、`TestRenderVPPConfigVLANBondVRF`、`TestTransparentBridgeVPPProvisioningAndRender`、`TestTransparentBridgeVLANIsolationAndDetach`、`TestTransparentBridgeConfigWrittenByRecover`（`internal/dataplane`） | L2 | デーモンが生成する VPP コマンド。VPP ではなく、コマンドを記録する実行系で確認します |
+| `TestVRFInterfacesAreBoundBeforeTheirAddresses`、`TestVRFNotConfiguredAsksVPPNothing`、`TestVRFInterfaceMovesBetweenTables`、`TestVRFBindsInterfaceVPPStartedWithAnAddress`、`TestVRFDeletedUnitStaysInItsTable`、`TestVRFBindFailureRestoresAddresses`、`TestVRFLateInterfacesAreBound`、`TestVRFTablesAreRestoredAfterVPPRestart`、`TestInterfaceAddressesAreKeptOnTheNextCommit`、`TestAddressAlreadySet`、`TestParseInterfaceAddresses`（`internal/dataplane`） | L2 | VRF のテーブルの作成と削除、テーブルへの割り当てとアドレス追加の順序、テーブル間の移動、移動が拒否された場合の復元、後から作成されるインターフェース、VPP の再起動、VPP に既にあるアドレス。コマンドを記録する実行系で確認します |
 | `TestParseIfacesConfVLANAndBond`、`TestPromoteCreatesBondsAsTheBootScriptDoes`（`internal/ha`） | L2 | `vpp-ifaces.conf` の構文解析と、HA 昇格時のコマンド |
 | `scripts/test-vpp-ifaces.sh` | L2 | 代役の `vppctl` を使ったヘルパーサービス |
 | リリース判定試験 `bridged` | L4 | タグなしのブリッジドメインを通る UDP の疎通確認と TCP。IPv4・IPv6、Debian 12・13。最後の実施は `1b8b157` です |
 | リリース判定試験 `freeze` | L4 | 導入済みのヘルパーサービス。VPP 再起動後の復旧を含みます。最後の実施は `1b8b157` です |
 | `VPP_TEST_VLAN=1` を指定した `scripts/vpp-api-traffic.sh`（`TestVPPVLANLive`） | L4 | 2 つのブリッジドメインに分けた 2 つの VLAN。リリース判定試験には含まれません。記録が残る最後の実施は v0.49.2 です |
+| [ルーティングインスタンスのラボでの実行結果](routing.ja.md#ルーティングインスタンスとポリシーベースルーティングのラボでの実行結果) | L3、L4 | CLI から作成したルーティング用の VLAN ユニットで、同じプレフィックスを使う 2 つの VRF。分離、テーブル ID の変更、VRF の削除とロールバック、VPP の再起動を、IPv4 と IPv6 の UDP と TCP で確認しました。リリース判定試験には含まれません。実施は `0547825`、Debian 13、ワーカースレッドのない VPP です |
 
 v0.49.2 の VLAN ラボ試験では、Debian 12 と 13 で、VLAN 100 と 200 に別々の
 ゾーンペアと重複しないサブネットを使いました。IPv4 と IPv6 の UDP と TCP に
@@ -407,6 +437,9 @@ v0.49.2 の VLAN ラボ試験では、Debian 12 と 13 で、VLAN 100 と 200 �
 双方向のデータ、FIN と RST を確認しました。重複するアドレス、802.1ad、多段タグは
 試験していません。
 
-L2 より上の区分で検証していないものは、CLI から作成するインターフェース、VLAN
-サブインターフェース、トンネル、ボンドの実 VPP での動作、LACP のネゴシエーション
-とメンバーの切り替え、VRF です。
+L2 より上の区分で検証していないものは、CLI から作成するホストインターフェース、
+トンネル、ボンドの実 VPP での動作、LACP のネゴシエーションとメンバーの切り替え、
+`vpp-ifaces.conf` がアドレス付きで作成したインターフェースの VRF です。CLI から
+作成するルーティング用の VLAN ユニットと VRF を実 VPP で実行したのは、
+ルーティングインスタンスのラボ実行だけです。そこに挙げた `NOT_RUN` の項目が
+残っています。

@@ -12,8 +12,8 @@
 | --- | --- |
 | 静的経路と ECMP | Experimental |
 | FRR による BGP、OSPF、BFD | Experimental |
-| ルーティングインスタンス（VRF） | Experimental（未完成）。インスタンスは経路を分離しません |
-| マルチ WAN とポリシーベースルーティング | Experimental（未完成）。回線ごとのルーティングテーブルは作成されません |
+| ルーティングインスタンス（VRF） | Experimental |
+| マルチ WAN とポリシーベースルーティング | Experimental |
 
 これらの機能は、いずれもリリース判定試験に含まれていません。
 
@@ -25,17 +25,23 @@ set routing-options static route 203.0.113.0/24 next-hop 192.0.2.3
 set routing-options static route 2001:db8:100::/64 next-hop 2001:db8:1::2
 ```
 
-構文: `set routing-options static route <prefix> next-hop <ip>
-[distance <1-255>] [bfd]`
+構文: `set routing-options static route <prefix> next-hop <ip> |
+next-table <table> [distance <1-255>] [bfd]`
 
 - 別の `next-hop` を指定して同じ文を繰り返すと、等コストのパスを追加できます。
 - ネクストホップには、プレフィックスと同じアドレスファミリを指定します。
+- `next-table <table>` を指定すると、宛先を別のルーティングテーブルでもう一度
+  検索します。1 つの経路に指定できるのは、ネクストホップか、1 つの
+  `next-table` のどちらかです。[テーブル間の経路](#テーブル間の経路)を参照して
+  ください。
 - `delete routing-options static route <prefix>` で経路を削除します。
-  `next-hop <ip>` を付けると、そのパスだけを削除します。
+  `next-hop <ip>` または `next-table` を付けると、そのパスだけを削除します。
 - 静的経路は、FRR の有効・無効にかかわらず、デーモンが VPP に直接登録します。
   パスごとに `ip route add <prefix> via <next-hop> <interface>` を実行します。
 - デーモンは、`set interfaces <name> unit <n> family inet|inet6 address` で
   設定したアドレスの中から、ネクストホップのインターフェースを探します。
+  探す対象は、経路が属するテーブルのインターフェースです。この階層の経路
+  では、どのルーティングインスタンスにも属さないインターフェースが対象です。
   `/etc/arca-firewall/vpp-ifaces.conf` だけに書いたアドレスは対象になりません。
 - ネクストホップがこれらのサブネットに含まれない場合、そのパスは
   インターフェースを指定せずに `ip route add <prefix> via <next-hop>` として
@@ -43,10 +49,10 @@ set routing-options static route 2001:db8:100::/64 next-hop 2001:db8:1::2
   では、インターフェースとゾーンが `-` と表示されます。VPP は到達できない
   ネクストホップも受け付け、その経路のパケットを破棄します。
 - `distance` は FRR の設定に書き込まれ、`METRIC` 列に表示されます。VPP の経路は
-  変わりません。同じプレフィックスの経路を FRR が学習すると、`distance` の値に
-  かかわらず、学習した経路が静的経路に置き換わります。
-- `bfd` は FRR の設定に書き込まれるだけです。BFD セッションが切れても、デーモンは
-  VPP の静的経路を残します。
+  変わりません。同じテーブルの同じプレフィックスの経路を FRR が学習すると、
+  `distance` の値にかかわらず、学習した経路が静的経路に置き換わります。
+- `bfd` にはネクストホップが必要です。`bfd` は FRR の設定に書き込まれるだけ
+  です。BFD セッションが切れても、デーモンは VPP の静的経路を残します。
 
 ## FRR による動的ルーティング
 
@@ -153,14 +159,16 @@ interface eth2
   ファイルを書き込まず、FRR もリロードしません。
 - 書き込みまたはリロードに失敗すると commit は失敗し、デーモンは直前の設定を
   復元します。直前の FRR ファイルも復元されます。
-- 静的経路は `ip route` と `ipv6 route` の行として、プレフィックスリストは
-  `ip prefix-list` と `ipv6 prefix-list` として、ポリシーステートメントは
-  ルートマップとして書き込まれます。項が `deny` になるのは `then reject` の場合
-  だけです。`validation-state unknown` は `match rpki notfound` になります。
+- メインテーブルの静的経路のうちネクストホップを持つものは `ip route` と
+  `ipv6 route` の行として、プレフィックスリストは `ip prefix-list` と
+  `ipv6 prefix-list` として、ポリシーステートメントはルートマップとして
+  書き込まれます。項が `deny` になるのは `then reject` の場合だけです。
+  `validation-state unknown` は `match rpki notfound` になります。
 - BGP のネイバーとネットワークは、`address-family` ブロックを使わず、
   `router bgp` の直下に書き込まれます。再配布の設定は生成されません。
 - ルーティングインスタンスは、`vrf <name>` と `exit-vrf` としてだけ書き込まれ
-  ます。
+  ます。インスタンスの静的経路と `next-table` の経路は書き込まれません。
+  これらの経路は、デーモンが VPP に直接登録します。
 - インターフェース名はそのまま書き込まれます。FRR 側でも、ファイアウォールの設定で
   使う名前でインターフェースが見えている必要があります。
 - `set routing frr enabled false` を commit すると、先頭の 4 行だけのファイルを
@@ -193,13 +201,21 @@ interface eth2
 
 ## ルーティングインスタンス
 
+ルーティングインスタンスは、VPP に独自の IPv4 と IPv6 のルーティングテーブルを
+持ちます。インスタンスのインターフェースに届いたパケットは、そのインスタンスの
+経路だけで転送されます。そのため、2 つのインスタンスで同じプレフィックスを
+使えます。
+
 ```
 set routing-instances BLUE instance-type vrf
+set routing-instances BLUE table 100
+set routing-instances BLUE interface host-eth1.100
+set routing-instances BLUE interface host-eth2.100
+set routing-instances BLUE routing-options static route 172.16.1.0/24 next-hop 10.0.1.10
 set routing-instances BLUE route-distinguisher 65001:100
 set routing-instances BLUE vrf-target target:65001:100
 set routing-instances BLUE vrf-import IMPORT
 set routing-instances BLUE vrf-export EXPORT
-set routing-instances BLUE interface eth2
 ```
 
 | 文 | 意味 |
@@ -207,32 +223,92 @@ set routing-instances BLUE interface eth2
 | `instance-type vrf` | 指定できるインスタンス種別は `vrf` だけです |
 | `table <id>` | テーブル ID（1～65535）。省略すると、空いている最小の ID を使います |
 | `interface <iface>` | インターフェースをインスタンスに所属させます |
+| `routing-options static route <prefix> next-hop <ip> \| next-table <table> [distance <1-255>] [bfd]` | インスタンスのテーブルに入れる静的経路 |
 | `route-distinguisher <rd>` | 保存と表示だけです |
 | `vrf-target [import\|export] <target>` | 保存と表示だけです |
 | `vrf-import <policy>`、`vrf-export <policy>` | 保存と表示だけです。ポリシーステートメントは定義済みでなければなりません |
 
-テーブル ID がファイアウォールプラグインで果たす役割と、短縮形の `set vrf`、
+- インスタンスのテーブルには、インスタンスのインターフェースに直接つながる
+  ネットワークと、インスタンスの静的経路が入ります。デフォルト経路や、
+  メインテーブルまたは別のインスタンスのネットワークへの経路は、設定しない
+  かぎりありません。
+- インスタンスの経路のネクストホップは、同じインスタンスのインターフェースの
+  中から探します。
+- `delete routing-instances <name> routing-options static route <prefix>
+  [next-hop <ip> | next-table]` で、経路または 1 つのパスを削除します。
+  `delete routing-instances <name> routing-options` は、インスタンスの静的
+  経路をすべて削除します。
+- `edit routing-instances <name>` の後では、`set routing-options static route
+  ...` がインスタンスに経路を追加します。最上位から入力した場合と同じ設定に
+  なります。
+- 異なるインスタンスでは、同じアドレスを使えます。同じテーブルの中で 2 つの
+  インターフェースのアドレスが重なる設定は、`commit check` が拒否します。
+  メインテーブルでも同じです。
+- ゾーンとセキュリティポリシーは、インスタンスに依存しません。インスタンス内の
+  通信にも、受信インターフェースのゾーンから送信インターフェースのゾーンへの
+  ポリシーが必要です。
+
+デーモンが VPP にテーブルを作成してインターフェースを割り当てる手順、テーブル
+ID がファイアウォールプラグインで果たす役割、短縮形の `set vrf` と
 `set interfaces <iface> vrf` は、[インターフェース](network.ja.md#vrf)で
 説明しています。
 
+### テーブル間の経路
+
+ルーティングテーブルには、それぞれ名前があります。
+
+| テーブル | 名前 |
+| --- | --- |
+| メインの IPv4 テーブル | `inet.0` |
+| メインの IPv6 テーブル | `inet6.0` |
+| インスタンスの IPv4 テーブル | `<instance>.inet.0` |
+| インスタンスの IPv6 テーブル | `<instance>.inet6.0` |
+
+`next-table` の経路は、プレフィックスのパケットを別のテーブルへ送ります。
+宛先は、そのテーブルでもう一度検索されます。
+
+```
+set routing-options static route 10.0.1.0/24 next-table BLUE.inet.0
+set routing-instances BLUE routing-options static route 10.10.1.0/24 next-table inet.0
+```
+
+- 1 行目で、メインテーブルから `BLUE` の `10.0.1.0/24` へ到達できます。2 行目で、
+  `BLUE` からメインテーブルの `10.10.1.0/24` へ到達できます。
+- `next-table` の経路は、片方向にだけ働きます。応答は相手側のテーブルの
+  インターフェースに届くため、そのテーブルにも経路が必要です。1 行目だけの
+  場合、パケットは `BLUE` のホストに届きますが、応答は VPP が破棄します。
+- 指定するテーブルは、プレフィックスと同じアドレスファミリで、メインテーブル
+  または定義済みのインスタンスのテーブルです。経路が属するテーブル自身は
+  指定できません。
+- 同じプレフィックスの `next-table` の経路が元のテーブルへ戻る設定は、
+  `commit check` が拒否します。プレフィックス長が異なる経路の間のループは
+  検出しません。
+- デーモンは、この経路を `ip route add <prefix> [table <id>] via
+  ip4-lookup-in-table <id>` として登録します。IPv6 では `ip6-lookup-in-table`
+  を使います。
+- WAN 回線のテーブルには名前がなく、`next-table` の宛先にできません。
+
 ### ルーティングインスタンスの制限
 
-ルーティングインスタンスは受け付けられ、保存、表示されますが、データプレーンに
-独自のルーティングテーブルを持ちません。
-
-- デーモンは VPP の FIB テーブルを作成せず（`ip table add <id>`、
-  `ip6 table add <id>`）、インスタンスのインターフェースをそのテーブルに
-  割り当てません（`set interface ip table <iface> <id>`）。すべての
-  インターフェースは既定の FIB に残ります。VRF のインターフェースに届いた通信は
-  メインテーブルで転送され、重複するプレフィックスは分離されません。
-- VRF のインターフェースに解決された経路は、`ip route add <prefix> table <id>
-  via ...` として VPP へ送られます。テーブルが存在しない間、VPP はこの経路を
-  拒否します（`ip route: Nonexistent table id <id>`）。
-  [ルート同期エラー](#ルート同期エラー)を参照してください。
-- `route-distinguisher`、`vrf-target`、`vrf-import`、`vrf-export` は FRR の設定に
-  書き込まれません。学習した経路は、FRR の既定の VRF からだけ読み取ります。
-- テーブル ID はファイアウォールプラグインに渡されます。プラグインは、セッションと
-  送信元 NAT のポート割り当てを VRF ごとに分けて管理します。
+- `route-distinguisher`、`vrf-target`、`vrf-import`、`vrf-export` は保存と表示
+  だけです。FRR の設定には書き込まれず、これらによる経路のインポートと
+  エクスポートも行いません。
+- インスタンスごとの動的ルーティングはありません。FRR は 1 つのルーティング
+  インスタンスで動作し、デーモンは FRR の既定の VRF を読み取ります。FRR が
+  学習した経路は、出力インターフェースが属するインスタンスのテーブルに登録
+  されます。この動作を確認しているのは Go の試験だけです。
+- インスタンスの静的経路の `distance` は `METRIC` 列に表示されるだけです。
+  インスタンスの静的経路の `bfd` は動作に影響しません。
+- WAN 回線のインターフェースは、インスタンスに所属させられません。
+- 設定から削除したユニットは、VPP が再起動するまで、元のテーブルに入ったまま
+  VPP に残ります。
+- テーブル ID はファイアウォールプラグインにも渡されます。プラグインは、
+  セッションと送信元 NAT のポート割り当てをインスタンスごとに分けて管理
+  します。
+- 次の構成は検証していません: インスタンスに所属するトンネルインターフェース
+  （IPIP、IPsec、WireGuard）、インスタンスの通信に対する NAT、インスタンスを
+  使う HA 構成、ワーカースレッドのある VPP、物理 NIC。
+  [検証結果](#検証結果)を参照してください。
 
 ## マルチ WAN とポリシーベースルーティング
 
@@ -290,10 +366,10 @@ policy-based-route <name>` で、それぞれの項目を削除します。
 - デーモンは、アドレスファミリごとに、正常な回線のうち `priority` の値が最も小さい
   ものを経由するデフォルト経路をメインテーブルに登録します。その回線が停止すると、
   経路は次に正常な回線へ移ります。
-- 静的なデフォルト経路または学習したデフォルト経路がある場合は、そちらが
-  メインテーブルのこの経路の代わりに使われます。
-- デーモンは、有効な各回線のテーブルに対しても、回線の状態にかかわらず
-  デフォルト経路を送ります。
+- メインテーブルに静的なデフォルト経路または学習したデフォルト経路がある
+  場合は、そちらがメインテーブルのこの経路の代わりに使われます。
+- デーモンは、有効な各回線のテーブルにも、回線の状態にかかわらずデフォルト
+  経路を登録します。
 
 ポリシーベースルート:
 
@@ -315,18 +391,17 @@ policy-based-route <name>` で、それぞれの項目を削除します。
   だけです。
 - ブリッジ経路の通信には、ポリシーベースルーティングを適用しません。
 
-**回線ごとのテーブルは作成されません。** デーモンは、WAN 回線の VPP の FIB
-テーブルを作成しません（`ip table add <id>`、`ip6 table add <id>`）。デーモンの
-外でテーブルを作成していないかぎり、次のようになります。
+WAN 回線のテーブル:
 
-- VPP はそのテーブルのデフォルト経路を拒否します。拒否は
-  [ルート同期エラー](#ルート同期エラー)のとおりに報告されます。
-- ポリシーベースルートまたは固定されたセッションがそのテーブルへ送るパケットを、
-  プラグインはすべて破棄します。
-
-メインテーブルのデフォルト経路は、これらのテーブルに依存しません。そのため、
-ポリシーベースルートに一致しない通信のフェイルオーバーは、テーブルがなくても
-動作します。
+- デーモンは、経路を登録する前に、各 WAN 回線の IPv4 と IPv6 のテーブルを VPP に
+  作成します（`ip table add <id>`、`ip6 table add <id>`）。設定から削除した
+  回線のテーブルは削除します。
+- 回線のテーブルに入る経路は、回線のゲートウェイを経由するデフォルト経路 1 つ
+  だけです。直接つながるネットワークの経路は入りません。ポリシーベースルートが
+  このテーブルへ送ったパケットは、宛先がファイアウォールに直接つながる
+  ネットワークにある場合も、そのゲートウェイへ送られます。
+- ポリシーベースルートまたは固定されたセッションが VPP に存在しないテーブルへ
+  送るパケットを、プラグインは破棄します。
 
 ## 短縮形
 
@@ -364,15 +439,27 @@ policy-based-route <name>` で、それぞれの項目を削除します。
    うち、プロトコルが `bgp`、`ospf`、`ospf6`、`isis` のものを、アクティブな
    ネクストホップすべてとともに採用します。FRR 側の connected、kernel、static の
    経路は無視します。
-3. 経路をまとめます。同じプレフィックスでは、学習した経路が静的経路に
-   置き換わります。WAN のデフォルト経路を追加します。
-4. 各パスのインターフェースから、ゾーンと VRF のテーブルを調べます。
-5. 保持している経路と比較し、変化を `routing learned`、`routing changed`、
-   `routing withdrawn` としてログに記録し、回数を数えます。
+3. 学習した各経路を、出力インターフェースが属するルーティングインスタンスの
+   テーブルに割り当てます。
+4. 経路をまとめます。経路はテーブルとプレフィックスの組で識別するため、同じ
+   プレフィックスを複数のテーブルに持てます。同じテーブルの同じプレフィックス
+   では、学習した経路が静的経路に置き換わります。WAN のデフォルト経路を追加
+   します。
+5. 各パスのインターフェースからゾーンを調べ、保持している経路と比較します。
+   変化は `routing learned`、`routing changed`、`routing withdrawn` として
+   `table=<id>` とともにログに記録し、回数を数えます。
 6. 変化があった場合は、パスごとに `vppctl ip route del` と `vppctl ip route
    add <prefix> [table <id>] via <next-hop> <interface> [weight <n>]
    [preference <n>]` を実行します。削除するのは、デーモン自身が登録したパス
    だけです。IPsec トンネルの経路には触れません。
+
+次の 2 種類のパスは、別の形式で送ります。
+
+- メインテーブル以外のテーブルで、インターフェースが決まらないネクストホップは、
+  `via <next-hop> next-hop-table <id>` として送ります。VPP は、そのテーブルで
+  ネクストホップを解決します。
+- `next-table` の経路は、`via ip4-lookup-in-table <id>` または
+  `via ip6-lookup-in-table <id>` として送ります。
 
 - デーモンは、FRR が報告したインターフェース名をそのまま VPP に渡し、ゾーンの
   検索にも使います。学習した経路が登録されるのは、FRR が VPP と同じ名前で
@@ -385,6 +472,10 @@ policy-based-route <name>` で、それぞれの項目を削除します。
   のインターフェースへ移ると、`trust` から `backup` へのポリシーが適用されます。
 - 経路の一覧と変更回数はメモリ上にだけ保持します。デーモンの再起動後は、経路を
   読み直します。HA ノード間では同期しません。各ノードがそれぞれ FRR を実行します。
+- VPP の再起動後、デーモンはテーブルを作成し直し、経路に変化がなくても全経路を
+  登録し直します。再起動は、
+  [デーモンによる VPP への反映](network.ja.md#デーモンによる-vpp-への反映)の
+  確認で検出します。
 - ネクストホップは、そのインターフェース経由で到達できる必要があります（VPP の
   ARP または近隣探索）。
 - パスごとに `vppctl` のプロセスを 1 つ起動します。大きなテーブルの同期時間は、
@@ -411,16 +502,17 @@ Routing error: sync route 10.20.0.0/16 table 10 via 192.0.2.2 host-eth2: ip rout
   変化した後に行われます。VPP が受け付けると、エラーは消えます。デーモンは、
   ポーリングごとの再試行を行いません。
 
-主な原因は、VPP に存在しない VRF または WAN 回線のテーブルへの経路です。
-[ルーティングインスタンスの制限](#ルーティングインスタンスの制限)を参照して
-ください。
+デーモンは、経路を登録する前に、ルーティングインスタンスと WAN 回線のテーブルを
+作成します。そのため、`Nonexistent table id` は、デーモンの外でテーブルが VPP
+から削除されたことを示します。デーモンは 5 秒ごとにテーブルの有無を確認し、
+ないテーブルを作成し直してから、全経路を登録し直します。
 
 ## 表示コマンド
 
 | コマンド | 出力 |
 | --- | --- |
 | `show security routing` | FRR の状態、ファイルとリロードコマンド、BGP・OSPF・BFD の設定、経路数と変更回数、ルーティングエラー、経路ごとの 1 行、続いて `show security wan` の出力 |
-| `show route [terse\|<prefix>]` | パスごとに 1 行: プレフィックス、プロトコル、ネクストホップ、インターフェース、ゾーン、テーブル、メトリック。`<prefix>` は完全一致です |
+| `show route [terse\|<prefix>\|table <table>]` | パスごとに 1 行: プレフィックス、プロトコル、ネクストホップ、インターフェース、ゾーン、テーブル ID、メトリック。`<prefix>` は完全一致です。`table <table>` には `inet.0` や `BLUE.inet6.0` などのテーブル名を指定し、そのテーブルの経路だけを表示します |
 | `show bgp summary` | ローカル AS、ルーター ID、設定済みのネイバーとそのリモート AS、グループ |
 | `show security wan` | 回線ごとのインターフェース、ゲートウェイ、テーブル、優先度、状態（`up`、`down`、`disabled`）、プローブ回数と失敗回数、最後のエラー。有効なポリシーベースルート。WAN のエラー |
 | `show system status` | `Routing: enabled\|disabled (routes=N changes=M)` とルーティングエラー |
@@ -432,6 +524,19 @@ Routing error: sync route 10.20.0.0/16 table 10 via 192.0.2.2 host-eth2: ip rout
   `vtysh -c "show bgp summary"` で確認してください。
 - `Routing: enabled` と `Routing: disabled` は、FRR が有効かどうかを示します。
   経路が登録されているかどうかは示しません。
+- `TABLE` 列にはテーブル ID が表示されます。メインテーブルは 0 です。
+  `next-table` の経路では、ネクストホップに `next-table:<table>`、
+  インターフェースとゾーンに `-` が表示されます。
+
+```
+arca-fw> show route
+PREFIX         PROTOCOL  NEXT-HOP                INTERFACE       ZONE     TABLE  METRIC
+0.0.0.0/0      wan       198.51.100.1            host-eth2       untrust  0      0
+0.0.0.0/0      wan       198.51.100.1            host-eth2       untrust  1001   0
+10.0.1.0/24    static    next-table:BLUE.inet.0  -               -        0      0
+10.10.1.0/24   static    next-table:inet.0       -               -        100    0
+172.16.1.0/24  static    10.0.1.10               host-eth2.100   untrust  100    0
+```
 - NETCONF では、ルーティング設定の取得と設定の両方ができます。
 
 Prometheus メトリクス:
@@ -452,9 +557,12 @@ Prometheus メトリクス:
 
 ## 制限事項
 
-- ルーティングインスタンスのテーブルと、WAN 回線ごとのテーブルは、VPP に
-  存在しません。インスタンスは経路を分離しません。存在しないテーブルへの
-  ポリシーベースルートは、一致した通信を破棄します。
+- ルーティングインスタンスには、
+  [ルーティングインスタンスの制限](#ルーティングインスタンスの制限)の制限が
+  あります。インスタンスごとの動的ルーティングはなく、ルートターゲットと
+  インポート・エクスポートのポリシーは保存されるだけです。
+- テーブル間で経路を渡す方法は `next-table` だけです。RIB グループと、直接
+  つながるネットワークの経路を別のテーブルへ自動で取り込む機能はありません。
 - ネクストホップが `set interfaces` で設定したサブネットに含まれない静的経路は、
   `show route` でインターフェースとゾーンが表示されません。
 - 学習した経路には、FRR と VPP で同じインターフェース名が必要です。
@@ -474,9 +582,16 @@ Prometheus メトリクス:
 
 ### Junos SRX との違い
 
-- Junos の `vrf` ルーティングインスタンスは、独自の転送テーブルを持ちます。
-  本製品では、ファイアウォールのセッションと送信元 NAT のポートを区別するだけで、
-  経路は分離しません。
+- 指定できるインスタンス種別は `vrf` だけです。`virtual-router` と `forwarding`
+  は受け付けません。本製品の `vrf` インスタンスは、ルート識別子を必要とせず、
+  BGP で経路を交換しません。動作は Junos の `virtual-router` に相当します。
+- `routing-instances` の `table <id>` は独自の拡張です。Junos には数値の
+  テーブル ID がありません。
+- テーブル名と `next-table` は Junos と同じです。RIB グループ、
+  `instance-import`、`instance-export`、`auto-export`、`interface-routes` は
+  ありません。
+- `show route table <table>` は、Junos の経路表示の形式ではなく、`show route`
+  と同じ列を表示します。
 - Junos はルーティングプロトコルを自身で実行します。本製品では FRR が実行し、
   ファイアウォールは FRR の設定を生成します。
 - `set routing-options wan-link` と `set routing-options policy-based-route` は
@@ -489,25 +604,69 @@ Prometheus メトリクス:
 
 ## 検証結果
 
-検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。現在のツリーでは、
-Go の試験より上の区分を実施していません。このガイドの機能には、ラボ試験の記録も
-ありません。BGP と OSPF の隣接関係、VPP への経路の登録、WAN のフェイルオーバー、
-実通信でのポリシーベースルーティングは `NOT_RUN` です。
+検証区分は[機能対応表](feature-matrix.ja.md)で定義しています。ルーティング
+インスタンス、`next-table` の経路、1 つのポリシーベースルートは、コミット
+`0547825` で、ラボの実通信を使って確認しました。
+[ラボでの実行結果](#ルーティングインスタンスとポリシーベースルーティングのラボでの実行結果)を
+参照してください。BGP と OSPF の隣接関係、学習した経路の VPP への登録、実通信
+での WAN のフェイルオーバーは `NOT_RUN` です。
 
 | 確認内容 | 区分 | 対象 |
 | --- | --- | --- |
 | `TestSharedRoutingSyntaxParseRenderAndRoundTrip`、`TestSharedRoutingValidationFailures`、`TestRoutingConfigFRRBGPOSPFBFD`（`internal/config`） | L1 | ルーティング階層と短縮形の構文解析、検証、`delete`、設定表示 |
 | `TestWANLinkAndPolicyBasedRouteConfigRoundTrip`、`TestWANLinkNormalizeAutoTableAndDelete`、`TestWANLinkAndPolicyBasedRouteValidation`（`internal/config`） | L1 | WAN 回線とポリシーベースルートの既定値、テーブルの割り当て、検証 |
 | `TestCheckCommandFile...` と `TestCheckOutputFile...` の各試験（`internal/config`） | L1 | `reload-command` と `config-file` の所有者、モード、配置場所の条件 |
-| `TestRoutingSyntaxXMLRoundTrip`、`TestWANConfigXMLRoundTrip`（`internal/netconf`） | L1 | NETCONF XML の往復 |
+| `TestRoutingInstanceStaticRoutesRenderAndRoundTrip`、`TestRoutingInstanceStaticRouteDelete`、`TestRoutingInstanceStaticRouteValidation`、`TestRoutingTableNamesAndNextHopResolution`、`TestInterfaceAddressesOverlapOnlyAcrossRoutingTables`（`internal/config`） | L1 | インスタンスの静的経路と `next-table`: 最上位からの入力と `edit` の後の入力、`delete`、設定表示、検証、テーブル名、インスタンスごとのネクストホップの検索、アドレスの重複 |
+| `TestRoutingSyntaxXMLRoundTrip`、`TestWANConfigXMLRoundTrip`（`internal/netconf`） | L1 | NETCONF XML の往復。インスタンスの経路と `next-table` を含みます |
 | `TestRenderFRRConfigBGPOSPFBFD`、`TestRenderFRRConfigSharedRoutingSyntax`、`TestParseFRRRoutesAndRouteTable`（`internal/routing`） | L1 | 生成される FRR の設定、FRR の経路 JSON の解析、経路の学習・変更・撤回 |
 | `TestWANMonitorHealthFallbackRecoveryAndRoutes`、`TestWANMonitorDisabledAndNoProbeLinks`（`internal/routing`） | L2 | しきい値、代替回線の選択、復旧、デフォルト経路。プローブは代役です |
 | `TestRoutingApplyFRRConfigAndSyncRoutes`、`TestFRRCapabilities`、`TestFRRReloadCommandMustNotBeReplaceableByOthers`、`TestFRRConfigIsWrittenThroughAPrivateTemporaryFile`（`internal/dataplane`） | L2 | FRR ファイルの書き込み、内容が同じ場合のリロードの省略、利用可否の行。FRR は、コマンドを記録する実行系です |
-| `TestSyncRoutesNextHopECMPAndVRFTable`、`TestSyncRoutesReportsRouteRefusedForMissingTable`、`TestSyncRoutesLimitsReportedRefusals`、`TestSyncRoutesReinstallsPathWithdrawnEarlier`、`TestVPPRejection`（`internal/dataplane`） | L2 | `ip route` コマンドと拒否の扱い。VPP の応答は記録済みのものです |
+| `TestSyncRoutesNextHopECMPAndVRFTable`、`TestSyncRoutesNextHopWithoutInterface`、`TestSyncRoutesPerTableAndNextTable`、`TestSyncRoutesReportsRouteRefusedForMissingTable`、`TestSyncRoutesLimitsReportedRefusals`、`TestSyncRoutesReinstallsPathWithdrawnEarlier`、`TestVPPRejection`（`internal/dataplane`） | L2 | テーブルごとの `ip route` コマンド、`next-hop-table`、`next-table`、拒否の扱い。VPP の応答は記録済みのものです |
+| `TestWANLinkTablesAreCreated`、`TestVRFTablesAreRestoredAfterVPPRestart`（`internal/dataplane`） | L2 | WAN 回線のテーブルの作成と、VPP の再起動後のテーブルと経路。コマンドを記録する実行系で確認します |
 | `TestRenderVPPConfigWANPolicyRoutes`、`TestSyncPolicyRoutesReloadsAppliedConfig`（`internal/dataplane`） | L2 | プラグイン向けに書き込む `PBR` 行と、回線の変化後の再読み込み |
 | `TestRoutingRouteLearningWithdrawalAndZonePolicy`、`TestSharedRoutingStaticSyncShowRouteAndBGPSummary`、`TestRouteSyncRefusalStaysVisibleUntilRoutesInstall`、`TestWANFailoverPolicyRoutesDefaultRoutesAndMetrics`（`internal/daemon`） | L2 | ポーリング処理、ゾーンの検索、`show` の出力、エラーの報告、メトリクス。データプレーンは代役です |
+| `TestRoutingInstanceStaticRoutesAreSyncedPerTable`、`TestRoutingInstanceRouteCandidateCommitAndRollback`、`TestDynamicRouteFollowsItsInterfaceInstance`、`TestWANLinkDefaultsCommitFromTheCLI`（`internal/daemon`） | L2 | ポーリング処理と `show route` でのテーブルごとの経路、インスタンスの経路の候補設定・commit・ロールバック、学習した経路のテーブル、既定値のままの WAN 回線の commit。データプレーンは代役です |
 | `VPP_TEST_MANAGEMENT=1 VPP_TEST_FRR=1` を指定した `scripts/vpp-api-traffic.sh` | L3 | `zebra` と `staticd` を起動し、静的経路を 1 つ commit します。デーモンが FRR ファイルを書き込み、FRR をリロードし、設定のずれを検出して修復することを確認します。BGP と OSPF のセッションは確立しません。リリース判定試験には含まれません。実施の記録がないため `NOT_RUN` です |
 
-プラグインのポリシーベースルーティングは、プラグインと一緒にコンパイルされる
-だけで、専用の試験がありません。FIB テーブルへの振り向け、テーブルがない場合の
-破棄、セッションの固定は、VPP 上で実行していません（L3 と L4 は `NOT_RUN`）。
+### ルーティングインスタンスとポリシーベースルーティングのラボでの実行結果
+
+対象はコミット `0547825`、実行日は 2026-12-31、検証区分は L3 と L4 です。この
+実行はリリース判定試験に含まれません。プローブ用のスクリプトはリポジトリに
+ありません。
+
+| 項目 | 内容 |
+| --- | --- |
+| ファイアウォール | VM 1 台。Debian 13（trixie）、カーネル 6.12.121+deb13-amd64、VPP v26.10.0-58~g939f95e2d（メインスレッドのみ） |
+| パッケージ | ファイアウォール上で `git archive 0547825` から `scripts/build-deb.sh 0.50.0` でビルドしました。プラグインのバイナリは `1b8b157` からビルドしたものです。プラグインのソースは、それ以降変更していません |
+| インターフェース | AF_PACKET のホストインターフェース `host-ens19`（ゾーン `trust`）と `host-ens20`（ゾーン `untrust`）。それぞれに VLAN の unit 100 と 200 があります。加えて `host-ens20.300` があります |
+| インスタンス | `blue`（テーブル 100）に unit 100、`red`（テーブル 200）に unit 200 が所属します。どちらも `trust` 側で 10.0.0.0/24 と 2001:db8:10::/64、`untrust` 側で 10.0.1.0/24 と 2001:db8:11::/64 を使います |
+| WAN 回線 | `host-ens20` の `wan1`（テーブル 1001、優先度 10）と `host-ens20.300` の `wan2`（テーブル 1002、優先度 20）。どちらもプローブなしです |
+| ホスト | 両側に VM を 1 台ずつ置き、VLAN ごとにネットワーク名前空間を作りました |
+| プローブ | 1 つの名前空間から UDP データグラムを送るか TCP 接続を開き、受信側の各名前空間のインターフェースに届いたパケット数と、戻ってきた応答数を数えます。前後で VPP のインターフェースカウンタとエラーカウンタを読み取ります |
+
+| 手順 | 設定 | 期待値 | 実測結果 |
+| --- | --- | --- | --- |
+| 1 | 静的経路のない 2 つのインスタンス | インスタンスは、自身のインターフェースの間でだけ転送します | 8 件 PASS（両方のインスタンスの IPv4 と IPv6）。UDP: 送信 50、同じインスタンスのホストで受信 50、もう一方のインスタンスのホストで受信 0、応答 50。TCP: 10 接続中 10 接続が成立 |
+| 1 | 同上 | 経路がない宛先には届きません | 3 件 PASS。`blue` から 172.16.1.10 宛てと 2001:db8:c::10 宛てに各 10 個: 受信 0、受信インターフェースの破棄カウンタが 10。メインテーブルから 10.0.1.10 宛てに 10 個: `blue` と `red` のどちらでも受信 0 |
+| 2 | `blue` に `static route 172.16.1.0/24 next-hop 10.0.1.10` と `static route 2001:db8:c::/64 next-hop 2001:db8:11::10` | 経路は `blue` にだけあります | 4 件 PASS。`blue` から: 送信 50、受信 50、応答 50。`red` から: 送信 10、受信 0 |
+| 3 | メインテーブルに `static route 10.0.1.0/24 next-table blue.inet.0` と `static route 2001:db8:11::/64 next-table blue.inet6.0` | パケットは `blue` に届きます。戻りの経路がないため、応答は戻りません | 2 件 PASS。送信 10、`blue` のホストで受信 10、`red` のホストで受信 0、応答 0 |
+| 4 | `edit routing-instances blue` の後に入力した、`blue` の `static route 10.10.1.0/24 next-table inet.0` と `static route 2001:db8:1::/64 next-table inet6.0` | メインテーブルと `blue` の間で、双方向に通信できます | 4 件 PASS（IPv4 と IPv6）。UDP: 送信 50、応答 50。TCP: 10 接続中 10 接続が成立。手順 1 と 2 の 12 件も再度 PASS |
+| 4 | `policy-based-route lab from-zone trust source-address 10.10.1.0/24 destination-address 198.51.100.0/24 protocol udp destination-port 5001 then wan-link wan2` | UDP の 5001 番宛ては `wan2` から出ます。それ以外は、メインテーブルのデフォルト経路に従って `wan1` から出ます | 2 件 PASS。5001 番宛てのデータグラム 20 個: `wan2` 側で受信 20、`wan1` 側で受信 0、応答 20。443 番宛ての TCP SYN 10 個: `wan2` 側で受信 0、`wan1` 側で受信 10 |
+| 5 | `set routing-instances red table 300` を commit | インターフェースは、アドレスを保ったまま新しいテーブルへ移ります | 手順 1 の 8 件が PASS。`vppctl show ip table` には 0、100、300、1001、1002 が表示され、200 に戻した後は 0、100、200、1001、1002 が表示されました |
+| 6 | `red` のインターフェースを `blue` に入れる候補設定 | `commit check` が拒否します | `interface "host-ens19.200": address 10.0.0.1/24 overlaps 10.0.0.1/24 of interface "host-ens19.100" in the same routing table`。候補設定は `rollback 0` で破棄しました |
+| 7 | `delete routing-instances red` を commit し、続いて `rollback 1` を commit | テーブルが削除され、インターフェースはメインテーブルへ戻ります。ロールバックでインスタンスが戻ります | commit の後、`vppctl show ip table` と `show ip6 table` にテーブル 200 はなく、ユニット 200 にテーブル ID は表示されませんでした。ロールバックの後、手順 1 の 8 件が PASS |
+| 8 | `systemctl restart vpp` | デーモンが、テーブル、インターフェースの割り当て、経路を復元します | 25 秒後、IPv4 と IPv6 のテーブル 100、200、1001、1002 があり、unit は割り当て済みでした。手順 4 の 18 件が PASS。`show system status` は `Forwarding stopped (fail-closed): false` と経路 9 件を表示しました |
+
+合計: 69 件 PASS、0 件 FAIL。
+
+ルーティングインスタンスとポリシーベースルーティングで `NOT_RUN` の項目:
+
+- ワーカースレッドのある VPP、物理 NIC。
+- Debian 12。
+- インスタンスに所属するトンネルインターフェース（IPIP、IPsec、WireGuard）。
+- インスタンスの通信に対する NAT。
+- インスタンスでの FRR からの学習経路（L2 のみ）。
+- インスタンスまたは WAN 回線のテーブルを使う HA 構成。
+- 実通信での WAN のフェイルオーバー、フェイルオーバー後のセッションの固定、
+  IPv6 のポリシーベースルート、VPP にテーブルがない場合の破棄。
+- インスタンスに所属したまま設定から削除したユニット（L2 のみ）。

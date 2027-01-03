@@ -169,7 +169,7 @@ set routing frr <enabled|config-file|reload-command|sync-routes> <value>
 set routing bgp local-as <asn> | router-id <ipv4> | neighbor <ip> remote-as <asn> ... | network <cidr> [route-map <name>]
 set routing ospf router-id <ipv4> | interface <iface> area <area> [passive] [bfd] [cost <n>]
 set routing bfd enabled <true|false> | min-rx <ms> | min-tx <ms> | multiplier <n> | timers <min-rx> <min-tx> <multiplier>
-set routing-options autonomous-system <asn> | router-id <ipv4> | static route <prefix> next-hop <ip> [distance <n>] [bfd]
+set routing-options autonomous-system <asn> | router-id <ipv4> | static route <prefix> next-hop <ip> | next-table <table> [distance <n>] [bfd]
 set routing-options wan-link <name> interface <iface> gateway <ip> [probe <ip>] [interval <s>] [timeout <s>] [failure-threshold <n>] [success-threshold <n>] [priority <n>] [table <id>] [disabled]
 set routing-options policy-based-route <name> [from-zone <zone>] [source-address <cidr|book>] [destination-address <cidr|book>] [protocol <proto>] [destination-port <port>] then wan-link <name> [disabled]
 delete routing-options wan-link|policy-based-route <name>
@@ -179,6 +179,7 @@ set protocols bfd profile <name> receive-interval <ms> transmit-interval <ms> de
 set policy-options prefix-list <name> <prefix>...
 set policy-options policy-statement <name> term <term> from prefix-list|protocol|neighbor|validation-state|as-path ... then accept|reject|local-preference|community ...
 set routing-instances <name> instance-type vrf | route-distinguisher <rd> | vrf-target [import|export] <target> | vrf-import|vrf-export <policy> | interface <iface> | table <id>
+set routing-instances <name> routing-options static route <prefix> next-hop <ip> | next-table <table> [distance <n>] [bfd]
 set suricata enabled <true|false> | eve-log <path> | block-alerts <true|false> | block-timeout <seconds> | mode <ids|ips|inline> | failure-policy <pass|drop> | inspection-timeout <ms> | verdict-socket <path> | verdict-command <path>
 ```
 
