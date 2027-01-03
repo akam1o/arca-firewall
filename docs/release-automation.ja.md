@@ -31,7 +31,7 @@ make release-validation PROFILE=release  # reads build/evidence
 | 項目 | 要求する内容 |
 |---|---|
 | `routed`、`bridged` | ワーカー 2 個の VPP インスタンスとパッケージのプラグインを使い、IPv4 と IPv6 で UDP を 1 パケットずつ送ります。許可されるパケットはすべて 1 回だけ受信し、拒否されるパケットは 1 つも受信しないことを確認します。Binary API で取得したカウンタは、`vppctl` で取得した値と一致する必要があります。`routed` では QoS クラスのカウンタと、動作中の設定が同期していることも確認します。`bridged` ではブリッジの設定を確認します。 |
-| `writes` | 実 VPP に対する Binary API 経由の書き込みです。リース、ブロック、セッション差分、NAT ルール（`TestVPPLeaseLive`、`TestVPPBlocksLive`、`TestVPPSessionDeltaLive`、`TestVPPNATRulesLive`）と、9 つの `arca-fw show` コマンドすべてを確認します。 |
+| `writes` | 実 VPP に対する Binary API 経由の書き込みです。リース、ブロック、セッション差分、NAT ルール（`TestVPPLeaseLive`、`TestVPPBlocksLive`、`TestVPPSessionDeltaLive`、`TestVPPNATRulesLive`）と、9 つの `arca-fw show` コマンドすべてを確認します。NAT の試験では、ポート 2 個の送信元 NAT 範囲を UDP で使い切ります。3 つ目のフローは破棄されて NAT 失敗として計上され、セッションを 1 つ削除すると、次のフローが解放されたポートを使います。 |
 | `ips` | インライン IPS の初回パケットの配送を、ルーティングとブリッジ、IPv4 と IPv6 で確認します。単発の UDP パケットと最初の TCP SYN が、許可時には 1 回だけ配送され、拒否時には配送されないことを確認します。 |
 | `dhcp` | VPP を経由する DHCPv4 です。直接のリースとリレー経由のリース、更新、リースの永続化を確認します。DHCP のソケットは試験自身が開きます。 |
 | `ipsec` | IPsec トンネルの中身が ESP なしでファイアウォールを通過しないことを、トンネルの端点が IPv4 の場合と IPv6 の場合で確認します。トンネルに SA はありません。プラグインの設定にトンネルの端点の組があるとき、トンネルへ経路で向けた UDP パケットはファイアウォールから出ず、対向のアドレスからの平文の IP-in-IP は配送されず、どちらも破棄として計上されます。端点の組がないときは同じ 2 パケットが転送されるため、この試験が流出を検出できることも分かります。IKEv2 の SA はネゴシエーションしません。 |

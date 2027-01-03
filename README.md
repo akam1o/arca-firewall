@@ -181,8 +181,8 @@ likely to affect a deployment are:
   workers; see [performance](docs/performance.md).
 - IP fragments are not handled by the data plane.
 - NAT is IPv4 only. Source NAT always translates the source port, from
-  1024-65535 unless a port range is configured. Behaviour when a source NAT
-  port range is exhausted is not part of the release gate.
+  1024-65535 unless a port range is configured. When the range has no free
+  port, a new flow is dropped and counted under `nat-translation-failures`.
 - Session, rule, zone and NAT table sizes are compiled into the plugin
   (100,000 sessions, 4,096 rules, 64 zones, 256 NAT rules).
 - DHCP server, relay and client, DHCPv6 prefix delegation and router

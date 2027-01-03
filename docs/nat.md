@@ -401,7 +401,8 @@ VPP below is a past result or `NOT_RUN`.
 - The default source port range (1024-65535 when no `port-range` is
   configured) was introduced after the v0.50.0 run. It has unit tests only
   and has not been run on VPP.
-- Port exhaustion, the `nat-translation-failures` counter under load and the
-  log message have not been run with traffic.
+- Port exhaustion is tested with a range of two ports and four UDP flows.
+  A larger range, exhaustion under load and the log message have not been run
+  with traffic.
 - Static NAT, pools, twice NAT and hairpin NAT have no test with traffic
   (L3 and L4 `NOT_RUN`).

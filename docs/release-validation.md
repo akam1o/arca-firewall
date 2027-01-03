@@ -145,7 +145,7 @@ Run `bash release-lab.sh "$SHA" "$(cat VERSION)"` and copy `logs/*.log` to
 | Log | Content |
 |---|---|
 | `routed`, `bridged` | IPv4 and IPv6 permit, block, fence, renew, expire and default deny with one packet each; binary API and CLI agreement with two workers; routed QoS counters (16 packets, 736 bytes, no drops); bridge setup |
-| `writes` | Lease, block, session delta and NAT rule writes over the binary API and the nine `arca-fw show` commands |
+| `writes` | Lease, block, session delta and NAT rule writes over the binary API and the nine `arca-fw show` commands; a source NAT range of two ports that runs out (4 datagrams sent, 3 received, 1 drop, 1 NAT failure, a released port used again) |
 | `ips` | 16 first-packet cases (UDP and initial SYN, allow and deny, IPv4 and IPv6, routed and bridged), each delivered once or not at all |
 | `dhcp` | DHCPv4 through VPP: 6 direct, 4 relayed and 4 forwarded packets, renewal and persistence |
 | `ipsec` | An IPv4 and an IPv6 tunnel without an SA, one packet in each direction: both forwarded in cleartext when the plugin does not know the tunnel endpoints, none forwarded and two drops counted when it does |

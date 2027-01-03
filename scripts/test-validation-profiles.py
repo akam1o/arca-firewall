@@ -48,7 +48,8 @@ def fixture(name, osid="12"):
             lines.append("--- PASS: TestVPPBridgeSetupLive (1s)")
         return "\n".join(lines)
     if name == "writes":
-        return "\n".join(["PASS: all nine arca-fw show commands"] + [f"--- PASS: TestVPP{t}Live (1s)" for t in ("Lease", "Blocks", "SessionDelta", "NATRules")])
+        return "\n".join(["PASS: all nine arca-fw show commands"] + [f"--- PASS: TestVPP{t}Live (1s)" for t in ("Lease", "Blocks", "SessionDelta", "NATRules")] +
+                         ["snat-full: ports=43200-43201 sent=4 received=3 drops=1 NAT failures=1 reused port=43200"])
     if name == "dhcp":
         return "--- PASS: TestDHCPv4EndToEndUDPDirectRelayRenewal (1s)\ndirect=192.0.2.100 relay=192.0.2.101 renewals=1 persisted=2\nDHCP VPP direct=6 relay=4 forwarded=4"
     if name == "ipsec":
@@ -206,6 +207,7 @@ class Profiles(unittest.TestCase):
         self.assertTrue(self.passed())
         self.rejected("rx=640000", "rx=639999", only="trex-128000")
         self.rejected("--- PASS: TestVPPNATRulesLive", "--- SKIP: TestVPPNATRulesLive", only="writes")
+        self.rejected("sent=4 received=3 drops=1", "sent=4 received=4 drops=0", only="writes")
         self.rejected("guarded ipv6 sent=1 leaked=0", "guarded ipv6 sent=1 leaked=1", only="ipsec")
         self.rejected("control ipv4 sent=1 leaked=1", "control ipv4 sent=1 leaked=0", only="ipsec")
         self.assertTrue(self.passed("ci"))

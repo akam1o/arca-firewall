@@ -25,7 +25,7 @@ KEEP = ("--- PASS:", "CLI matches:", "sent=1 received=", "qos=[{", "IPS_RESULT "
         "No active resource alarms", "inconsistent errors=", "TCP workers=", "RESTORE v",
         "load: cli_pairs_ok=", "recovery: daemon_restart_ms=", "recovery: vpp_restart_ms=", "config_preserved=",
         "commits=", "commit_ns=", "host-edge", "RULE trust|untrust|filler1 ",
-        "PASS: all nine arca-fw show commands", "IPSEC_PLAIN ")
+        "PASS: all nine arca-fw show commands", "IPSEC_PLAIN ", "snat-full: ")
 
 
 def require(condition, message):
@@ -109,6 +109,7 @@ def measure(name, text, gate, package):
         one(text, "PASS: all nine arca-fw show commands")
         for test in ("TestVPPLeaseLive", "TestVPPBlocksLive", "TestVPPSessionDeltaLive", "TestVPPNATRulesLive"):
             one(text, rf"--- PASS: {test} .*")
+        one(text, r".*snat-full: ports=43200-43201 sent=4 received=3 drops=1 NAT failures=1 reused port=4320[01]")
     elif name == "freeze":
         previous, candidate = re.escape(gate["upgrade_from"]), re.escape(package)
         for action, transition in (("upgrade", f"{previous}->{candidate}"), ("downgrade", f"{candidate}->{previous}")):

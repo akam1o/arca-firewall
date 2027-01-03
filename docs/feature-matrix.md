@@ -58,7 +58,7 @@ gate is run and reported.
 | `plugin-deb-install-api` | Builds the plugin and package, installs the package and queries the plugin over the VPP Binary API socket. |
 | `routed` | A private VPP instance with the packaged plugin and 2 workers, driven by test binaries in network namespaces. Single UDP datagrams over IPv4 and IPv6 for permit, default deny, address block and unblock, and HA lease fence, renewal and expiry. QoS class counters. Binary API results compared with the plugin CLI. |
 | `bridged` | The same probes through an untagged bridge domain, plus TCP across the bridge. |
-| `writes` | Write requests over the VPP Binary API socket to a private VPP instance: HA lease, address and flow blocks, session deltas and NAT rules, and all nine `arca-fw show` commands. |
+| `writes` | Write requests over the VPP Binary API socket to a private VPP instance: HA lease, address and flow blocks, session deltas and NAT rules, and all nine `arca-fw show` commands. The NAT test also uses up a source NAT range of two ports with UDP: the third flow is dropped and counted as a NAT failure, and after a session is removed the next flow gets the released port. |
 | `ips` | First-packet hold and release through a test verdict adapter: routed and bridged, IPv4 and IPv6, a single UDP datagram and a first TCP SYN, delivered once when allowed and never when denied. IPv4 destination NAT before inspection. |
 | `dhcp` | The Go DHCPv4 server and relay model against UDP sockets opened by the test; VPP only forwards the UDP packets. |
 | `ipsec` | A private VPP instance with an IPv4 and an IPv6 IP-in-IP tunnel that have no SA. A datagram routed into the tunnel and a cleartext IP-in-IP packet from the address of the peer are forwarded when the plugin configuration lacks the tunnel endpoints and dropped when it has them. No IKEv2 negotiation. |
@@ -115,7 +115,7 @@ re-established by a full gate run before the next release.
 
 | Feature | Status | Highest level | Evidence | Known gaps |
 | --- | --- | --- | --- | --- |
-| IPv4 source NAT and destination NAT | Stable | L4 | `ha` (source NAT of a UDP session, synchronised to the standby), `ips` (destination NAT) | Port exhaustion is not in the gate. IPv4 only; compiled-in limit of 256 NAT rules. Source NAT without a port range translates the source port from 1024-65535 and no longer preserves it; this changed after v0.50.0 and has unit tests only (L1). |
+| IPv4 source NAT and destination NAT | Stable | L4 | `ha` (source NAT of a UDP session, synchronised to the standby), `ips` (destination NAT), `writes` (source and destination NAT rules, exhaustion of a two-port source NAT range) | IPv4 only; compiled-in limit of 256 NAT rules. Source NAT without a port range translates the source port from 1024-65535 and no longer preserves it; this changed after v0.50.0 and has unit tests only (L1). |
 | Static NAT, NAT pools, twice NAT, hairpin NAT | Experimental | L2 | Unit and model tests | No gate traffic. |
 | NAT64, NPTv6, CGNAT | Experimental | L2 | Unit and model tests | Depends on the VPP `nat64` and `npt66` plugins. The `dns64` flag is display-only. No gate traffic. |
 | IPv6 NAT (NAT66, NAPT66) | Not supported | | | |
