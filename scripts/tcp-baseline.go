@@ -67,11 +67,14 @@ func main() {
 		}
 		_, err := c.Write([]byte{1})
 		check(err)
+		// The receipt follows the last write at once unless the path holds
+		// segments back until a retransmission.
+		written := time.Now()
 		check(binary.Read(c, binary.BigEndian, &received))
 		if received != sent+1 || sent == 0 {
 			panic("incomplete stream")
 		}
-		fmt.Printf("bytes=%d Mbps=%.2f\n", received, float64(received)*8e-6/time.Since(start).Seconds())
+		fmt.Printf("bytes=%d Mbps=%.2f drain_ms=%.3f\n", received, float64(received)*8e-6/time.Since(start).Seconds(), float64(time.Since(written))/1e6)
 	case "connect":
 		results := make(chan []time.Duration, 8)
 		start := time.Now()

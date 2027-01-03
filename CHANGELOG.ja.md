@@ -46,7 +46,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 - パッケージに `THIRD-PARTY-NOTICES` と `changelog.Debian.gz` を含め、ソースツリーに `LICENSE` がある場合は `copyright` も含めるようにしました。タグからのビルドは、`LICENSE` がないと失敗します。`/etc/arca-firewall` のモードは 0750 です。
 - `arca-firewall-vpp-ifaces` は、各インターフェースと bond を設定どおりの名前で作成し、`ha.env` を実行せずに読み取るようにしました。
 - `release` 検証プロファイルの必須項目は 36 件（`development` は 11 件、`ci` は 15 件）になりました。Debian のリリースごとの実機項目は、新しい `writes` と `ipsec` を含めて 10 件です。
-- リリースゲートは、しきい値を `scripts/release-gate.json` から読むようにしました。ワーカー数 0・1・2 のいずれでも TCP スループット 650 Mbps 以上、毎秒 8,000 接続以上、接続時間の p99 が 25 ms 以下、デーモンの再起動が 2,500 ms 以内、VPP の再起動が 3,000 ms 以内、HA のフェイルオーバーが 7,000 ms 以内、更新元の版は 0.48.0 です。これらは 4 vCPU のラボ仮想マシンでの性能低下を検出するための値で、ほかのハードウェアでの性能を示すものではありません。
+- リリースゲートは、しきい値を `scripts/release-gate.json` から読むようにしました。ワーカー数 0・1・2 のいずれでも TCP スループット 1,450 Mbps 以上、そのストリームの最後の書き込みから受信側の確認が届くまで 100 ms 以内（再送まで停滞したストリームは不合格）、毎秒 8,000 接続以上、接続時間の p99 が 25 ms 以下、デーモンの再起動が 2,500 ms 以内、VPP の再起動が 3,000 ms 以内、HA のフェイルオーバーが 7,000 ms 以内、更新元の版は 0.48.0 です。これらは 4 vCPU のラボ仮想マシンでの性能低下を検出するための値で、ほかのハードウェアでの性能を示すものではありません。
 - Go の試験の項目は、`scripts/go-test-report.py` が試験ごとに判定するようにしました。スキップされた試験は、`scripts/expected-skips.json` に挙げたものだけを合格とします。
 - CI は、`scripts/ci-install-vpp.sh` で VPP を導入してパッケージを `scripts/vpp-packages.sha256` と照合し、`scripts/build-plugin.sh` でプラグインをビルドし、アクションとコンテナイメージをダイジェストで固定し、SNMPv3 の相互接続試験のために net-snmp を導入するようにしました。
 - Terraform プロバイダーと Ansible コレクションの版を、`VERSION` から取るようにしました。

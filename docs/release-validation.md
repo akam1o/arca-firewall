@@ -108,6 +108,7 @@ reviewed change like any other; the gate reads the file from the tagged commit.
 |---|---|
 | `upgrade_from` | The earlier release that the rehearsal upgrades from and downgrades to. Must be lower than `VERSION` |
 | `tcp.min_mbps` | Minimum TCP throughput in Mbps for 0, 1 and 2 VPP workers |
+| `tcp.max_drain_ms` | Maximum time from the last write of the throughput stream until the receiver confirms it. A stream whose last segments wait for a retransmission exceeds it |
 | `tcp.min_cps` | Minimum new TCP connections per second |
 | `tcp.max_p99_ms` | Maximum p99 connection latency |
 | `recovery.max_daemon_restart_ms`, `recovery.max_vpp_restart_ms` | Maximum time until the service answers again after a restart |
@@ -115,9 +116,9 @@ reviewed change like any other; the gate reads the file from the tagged commit.
 
 `lab_profile` states the VM the values apply to and `derived_from` how they were
 chosen. The values are regression bounds for that VM, not performance claims for
-other hardware. In the measurements they were derived from, two workers were
-slower than one worker on Debian 12, and one worker was slower than none on
-Debian 13; the throughput floor is therefore the same for every worker count.
+other hardware. In the measurements the throughput floor was derived from, one
+worker was slower than none in all three runs on Debian 13; the floor is
+therefore the same for every worker count.
 The HA ceiling is lower than the 8000 ms at which the HA test itself gives up.
 
 ## Lab procedure before tagging

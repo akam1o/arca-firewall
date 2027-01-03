@@ -2,7 +2,7 @@
 
 English | [日本語](performance.ja.md)
 
-This page records what has been measured for arca-firewall 0.50.0, how it was
+This page records what has been measured for arca-firewall, how it was
 measured, which settings affect forwarding performance and how to repeat the
 measurements. Support status is listed in [feature-matrix.md](feature-matrix.md).
 
@@ -22,54 +22,72 @@ Not measured:
   latency under load other than TCP connect time.
 
 The release gate applies the thresholds in `scripts/release-gate.json` to TCP
-throughput (at least 650 Mbps with 0, 1 and 2 workers alike), connection rate
-(at least 8000 per second), connect time (p99 at most 25 ms), recovery after a
-daemon restart (at most 2500 ms) and a VPP restart (at most 3000 ms), and HA
-failover (at most 7000 ms). They are regression bounds for the 4-vCPU lab VM,
-derived from the results below, and not performance claims for other hardware.
-The results below were measured before the thresholds existed, and no lab run
-has been judged against them yet. The gate also checks correctness: the 200
-held connections must all be verified, no CLI query may fail, and the TRex run
-must deliver every packet at the 128000 pps target with no port errors. Each
-value is one run; the runs were not repeated, so there is no spread to report.
+throughput (at least 1450 Mbps with 0, 1 and 2 workers alike), the time from
+the last write of that stream until the receiver confirms it (at most 100 ms),
+connection rate (at least 8000 per second), connect time (p99 at most 25 ms),
+recovery after a daemon restart (at most 2500 ms) and a VPP restart (at most
+3000 ms), and HA failover (at most 7000 ms). They are regression bounds for
+the 4-vCPU lab VM, not performance claims for other hardware; the
+`derived_from` field of the file names the measurements behind each value. The
+TCP and management results below were judged against them and passed. The UDP
+and HA results were measured before the thresholds existed. The gate also
+checks correctness: the 200 held connections must all be verified, no CLI
+query may fail, and the TRex run must deliver every packet at the 128000 pps
+target with no port errors.
 
-## Measured results (0.50.0)
+## Measured results
 
-Environment: 4-vCPU Debian 12 and Debian 13 VMs, VPP 26.10, the installed
-0.50.0 package, AF_PACKET v2 host interfaces.
+Environment: 4-vCPU Debian 12 and Debian 13 VMs, VPP 26.10, AF_PACKET v2 host
+interfaces. The TCP and management results are from commit `1b8b157`, which
+follows 0.50.0 and contains the transmit-path change described under
+[Tuning](#tuning); its packages were built in the lab, not by CI. The UDP and
+HA results are from the 0.50.0 package and have not been repeated since.
 
 ### TCP through the installed package
 
 A client VM and a server VM send traffic through the firewall VM. VPP runs with
-`cpu { main-core 1 }` plus 0, 1 or 2 workers. Each cell is one 5-second run of
-`scripts/tcp-baseline.go`:
+`cpu { main-core 1 }` plus 0, 1 or 2 workers. Each row is one run of
+`scripts/tcp-baseline.go`, 5 seconds per measurement:
 
 - Throughput: one TCP stream; the receiver confirms the byte count.
+- Drain: the time from the last write of that stream until the confirmation
+  arrives. It is a few milliseconds unless the path holds segments back until
+  TCP retransmits them.
 - Connections/s and connect p99: eight loops that open and close connections.
 - Held connections: 200 connections kept open for 5 seconds and each verified
   afterwards. Every run held and verified 200, and the firewall reported 200
   active sessions.
 
-| Debian | VPP workers | Throughput (Mbps) | Connections/s | Connect p99 (ms) |
-| --- | --- | --- | --- | --- |
-| 12 | 0 | 1683.90 | 11984.57 | 11.088 |
-| 12 | 1 | 2581.81 | 13079.48 | 10.679 |
-| 12 | 2 | 1482.37 | 12957.02 | 10.849 |
-| 13 | 0 | 2517.70 | 11573.47 | 11.319 |
-| 13 | 1 | 1305.17 | 13349.88 | 9.946 |
-| 13 | 2 | 2184.69 | 12559.15 | 11.263 |
+| Debian | VPP workers | Throughput (Mbps) | Drain (ms) | Connections/s | Connect p99 (ms) |
+| --- | --- | --- | --- | --- | --- |
+| 12 | 0 | 4083.81 | 2.895 | 11709.63 | 10.950 |
+| 12 | 1 | 4120.17 | 3.028 | 12765.87 | 10.751 |
+| 12 | 2 | 4190.57 | 2.945 | 12821.65 | 10.857 |
+| 13 | 0 | 4021.71 | 1.489 | 12656.84 | 10.557 |
+| 13 | 1 | 3133.78 | 1.549 | 13110.35 | 10.649 |
+| 13 | 2 | 3264.17 | 2.054 | 12765.76 | 10.964 |
 
-On Debian 12, two workers gave lower throughput than one worker and than none.
-On Debian 13, one worker gave lower throughput than none. These measurements do
-not demonstrate that throughput scales with the number of workers.
+The Debian 13 run was repeated twice. The repeats measured 4059.75 and
+4117.90 Mbps with no worker, 3086.03 and 2975.33 Mbps with one worker and
+3997.20 and 3945.12 Mbps with two; drains of 0.531 to 3.762 ms; 11427.85 to
+12899.78 connections/s; and a connect p99 of 10.148 to 11.549 ms. On Debian 13,
+one worker gave lower throughput than none in all three runs. These
+measurements do not demonstrate that throughput scales with the number of
+workers.
+
+Before the transmit-path change, the same run failed on Debian 12 (commit
+`8290747`): the stream with two workers stalled and measured 41.16 Mbps,
+against 2542.61 Mbps with no worker and 2706.37 Mbps with one. The 0.50.0
+package measured 1305.17 to 2581.81 Mbps in this run; the drain time was not
+recorded then.
 
 ### Management operations
 
 | Measurement | Debian 12 | Debian 13 |
 | --- | --- | --- |
-| `arca-firewalld` restart until all services are active and the CLI answers | 1054 ms | 1030 ms |
-| VPP restart until all services are active and the CLI answers | 1306 ms | 1294 ms |
-| CLI query pairs in 10 seconds from 4 parallel loops (failed) | 3094 (0) | 2944 (0) |
+| `arca-firewalld` restart until all services are active and the CLI answers | 1047 ms | 1030 ms |
+| VPP restart until all services are active and the CLI answers | 1286 ms | 1285 ms |
+| CLI query pairs in 10 seconds from 4 parallel loops (failed) | 3174 (0) | 2819 (0) |
 
 A query pair is `show system status` followed by `show security flow session`.
 The restart script polls once per second, so the restart times have a
@@ -94,7 +112,9 @@ times, each changing the action of one policy that the traffic does not match.
 | `tx sendto temporary failure` on the egress host interface | 18 | 23 |
 
 Both runs delivered every packet, and both logged a non-zero
-`tx sendto temporary failure` counter on the egress host interface.
+`tx sendto temporary failure` counter on the egress host interface. The host
+interfaces of the 0.50.0 package bypassed the Linux queueing discipline; this
+measurement has not been repeated with `qdisc-bypass-disable`.
 
 ### HA handover
 
@@ -210,9 +230,9 @@ Run these only on disposable lab VMs.
   `/etc/vpp/startup.conf`, restores a saved configuration, restarts the
   services several times and stops them at the end. It refuses to run unless
   the firewall VM has 4 vCPUs, has 0.48.0 installed and contains the marker
-  file `/var/tmp/allow-freeze500`. It needs SSH access to the three VMs, both
+  file `/var/tmp/allow-freeze`. It needs SSH access to the three VMs, both
   packages and `operational-baseline.sh` in `/var/tmp` on the firewall VM, and
-  a prepared `freeze500` network namespace with the `scripts/tcp-baseline.go`
+  a prepared `freeze` network namespace with the `scripts/tcp-baseline.go`
   binary on the client and the server. The repository does not contain a
   script that prepares these.
 - `scripts/operational-baseline.sh check|load|recovery|upgrade|downgrade|candidate`

@@ -1,11 +1,12 @@
 {
-  "revision": 2,
+  "revision": 3,
   "status": "confirmed for 1.0 on the lab VM profile",
   "lab_profile": "Debian 12/13 VM, 4 vCPU, 4 GiB, VPP 26.10, cpu { main-core 1 }, two RX queues per port, 1-vCPU TCP endpoints",
-  "derived_from": "v0.50.0 lab evidence (commit ec87d52), six TCP runs (0, 1 and 2 workers on Debian 12 and 13). Throughput: 50% of the lowest run (1305.17 Mbps), the same floor for every worker count, because the same setup measured 1305 and 2582 Mbps on the two releases and no run showed throughput following the worker count. Connections/s: 70% of the lowest run (11573.47), rounded down to 500. Connect p99: 200% of the highest run (11.319 ms), rounded up to 5 ms. Restarts: the slowest run (1054 ms daemon, 1306 ms VPP) plus one more one-second poll of the measuring script, rounded up to 500 ms. HA failover: the 3500 ms the harness always waits plus 200% of the rest of the slowest run (5225.881 ms), rounded up to 500 ms.",
+  "derived_from": "Throughput and drain: lab runs of commit 1b8b157 with packages built in the lab, four rehearsals (one on Debian 12, three on Debian 13) with twelve TCP runs over 0, 1 and 2 workers. Throughput: 50% of the lowest run (2975.33 Mbps), rounded down to 50 Mbps, the same floor for every worker count, because one worker was slower than none in all three Debian 13 rehearsals. Drain: the receipt of every run followed the last write within 3.762 ms, and the shortest stall measured before the transmit-path fix was 218.3 ms (Linux retransmits after 200 ms at the earliest); the limit lies between the two. The other values are those of revision 2, from the v0.50.0 lab evidence (commit ec87d52). Connections/s: 70% of the lowest run (11573.47), rounded down to 500. Connect p99: 200% of the highest run (11.319 ms), rounded up to 5 ms. Restarts: the slowest run (1054 ms daemon, 1306 ms VPP) plus one more one-second poll of the measuring script, rounded up to 500 ms. HA failover: the 3500 ms the harness always waits plus 200% of the rest of the slowest run (5225.881 ms), rounded up to 500 ms. The twelve runs of 1b8b157 stayed inside them: at least 11427.85 connections/s, a connect p99 of at most 11.549 ms, restarts of at most 1047 ms (daemon) and 1286 ms (VPP).",
   "upgrade_from": "0.48.0",
   "tcp": {
-    "min_mbps": {"0": 650, "1": 650, "2": 650},
+    "min_mbps": {"0": 1450, "1": 1450, "2": 1450},
+    "max_drain_ms": 100,
     "min_cps": 8000,
     "max_p99_ms": 25
   },

@@ -64,7 +64,7 @@ def load_gate(path=Path(__file__).with_name("release-gate.json")):
 def check_gate(gate):
     release(gate["upgrade_from"])
     limits = [gate["tcp"]["min_mbps"][str(w)] for w in range(3)]
-    limits += [gate["tcp"]["min_cps"], gate["tcp"]["max_p99_ms"], gate["ha"]["max_failover_ms"],
+    limits += [gate["tcp"]["max_drain_ms"], gate["tcp"]["min_cps"], gate["tcp"]["max_p99_ms"], gate["ha"]["max_failover_ms"],
                gate["recovery"]["max_daemon_restart_ms"], gate["recovery"]["max_vpp_restart_ms"]]
     require(all(type(x) in (int, float) and math.isfinite(x) and x > 0 for x in limits), "invalid threshold")
     return gate
@@ -120,9 +120,10 @@ def measure(name, text, gate, package):
             at_most(f"{service}_restart_ms", one(text, rf".*recovery: {service}_restart_ms=([1-9]\d*) {SERVICES}"),
                     gate["recovery"][f"max_{service}_restart_ms"])
         for w in range(3):
-            mbps, cps, latency, active = one(text, rf"TCP workers={w} bytes=[1-9]\d* Mbps=([\d.]+) connections=[1-9]\d* cps=([\d.]+) p99_ms=([\d.]+) verified=200 active=(\d+)")
+            mbps, drain, cps, latency, active = one(text, rf"TCP workers={w} bytes=[1-9]\d* Mbps=([\d.]+) drain_ms=([\d.]+) connections=[1-9]\d* cps=([\d.]+) p99_ms=([\d.]+) verified=200 active=(\d+)")
             require(int(active) >= 200, "invalid TCP measurement")
             at_least(f"TCP workers={w} Mbps", mbps, gate["tcp"]["min_mbps"][str(w)])
+            at_most(f"TCP workers={w} drain_ms", drain, gate["tcp"]["max_drain_ms"])
             at_least(f"TCP workers={w} cps", cps, gate["tcp"]["min_cps"])
             at_most(f"TCP workers={w} p99_ms", latency, gate["tcp"]["max_p99_ms"])
     elif name == "ips":

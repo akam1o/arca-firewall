@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 from validation_profiles import DEVELOPMENT, LAB, SUITES, collect, evaluate, expected_skips, load_gate, result  # noqa: E402
 
 GATE = dict(revision=0, upgrade_from="1.1.0",
-            tcp=dict(min_mbps={"0": 100, "1": 150, "2": 200}, min_cps=2000, max_p99_ms=10),
+            tcp=dict(min_mbps={"0": 100, "1": 150, "2": 200}, max_drain_ms=50, min_cps=2000, max_p99_ms=10),
             recovery=dict(max_daemon_restart_ms=500, max_vpp_restart_ms=1000), ha=dict(max_failover_ms=4321))
 
 
@@ -28,7 +28,7 @@ def fixture(name, osid="12"):
             "load: cli_pairs_ok=100 cli_pairs_failed=0",
             f"recovery: daemon_restart_ms=500 {services}",
             f"recovery: vpp_restart_ms=1000 {services}",
-            *(f"TCP workers={w} bytes=100 Mbps={100 + 50 * w} connections=20 cps=2000 p99_ms=10 verified=200 active=201" for w in range(3)),
+            *(f"TCP workers={w} bytes=100 Mbps={100 + 50 * w} drain_ms=50 connections=20 cps=2000 p99_ms=10 verified=200 active=201" for w in range(3)),
             f"downgrade: version=1.2.3-1.debian{osid}->1.1.0 config_preserved=true {services}",
         ])
     if name in ("routed", "bridged"):
@@ -145,7 +145,7 @@ class Profiles(unittest.TestCase):
     def test_thresholds(self):
         self.assertTrue(self.passed())
         for path, limit in (("tcp min_mbps 0", 100.1), ("tcp min_mbps 1", 150.1), ("tcp min_mbps 2", 200.1),
-                            ("tcp min_cps", 2000.1), ("tcp max_p99_ms", 9.9), ("ha max_failover_ms", 4320.9),
+                            ("tcp max_drain_ms", 49.9), ("tcp min_cps", 2000.1), ("tcp max_p99_ms", 9.9), ("ha max_failover_ms", 4320.9),
                             ("recovery max_daemon_restart_ms", 499), ("recovery max_vpp_restart_ms", 999)):
             gate = copy.deepcopy(GATE)
             *parents, key = path.split()
@@ -158,6 +158,8 @@ class Profiles(unittest.TestCase):
             self.assertFalse(self.passed(gate=gate), path + " disabled")
         # The measurer cannot record a run that misses a threshold either.
         self.rejected("workers=2 bytes=100 Mbps=200", "workers=2 bytes=100 Mbps=199.9")
+        self.rejected("Mbps=150 drain_ms=50", "Mbps=150 drain_ms=50.1")
+        self.rejected("Mbps=150 drain_ms=50 ", "Mbps=150 ")
         self.rejected("cps=2000", "cps=1999")
         self.rejected("p99_ms=10", "p99_ms=10.1")
         self.rejected("daemon_restart_ms=500", "daemon_restart_ms=501")

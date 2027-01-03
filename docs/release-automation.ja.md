@@ -37,14 +37,15 @@ make release-validation PROFILE=release  # reads build/evidence
 | `ipsec` | IPsec トンネルの中身が ESP なしでファイアウォールを通過しないことを、トンネルの端点が IPv4 の場合と IPv6 の場合で確認します。トンネルに SA はありません。プラグインの設定にトンネルの端点の組があるとき、トンネルへ経路で向けた UDP パケットはファイアウォールから出ず、対向のアドレスからの平文の IP-in-IP は配送されず、どちらも破棄として計上されます。端点の組がないときは同じ 2 パケットが転送されるため、この試験が流出を検出できることも分かります。IKEv2 の SA はネゴシエーションしません。 |
 | `ha` | 2 つの VPP インスタンスと witness を使います。セッション同期が両ノードで最新であることを確認します。アクティブノードの HA プロセスを停止した後、スタンバイが引き継ぐ前に送ったパケットは転送されません。その後、スタンバイが送信元 NAT の往復 33 回を転送し、旧ノードはそのどれも転送せず、引き継ぎは `ha.max_failover_ms`（7,000 ms）以内に完了します。 |
 | `alarms` | 警告と重大のしきい値でのリソースアラーム、その解除、整合性監査の不整合、IPS のバッファーとキューのアラームです。[データプレーンの状態確認](dataplane-health.ja.md)を参照してください。 |
-| `freeze` | インストールしたパッケージと実際の systemd サービスを使います。設定を保ったままの `upgrade_from` のリリース（0.48.0）からのアップグレードとダウングレード、そのリリースのバックアップの復元、並列に繰り返す CLI コマンドが 1 つも失敗しないこと、デーモンの再起動後と VPP の再起動後の復旧が `recovery.max_daemon_restart_ms` と `recovery.max_vpp_restart_ms` 以内であること、ワーカー 0、1、2 個での TCP 通信が `tcp.min_mbps`、`tcp.min_cps`、`tcp.max_p99_ms` を満たすことを確認します。 |
+| `freeze` | インストールしたパッケージと実際の systemd サービスを使います。設定を保ったままの `upgrade_from` のリリース（0.48.0）からのアップグレードとダウングレード、そのリリースのバックアップの復元、並列に繰り返す CLI コマンドが 1 つも失敗しないこと、デーモンの再起動後と VPP の再起動後の復旧が `recovery.max_daemon_restart_ms` と `recovery.max_vpp_restart_ms` 以内であること、ワーカー 0、1、2 個での TCP 通信が `tcp.min_mbps`、`tcp.max_drain_ms`、`tcp.min_cps`、`tcp.max_p99_ms` を満たすことを確認します。 |
 | `trex-128000` | 別の VM から毎秒 128,000 パケットを 5 秒間送り、その間に 8,192 セッションと 20 回の commit を処理します。パケットが 1 つも失われず、送信レートが指定値の 95% 以上であることを確認します。 |
 
 閾値と `upgrade_from` は `scripts/release-gate.json` で宣言します。閾値は確定しており、このファイルの `status` は「confirmed for 1.0 on the lab VM profile」です。
 
 | キー | 値 |
 |---|---|
-| `tcp.min_mbps` | 650 Mbps。ワーカー 0、1、2 個で共通 |
+| `tcp.min_mbps` | 1,450 Mbps。ワーカー 0、1、2 個で共通 |
+| `tcp.max_drain_ms` | スループット測定のストリームで、最後の書き込みから受信側の確認が届くまで 100 ms |
 | `tcp.min_cps` | 毎秒 8,000 接続 |
 | `tcp.max_p99_ms` | 接続時間の 99 パーセンタイルで 25 ms |
 | `recovery.max_daemon_restart_ms` | 2,500 ms |
@@ -52,7 +53,7 @@ make release-validation PROFILE=release  # reads build/evidence
 | `ha.max_failover_ms` | 7,000 ms |
 | `upgrade_from` | 0.48.0 |
 
-値は、4 vCPU のラボ VM での v0.50.0 の測定値から決めた退行検出用の境界です。ほかのハードウェアでの性能を示す値ではありません。
+値は、4 vCPU のラボ VM での測定値から決めた退行検出用の境界です。根拠にした測定は、このファイルの `derived_from` に書いてあります。ほかのハードウェアでの性能を示す値ではありません。
 
 ラボの手順と閾値は[リリース判定](release-validation.ja.md)を参照してください。`make release-validation-selftest` は判定ロジックそのものを検査します。必須チェックのスキップや失敗で不合格になること、不完全な証拠、書き換えた証拠、閾値に届かない証拠を拒否すること、`scripts/check-version.sh` が一致しないタグを拒否すること、署名なしのアセット組み立てでファイルが生成されることを確認します。`scripts/test-vpp-ifaces.sh` と `scripts/test-packaging.sh` も実行します。
 

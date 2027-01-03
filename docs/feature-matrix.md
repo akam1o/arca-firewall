@@ -67,12 +67,13 @@ gate is run and reported.
 | `freeze` | The installed package and its systemd services: upgrade from 0.48.0, `arcafwctl restore`, CLI query load, daemon and VPP restart recovery, TCP runs with 0, 1 and 2 workers holding 200 connections, and downgrade. Restart recovery and the TCP runs have to meet the thresholds below. |
 | `trex-128000` | 128,000 packets per second of UDP from a separate generator VM through 4 workers: 640,000 packets with no loss, 8,192 sessions and 20 commits during traffic. |
 
-The thresholds are set in `scripts/release-gate.json`: at least 650 Mbps of
-TCP throughput with 0, 1 and 2 workers alike, at least 8,000 connections per
+The thresholds are set in `scripts/release-gate.json`: at least 1,450 Mbps of
+TCP throughput with 0, 1 and 2 workers alike, at most 100 ms from the last
+write of that stream until the receiver confirms it, at least 8,000 connections per
 second, a connect time of at most 25 ms at the 99th percentile, at most
 2,500 ms to recover from a daemon restart and 3,000 ms from a VPP restart, and
 at most 7,000 ms for an HA failover. They are regression bounds for the 4-vCPU
-lab virtual machine, derived from the v0.50.0 measurements, and not
+lab virtual machine, derived from lab measurements, and not
 performance claims for other hardware.
 
 ### State of the evidence

@@ -107,6 +107,7 @@ scripts/release-validation.sh --profile development --report-dir build/validatio
 |---|---|
 | `upgrade_from` | 更新リハーサルの更新元かつ切り戻し先となる過去のリリース。`VERSION` より小さいこと |
 | `tcp.min_mbps` | VPP ワーカー 0、1、2 それぞれの TCP スループット下限（Mbps） |
+| `tcp.max_drain_ms` | スループット測定のストリームで、最後の書き込みから受信側の確認が届くまでの時間の上限。末尾のセグメントが再送を待ったストリームは、この値を超えます |
 | `tcp.min_cps` | TCP 新規接続数の下限（毎秒） |
 | `tcp.max_p99_ms` | 接続遅延 p99 の上限 |
 | `recovery.max_daemon_restart_ms`、`recovery.max_vpp_restart_ms` | 再起動後にサービスが応答するまでの時間の上限 |
@@ -114,8 +115,8 @@ scripts/release-validation.sh --profile development --report-dir build/validatio
 
 `lab_profile` は値の前提となる VM、`derived_from` は値の決め方を示します。これらは
 その VM での退行検出用の境界であり、他のハードウェアでの性能を示すものでは
-ありません。算出元の実測では、Debian 12 でワーカー 2 がワーカー 1 より遅く、
-Debian 13 でワーカー 1 がワーカー 0 より遅い結果でした。このため、スループットの
+ありません。スループット下限の算出元の実測では、Debian 13 の 3 回すべてで
+ワーカー 1 がワーカー 0 より遅い結果でした。このため、スループットの
 下限はどのワーカー数でも同じ値です。HA の上限は、HA 試験自体が打ち切る 8000 ms
 より小さい値です。
 
