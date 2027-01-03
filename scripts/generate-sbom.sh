@@ -115,7 +115,7 @@ bom = {
             'bom-ref': main_ref,
             'name': component_name,
             'version': version,
-            'properties': [{'name': 'arca:license-status', 'value': 'project-license-not-declared-in-repository'}],
+            'licenses': [{'license': {'id': 'Apache-2.0'}}],
         },
     },
     'components': sorted(components, key=lambda c: (c['name'], c['version'])),

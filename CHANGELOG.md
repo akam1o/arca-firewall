@@ -60,6 +60,7 @@ All notable changes to arca-firewall are recorded in this file. The format follo
 - `principals="..."` in `netconf_authorized_keys`.
 - `config_seq` in the HA sync and in `/ha/status`.
 - Installation guide (`docs/install.md`), security policy (`SECURITY.md`) and this changelog, in English and Japanese.
+- `LICENSE`: arca-firewall is licensed under the Apache License 2.0. The Ansible collection declared MIT before and now declares Apache-2.0, and the SBOM names the licence of the application.
 
 ### Removed
 

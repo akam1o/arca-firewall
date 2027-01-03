@@ -151,3 +151,7 @@ DEBIAN_MAJOR=$(. /etc/os-release; echo "$VERSION_ID") make deb
 - 高可用性は 2 ノードのアクティブ／スタンバイ構成で、Witness と共有トークンが必要です。ノード間およびノードと Witness の間の通信は、ループバックに閉じない限り TLS が必要です。検証は 2 ノードを 1 台の仮想マシンに置いた構成で行っています。
 - `commit confirmed` の期限切れと `rollback rescue` を確かめているのは単体試験だけです。
 - CLI 以外の管理 API は Experimental です。Web UI、REST API、gRPC、gNMI は既定で無効です。メトリクスのエンドポイントには認証がなく、既定ではループバックで待ち受けます。
+
+## ライセンス
+
+arca-firewall のライセンスは Apache License 2.0 です。本文は [LICENSE](LICENSE) を参照してください。依存するソフトウェアのライセンスは[サードパーティライセンスのレビュー](docs/license-review.ja.md)に記載しています。

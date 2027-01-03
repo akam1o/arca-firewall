@@ -39,7 +39,7 @@ The gate last ran in full on the v0.50.0 commit. Where a row cites a gate entry,
 | Unaffected sessions continue during policy changes | Partly met | `trex-128000` runs 20 commits while 8,192 sessions carry traffic and accepts no loss. The gate does not check which sessions a rule change ends and which it keeps. |
 | RBAC on each management interface | Partly met | Verified in a lab run for v0.49.4 ([management consistency](docs/management-consistency.md)). The check is optional and not part of the gate. Authentication on gRPC and gNMI and the NETCONF user binding were added later and have unit tests only (L1). |
 | `commit confirmed` timeout and recovery with `rollback rescue` | Partly met | Unit and model tests (L1/L2), and one lab check on the installed Debian 13 package of `1b8b157`: an unconfirmed `commit confirmed 1` was rolled back 60 s after the commit, and `rollback rescue` with `commit` restored the rescue configuration, both checked with traffic. The check is not in the gate and was not made on Debian 12. |
-| `LICENSE` | Not met | The licence has not been decided. The repository has no `LICENSE` file, and a tag build fails without one (`REQUIRE_LICENSE=1`). |
+| `LICENSE` | Met | Apache License 2.0. The package ships the top-level `LICENSE` file as `/usr/share/doc/arca-firewall/copyright`. |
 | `SECURITY.md` | Met | [SECURITY.md](SECURITY.md). The supported-version table in it is a proposal. |
 | English and Japanese installation and operations guides | Met | [Installation](docs/install.md) and [operations](docs/operations.md). The commands in them that the gate does not run have not been executed on a real host. |
 | Release notes | Met | [CHANGELOG.md](CHANGELOG.md). |

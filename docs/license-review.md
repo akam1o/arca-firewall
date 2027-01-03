@@ -2,7 +2,7 @@
 
 English | [日本語](license-review.ja.md)
 
-This guide describes how the licences of third-party dependencies are reviewed and how the software bill of materials (SBOM) is generated. The review covers the Go modules that are compiled into the binaries and the runtime components that arca-firewall is used with; it does not cover the licence of arca-firewall itself.
+This guide describes how the licences of third-party dependencies are reviewed and how the software bill of materials (SBOM) is generated. The review covers the Go modules that are compiled into the binaries and the runtime components that arca-firewall is used with. arca-firewall itself is licensed under the Apache License 2.0; the text is the top-level [`LICENSE`](../LICENSE) file.
 
 ## Commands
 
@@ -51,7 +51,7 @@ The report has these sections:
 | `## arca-firewall binaries` | Module, version and detected licence for the three packaged binaries |
 | `## terraform-provider-arca-firewall` | The same for the Terraform provider |
 | `## Runtime and external components` | A fixed table; see [Runtime components](#runtime-components) |
-| `## Project license` | A fixed note that the review does not choose or assert a licence for arca-firewall itself |
+| `## Project license` | A fixed note that arca-firewall itself is licensed under Apache-2.0 |
 | `## Disallowed or unknown licenses` | Present only when the review fails: one line per module that needs review |
 
 ## Licences found
@@ -82,7 +82,7 @@ The `## Runtime and external components` section of the report is fixed text in 
 
 | Part | Content |
 |---|---|
-| `metadata.component` | The application: `arca-firewall`, or the name given with `--component`, and the version given with `--version`. Without `--version`, the version is the content of the top-level `VERSION` file. |
+| `metadata.component` | The application: `arca-firewall`, or the name given with `--component`, the version given with `--version` and the licence `Apache-2.0`. Without `--version`, the version is the content of the top-level `VERSION` file. |
 | `components`, type `library` | One entry per Go module from `go list -deps ./...` in the module directory: name, version, `purl` in the form `pkg:golang/<module>@<version>`, the property `arca:scope` with the value `go-build-dependency`, and the licence identifier when one is recognised. |
 | `components`, fixed entries | `VPP` 26.10 (`pkg:deb/debian/vpp@26.10`, Apache-2.0) and `Go toolchain` 1.27 (`pkg:generic/go@1.27`, BSD-3-Clause). |
 | `dependencies` | One entry: the application depends on every component. |
@@ -106,4 +106,4 @@ A release carries two SBOMs: `sbom.cdx.json` for the packaged binaries and `sbom
 - `go list` reports the modules for the operating system on which the script runs. The reports of a release are generated on Linux; a run on another system can list different modules.
 - The runtime component table and the two fixed SBOM entries are text in the scripts. They are not checked against the installed packages. The SBOM gives the Go toolchain as `1.27`, not the exact toolchain version in `go.mod`.
 - The SBOM does not list `nftables`, `conntrack`, `iproute2`, Suricata, FRR or any other Debian package, contains no file hashes, and does not list build tools other than the Go toolchain. `sbom-terraform-provider.cdx.json` contains the fixed `VPP` entry although the provider does not use VPP.
-- The Debian package does not contain the licence texts or notices of the Go modules that are compiled into its binaries. `license-review.md` lists licence identifiers only and is a release asset, not a file in the package.
+- `license-review.md` lists licence identifiers only and is a release asset, not a file in the package. The licence texts of the Go modules that are compiled into the binaries are in `/usr/share/doc/arca-firewall/THIRD-PARTY-NOTICES` of the Debian package, written by `scripts/third-party-notices.sh`.

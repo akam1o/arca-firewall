@@ -207,3 +207,9 @@ likely to affect a deployment are:
 - The management APIs other than the CLI are Experimental. The Web UI, REST
   API, gRPC and gNMI are disabled by default; the metrics endpoint has no
   authentication and listens on loopback by default.
+
+## License
+
+arca-firewall is licensed under the Apache License 2.0; see [LICENSE](LICENSE).
+The licences of the dependencies are described in the
+[third-party licence review](docs/license-review.md).

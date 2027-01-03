@@ -147,7 +147,7 @@ Debian 13 では `debian13` のファイルを使います。パッケージは�
 | `/etc/arca-firewall/vpp-ifaces.conf` | 通信用インターフェースの対応付け（更新しても保持されます） |
 | `/usr/lib/sysctl.d/80-arca-firewall.conf` | `net.core.wmem_default = 16777216`。VPP のホストインターフェースの送信バッファです。[性能](performance.ja.md#チューニング)を参照してください |
 | `/usr/share/arca-firewall/config.json` | 最初の設定のひな形 |
-| `/usr/share/doc/arca-firewall/` | 環境ファイルと設定のサンプル、第三者ソフトウェアのライセンス表示、変更履歴 |
+| `/usr/share/doc/arca-firewall/` | 環境ファイルと設定のサンプル、ライセンス（`copyright`）、第三者ソフトウェアのライセンス表示、変更履歴 |
 | `arca-firewalld.service`、`arca-firewall-vpp-ifaces.service`、`arcafw-witness.service` | systemd ユニット |
 
 `/etc/arca-firewall/config.json` がなければ、インストール時にひな形から作成され、デフォルトルートを持つ Linux のインターフェースが `mgmt` ゾーンに割り当てられます。割り当てたインターフェースは出力に表示され、デフォルトルートがないホストでは警告が表示されます。すでにある `config.json` は、更新でも再インストールでも置き換えられません。インストール時に、`/etc/arca-firewall` はモード 0750、`config.json` はモード 0600 に設定されます。

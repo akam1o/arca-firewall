@@ -6,7 +6,7 @@ authors:
   - arca-firewall maintainers
 description: Ansible modules for managing arca-firewall through its REST API.
 license:
-  - MIT
+  - Apache-2.0
 tags:
   - firewall
   - networking

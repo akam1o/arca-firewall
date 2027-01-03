@@ -54,7 +54,7 @@ jobs:
       # Primary fingerprint of the packagecloud key that signs the FD.io release
       # repository. scripts/ci-install-vpp.sh refuses any other key.
       FDIO_KEY_FINGERPRINT: 59A8E0DB0B611CA471C9FBDE9E9FE7A46C37F7CD
-      # A release package must ship the project licence; other builds may not have one yet.
+      # A release package must ship the project licence as its copyright file.
       REQUIRE_LICENSE: ${{ github.ref_type == 'tag' && '1' || '0' }}
     steps:
       - name: Install build tools

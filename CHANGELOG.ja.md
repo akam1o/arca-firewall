@@ -60,6 +60,7 @@ arca-firewall の主な変更をこのファイルに記録します。書式は
 - `netconf_authorized_keys` に `principals="..."` を追加しました。
 - HA の同期と `/ha/status` に `config_seq` を追加しました。
 - インストールガイド（`docs/install.ja.md`）、セキュリティポリシー（`SECURITY.ja.md`）、この変更履歴を、英語と日本語で追加しました。
+- `LICENSE` を追加しました。arca-firewall のライセンスは Apache License 2.0 です。Ansible コレクションの宣言を MIT から Apache-2.0 に改め、SBOM にアプリケーションのライセンスを記載しました。
 
 ### 削除
 

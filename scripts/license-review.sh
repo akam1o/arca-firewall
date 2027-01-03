@@ -90,9 +90,8 @@ lines += [
     '| Go toolchain | BSD-3-Clause | Build-time compiler; binaries statically linked |',
     '',
     '## Project license', '',
-    'The repository does not declare a license file for arca-firewall itself. A project',
-    'license decision is required before public distribution; this review does not',
-    'choose or assert one. All build dependencies detected above are permissive or',
+    'arca-firewall itself is licensed under Apache-2.0; the text is the top-level',
+    'LICENSE file. All build dependencies detected above are permissive or',
     'weak-copyleft (MPL-2.0 for the Terraform provider SDK dependencies).',
     '',
 ]

@@ -2,7 +2,7 @@
 
 [English](license-review.md) | 日本語
 
-サードパーティの依存関係のライセンスを確認する方法と、ソフトウェア部品表（SBOM）を生成する方法を説明します。レビューの対象は、バイナリーに組み込まれる Go モジュールと、arca-firewall と組み合わせて使う実行時のコンポーネントです。arca-firewall 自体のライセンスは対象ではありません。
+サードパーティの依存関係のライセンスを確認する方法と、ソフトウェア部品表（SBOM）を生成する方法を説明します。レビューの対象は、バイナリーに組み込まれる Go モジュールと、arca-firewall と組み合わせて使う実行時のコンポーネントです。arca-firewall 自体のライセンスは Apache License 2.0 で、本文は最上位の [`LICENSE`](../LICENSE) ファイルです。
 
 ## コマンド
 
@@ -51,7 +51,7 @@ Apache-2.0  MIT  BSD-2-Clause  BSD-3-Clause  ISC  MPL-2.0  Zlib  CC0-1.0  Unlice
 | `## arca-firewall binaries` | パッケージに含まれる 3 つのバイナリーについて、モジュール、バージョン、判別したライセンス |
 | `## terraform-provider-arca-firewall` | Terraform プロバイダーについての同じ情報 |
 | `## Runtime and external components` | 固定の表。[実行時のコンポーネント](#実行時のコンポーネント)を参照してください |
-| `## Project license` | このレビューが arca-firewall 自体のライセンスを選択も表明もしないことを記した固定の注記 |
+| `## Project license` | arca-firewall 自体のライセンスが Apache-2.0 であることを記した固定の注記 |
 | `## Disallowed or unknown licenses` | レビューが不合格の場合にだけ出力されます。確認が必要なモジュールを 1 行ずつ示します |
 
 ## 検出されたライセンス
@@ -82,7 +82,7 @@ MPL-2.0 はソースファイル単位で適用されます。該当するのは
 
 | 部分 | 内容 |
 |---|---|
-| `metadata.component` | アプリケーションです。名前は `arca-firewall` または `--component` で指定した名前、バージョンは `--version` で指定した値です。`--version` を省略すると、最上位の `VERSION` ファイルの内容になります。 |
+| `metadata.component` | アプリケーションです。名前は `arca-firewall` または `--component` で指定した名前、バージョンは `--version` で指定した値、ライセンスは `Apache-2.0` です。`--version` を省略すると、バージョンは最上位の `VERSION` ファイルの内容になります。 |
 | `components`（種別 `library`） | モジュールのディレクトリで `go list -deps ./...` が列挙した Go モジュールごとに 1 項目です。名前、バージョン、`pkg:golang/<module>@<version>` 形式の `purl`、値が `go-build-dependency` のプロパティ `arca:scope` を持ち、ライセンスを判別できた場合はその識別子も持ちます。 |
 | `components`（固定の項目） | `VPP` 26.10（`pkg:deb/debian/vpp@26.10`、Apache-2.0）と `Go toolchain` 1.27（`pkg:generic/go@1.27`、BSD-3-Clause）です。 |
 | `dependencies` | 1 項目です。アプリケーションがすべてのコンポーネントに依存することを示します。 |
@@ -106,4 +106,4 @@ MPL-2.0 はソースファイル単位で適用されます。該当するのは
 - `go list` は、スクリプトを実行した OS 向けのモジュールを報告します。リリースのレポートは Linux で生成します。ほかの OS で実行すると、列挙されるモジュールが異なる場合があります。
 - 実行時のコンポーネントの表と、SBOM の 2 つの固定の項目は、スクリプトに書かれた文面です。インストールされているパッケージとは照合しません。SBOM に記載される Go ツールチェーンは `1.27` で、`go.mod` にある正確なツールチェーンのバージョンではありません。
 - SBOM には、`nftables`、`conntrack`、`iproute2`、Suricata、FRR をはじめとする Debian パッケージ、ファイルのハッシュ、Go ツールチェーン以外のビルドツールは含まれません。`sbom-terraform-provider.cdx.json` には、プロバイダーが VPP を使わないにもかかわらず、固定の `VPP` の項目が入ります。
-- Debian パッケージには、バイナリーに組み込まれた Go モジュールのライセンス本文や著作権表示は含まれません。`license-review.md` が列挙するのはライセンスの識別子だけです。また、これはリリースアセットであり、パッケージ内のファイルではありません。
+- `license-review.md` が列挙するのはライセンスの識別子だけです。また、これはリリースアセットであり、パッケージ内のファイルではありません。バイナリーに組み込まれた Go モジュールのライセンス本文は、Debian パッケージの `/usr/share/doc/arca-firewall/THIRD-PARTY-NOTICES` にあります。このファイルは `scripts/third-party-notices.sh` が書き出します。

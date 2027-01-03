@@ -39,7 +39,7 @@ arca-firewall は、ゾーン間の通信をセッション単位で制御する
 | ポリシー変更の影響を受けない既存通信の維持 | 一部達成 | `trex-128000` は 8,192 セッションの通信中に commit を 20 回実行し、損失がないことを合格条件とする。ルールの変更で切断されるセッションと維持されるセッションの区別は、判定試験では確認していない |
 | 管理経路ごとの RBAC | 一部達成 | v0.49.4 のラボ試験で確認した（[管理経路間の整合性](docs/management-consistency.ja.md)）。この試験は任意で、判定試験には含まれない。gRPC と gNMI の認証、NETCONF のユーザー名の対応付けはその後に追加したもので、単体試験のみ（L1） |
 | `commit confirmed` の期限切れと `rollback rescue` による復旧 | 一部達成 | 単体試験とモデル試験（L1/L2）と、導入済みの `1b8b157` の Debian 13 用パッケージでのラボの確認 1 回。確認しなかった `commit confirmed 1` は commit の 60 秒後にロールバックされ、`rollback rescue` と `commit` でレスキュー設定に戻った。どちらも実通信で確かめた。この確認は判定試験に含まれず、Debian 12 では行っていない |
-| `LICENSE` | 未達 | ライセンスが決まっていない。リポジトリに `LICENSE` ファイルはなく、このファイルがないとタグのビルドは失敗する（`REQUIRE_LICENSE=1`） |
+| `LICENSE` | 達成 | Apache License 2.0。パッケージは最上位の `LICENSE` ファイルを `/usr/share/doc/arca-firewall/copyright` として同梱する |
 | `SECURITY.md` | 達成 | [SECURITY.ja.md](SECURITY.ja.md)。サポート対象バージョンの表は提案である |
 | 日英の導入・運用ガイド | 達成 | [導入](docs/install.ja.md)と[運用](docs/operations.ja.md)。判定試験で実行されないコマンドは、実機では実行していない |
 | リリースノート | 達成 | [CHANGELOG.ja.md](CHANGELOG.ja.md) |
